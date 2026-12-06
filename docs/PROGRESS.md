@@ -382,3 +382,25 @@ PITFALLS C2 已改写成"y 翻转是 TMS vs XYZ 的事，与哪家地图无关�
 
 > 这五项都不是代码问题，是**对照物问题**。写进这里是为了避免"功能都写了 = 都验收了"的错觉。
 > 补法都很简单：把对应的文件/设备给我，每一项是一次脚本或一次点击。
+
+## CI：四平台全绿（2026-12-06 实测）
+
+`f9b1555` 的 CI run（475-476 号）：
+
+| job | 结果 | 说明 |
+|---|---|---|
+| rust ubuntu-latest | ✅ success | Linux 原生编译 + clippy + test |
+| rust windows-latest | ✅ success | Windows 原生 |
+| **linux arm64** | ✅ success | `cargo zigbuild --target aarch64-unknown-linux-gnu`（Jetson Orin 产物） |
+| web | ✅ success | `tsc --noEmit` + `pnpm lint` + `pnpm format:check` + `pnpm build` |
+
+**顺带记一次真实教训**：`847957c` 那次 CI 是**红的**，原因是
+`mav-core` 的 `let session = Self {...}; session` 触发了
+`clippy::let_and_return`（CI 用 `-D warnings` 把它升成 error）。
+
+而本地 `cargo clippy` 当时**没报**——因为我在那之后才修。真正的问题是：
+**本地与 CI 的 clippy 严格度必须一致**。CI 的 `RUSTFLAGS: -D warnings`
+会让所有 warning 变 error，本地不加这个 flag 就会漏。
+
+规则：提交前跑 `cargo clippy --workspace --all-targets -- -D warnings`，
+不要只跑不带 flag 的版本。
