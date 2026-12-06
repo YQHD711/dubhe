@@ -1,0 +1,144 @@
+//! UDP 传输。
+//!
+//! 两种语义（PLAN 里没写清，这里是约定）：
+//!
+//! * `udpin:` —— 本地 bind，等第一个对端发来数据后记住它，后续双向都用它。
+//!   这是 SITL / MAVProxy 最常见的用法。
+//! * `udpout:` —— 先 `connect`，对端固定。
+//!
+//! 实现方式：真正的 `UdpSocket` 逻辑放在桥接任务里，对外暴露一个
+//! `tokio::io::DuplexStream`。这样 MAVLink 会话层不需要知道 UDP 的
+//! "无连接但有对端"语义，也不用自己实现 `AsyncRead`。
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UdpSocket;
+use tokio::sync::Mutex;
+use tracing::{debug, warn};
+
+use crate::{Duplex, TransportError};
+
+/// 入站空闲多久后允许换一个对端（例如 QGC 重连换了源端口）。
+const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub async fn open_listen(bind: SocketAddr) -> Result<Box<dyn Duplex>, TransportError> {
+    let sock = Arc::new(UdpSocket::bind(bind).await?);
+    let (client, bridge) = tokio::io::duplex(256 * 1024);
+    // split 返回 (读端, 写端)：桥接的两端不要搞反。
+    let (mut bridge_rd, mut bridge_wr) = tokio::io::split(bridge);
+    let peer: Arc<Mutex<Option<(SocketAddr, std::time::Instant)>>> = Arc::new(Mutex::new(None));
+
+    // socket -> duplex
+    {
+        let sock = sock.clone();
+        let peer = peer.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            loop {
+                match sock.recv_from(&mut buf).await {
+                    Ok((n, from)) => {
+                        let mut p = peer.lock().await;
+                        let replace = match *p {
+                            None => true,
+                            Some((cur, t)) => cur != from && t.elapsed() > PEER_IDLE_TIMEOUT,
+                        };
+                        if replace {
+                            if p.is_some() {
+                                warn!(from = %from, "UDP 对端切换");
+                            } else {
+                                debug!(from = %from, "UDP 记住对端");
+                            }
+                            *p = Some((from, std::time::Instant::now()));
+                        }
+                        drop(p);
+                        if bridge_wr.write_all(&buf[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "UDP 接收失败，桥接任务退出");
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    // duplex -> socket
+    {
+        let sock = sock.clone();
+        let peer = peer.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            loop {
+                let n = match bridge_rd.read(&mut buf).await {
+                    Ok(0) => return,
+                    Ok(n) => n,
+                    Err(_) => return,
+                };
+                let target = peer.lock().await.map(|(a, _)| a);
+                if let Some(addr) = target {
+                    let _ = sock.send_to(&buf[..n], addr).await;
+                } else {
+                    debug!("还不知道对端，丢弃 {} 字节", n);
+                }
+            }
+        });
+    }
+
+    Ok(Box::new(client))
+}
+
+pub async fn open_connect(remote: SocketAddr) -> Result<Box<dyn Duplex>, TransportError> {
+    let local: SocketAddr = if remote.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    }
+    .parse()
+    .expect("静态地址一定合法");
+    let sock = Arc::new(UdpSocket::bind(local).await?);
+    sock.connect(remote).await?;
+    let (client, bridge) = tokio::io::duplex(256 * 1024);
+    let (mut bridge_rd, mut bridge_wr) = tokio::io::split(bridge);
+
+    {
+        let sock = sock.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            loop {
+                match sock.recv(&mut buf).await {
+                    Ok(n) => {
+                        if bridge_wr.write_all(&buf[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "UDP 接收失败");
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let sock = sock.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            loop {
+                let n = match bridge_rd.read(&mut buf).await {
+                    Ok(0) => return,
+                    Ok(n) => n,
+                    Err(_) => return,
+                };
+                let _ = sock.send(&buf[..n]).await;
+            }
+        });
+    }
+
+    Ok(Box::new(client))
+}

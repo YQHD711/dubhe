@@ -1,0 +1,224 @@
+//! server —— axum HTTP + WebSocket 服务。
+//!
+//! 安全（见 docs/REVIEW.md 1.6）：默认只监听 `127.0.0.1`；绑定到非回环地址时
+//! **必须**提供 token（由 CLI 保证），否则任何同网段设备都能读遥测、后续还能
+//! 写参数。
+
+pub mod hub;
+pub mod protocol;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use bytes::Bytes;
+use serde_json::{Value, json};
+use tokio::sync::broadcast::error::RecvError;
+use tower_http::services::{ServeDir, ServeFile};
+use tracing::{debug, info, warn};
+
+use crate::hub::Hub;
+
+pub const SERVER_ID: &str = "gcsd/0.1.0";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("地址解析失败: {0}")]
+    Addr(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub listen: std::net::SocketAddr,
+    /// `None` = 不鉴权（仅回环监听时允许）。
+    pub token: Option<String>,
+    /// 静��前端目录；`None` = 不提供静态文件。
+    pub web_dir: Option<PathBuf>,
+    /// 数据帧推送频率（Hz）。
+    pub push_hz: f32,
+}
+
+#[derive(Clone)]
+struct AppState {
+    hub: Arc<Hub>,
+    token: Option<String>,
+}
+
+pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> {
+    hub.spawn_pusher(cfg.push_hz);
+    let state = AppState {
+        hub: hub.clone(),
+        token: cfg.token.clone(),
+    };
+
+    let mut app = Router::new()
+        .route("/ws", get(ws_handler))
+        .route("/healthz", get(|| async { "ok" }))
+        .with_state(state);
+
+    if let Some(dir) = &cfg.web_dir {
+        if dir.is_dir() {
+            info!(dir = %dir.display(), "提供静态前端");
+            let index = dir.join("index.html");
+            app = app.fallback_service(ServeDir::new(dir).not_found_service(ServeFile::new(index)));
+        } else {
+            warn!(dir = %dir.display(), "前端目录不存在，跳过静态服务");
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
+    info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");
+    if cfg.listen.ip().is_loopback() {
+        info!("仅回环监听：局域网设备无法访问（要开放请显式 --listen 0.0.0.0 并给 --token）");
+    } else if cfg.token.is_none() {
+        warn!("已绑定非回环地址但没有 token —— 这是不安全配置");
+    }
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, State(st): State<AppState>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| client_loop(socket, st))
+}
+
+async fn client_loop(mut socket: WebSocket, st: AppState) {
+    st.hub.clients.fetch_add(1, Ordering::Relaxed);
+    let mut frames = st.hub.subscribe_frames();
+    let mut control = st.hub.subscribe_control();
+    let mut authed = st.token.is_none();
+    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    if authed {
+        if !send_hello(&mut socket, &st.hub).await {
+            st.hub.clients.fetch_sub(1, Ordering::Relaxed);
+            return;
+        }
+    } else {
+        let _ = send_text(
+            &mut socket,
+            &json!({"type":"auth_required","proto":1}).to_string(),
+        )
+        .await;
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+
+            // ---- 客户端 → 服务端 ----
+            incoming = socket.recv() => {
+                match incoming {
+                    None => break,
+                    Some(Err(e)) => { debug!(error = %e, "ws 接收错误"); break }
+                    Some(Ok(Message::Close(_))) => break,
+                    Some(Ok(Message::Text(txt))) => {
+                        let v: Value = match serde_json::from_str(txt.as_str()) {
+                            Ok(v) => v,
+                            Err(_) => continue,
+                        };
+                        match v.get("type").and_then(|x| x.as_str()).unwrap_or("") {
+                            "auth" => {
+                                let got = v.get("token").and_then(|x| x.as_str()).unwrap_or("");
+                                if st.token.as_deref() == Some(got) {
+                                    authed = true;
+                                    if !send_hello(&mut socket, &st.hub).await { break }
+                                } else {
+                                    let _ = send_text(&mut socket, &json!({"type":"error","code":"auth_failed","message":"token 不正确"}).to_string()).await;
+                                }
+                            }
+                            "ping" => {
+                                let t = v.get("t").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                                let pong = json!({"type":"pong","t":t,"server_t":st.hub.uptime_s()});
+                                if send_text(&mut socket, &pong.to_string()).await.is_err() { break }
+                            }
+                            "snapshot" => {
+                                if !authed { continue }
+                                let snap = st.hub.snapshot().await;
+                                if send_binary(&mut socket, snap).await.is_err() { break }
+                            }
+                            other => {
+                                debug!(kind = other, "忽略未知控制帧");
+                            }
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                }
+            }
+
+            // ---- 数据帧 ----
+            f = frames.recv() => {
+                match f {
+                    Ok(frame) => {
+                        if !authed { continue }
+                        if send_binary(&mut socket, frame).await.is_err() { break }
+                    }
+                    Err(RecvError::Lagged(n)) => {
+                        // 慢客户端：丢最旧帧，绝不阻塞广播（PITFALLS F2）
+                        st.hub.drop_frames.fetch_add(n, Ordering::Relaxed);
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+
+            // ---- 控制帧广播（status 等）----
+            c = control.recv() => {
+                match c {
+                    Ok(txt) => {
+                        if !authed { continue }
+                        if send_text(&mut socket, &txt).await.is_err() { break }
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+
+            // ---- 1 Hz stats ----
+            _ = ticker.tick() => {
+                if !authed { continue }
+                let stats = json!({
+                    "type": "stats",
+                    "rx_msgs": st.hub.rx_frames.load(Ordering::Relaxed),
+                    "pushed": st.hub.push_count.load(Ordering::Relaxed),
+                    "drop_frames": st.hub.drop_frames.load(Ordering::Relaxed),
+                    "clients": st.hub.clients.load(Ordering::Relaxed),
+                    "uptime_s": st.hub.uptime_s(),
+                });
+                if send_text(&mut socket, &stats.to_string()).await.is_err() { break }
+            }
+        }
+    }
+
+    st.hub.clients.fetch_sub(1, Ordering::Relaxed);
+    debug!("ws 客户端断开");
+}
+
+async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
+    let hello = json!({
+        "type": "hello",
+        "proto": 1,
+        "server": SERVER_ID,
+        "fields": hub.field_meta(),
+    });
+    if send_text(socket, &hello.to_string()).await.is_err() {
+        return false;
+    }
+    let snap = hub.snapshot().await;
+    send_binary(socket, snap).await.is_ok()
+}
+
+async fn send_text(socket: &mut WebSocket, s: &str) -> Result<(), axum::Error> {
+    socket.send(Message::Text(s.to_string().into())).await
+}
+
+async fn send_binary(socket: &mut WebSocket, b: Arc<Bytes>) -> Result<(), axum::Error> {
+    socket.send(Message::Binary(b.as_ref().clone())).await
+}

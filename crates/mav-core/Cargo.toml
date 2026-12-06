@@ -1,0 +1,22 @@
+[package]
+name = "mav-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mavlink = { workspace = true, default-features = false, features = [
+  "std",
+  "tokio",
+  "dialect-ardupilotmega",
+  "dialect-common",
+] }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

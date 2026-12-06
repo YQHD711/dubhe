@@ -1,0 +1,139 @@
+//! 遥测枢纽：聚合状态 + 定频推送。
+//!
+//! 架构（对应 PITFALLS F2 与 proto/frames.md §4）：
+//!
+//! * 只有一个 `Aggregator`，被所有客户端共享；**每帧只编码一次**，广播给所有人。
+//! * 推送走 `broadcast`，慢客户端拿到 `Lagged` 时**丢最旧帧**而不是阻塞链路。
+//! * 没有订阅者时仍然聚合（dirty 会被及时清掉），不会积累。
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::Instant;
+
+use bytes::Bytes;
+use telemetry::Aggregator;
+use tokio::sync::{Mutex, broadcast};
+use tracing::warn;
+
+use crate::protocol::{Entry, encode_telemetry, entries_from_mask};
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FieldMeta {
+    pub id: u16,
+    pub name: &'static str,
+    pub unit: &'static str,
+}
+
+pub struct Hub {
+    state: Mutex<Aggregator>,
+    frames: broadcast::Sender<Arc<Bytes>>,
+    control: broadcast::Sender<Arc<String>>,
+    pub seq: AtomicU32,
+    started: Instant,
+    pub rx_frames: AtomicU64,
+    pub push_count: AtomicU64,
+    pub drop_frames: AtomicU64,
+    pub clients: AtomicU64,
+    no_subscriber_logged: std::sync::atomic::AtomicBool,
+}
+
+impl Hub {
+    pub fn new(capacity: usize) -> Arc<Self> {
+        let (frames, _) = broadcast::channel(capacity);
+        let (control, _) = broadcast::channel(64);
+        Arc::new(Self {
+            state: Mutex::new(Aggregator::new()),
+            frames,
+            control,
+            seq: AtomicU32::new(0),
+            started: Instant::now(),
+            rx_frames: AtomicU64::new(0),
+            push_count: AtomicU64::new(0),
+            drop_frames: AtomicU64::new(0),
+            clients: AtomicU64::new(0),
+            no_subscriber_logged: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    pub fn uptime_s(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// 喂一条聚合结果（由 gcsd 的读消息循环调用）。
+    pub async fn update(&self, msg: &mav_core::MavMessage) {
+        let mut st = self.state.lock().await;
+        st.on_message(msg);
+        self.rx_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub async fn set_fields(&self, f: impl FnOnce(&mut Aggregator)) {
+        let mut st = self.state.lock().await;
+        f(&mut st);
+    }
+
+    pub fn subscribe_frames(&self) -> broadcast::Receiver<Arc<Bytes>> {
+        self.frames.subscribe()
+    }
+
+    pub fn subscribe_control(&self) -> broadcast::Receiver<Arc<String>> {
+        self.control.subscribe()
+    }
+
+    /// 广播一条控制帧（JSON），例如队列里 `status` 变化。
+    pub fn broadcast_control(&self, json: String) {
+        let _ = self.control.send(Arc::new(json));
+    }
+
+    /// 完整快照（新客户端连上时用）。
+    pub async fn snapshot(&self) -> Arc<Bytes> {
+        let st = self.state.lock().await;
+        let mut entries: Vec<Entry> = Vec::with_capacity(telemetry::FIELDS.len());
+        entries_from_mask(st.all_valid(), |id| st.value(id), &mut entries);
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+        Arc::new(encode_telemetry(seq, self.uptime_s() as f32, &entries))
+    }
+
+    /// 推送循环：定频把 dirty 字段编码成一帧广播。
+    pub fn spawn_pusher(self: &Arc<Self>, push_hz: f32) {
+        let hub = self.clone();
+        tokio::spawn(async move {
+            let period = std::time::Duration::from_secs_f32(1.0 / push_hz.max(1.0));
+            let mut ticker = tokio::time::interval(period);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut entries: Vec<Entry> = Vec::with_capacity(telemetry::FIELDS.len());
+            loop {
+                ticker.tick().await;
+                let mask = {
+                    let mut st = hub.state.lock().await;
+                    st.take_dirty()
+                };
+                if mask == 0 {
+                    continue;
+                }
+                let st = hub.state.lock().await;
+                entries_from_mask(mask, |id| st.value(id), &mut entries);
+                drop(st);
+                let seq = hub.seq.fetch_add(1, Ordering::Relaxed);
+                let frame = Arc::new(encode_telemetry(seq, hub.uptime_s() as f32, &entries));
+                // 无订阅者时 send 失败：不是错误，继续跑（只提示一次，避免刷屏）。
+                if hub.frames.send(frame).is_err()
+                    && !hub.no_subscriber_logged.swap(true, Ordering::Relaxed)
+                {
+                    warn!("暂时没有 WebSocket 订阅者（继续聚合，客户端连上即开始推送）");
+                }
+                hub.push_count.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+    }
+
+    pub fn field_meta(&self) -> Vec<FieldMeta> {
+        telemetry::FIELDS
+            .iter()
+            .map(|f| FieldMeta {
+                id: f.id,
+                name: f.name,
+                unit: f.unit,
+            })
+            .collect()
+    }
+}
