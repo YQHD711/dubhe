@@ -7,7 +7,7 @@
    */
   import { onMount } from 'svelte';
   import type { PanelNode } from './types';
-  import { getPanel, PANELS } from './registry';
+  import { getPanel, PANELS, PANEL_GROUPS } from './registry';
   import { readPanelFps } from './fpsBus';
 
   export interface PanelActions {
@@ -74,8 +74,16 @@
         value={node.type}
         onchange={(e) => actions.changeType(node.id, (e.currentTarget as HTMLSelectElement).value)}
       >
-        {#each PANELS as p (p.type)}
-          <option value={p.type}>{p.title}</option>
+        <!-- 按功能区分组：24 个面板平铺在一个下拉里没人找得到 -->
+        {#each PANEL_GROUPS as g (g)}
+          {@const items = PANELS.filter((p) => p.group === g)}
+          {#if items.length > 0}
+            <optgroup label={g}>
+              {#each items as p (p.type)}
+                <option value={p.type}>{p.title}</option>
+              {/each}
+            </optgroup>
+          {/if}
         {/each}
       </select>
       <button class="ic" title="左右拆分" onclick={() => actions.split(node.id, 'row')}>◫</button>

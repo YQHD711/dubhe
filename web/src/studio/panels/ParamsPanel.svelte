@@ -38,6 +38,13 @@
 
   // 过滤开关（低频，用户操作才变）
   let onlyWithValue = $state(false);
+  /**
+   * 是否显示高级/开发级参数（对应 MP 的 Ctrl+F）。
+   *
+   * 默认**只显示 Standard**：5855 条里大部分是 Advanced/Dev，全列出来会把人淹了。
+   * MP 也是这个设计——Ctrl+F 之前你只能看到常用的那部分。
+   */
+  let showAdvanced = $state(false);
   let groupFilter = $state('');
   let keyword = $state('');
 
@@ -92,6 +99,11 @@
 
       if (onlyWithValue && !hasVal) continue;
       if (groupFilter !== '' && e.group !== groupFilter) continue;
+      // 高级参数过滤：只认 'Standard' 与缺省；Advanced / Dev / Mandatory 都藏起来
+      if (!showAdvanced) {
+        const u = e.meta?.user;
+        if (u !== undefined && u !== 'Standard') continue;
+      }
       out.push(e);
     }
 
@@ -126,6 +138,16 @@
 
   onMount(() => {
     const release = acquireParams();
+    // Ctrl+F（macOS 上 Cmd+F）切高级参数，与 MP 一致。
+    // preventDefault 是必要的：否则浏览器打开自己的查找框。
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        showAdvanced = !showAdvanced;
+        refresh();
+      }
+    };
+    window.addEventListener('keydown', onKey);
     refreshTimer = window.setInterval(refresh, 100);
     refresh();
 
@@ -138,6 +160,7 @@
       viewportH = listEl.clientHeight;
     }
     return () => {
+      window.removeEventListener('keydown', onKey);
       window.clearInterval(refreshTimer);
       ro?.disconnect();
       release();
@@ -242,6 +265,17 @@
       oninput={(e) => onKeyword((e.currentTarget as HTMLInputElement).value)}
     />
     <button class="tb" class:on={onlyWithValue} onclick={toggleOnlyValue}>只显示有值</button>
+    <button
+      class="tb"
+      class:on={showAdvanced}
+      title="显示高级/开发级参数（快捷键 Ctrl+F，与 Mission Planner 一致）"
+      onclick={() => {
+        showAdvanced = !showAdvanced;
+        refresh();
+      }}
+    >
+      {showAdvanced ? '高级参数：显示中' : '高级参数：隐藏'}
+    </button>
     {#if isSearchActive()}
       <span class="tag">搜索结果{stat.searchPages > 1 ? '（共 ' + stat.searchPages + ' 页）' : ''}</span>
       <button
