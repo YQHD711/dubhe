@@ -7,6 +7,7 @@
 //! 4. 断线重连
 
 mod params_link;
+mod replay;
 mod synth;
 
 use std::net::SocketAddr;
@@ -128,6 +129,27 @@ async fn main() -> anyhow::Result<()> {
     if args.synth {
         let hub = hub.clone();
         tokio::spawn(async move { synth::run(hub).await });
+    } else if let Some(path) = args.source.strip_prefix("mcap:") {
+        // 回放：数据源换了，但推给前端的帧格式与 live 完全一样（docs/STUDIO.md §3）。
+        // 前端不知道自己在看回放 —— 这就是"录 → 回放"闭环成立的原因。
+        let clip = replay::load(std::path::Path::new(path))?;
+        let duration_s = clip.duration.as_secs_f64();
+        let frames = clip.frames.len();
+        hub.broadcast_control(
+            serde_json::json!({
+                "type": "replay.info",
+                "source": path,
+                "duration_s": duration_s,
+                "frames": frames,
+            })
+            .to_string(),
+        );
+        hub.broadcast_control(
+            serde_json::json!({"type":"status","link":"connected","endpoint":format!("mcap:{path}")})
+                .to_string(),
+        );
+        let hub = hub.clone();
+        tokio::spawn(async move { replay::run(clip, hub).await });
     } else {
         let ep = transport::Endpoint::from_str(&args.source)?;
         info!(endpoint = %ep, "链路端点");

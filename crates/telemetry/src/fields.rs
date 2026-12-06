@@ -323,6 +323,14 @@ pub fn def(id: u16) -> Option<FieldDef> {
     FIELDS.iter().copied().find(|f| f.id == id)
 }
 
+/// 名字 → 字段 id。MCAP 回放要把 JSON 里的字段名映射回定长帧的下标。
+///
+/// 60 条线性扫描在这个调用频率（回放 10 Hz × 60 字段 = 600 次/秒）下完全够，
+/// 不值得为它引入 HashMap 与一次性的静态初始化。
+pub fn id_by_name(name: &str) -> Option<u16> {
+    FIELDS.iter().find(|f| f.name == name).map(|f| f.id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,6 +345,14 @@ mod tests {
         assert_eq!(*ids.first().unwrap(), 1);
         assert_eq!(*ids.last().unwrap() as usize, MAX_FIELD_ID);
         assert_eq!(n, MAX_FIELD_ID);
+    }
+
+    #[test]
+    fn id_by_name_roundtrip() {
+        for f in FIELDS {
+            assert_eq!(id_by_name(f.name), Some(f.id), "{}", f.name);
+        }
+        assert_eq!(id_by_name("not_a_field"), None);
     }
 
     #[test]
