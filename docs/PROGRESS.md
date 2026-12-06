@@ -265,3 +265,51 @@ ArduPilot SITL 默认开 **5760 / 5762 / 5763** 三路 TCP（SERIAL0/1/2），�
 
 > 这类"文档互相抄、没人实测"的假设是最贵的一种债：它会让每个新人多装一套 mavproxy，
 > 还会让人误以为"多客户端"是不可能的，从而放弃 PLAN §2.3 的杀手特性。
+
+---
+
+# 追加：T0-015 坐标系实测完成（2026-12-06）
+
+## 判定表（全部实测，z=15 配准 + z=4 海陆判据 + NCC 特征投票）
+
+| provider | crs | tile_scheme | 强度 |
+|---|---|---|---|
+| OSM 标准样式（openstreetmap.de） | WGS84 | xyz | high |
+| OSM HOT（openstreetmap.fr/hot） | WGS84 | xyz | high |
+| 高德 路网（webrd0x） | **GCJ-02** | xyz | high |
+| 高德 卫星（webst0x） | 倾向 GCJ-02 | xyz（非独立实测） | medium |
+| Esri World Imagery | 倾向 WGS84 | xyz | medium |
+
+**未验证（拿不到内容，一律没编）**：腾讯（返回纯色瓦片）、百度（纯色 + 自有投影需另做 BD-09）、
+天地图（需 token，418）。
+
+## 三条硬证据
+
+1. **北京 amap 盲搜位移 +145.0,−43.0 px，GCJ-02 理论值 +145.5,−42.6 px，残差 0.6 px**；
+   NCC 对照：WGS84 假设 0.002 vs GCJ-02 假设 0.668；三特征 3/3 投票。
+2. **零偏置对照**：osm-fr-hot 这个 WGS84/XYZ 源在同样两点实测偏移都是 **0.0,0.0 px**（NCC 0.748/0.931）
+   —— 证明方法本身不会凭空造出偏移。
+3. **缩放比例检验**：北京 z=15 偏移 145.5 px，z=16 理论 291.0 px，正好 2 倍 ——
+   证明偏移发生在**投影之前**（若投影后偏移，像素量不会随 z 成比例）。这条直接证实了 REVIEW 2.3。
+
+## 实测偏移量（进 PITFALLS C1）
+
+| 位置 | 东向 | 北向 | 直线 | 方位 |
+|---|---|---|---|---|
+| 北京 | +533.1 m | +155.2 m | **555.3 m** | 74° |
+| 武汉 | +521.8 m | −266.4 m | **585.8 m** | 117° |
+| 苏黎世 | 0 | 0 | 0 m | —（境外） |
+
+> 原文"几十到几百米"**偏小**；两处都 >500 m，且**方向随位置变化**（74° vs 117°）。
+> 实现上：按 ≤1 km 留容差，**禁止硬编码偏移方向**。
+
+## 对 REVIEW 2.2 的回应：原文那条确实是错的
+
+REVIEW 2.2 说 PITFALLS「高德 y 轴与 OSM 相反」是误导。**实测 5 个端点全部 xyz，没有一个需要翻转**。
+PITFALLS C2 已改写成"y 翻转是 TMS vs XYZ 的事，与哪家地图无关；tile_scheme 字段保留但不许全局假设"。
+
+## 交付物
+- `scripts/geo/probe.mjs`（可重复：`node probe.mjs --patch 5 --factor 8 --json last-run.json`）
+- `scripts/geo/lib/{mercator,raster}.mjs`（唯一依赖 sharp，理由写在注释里）
+- `data/providers.yaml`（只放 5 条已确认的）
+- `docs/PROVIDERS.md`（208 行）

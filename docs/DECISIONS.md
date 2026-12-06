@@ -93,3 +93,28 @@ TASKS T0-001 写 7 个（漏了 `logparse`），PLAN §4 目录结构有 8 个�
 ## D-008 每个 crate 必须有测试进 CI
 
 对应 PITFALLS H 里 MP 的 1:2000 测试比。当前基线：mav-core 6 个、telemetry 7 个、server 2 个、transport 4 个，另有一个跨进程端到端冒烟脚本。
+
+---
+
+## D-009 Foxglove 用官方 SDK，不手写协议
+
+**背景**：`ws-spec.md` 自己开头就写 "This specification is outdated... Please migrate to the Foxglove SDK"。
+
+**决定**：`crates/recorder` 用 `foxglove` crate 0.32.1 做底座，同时产出 MCAP 归档与 WebSocket 实时端点。
+**不实现** `foxglove.websocket.v1`。
+
+**实测代价与收益**
+- 收益：一个依赖覆盖两条路线；schema/finalize/协议细节由 SDK 管
+- 代价：SDK 用自家子协议 `foxglove.sdk.v1` / `foxglove.sdk.v1.1`（不是 spec 里的 `foxglove.websocket.v1`），
+  且 WS 的 advertise 里 schema 为空（MCAP 里却有）——已记入 `docs/FOXGLOVE.md` 的实测修正块
+
+## D-010 面板必须走声明式 DSL（阶段 2 前置）
+
+**背景**：MP 的 61 个配置面板全部手写 WinForms，是它体积失控的根因（PITFALLS H）。
+
+**决定**：见 `docs/PANEL_DSL.md`。一个面板 = 一份 JSON；前端一个渲染器、后端一个校验器。
+**字段类型只有 6 种**（number/enum/bitmask/bool/string/readonly），
+**联动只支持 5 个操作符**（eq/neq/in/gt/lt），**不做表达式引擎**。
+
+**边界**：pdef.xml 能给的（范围/步进/枚举/位掩码）自动生成；不能给的（分组、联动、动作、危险提示）
+必须显式写，**不许猜**。
