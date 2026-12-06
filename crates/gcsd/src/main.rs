@@ -6,6 +6,7 @@
 //! 3. 把消息喂给 `telemetry` 聚合，再交给 `server` 推给浏览器
 //! 4. 断线重连
 
+mod mission_link;
 mod param_write;
 mod params_link;
 mod replay;
@@ -336,6 +337,66 @@ async fn start_recorder(args: &Args, hub: Arc<Hub>) -> anyhow::Result<Option<rec
     Ok(Some(rec))
 }
 
+/// 把任务状态机要发的消息转成 MAVLink 并发出去。
+///
+/// target 用 1 / 0：飞控 sysid 从心跳学到之前，1 是 ArduPilot 的默认值；
+/// component 0 = 所有组件（MISSION_* 都是广播友好的）。
+fn send_mission_tx(
+    session: &mav_core::MavSession,
+    hub: &Arc<Hub>,
+    tx: &mission::transfer::MissionTx,
+) {
+    let msg = mission_link::to_mavlink(tx, 1, 0);
+    let sender = session.sender();
+    let hub = hub.clone();
+    let _ = sender.try_send(msg);
+    // 顺手把进度推给 UI（下载时按收到条数，上传时按已发条数）
+    if let mission::transfer::MissionTx::RequestItem { seq } = tx {
+        let frame = serde_json::json!({
+            "type":"mission.progress","dir":"download","received":seq,"total":0,"stage":"running"
+        });
+        hub.broadcast_control(frame.to_string());
+    }
+}
+
+/// 广播完整任务列表（下载完成或 mission.current 的答复）。
+fn broadcast_mission_items(hub: &Arc<Hub>, m: &mission::Mission) {
+    let items: Vec<serde_json::Value> = m
+        .items
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "seq": w.seq,
+                "command": w.command,
+                "frame": w.frame,
+                "lat": w.lat,
+                "lon": w.lon,
+                "alt": w.alt,
+                "param1": w.param1,
+                "param2": w.param2,
+                "param3": w.param3,
+                "param4": w.param4,
+                "current": w.current,
+                "autocontinue": w.autocontinue,
+            })
+        })
+        .collect();
+    hub.broadcast_control(
+        serde_json::json!({
+            "type":"mission.items",
+            "items": items,
+        })
+        .to_string(),
+    );
+    hub.broadcast_control(
+        serde_json::json!({
+            "type":"mission.progress","dir":"download",
+            "received": m.items.len(),"total": m.items.len(),"stage":"done"
+        })
+        .to_string(),
+    );
+}
+
 /// 把一条链路上的消息泵进 hub，直到链路失效。
 ///
 /// 链路失效的判定有两种：
@@ -360,6 +421,15 @@ async fn pump(
     let mut param_svc = params_handle
         .as_ref()
         .map(|h| params::ParamService::new(h.snapshot_meta()));
+
+    // ---- 任务下载（阶段 3）----
+    // 命令来自 server（mission.download / mission.current），状态机在 mission crate。
+    let (mtx, mrx) = tokio::sync::mpsc::channel::<server::mission_cmd::MissionCmd>(4);
+    hub.set_mission(mtx);
+    let mut mission_rx: Option<tokio::sync::mpsc::Receiver<server::mission_cmd::MissionCmd>> =
+        Some(mrx);
+    let mut downloader: Option<mission::transfer::Downloader> = None;
+    let mut mission_cached: mission::Mission = mission::Mission::new();
 
     // ---- 参数写入（阶段 2）----
     // 写入必须由持有会话的一方做（要发 PARAM_SET 并等 PARAM_VALUE），所以队列在这里建，
@@ -395,6 +465,28 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
+                        // ---- 任务消息（阶段 3 下载）----
+                        if let (Some(d), Some(m)) =
+                            (downloader.as_mut(), mission_link::from_mavlink(&f.msg))
+                        {
+                            match d.on_message(m) {
+                                Ok(Some(tx)) => send_mission_tx(&session, &hub, &tx),
+                                Ok(None) => {
+                                    // 下载完成（或空任务）
+                                    mission_cached =
+                                        mission::Mission { items: d.items().to_vec() };
+                                    broadcast_mission_items(&hub, &mission_cached);
+                                    downloader = None;
+                                }
+                                Err(e) => {
+                                    warn!(error = %e, "任务下载失败");
+                                    hub.broadcast_control(
+                                        serde_json::json!({"type":"mission.error","code":"rejected",
+                                         "message":e}).to_string());
+                                    downloader = None;
+                                }
+                            }
+                        }
                         // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
                         if let (Some(w), MavMessage::HEARTBEAT(_)) = (writer.as_ref(), &f.msg) {
                             w.set_sysid(f.header.system_id as u8);
@@ -417,6 +509,30 @@ async fn pump(
                         warn!(skipped = n, "聚合跟不上，丢弃旧帧");
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            // ---- 任务命令（阶段 3）----
+            cmd = async { mission_rx.as_mut().expect("checked").recv().await }, if mission_rx.is_some() => {
+                let Some(cmd) = cmd else { continue };
+                match cmd {
+                    server::mission_cmd::MissionCmd::Download => {
+                        if downloader.is_some() {
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"mission.error","code":"busy",
+                                 "message":"已有任务传输在进行"}).to_string());
+                        } else {
+                            let mut d = mission::transfer::Downloader::new();
+                            let tx = d.start();
+                            send_mission_tx(&session, &hub, &tx);
+                            downloader = Some(d);
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"mission.progress","dir":"download",
+                                 "received":0,"total":0,"stage":"running"}).to_string());
+                        }
+                    }
+                    server::mission_cmd::MissionCmd::Current => {
+                        broadcast_mission_items(&hub, &mission_cached);
+                    }
                 }
             }
             // ---- 参数写入请求（阶段 2，串行）----

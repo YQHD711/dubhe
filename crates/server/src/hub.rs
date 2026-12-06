@@ -50,6 +50,8 @@ pub struct Hub {
     replay: std::sync::Mutex<Option<Arc<crate::replay_ctl::ReplayCtl>>>,
     /// 参数写入队列（阶段 2）。`None` = 链路不支持写入（回放/合成源）
     write_tx: std::sync::Mutex<Option<crate::param_write::WriteTx>>,
+    /// 任务命令队列（阶段 3）
+    mission_tx: std::sync::Mutex<Option<crate::mission_cmd::MissionTx>>,
     /// 写入请求号分配器
     write_seq: AtomicU64,
     pub seq: AtomicU32,
@@ -74,6 +76,7 @@ impl Hub {
             raw_serialized: AtomicU64::new(0),
             replay: std::sync::Mutex::new(None),
             write_tx: std::sync::Mutex::new(None),
+            mission_tx: std::sync::Mutex::new(None),
             write_seq: AtomicU64::new(1),
             seq: AtomicU32::new(0),
             started: Instant::now(),
@@ -154,6 +157,21 @@ impl Hub {
             tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_writable".to_string(),
         })?;
         Ok(id)
+    }
+
+    pub fn set_mission(&self, tx: crate::mission_cmd::MissionTx) {
+        *self.mission_tx.lock().expect("mission_tx lock") = Some(tx);
+    }
+
+    pub fn submit_mission(&self, cmd: crate::mission_cmd::MissionCmd) -> Result<(), String> {
+        let tx = self.mission_tx.lock().expect("mission_tx lock").clone();
+        let Some(tx) = tx else {
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {

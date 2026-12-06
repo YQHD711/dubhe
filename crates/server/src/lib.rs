@@ -5,6 +5,7 @@
 //! 写参数。
 
 pub mod hub;
+pub mod mission_cmd;
 pub mod param_write;
 pub mod params_ws;
 pub mod protocol;

@@ -69,3 +69,54 @@
 
 ## 5. 验收
 与 Mission Planner 互传同一航线，**飞控端下载后逐点坐标精确相等**（int32 完全相等，不是"差不多"）。
+
+---
+
+## 6. WebSocket 控制帧（前后端契约）
+
+> 与 `proto/params.md` 同级：任务操作是低频、带状态机的，走 JSON 控制帧，不走遥测定长帧。
+
+### 客户端 → 服务端
+
+| 帧 | 含义 |
+|---|---|
+| `{"type":"mission.download"}` | 从飞控下载当前任务 |
+| `{"type":"mission.upload","items":[{...}]}` | 上传一条任务（items 为空 = 清空任务） |
+| `{"type":"mission.current"}` | 查询服务端缓存的任务与当前航点 |
+
+`items[]` 的元素（与 `proto/frames.md` 的字段命名一致，单位见 §1）：
+```jsonc
+{ "seq": 0, "command": 16, "frame": 6,
+  "lat": 47.3977419, "lon": 8.5455939, "alt": 50.0,
+  "param1": 0, "param2": 0, "param3": 0, "param4": 0,
+  "current": false, "autocontinue": true }
+```
+**lat/lon 是浮点度**（不是 int32）。转换在服务端做（`deg_to_int32`，向零截断），
+前端不需要关心 —— 但也**不要**在前端自己做 ×1e7，两处换算必然会有一处错。
+
+### 服务端 → 客户端
+
+### `mission.progress`
+```json
+{ "type": "mission.progress", "dir": "download|upload",
+  "received": 3, "total": 12, "stage": "idle|running|done|failed", "error": "可选" }
+```
+
+### `mission.items`（下载完成或 `mission.current` 的答复）
+```json
+{ "type": "mission.items", "items": [ /* 同 upload 的元素 */ ],
+  "home": { "lat": 47.3977419, "lon": 8.5455939, "alt": 488.0 } }
+```
+
+### `mission.error`
+```json
+{ "type": "mission.error", "code": "not_supported|busy|timeout|rejected", "message": "..." }
+```
+
+## 7. 规则
+
+1. **同一时刻只允许一个任务传输**（下载/上传互斥）：`busy` 是正常返回，不是异常。
+2. **上传前必须先下载比对**：前端要先把飞控现有任务拉下来 diff，避免覆盖别人的编辑。
+   服务端不强制，但 UI 必须提示。
+3. **写入是危险操作**：上传会在飞控端**整体替换**任务，不是增量。UI 必须二次确认。
+4. 回放模式下 `mission.*` 一律回 `not_supported`（没有飞控可写）。
