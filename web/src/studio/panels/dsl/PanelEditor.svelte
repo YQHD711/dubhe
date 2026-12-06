@@ -366,6 +366,9 @@
 
     <!-- §6：每个面板都必须有危险提示 -->
     <div class="danger">⚠ {def.danger}</div>
+    {#if def.note !== undefined}
+      <div class="pnote">{def.note}</div>
+    {/if}
 
     <div class="body">
       {#each def.groups as g (g.title)}
@@ -592,6 +595,15 @@
     color: #ffb020;
     font-size: 10px;
     line-height: 1.45;
+  }
+  .pnote {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    background: #0d1a22;
+    border-bottom: 1px solid #16222d;
+    color: #8aa4bb;
+    font-size: 10px;
+    line-height: 1.5;
   }
   .body {
     flex: 1 1 auto;

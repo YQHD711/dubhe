@@ -121,6 +121,11 @@ export interface GroupDef {
 }
 
 export interface PanelDef {
+  /**
+   * 面板级说明（非危险性）。用于说明"这些参数在你机型上可能不存在"这类前提。
+   * 与 danger 分开：danger 是"改错会出事故"，note 是"你可能看不到东西，那是对的"。
+   */
+  note?: string;
   /** 稳定 id；永不用显示名做逻辑（PITFALLS C3） */
   id: string;
   title: string;

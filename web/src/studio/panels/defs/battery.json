@@ -1,5 +1,5 @@
 {
-  "id": "battery-monitoring",
+  "id": "battery",
   "title": "电池监测",
   "vehicle": "ArduCopter",
   "danger": "改电池参数会影响低压保护与失控保护。地面测试请先拆桨；改完先在地面看一遍电压读数与低压告警是否合理。",
