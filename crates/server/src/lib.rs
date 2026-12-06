@@ -7,6 +7,7 @@
 pub mod hub;
 pub mod params_ws;
 pub mod protocol;
+pub mod replay_ctl;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -250,6 +251,64 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 let ack = json!({"type":"raw.unsubscribed"});
                                 if send_text(&mut socket, &ack.to_string()).await.is_err() { break }
                             }
+                            // ---- 回放时间轴（proto/replay.md）----
+                            "replay.info" => {
+                                if !authed { continue }
+                                let out = match st.hub.replay() {
+                                    Some(ctl) => {
+                                        let s = ctl.snapshot().await;
+                                        json!({
+                                            "type": "replay.info",
+                                            "duration_s": s.duration_ns as f64 / 1e9,
+                                            "position_s": s.position_ns as f64 / 1e9,
+                                            "playing": s.playing,
+                                            "rate": s.rate,
+                                            "frames": s.frames,
+                                        })
+                                    }
+                                    None => json!({"type":"error","code":"not_replay","message":"当前数据源不是回放"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "replay.play" | "replay.pause" => {
+                                if !authed { continue }
+                                if let Some(ctl) = st.hub.replay() {
+                                    if v.get("type").and_then(|x| x.as_str()) == Some("replay.play") {
+                                        ctl.play().await;
+                                    } else {
+                                        ctl.pause().await;
+                                    }
+                                    let s = ctl.snapshot().await;
+                                    let out = json!({"type":"replay.state","playing":s.playing,
+                                                     "position_s": s.position_ns as f64 / 1e9,
+                                                     "rate": s.rate});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                } else {
+                                    let _ = send_text(&mut socket, &json!({"type":"error","code":"not_replay"}).to_string()).await;
+                                }
+                            }
+                            "replay.seek" => {
+                                if !authed { continue }
+                                if let Some(ctl) = st.hub.replay() {
+                                    let t = v.get("t").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+                                    ctl.seek((t * 1e9) as u64).await;
+                                    let out = json!({"type":"replay.state","playing":ctl.is_playing().await,
+                                                     "position_s": ctl.position().await as f64 / 1e9,
+                                                     "rate": ctl.snapshot().await.rate});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
+                            "replay.rate" => {
+                                if !authed { continue }
+                                if let Some(ctl) = st.hub.replay() {
+                                    let r = v.get("rate").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+                                    let applied = ctl.set_rate(r).await;
+                                    let out = json!({"type":"replay.state","playing":ctl.is_playing().await,
+                                                     "position_s": ctl.position().await as f64 / 1e9,
+                                                     "rate": applied});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
                             "snapshot" => {
                                 if !authed { continue }
                                 let snap = st.hub.snapshot().await;
@@ -315,6 +374,18 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                         let msg = json!({"type":"raw.dropped","dropped":dropped,"window_s":1});
                         if send_text(&mut socket, &msg.to_string()).await.is_err() { break }
                     }
+                }
+                // 回放进度（1 Hz）：前端时间轴靠它走
+                if let Some(ctl) = st.hub.replay() {
+                    let s = ctl.snapshot().await;
+                    let prog = json!({
+                        "type": "replay.progress",
+                        "position_s": s.position_ns as f64 / 1e9,
+                        "duration_s": s.duration_ns as f64 / 1e9,
+                        "playing": s.playing,
+                        "rate": s.rate,
+                    });
+                    if send_text(&mut socket, &prog.to_string()).await.is_err() { break }
                 }
                 let stats = json!({
                     "type": "stats",

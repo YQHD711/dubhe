@@ -46,6 +46,8 @@ pub struct Hub {
     raw: broadcast::Sender<RawMsg>,
     /// 序列化次数（用于统计：确认"没有订阅者时不序列化"）
     pub raw_serialized: AtomicU64,
+    /// 回放时间轴；live 模式下为 `None`（控制帧会回 `not_replay`）
+    replay: std::sync::Mutex<Option<Arc<crate::replay_ctl::ReplayCtl>>>,
     pub seq: AtomicU32,
     started: Instant,
     pub rx_frames: AtomicU64,
@@ -66,6 +68,7 @@ impl Hub {
             control,
             raw,
             raw_serialized: AtomicU64::new(0),
+            replay: std::sync::Mutex::new(None),
             seq: AtomicU32::new(0),
             started: Instant::now(),
             rx_frames: AtomicU64::new(0),
@@ -108,6 +111,17 @@ impl Hub {
 
     pub fn subscribe_control(&self) -> broadcast::Receiver<Arc<String>> {
         self.control.subscribe()
+    }
+
+    /// 挂上回放控制器（`gcsd --source mcap:` 时调用）。
+    ///
+    /// 用 `std::sync::Mutex` 而不是 tokio 的：临界区只有一次赋值/克隆，没有 await。
+    pub fn set_replay(&self, ctl: Arc<crate::replay_ctl::ReplayCtl>) {
+        *self.replay.lock().expect("replay lock") = Some(ctl);
+    }
+
+    pub fn replay(&self) -> Option<Arc<crate::replay_ctl::ReplayCtl>> {
+        self.replay.lock().expect("replay lock").clone()
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {

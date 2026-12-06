@@ -135,6 +135,9 @@ async fn main() -> anyhow::Result<()> {
         let clip = replay::load(std::path::Path::new(path))?;
         let duration_s = clip.duration.as_secs_f64();
         let frames = clip.frames.len();
+        let ctl =
+            server::replay_ctl::ReplayCtl::new(clip.duration.as_nanos() as u64, clip.frames.len());
+        hub.set_replay(ctl.clone());
         hub.broadcast_control(
             serde_json::json!({
                 "type": "replay.info",
@@ -149,7 +152,8 @@ async fn main() -> anyhow::Result<()> {
                 .to_string(),
         );
         let hub = hub.clone();
-        tokio::spawn(async move { replay::run(clip, hub).await });
+        let ctl2 = ctl.clone();
+        tokio::spawn(async move { replay::run(clip, hub, ctl2).await });
     } else {
         let ep = transport::Endpoint::from_str(&args.source)?;
         info!(endpoint = %ep, "链路端点");

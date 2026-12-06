@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use server::hub::Hub;
+use server::replay_ctl::ReplayCtl;
 use tracing::{info, warn};
 
 /// 一个可回放的片段：预加载到内存。
@@ -109,27 +110,54 @@ pub fn load(path: &Path) -> Result<Clip> {
     })
 }
 
-/// 按原始时间轴回放。倍速 1.0，播完即停。
-pub async fn run(clip: Clip, hub: Arc<Hub>) {
+/// 由 `ReplayCtl` 驱动的回放循环。
+///
+/// 为什么不做"预先算好每帧该睡多久"：那样 seek / 变速都要推倒重来。
+/// 这里改成 **每 10 ms 推进一次时钟**，然后发出所有"已经到点"的帧——
+/// seek 只是重定位索引，变速只是改推进斜率，两者都不影响循环结构。
+pub async fn run(clip: Clip, hub: Arc<Hub>, ctl: Arc<ReplayCtl>) {
     info!(
         frames = clip.frames.len(),
         duration_s = clip.duration.as_secs_f32(),
         topics = ?clip.topics,
         "开始回放"
     );
-    let started = Instant::now();
-    for (offset_ns, fields) in clip.frames {
-        let target = Duration::from_nanos(offset_ns);
-        let now = started.elapsed();
-        if target > now {
-            tokio::time::sleep(target - now).await;
+
+    // 索引推进到"第一个 offset >= 当前位置"的帧
+    let mut emitted = 0usize;
+    let mut last = Instant::now();
+    let tick = Duration::from_millis(10);
+
+    loop {
+        tokio::time::sleep(tick).await;
+        let now = Instant::now();
+        let dt = now.saturating_duration_since(last);
+        last = now;
+
+        if let Some(t) = ctl.take_seek().await {
+            emitted = clip.frames.partition_point(|(o, _)| *o < t);
         }
-        hub.set_fields(|st| {
-            for (id, v) in &fields {
-                st.set(*id, *v);
+
+        let pos = ctl.advance(dt).await;
+
+        if emitted < clip.frames.len() {
+            hub.set_fields(|st| {
+                while emitted < clip.frames.len() && clip.frames[emitted].0 <= pos {
+                    for (id, v) in &clip.frames[emitted].1 {
+                        st.set(*id, *v);
+                    }
+                    emitted += 1;
+                }
+            })
+            .await;
+        }
+
+        // 播到末尾就自动停住（否则位置会一直顶在 duration 上空转）
+        if emitted >= clip.frames.len() && ctl.position().await >= clip.duration.as_nanos() as u64 {
+            if ctl.is_playing().await {
+                ctl.pause().await;
+                info!("回放结束");
             }
-        })
-        .await;
+        }
     }
-    info!("回放结束");
 }
