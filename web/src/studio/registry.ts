@@ -20,6 +20,8 @@ import LogPanel from './panels/LogPanel.svelte';
 import ParamBackupPanel from './panels/ParamBackupPanel.svelte';
 import ActionsPanel from './panels/ActionsPanel.svelte';
 import StatusPanel from './panels/StatusPanel.svelte';
+import RcPanel from './panels/RcPanel.svelte';
+import MotorTestPanel from './panels/MotorTestPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -55,6 +57,22 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'rc',
+    title: '遥控通道',
+    defaultConfig: {},
+    component: RcPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    description: 'RC1..8 实时 PWM 与中位偏移（订阅 RC_CHANNELS，不占遥测契约）'
+  },
+  {
+    type: 'motortest',
+    title: '电机测试',
+    defaultConfig: {},
+    component: MotorTestPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    description: 'A/B/C/D 单电机与顺序测试（DO_MOTOR_TEST，需勾选"桨已拆除"）'
   },
   {
     type: 'status',

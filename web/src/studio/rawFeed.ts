@@ -80,7 +80,6 @@ interface MsgStatRaw {
   recent: number[];
 }
 
-// eslint-disable-next-line svelte/prefer-svelte-reactivity
 const perMsg = new Map<string, MsgStatRaw>();
 
 function bumpStat(msg: string, tMs: number): void {
