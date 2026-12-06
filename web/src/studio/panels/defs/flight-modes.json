@@ -1,0 +1,25 @@
+{
+  "id": "flight-modes",
+  "title": "飞行模式",
+  "vehicle": "ArduCopter",
+  "danger": "模式通道配错会导致解锁后直接进入意外模式。改完请在地面逐个档位切换，确认 HUD 上的模式名与遥控开关一致。",
+  "groups": [
+    {
+      "title": "六个档位",
+      "items": [
+        { "param": "FLTMODE1", "type": "enum" },
+        { "param": "FLTMODE2", "type": "enum" },
+        { "param": "FLTMODE3", "type": "enum" },
+        { "param": "FLTMODE4", "type": "enum" },
+        { "param": "FLTMODE5", "type": "enum" },
+        { "param": "FLTMODE6", "type": "enum" }
+      ]
+    },
+    {
+      "title": "通道",
+      "items": [
+        { "param": "FLTMODE_CH", "type": "number", "min": 1, "max": 16, "help": "遥控器上承载模式开关的通道号" }
+      ]
+    }
+  ]
+}

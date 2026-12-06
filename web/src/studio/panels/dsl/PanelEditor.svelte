@@ -1,0 +1,517 @@
+<script lang="ts">
+  /**
+   * DSL 渲染器（docs/PANEL_DSL.md）。
+   *
+   * **一个渲染器 + N 份 JSON**：这个文件里没有任何"某个面板专属"的界面代码，
+   * 所有差异都来自 defs/*.json。代码评审时可以 grep：面板目录下不该出现硬编码的字段名。
+   *
+   * 写入路径（§6）：params.set → 服务端串行队列 → params.ack(id, status, value, error)。
+   * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
+   */
+  import { onMount, untrack } from 'svelte';
+  import type { PanelDef, ItemDef, CondDef } from '../dsl/types';
+  import {
+    acquireParams,
+    clearWriteState,
+    getParamMeta,
+    getParamValue,
+    submitWrite,
+    writeStateOf,
+    type WriteState
+  } from '../../paramsFeed';
+
+  const defModules = import.meta.glob('../defs/*.json', { eager: true }) as Record<string, { default: PanelDef }>;
+
+  const ALL_DEFS: PanelDef[] = Object.values(defModules)
+    .map((m) => m.default)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const DEF_BY_ID = new Map<string, PanelDef>(ALL_DEFS.map((d) => [d.id, d]));
+
+  interface Props {
+    config: Record<string, unknown>;
+    editing: boolean;
+    panelId: string;
+    updateConfig?: (patch: Record<string, unknown>) => void;
+  }
+  let { config, updateConfig }: Props = $props();
+
+  // 只读一次 config（之后真相是组件状态 + updateConfig 回写），untrack 明确表达这个意图
+  const initialDefId = untrack(() =>
+    typeof config.def === 'string' && DEF_BY_ID.has(config.def) ? config.def : (ALL_DEFS[0]?.id ?? '')
+  );
+  let defId = $state(initialDefId);
+  const def = $derived(DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
+
+  /** number 输入框的草稿（param → 文本）；有草稿时显示草稿，否则显示服务器的值 */
+  let draft = $state<Record<string, string>>({});
+  /** 就地校验错误（param → 文案） */
+  let invalid = $state<Record<string, string>>({});
+  /** bitmask 的勾选状态（param → 合成后的整数） */
+  let bitDraft = $state<Record<string, number>>({});
+  /** 当前值/状态的镜像（200 ms 刷新一次） */
+  let values = $state<Record<string, number | null>>({});
+  let metas = $state<Record<string, ReturnType<typeof getParamMeta>>>({});
+  let writeStates = $state<Record<string, WriteState | undefined>>({});
+
+  // 每 200 ms 把"服务器的值 + 写入状态"镜像到响应式状态。
+  // 低频（面板是参数编辑，不是高频遥测），不会踩 PITFALLS F2。
+  onMount(() => {
+    // DSL 面板也是参数数据的消费者：单独打开（布局里没有 Params 面板）时
+    // 必须自己触发一次拉取，否则所有值都是空、cond 全部判 false。
+    const release = acquireParams();
+    const refresh = () => {
+      const d = def;
+      if (d === null) return;
+      const nextValues: Record<string, number | null> = {};
+      const nextMetas: Record<string, ReturnType<typeof getParamMeta>> = {};
+      const nextWrites: Record<string, WriteState | undefined> = {};
+      for (const g of d.groups) {
+        for (const it of g.items ?? []) {
+          nextValues[it.param] = getParamValue(it.param);
+          nextMetas[it.param] = getParamMeta(it.param);
+          nextWrites[it.param] = writeStateOf(it.param);
+        }
+      }
+      values = nextValues;
+      metas = nextMetas;
+      writeStates = nextWrites;
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 200);
+    return () => {
+      window.clearInterval(timer);
+      release();
+    };
+  });
+
+  function pickDef(id: string): void {
+    defId = id;
+    draft = {};
+    invalid = {};
+    bitDraft = {};
+    updateConfig?.({ def: id });
+  }
+
+  // ---- cond（§5，只有五个操作符）----
+  function condOk(cond: CondDef | undefined): boolean {
+    if (cond === undefined) return true;
+    const v = values[cond.param];
+    if (v === null || v === undefined) return false; // 监听目标未知时保守禁用
+    if (cond.eq !== undefined) return v === Number(cond.eq);
+    if (cond.neq !== undefined) return v !== Number(cond.neq);
+    if (cond.in !== undefined) return cond.in.some((x) => v === Number(x));
+    if (cond.gt !== undefined) return v > cond.gt;
+    if (cond.lt !== undefined) return v < cond.lt;
+    return true;
+  }
+
+  function disabled(it: ItemDef): boolean {
+    return !condOk(it.cond);
+  }
+
+  // ---- 校验（前端双重校验的另一半；服务端还会再校验一次）----
+  function validateNumber(it: ItemDef, text: string): { ok: boolean; msg: string; value: number } {
+    const t = text.trim();
+    if (t === '') return { ok: false, msg: '不能为空', value: Number.NaN };
+    const v = Number(t);
+    if (!Number.isFinite(v)) return { ok: false, msg: '不是合法数字', value: Number.NaN };
+    const meta = metas[it.param];
+    const lo = it.min ?? meta?.range?.[0];
+    const hi = it.max ?? meta?.range?.[1];
+    if (lo !== undefined && v < lo) return { ok: false, msg: '小于下限 ' + lo, value: v };
+    if (hi !== undefined && v > hi) return { ok: false, msg: '大于上限 ' + hi, value: v };
+    return { ok: true, msg: '', value: v };
+  }
+
+  function onNumberInput(it: ItemDef, text: string): void {
+    draft = { ...draft, [it.param]: text };
+    const r = validateNumber(it, text);
+    invalid = { ...invalid, [it.param]: r.ok ? '' : r.msg };
+    if (r.ok) clearWriteState(it.param);
+  }
+
+  function applyNumber(it: ItemDef): void {
+    const text = draft[it.param];
+    if (text === undefined) return;
+    const r = validateNumber(it, text);
+    if (!r.ok) {
+      invalid = { ...invalid, [it.param]: r.msg };
+      return; // 就地报错，**不发请求**
+    }
+    invalid = { ...invalid, [it.param]: '' };
+    const ok = submitWrite(it.param, r.value);
+    if (ok) {
+      const next = { ...draft };
+      delete next[it.param];
+      draft = next;
+    }
+  }
+
+  function applyEnum(it: ItemDef, raw: string): void {
+    const v = Number(raw);
+    if (!Number.isFinite(v)) return;
+    clearWriteState(it.param);
+    submitWrite(it.param, v);
+  }
+
+  function applyBool(it: ItemDef, on: boolean): void {
+    clearWriteState(it.param);
+    submitWrite(it.param, on ? 1 : 0);
+  }
+
+  function toggleBit(it: ItemDef, bit: number): void {
+    const current = bitDraft[it.param] ?? values[it.param] ?? 0;
+    const next = (current ^ (1 << bit)) >>> 0;
+    bitDraft = { ...bitDraft, [it.param]: next };
+  }
+
+  function applyBits(it: ItemDef): void {
+    const v = bitDraft[it.param] ?? values[it.param] ?? 0;
+    clearWriteState(it.param);
+    submitWrite(it.param, v);
+  }
+
+  function displayValue(it: ItemDef): string {
+    const v = values[it.param];
+    if (v === null || v === undefined) return '—';
+    const meta = metas[it.param];
+    if (meta?.values !== undefined) {
+      for (const o of meta.values) if (Math.abs(o.value - v) < 1e-9) return o.text + ' (' + v + ')';
+    }
+    const inc = it.step ?? meta?.increment;
+    if (it.decimals !== undefined) return v.toFixed(it.decimals);
+    if (inc !== undefined && inc > 0) {
+      const s = String(inc);
+      const dot = s.indexOf('.');
+      return v.toFixed(dot < 0 ? 0 : s.length - dot - 1);
+    }
+    return String(v);
+  }
+
+  function statusText(it: ItemDef): { text: string; cls: string } {
+    const w = writeStates[it.param];
+    if (w === undefined || w.phase === 'idle') return { text: '', cls: '' };
+    if (w.phase === 'sending') return { text: '发送中…', cls: 'sending' };
+    if (w.phase === 'done') {
+      return { text: '成功 ' + w.elapsedMs + ' ms' + (w.value !== null ? ' → ' + w.value : ''), cls: 'done' };
+    }
+    return { text: '失败：' + w.error, cls: 'failed' };
+  }
+</script>
+
+{#if def === null}
+  <div class="empty">没有可用的面板定义（web/src/studio/panels/defs/*.json）</div>
+{:else}
+  <div class="editor">
+    <div class="tools">
+      <select class="defsel" onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
+        {#each ALL_DEFS as d (d.id)}
+          <option value={d.id} selected={d.id === defId}>{d.title}</option>
+        {/each}
+      </select>
+      <span class="tag">{def.vehicle ?? '通用'}</span>
+      <span class="grow"></span>
+      <span class="dim">{def.id}.json · 声明式渲染，无一次性界面代码</span>
+    </div>
+
+    <!-- §6：每个面板都必须有危险提示 -->
+    <div class="danger">⚠ {def.danger}</div>
+
+    <div class="body">
+      {#each def.groups as g (g.title)}
+        <section class="group">
+          <h3>{g.title}</h3>
+          {#each g.items ?? [] as it (it.param)}
+            {@const off = disabled(it)}
+            {@const st = statusText(it)}
+            <div class="item" class:off>
+              <div class="left">
+                <span class="pname">{it.param}</span>
+                <span class="human">{metas[it.param]?.human_name ?? it.label ?? '（无元数据）'}</span>
+                {#if it.help}<span class="help">{it.help}</span>{/if}
+                {#if off}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
+              </div>
+
+              <div class="ctrl">
+                {#if it.type === 'enum'}
+                  <select
+                    class="inp"
+                    disabled={off}
+                    onchange={(e) => applyEnum(it, (e.currentTarget as HTMLSelectElement).value)}
+                  >
+                    {#if values[it.param] === null || values[it.param] === undefined}
+                      <option value="">—</option>
+                    {/if}
+                    {#each metas[it.param]?.values ?? [] as o (o.value)}
+                      <option value={String(o.value)} selected={values[it.param] === o.value}>
+                        {o.value} · {o.text}
+                      </option>
+                    {/each}
+                  </select>
+                {:else if it.type === 'number'}
+                  <input
+                    class="inp num"
+                    class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                    type="text"
+                    inputmode="decimal"
+                    disabled={off}
+                    value={draft[it.param] ??
+                      (values[it.param] === null || values[it.param] === undefined ? '' : String(values[it.param]))}
+                    oninput={(e) => onNumberInput(it, (e.currentTarget as HTMLInputElement).value)}
+                    onkeydown={(e) => {
+                      if (e.key === 'Enter') applyNumber(it);
+                    }}
+                  />
+                  <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
+                  <button class="apply" disabled={off} onclick={() => applyNumber(it)}>应用</button>
+                {:else if it.type === 'bitmask'}
+                  <div class="bits">
+                    {#each metas[it.param]?.bitmask ?? [] as b (b.bit)}
+                      <label class="bit">
+                        <input
+                          type="checkbox"
+                          disabled={off}
+                          checked={(((bitDraft[it.param] ?? values[it.param] ?? 0) >> b.bit) & 1) === 1}
+                          onchange={() => toggleBit(it, b.bit)}
+                        />
+                        <span>bit{b.bit} {b.text}</span>
+                      </label>
+                    {/each}
+                    {#if (metas[it.param]?.bitmask ?? []).length === 0}
+                      <span class="dim">pdef 里没有这一项的位定义</span>
+                    {/if}
+                  </div>
+                  <span class="cur">= {bitDraft[it.param] ?? values[it.param] ?? 0}</span>
+                  <button class="apply" disabled={off} onclick={() => applyBits(it)}>应用</button>
+                {:else if it.type === 'bool'}
+                  <label class="sw">
+                    <input
+                      type="checkbox"
+                      disabled={off}
+                      checked={(values[it.param] ?? 0) !== 0}
+                      onchange={(e) => applyBool(it, (e.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span>{(values[it.param] ?? 0) !== 0 ? '开' : '关'}</span>
+                  </label>
+                {:else if it.type === 'string'}
+                  <input class="inp" type="text" disabled={off} value={String(values[it.param] ?? '')} />
+                {:else}
+                  <span class="ro">{displayValue(it)}</span>
+                {/if}
+              </div>
+
+              <div
+                class="status"
+                class:sending={st.cls === 'sending'}
+                class:done={st.cls === 'done'}
+                class:failed={st.cls === 'failed'}
+              >
+                {st.text}
+                {#if invalid[it.param]}
+                  <span class="bad">校验：{invalid[it.param]}</span>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </section>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .editor {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: 11px;
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-bottom: 1px solid #101a24;
+    flex: 0 0 auto;
+  }
+  .defsel {
+    font: inherit;
+    font-size: 11px;
+    color: #c9d7e2;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 1px 4px;
+  }
+  .tag {
+    color: #5d7486;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .dim {
+    color: #3f5567;
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .danger {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    background: #2a1a08;
+    border-bottom: 1px solid #4a3a12;
+    color: #ffb020;
+    font-size: 10px;
+    line-height: 1.45;
+  }
+  .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 6px 10px;
+  }
+  .group h3 {
+    font-size: 11px;
+    font-weight: 600;
+    color: #79c0ff;
+    margin: 8px 0 3px;
+    border-bottom: 1px solid #16232e;
+    padding-bottom: 2px;
+  }
+  .item {
+    display: grid;
+    grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) minmax(110px, 0.9fr);
+    gap: 6px;
+    align-items: start;
+    padding: 3px 0;
+    border-bottom: 1px solid #0d161e;
+  }
+  .item.off {
+    opacity: 0.45;
+  }
+  .left {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+  .pname {
+    color: #c9d7e2;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .human,
+  .help,
+  .cond {
+    color: #5d7486;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cond {
+    color: #ffb020;
+  }
+  .ctrl {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .inp {
+    font: inherit;
+    font-size: 11px;
+    color: #c9d7e2;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 1px 5px;
+    min-width: 0;
+    max-width: 140px;
+  }
+  .inp.num {
+    width: 90px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .inp.bad {
+    border-color: #ff6b6b;
+    color: #ff9d9d;
+  }
+  .unit,
+  .cur {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .apply {
+    font: inherit;
+    font-size: 10px;
+    color: #06090d;
+    background: #35d07f;
+    border: none;
+    border-radius: 3px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
+  .apply:disabled {
+    background: #1b3a2a;
+    color: #4d6373;
+    cursor: not-allowed;
+  }
+  .bits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+  .bit {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: #8ea4b5;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .sw {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #8ea4b5;
+    cursor: pointer;
+  }
+  .ro {
+    color: #8ea4b5;
+    font-variant-numeric: tabular-nums;
+  }
+  .status {
+    font-size: 10px;
+    color: #4d6373;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    word-break: break-word;
+  }
+  .status.sending {
+    color: #ffb020;
+  }
+  .status.done {
+    color: #35d07f;
+  }
+  .status.failed {
+    color: #ff6b6b;
+  }
+  .status .bad {
+    color: #ff9d9d;
+  }
+  .empty {
+    padding: 12px;
+    color: #4d6373;
+  }
+</style>

@@ -307,6 +307,24 @@ export interface ParamsErrorFrame {
   message: string;
 }
 
+/**
+ * 写入回执（阶段 2）。
+ * 实测形状（crates/gcsd/src/param_write.rs）：{type,id,status,name,value,error?}
+ * status: queued → pending → done / failed。done 时的 value 是**飞控回的值**，
+ * 不一定等于你写进去的那个（飞控会按 Range/Increment 取整）。
+ */
+export type ParamAckStatus = 'queued' | 'pending' | 'done' | 'failed';
+
+export interface ParamsAckFrame {
+  type: 'params.ack';
+  /** 服务端分配的写入 id；queued 帧带回来，后续 pending/done 按它匹配 */
+  id: number;
+  status: ParamAckStatus;
+  name: string;
+  value: number;
+  error?: string;
+}
+
 /** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
 export interface ReplayProgressFrame {
   type: 'replay.progress';
@@ -345,6 +363,7 @@ export type ControlFrame =
   | ParamsMetaFrame
   | ParamsValuesFrame
   | ParamsErrorFrame
+  | ParamsAckFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -520,6 +539,19 @@ export function parseControlFrame(text: string): ControlFrame | null {
     }
     case 'params.error':
       return { type: 'params.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'params.ack': {
+      const st = str(o, 'status', 'failed');
+      const ok: ParamAckStatus[] = ['queued', 'pending', 'done', 'failed'];
+      const frame: ParamsAckFrame = {
+        type: 'params.ack',
+        id: num(o, 'id', 0),
+        status: ok.includes(st as ParamAckStatus) ? (st as ParamAckStatus) : 'failed',
+        name: str(o, 'name', ''),
+        value: num(o, 'value', Number.NaN)
+      };
+      if (typeof o.error === 'string') frame.error = o.error;
+      return frame;
+    }
     case 'replay.progress':
       return {
         type: 'replay.progress',
@@ -596,4 +628,12 @@ export function encodeParamsList(): string {
 
 export function encodeParamsSearch(q: string, limit = 200): string {
   return JSON.stringify({ type: 'params.search', q, limit });
+}
+
+/**
+ * 写参数（阶段 2）。**id 由服务端分配**（见 param_write.rs 的 ack），
+ * 所以前端不在请求里塞 id，而是从回来的 queued 帧里取。
+ */
+export function encodeParamsSet(name: string, value: number): string {
+  return JSON.stringify({ type: 'params.set', name, value });
 }

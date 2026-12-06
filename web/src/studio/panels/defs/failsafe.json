@@ -1,0 +1,46 @@
+{
+  "id": "failsafe",
+  "title": "失效保护",
+  "vehicle": "ArduCopter",
+  "danger": "失效保护决定丢失遥控/数传后的行为。把遥控失效保护关掉等于放弃兜底；改完务必做一次关机测试（拆桨）。",
+  "groups": [
+    {
+      "title": "遥控失效",
+      "items": [
+        { "param": "FS_THR_ENABLE", "type": "enum" },
+        {
+          "param": "FS_THR_VALUE",
+          "type": "number",
+          "min": 800,
+          "max": 2200,
+          "cond": { "param": "FS_THR_ENABLE", "neq": 0 }
+        }
+      ]
+    },
+    {
+      "title": "数传失效",
+      "items": [
+        { "param": "FS_GCS_ENABLE", "type": "enum" },
+        {
+          "param": "FS_LONG_TIMEOUT",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 60,
+          "cond": { "param": "FS_GCS_ENABLE", "neq": 0 }
+        }
+      ]
+    },
+    {
+      "title": "高级选项",
+      "items": [
+        { "param": "FS_OPTIONS", "type": "bitmask", "help": "按位勾选；提交时合成整数（PITFALLS D2）" },
+        { "param": "FS_CRASH_CHECK", "type": "enum" }
+      ]
+    },
+    {
+      "title": "诊断",
+      "items": [{ "param": "LOG_DISARMED", "type": "bool", "help": "解锁前也写日志，排查失效保护时有用" }]
+    }
+  ]
+}

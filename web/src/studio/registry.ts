@@ -15,6 +15,7 @@ import RawPanel from './panels/RawPanel.svelte';
 import TablePanel from './panels/TablePanel.svelte';
 import ParamsPanel from './panels/ParamsPanel.svelte';
 import Scene3DPanel from './panels/Scene3DPanel.svelte';
+import PanelEditor from './panels/dsl/PanelEditor.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -85,6 +86,15 @@ export const PANELS: readonly PanelSpec[] = [
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
     description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
+  },
+  {
+    type: 'panel',
+    title: '面板',
+    // 声明式：一份 JSON 定义 + 同一个渲染器（docs/PANEL_DSL.md §1）
+    defaultConfig: { def: 'battery-monitoring' },
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式参数面板：电池/飞行模式/失效保护（阶段 2 可写）'
   },
   {
     type: 'scene3d',

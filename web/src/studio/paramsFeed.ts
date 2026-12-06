@@ -15,6 +15,7 @@
 import {
   parseControlFrame,
   type ControlFrame,
+  type ParamsAckFrame,
   type ParamMetaItem,
   type ParamsMetaFrame,
   type ParamsProgressFrame,
@@ -80,6 +81,16 @@ function upsert(name: string, meta?: ParamMetaItem): ParamEntry {
   }
   if (meta !== undefined && e.meta === null) e.meta = meta;
   return e;
+}
+
+/** 某个参数当前的值（没收到返回 null） */
+export function getParamValue(name: string): number | null {
+  return byName.get(name)?.value ?? null;
+}
+
+/** 某个参数的元数据（pdef 来的范围/步进/枚举/位掩码） */
+export function getParamMeta(name: string): ParamMetaItem | null {
+  return byName.get(name)?.meta ?? null;
 }
 
 /** 面板读这个（返回的是内部数组引用，调用方只读） */
@@ -148,6 +159,105 @@ export function noteParamsError(code: string, message: string): void {
   paramsState.lastError = code + (message ? ': ' + message : '');
 }
 
+// ---------------------------------------------------------------------------
+// 写入（阶段 2）
+// ---------------------------------------------------------------------------
+
+export type WritePhase = 'idle' | 'sending' | 'done' | 'failed';
+
+export interface WriteState {
+  phase: WritePhase;
+  /** 服务端回的值（done 时是**飞控回的值**，可能与写入值不同：飞控会按 Range/Increment 取整） */
+  value: number | null;
+  error: string;
+  /** 往返耗时（ms） */
+  elapsedMs: number;
+}
+
+/** 每个参数的最近一次写入状态（key = 参数名） */
+const writes = new Map<string, WriteState>();
+/** id → { name, sentAt }：queued 帧带回服务端分配的 id，后续按 id 匹配 */
+const inFlightById = new Map<number, { name: string; sentAt: number }>();
+
+export function writeStateOf(name: string): WriteState | undefined {
+  return writes.get(name);
+}
+
+export function isWriteBusy(): boolean {
+  return inFlightById.size > 0;
+}
+
+let paramsTransport: ((text: string) => boolean) | null = null;
+
+export function setParamsTransport(fn: ((text: string) => boolean) | null): void {
+  paramsTransport = fn;
+}
+
+/**
+ * 提交一次写入。**串行**：服务端一次只处理一条（proto/params.md §6 / PITFALLS A3），
+ * 上一条没回执时新请求会被服务端直接 failed，所以前端先挡一道并给一句人话。
+ */
+export function submitWrite(name: string, value: number): boolean {
+  if (paramsTransport === null) {
+    writes.set(name, { phase: 'failed', value: null, error: '没有可用的连接', elapsedMs: 0 });
+    return false;
+  }
+  if (inFlightById.size > 0) {
+    writes.set(name, { phase: 'failed', value: null, error: '上一条写入还没回执（参数写入是串行的）', elapsedMs: 0 });
+    return false;
+  }
+  writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
+  const ok = paramsTransport(JSON.stringify({ type: 'params.set', name, value }));
+  if (!ok) {
+    writes.set(name, { phase: 'failed', value: null, error: '控制帧发送失败', elapsedMs: 0 });
+  }
+  return ok;
+}
+
+/** params.ack 的入口 */
+export function ingestAck(frame: ParamsAckFrame): void {
+  const now = performance.now();
+  if (frame.status === 'queued') {
+    inFlightById.set(frame.id, { name: frame.name, sentAt: now });
+    writes.set(frame.name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
+    return;
+  }
+
+  const info = inFlightById.get(frame.id);
+  const name = info?.name ?? frame.name;
+  if (frame.status === 'pending') {
+    writes.set(name, { phase: 'sending', value: null, error: '', elapsedMs: 0 });
+    return;
+  }
+
+  const elapsed = info === undefined ? 0 : Math.round(now - info.sentAt);
+  if (frame.status === 'done') {
+    writes.set(name, {
+      phase: 'done',
+      value: Number.isFinite(frame.value) ? frame.value : null,
+      error: '',
+      elapsedMs: elapsed
+    });
+    // 写成功后把本地视图同步成飞控回的值（那才是真相）
+    if (Number.isFinite(frame.value)) {
+      const entry = byName.get(name);
+      if (entry !== undefined) entry.value = frame.value;
+    }
+  } else {
+    writes.set(name, {
+      phase: 'failed',
+      value: null,
+      error: frame.error ?? '写入失败（服务端未给原因）',
+      elapsedMs: elapsed
+    });
+  }
+  inFlightById.delete(frame.id);
+}
+
+export function clearWriteState(name: string): void {
+  writes.delete(name);
+}
+
 /** 统一的入口：真链路与 mock 都走这里，保证两条路解析的是同一套代码 */
 export function ingestParamsFrame(frame: ControlFrame): boolean {
   switch (frame.type) {
@@ -162,6 +272,9 @@ export function ingestParamsFrame(frame: ControlFrame): boolean {
       return true;
     case 'params.error':
       noteParamsError(frame.code, frame.message);
+      return true;
+    case 'params.ack':
+      ingestAck(frame);
       return true;
     default:
       return false;

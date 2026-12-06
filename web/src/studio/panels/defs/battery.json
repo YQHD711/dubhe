@@ -1,0 +1,39 @@
+{
+  "id": "battery-monitoring",
+  "title": "电池监测",
+  "vehicle": "ArduCopter",
+  "danger": "改电池参数会影响低压保护与失控保护。地面测试请先拆桨；改完先在地面看一遍电压读数与低压告警是否合理。",
+  "groups": [
+    {
+      "title": "主电池",
+      "items": [
+        { "param": "BATT_MONITOR", "type": "enum", "help": "0 = 关闭监测（下面几项随即失效）" },
+        {
+          "param": "BATT_CAPACITY",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000,
+          "cond": { "param": "BATT_MONITOR", "neq": 0 }
+        },
+        {
+          "param": "BATT_ARM_VOLT",
+          "type": "number",
+          "unit": "V",
+          "min": 0,
+          "max": 60,
+          "step": 0.1,
+          "cond": { "param": "BATT_MONITOR", "neq": 0 }
+        },
+        {
+          "param": "BATT_ARM_MAH",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000,
+          "cond": { "param": "BATT_MONITOR", "neq": 0 }
+        }
+      ]
+    }
+  ]
+}

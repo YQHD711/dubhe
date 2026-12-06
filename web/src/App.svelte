@@ -24,10 +24,11 @@
     ingestParamsFrame,
     ingestParamsJson,
     setParamsSource,
+    setParamsTransport,
     onLinkReady,
     type ParamsSource
   } from './studio/paramsFeed';
-  import { createMockParamsSource } from './studio/paramsMock';
+  import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
   import {
@@ -288,6 +289,26 @@
       };
     }
     if (paramsSource !== null) setParamsSource(paramsSource);
+    // 写入通道：真链路直接发；mock 模式下走本地模拟（queued→pending→done），
+    // 这样 DSL 的 cond 联动 / bitmask 合成 / 写入状态机在离线环境也能被完整验证。
+    setParamsTransport(
+      link !== null
+        ? (text: string) => link.sendControl(text)
+        : useMock
+          ? (text: string) => {
+              try {
+                const m = JSON.parse(text) as { type?: string; name?: string; value?: number };
+                if (m.type === 'params.set' && typeof m.name === 'string' && typeof m.value === 'number') {
+                  mockParamsWrite(m.name, m.value, ingestParamsJson);
+                  return true;
+                }
+              } catch {
+                /* 非 JSON，忽略 */
+              }
+              return false;
+            }
+          : null
+    );
     // 回放控制帧从 studio/replay.ts 构造，这里只给它一个发送口
     if (link !== null) {
       setReplayTransport((text) => link.sendControl(text));

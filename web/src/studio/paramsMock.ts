@@ -63,6 +63,205 @@ function makeDoc(name: string): string {
   return name + '：' + DOC_TAIL;
 }
 
+/** DSL 三分定义用到的真实参数（含枚举/位掩码），让 mock 也能验证 enum/bitmask/cond */
+const REAL_PARAMS: { name: string; value: number; meta: Record<string, unknown> }[] = [
+  {
+    name: 'BATT_MONITOR',
+    value: 4,
+    meta: {
+      human_name: 'Battery monitoring',
+      units: '',
+      values: [
+        { value: 0, text: 'Disabled' },
+        { value: 3, text: 'Analog Voltage Only' },
+        { value: 4, text: 'Analog Voltage and Current' },
+        { value: 28, text: 'AD7091R5' }
+      ]
+    }
+  },
+  {
+    name: 'BATT_CAPACITY',
+    value: 1760,
+    meta: { human_name: 'Battery capacity', units: 'mAh', range: [0, 100000], increment: 50 }
+  },
+  {
+    name: 'BATT_ARM_VOLT',
+    value: 10.5,
+    meta: { human_name: 'Required voltage to arm', units: 'V', range: [0, 60], increment: 0.1 }
+  },
+  {
+    name: 'BATT_ARM_MAH',
+    value: 300,
+    meta: { human_name: 'Required mAh to arm', units: 'mAh', range: [0, 100000], increment: 50 }
+  },
+  {
+    name: 'FLTMODE1',
+    value: 0,
+    meta: {
+      human_name: 'Flight Mode 1',
+      values: [
+        { value: 0, text: 'Stabilize' },
+        { value: 1, text: 'Acro' },
+        { value: 2, text: 'AltHold' },
+        { value: 3, text: 'Auto' },
+        { value: 5, text: 'Loiter' },
+        { value: 6, text: 'RTL' }
+      ]
+    }
+  },
+  {
+    name: 'FLTMODE2',
+    value: 2,
+    meta: {
+      human_name: 'Flight Mode 2',
+      values: [
+        { value: 0, text: 'Stabilize' },
+        { value: 2, text: 'AltHold' },
+        { value: 3, text: 'Auto' },
+        { value: 5, text: 'Loiter' },
+        { value: 6, text: 'RTL' }
+      ]
+    }
+  },
+  {
+    name: 'FLTMODE3',
+    value: 5,
+    meta: {
+      human_name: 'Flight Mode 3',
+      values: [
+        { value: 0, text: 'Stabilize' },
+        { value: 2, text: 'AltHold' },
+        { value: 3, text: 'Auto' },
+        { value: 5, text: 'Loiter' },
+        { value: 6, text: 'RTL' }
+      ]
+    }
+  },
+  {
+    name: 'FLTMODE4',
+    value: 6,
+    meta: {
+      human_name: 'Flight Mode 4',
+      values: [
+        { value: 0, text: 'Stabilize' },
+        { value: 2, text: 'AltHold' },
+        { value: 3, text: 'Auto' },
+        { value: 5, text: 'Loiter' },
+        { value: 6, text: 'RTL' }
+      ]
+    }
+  },
+  {
+    name: 'FLTMODE5',
+    value: 3,
+    meta: {
+      human_name: 'Flight Mode 5',
+      values: [
+        { value: 0, text: 'Stabilize' },
+        { value: 2, text: 'AltHold' },
+        { value: 3, text: 'Auto' },
+        { value: 5, text: 'Loiter' },
+        { value: 6, text: 'RTL' }
+      ]
+    }
+  },
+  {
+    name: 'FLTMODE6',
+    value: 3,
+    meta: {
+      human_name: 'Flight Mode 6',
+      values: [
+        { value: 0, text: 'Stabilize' },
+        { value: 2, text: 'AltHold' },
+        { value: 3, text: 'Auto' },
+        { value: 5, text: 'Loiter' },
+        { value: 6, text: 'RTL' }
+      ]
+    }
+  },
+  { name: 'FLTMODE_CH', value: 8, meta: { human_name: 'Flight mode channel', range: [1, 16], increment: 1 } },
+  {
+    name: 'FS_THR_ENABLE',
+    value: 1,
+    meta: {
+      human_name: 'Throttle failsafe',
+      values: [
+        { value: 0, text: 'Disabled' },
+        { value: 1, text: 'Enabled' },
+        { value: 2, text: 'Enabled with continuation' }
+      ]
+    }
+  },
+  { name: 'FS_THR_VALUE', value: 975, meta: { human_name: 'Throttle failsafe PWM', range: [800, 2200], increment: 1 } },
+  {
+    name: 'FS_GCS_ENABLE',
+    value: 0,
+    meta: {
+      human_name: 'GCS failsafe',
+      values: [
+        { value: 0, text: 'Disabled' },
+        { value: 1, text: 'Enabled' },
+        { value: 2, text: 'Enabled always RTL' }
+      ]
+    }
+  },
+  {
+    name: 'FS_LONG_TIMEOUT',
+    value: 5,
+    meta: { human_name: 'GCS failsafe timeout', units: 's', range: [0, 60], increment: 0.1 }
+  },
+  {
+    name: 'FS_OPTIONS',
+    value: 0,
+    meta: {
+      human_name: 'Failsafe options bitmask',
+      bitmask: [
+        { bit: 0, text: 'Level' },
+        { bit: 1, text: 'RTL' },
+        { bit: 2, text: 'Continue mission' },
+        { bit: 3, text: 'Brake' }
+      ]
+    }
+  },
+  {
+    name: 'FS_CRASH_CHECK',
+    value: 1,
+    meta: {
+      human_name: 'Crash check',
+      values: [
+        { value: 0, text: 'Disabled' },
+        { value: 1, text: 'Enabled' }
+      ]
+    }
+  },
+  {
+    name: 'LOG_DISARMED',
+    value: 0,
+    meta: {
+      human_name: 'Log while disarmed',
+      values: [
+        { value: 0, text: 'Disabled' },
+        { value: 1, text: 'Enabled' }
+      ]
+    }
+  }
+];
+
+const realValues = new Map<string, number>(REAL_PARAMS.map((p) => [p.name, p.value]));
+
+/** mock 的写入：模拟服务端 queued → done，并**同步更新本地值**（cond 才能重算） */
+export function mockParamsWrite(name: string, value: number, emit: (json: string) => void): void {
+  const id = 1;
+  emit(JSON.stringify({ type: 'params.ack', id, status: 'queued', name, value }));
+  window.setTimeout(() => {
+    emit(JSON.stringify({ type: 'params.ack', id, status: 'pending', name, value }));
+  }, 15);
+  window.setTimeout(() => {
+    realValues.set(name, value);
+    emit(JSON.stringify({ type: 'params.ack', id, status: 'done', name, value }));
+  }, 60);
+}
+
 export function createMockParamsSource(emit: (json: string) => void): ParamsSource {
   const timers: number[] = [];
   /** 全量名字表（搜索要用） */
@@ -94,6 +293,11 @@ export function createMockParamsSource(emit: (json: string) => void): ParamsSour
     const end = Math.min(source.length, start + PAGE_SIZE);
     for (let i = start; i < end; i++) {
       const name = source[i]!;
+      const real = REAL_PARAMS.find((p) => p.name === name);
+      if (real !== undefined) {
+        out.push({ name, vehicle: 'ArduCopter', documentation: makeDoc(name), user: 'Standard', ...real.meta });
+        continue;
+      }
       const hasValue = values.has(name);
       out.push({
         name,
@@ -114,6 +318,9 @@ export function createMockParamsSource(emit: (json: string) => void): ParamsSour
       for (const t of timers) window.clearTimeout(t);
       timers.length = 0;
       buildAll();
+      // 第 0 页前 18 条换成真实参数名，DSL 面板在 mock 下也能完整工作
+      for (let i = 0; i < REAL_PARAMS.length && i < names.length; i++) names[i] = REAL_PARAMS[i]!.name;
+      for (const p of REAL_PARAMS) values.set(p.name, realValues.get(p.name) ?? p.value);
       emitProgress(0, 0, 'fetching'); // total 未知 = 0（照抄契约语义）
 
       // 30 页，每页 12 ms → 约 360 ms 收完（实测真机 418 ms）
