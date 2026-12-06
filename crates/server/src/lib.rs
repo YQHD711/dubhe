@@ -160,8 +160,17 @@ pub async fn serve_on(
     info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");
     if cfg.listen.ip().is_loopback() {
         info!("仅回环监听：局域网设备无法访问（要开放请显式 --listen 0.0.0.0 并给 --token）");
-    } else if cfg.token.is_none() {
-        warn!("已绑定非回环地址但没有 token —— 这是不安全配置");
+    } else {
+        if cfg.token.is_none() {
+            warn!("已绑定非回环地址但没有 token —— 这是不安全配置");
+        }
+        // Windows 上即使服务在监听，外部设备也常被防火墙挡住（实测：三个配置文件全部
+        // 启用、默认入站动作是 Block，且没有为本端口建规则）。用户只会看到「iPad 打不开」，
+        // 很难想到是防火墙。启动时直接说清楚，省一轮排查。
+        #[cfg(windows)]
+        info!("若局域网设备打不开，请检查 Windows 防火墙是否放行了本端口");
+        #[cfg(not(windows))]
+        info!("若局域网设备打不开，请检查防火墙/安全组是否放行了本端口");
     }
     // 必须带 connect_info：POST /shutdown 要靠它判断来源是不是回环。
     // 少了这个，ConnectInfo 提取失败会直接变成 500（实测过）。
