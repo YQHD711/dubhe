@@ -26,6 +26,7 @@ import PidPanel from './panels/PidPanel.svelte';
 import CalibPanel from './panels/CalibPanel.svelte';
 import FencePanel from './panels/FencePanel.svelte';
 import CameraPanel from './panels/CameraPanel.svelte';
+import WizardPanel from './panels/WizardPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -143,6 +144,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '飞行操作',
     description: '链路/电池/GPS/EKF/振动/导航/环境 七组健康度，超阈值变黄变红'
+  },
+  {
+    type: 'wizard',
+    title: '装机检查',
+    defaultConfig: {},
+    component: WizardPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '飞行操作',
+    description: '六项装机前检查（机架/加速度计/罗盘/失效保护/飞行模式/围栏），判断依据是真实参数'
   },
   {
     type: 'actions',
