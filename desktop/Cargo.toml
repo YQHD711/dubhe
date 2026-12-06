@@ -10,6 +10,11 @@ publish = false
 #   2. 它有自己的构建脚本与目标三元组（移动端未来要用）
 [workspace]
 
+[lib]
+# Android 通过 JNI 加载 .so；staticlib 给移动端，rlib 给桌面的 bin
+name = "rgcs_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
