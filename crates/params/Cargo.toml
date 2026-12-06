@@ -9,3 +9,19 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# pdef.xml 事件流解析（不启用 serde 反序列化：结构里 param 的自定义字段太多，
+# 手写 Reader 状态机比 derive 更稳，且能容忍未知 <field> 名）。
+quick-xml = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# 解析性能与搜索耗时的实测断言只需要 std::time::Instant，无额外依赖。
+#
+# mavlink 只用于 `tests/sitl_live.rs` —— 那个测试是 `#[ignore]` 的联机冒烟，
+# 需要一台活着的 SITL。**lib 本身不依赖 mavlink**（这是 T1-002 的解耦要求）。
+mavlink = { workspace = true, default-features = false, features = [
+  "std",
+  "dialect-ardupilotmega",
+  "dialect-common",
+  "transport-tcp",
+] }

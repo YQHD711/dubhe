@@ -200,3 +200,68 @@ zig 装在 python 的 site-packages 里，不在 PATH。`scripts/cross-build.ps1
 这次是**趁 gcsd 还没接上 recorder（foxglove SDK 会引入 aws-lc-rs 等 C 依赖）**先把干净的
 交叉编译打通。等 recorder 接进去之后，aarch64 目标可能需要额外处理 C 交叉编译，
 届时如果失败，至少知道"干净基线是通的"，能把问题定位在新增依赖上。
+
+---
+
+# 追加：阶段 1 服务端完成（T1-001 + T1-002，2026-12-06）
+
+## T1-001 pdef 解析与索引（全部为实测数字）
+
+| 指标 | 实测 | PLAN 指标 | 结论 |
+|---|---|---|---|
+| 首次加载（release） | **24.8 ms**（多次 25–40 ms） | < 200 ms | ✅ 8 倍余量 |
+| 首次加载（debug） | 250–340 ms | — | 只影响开发，不影响交付 |
+| 解析条目 | 6092 条 `<param>` → **5855 唯一名** | ~2800 | 比预估多：含 `<libraries>` 段 5762 条 |
+| ArduCopter 段 | 93 条 | — | 机型专有 |
+| `search(q, 50)` | **最慢 0.80 ms** | < 50 ms | ✅ 60 倍余量 |
+| 位掩码 / 枚举 / 范围 / 裸参数 | 270 / 1385 / 3187 / 834 | — | 四类都要有对应渲染 |
+
+> 237 条同名重复被去重——**ArduPilot 官方 pdef 本身有重复条目**，不是解析 bug。
+
+## T1-002 参数拉取（SITL 实测）
+
+用一个关键发现：SITL 除了被 gcsd 占用的 `5760`，还有 **`5762` / `5763` 两路空闲 MAVLink 端口**
+（对应 SERIAL1 / SERIAL2）。所以测试用 `tcpout:127.0.0.1:5762` 连，**全程没碰 gcsd 的连接**。
+
+```text
+PARAM_REQUEST_LIST → 1370 条 PARAM_VALUE 收齐，642 ms
+progress 1370/1370, stage Done
+pdef 对账命中 1366/1370 = 99%
+未命中 4 条: GND_EFFECT_COMP / SIM_ACC_TRIM_X / SIM_ACC_TRIM_Y / SIM_ACC_TRIM_Z
+   → SITL 专有参数，ArduCopter pdef 里本来就没有（符合 PITFALLS D4：无元数据的参数要能显示）
+PARAM_REQUEST_READ 按名字(index=-1) 与按序号，两条路径都有应答
+```
+
+## 两个新踩到的坑（已进代码注释与单测）
+
+1. **`param_index = 0xFFFF`**：ArduPilot 对"按名字读取"的应答里 index 填 -1。
+   如果这种帧进了"已收序号集合"，缺失判定会算错（会以为收到了一个不存在的序号）。
+2. **`mavlink` crate 的 TCP 同步连接自带 100 ms 读超时**（`mavlink-core/src/connection/tcp/sync.rs:16`）。
+   `recv` 返回 `TimedOut` 是"暂时没数据"，**不是错误**。gcsd 接线时必须当非致命处理，
+   否则参数拉取会随机中断。
+
+## 测试
+`cargo test -p params` → 23 passed / 0 failed / 2 ignored（两个 `ignored` 是联机测试，需要活 SITL）。
+其中 `tests/sitl_live.rs` + `tests/sitl_probe.rs` 是可重复的联机探针。
+
+## 还差什么才能算阶段 1 完成
+- **T1-003 参数表前端**（虚拟滚动、搜索、分组）——未开始
+- **T1-004 与 MP 导出的零差异对比脚本**——未开始，且**需要 MP 侧导出样本**才能判定"零差异"
+
+## 顺带修正一条原计划的错误假设（2026-12-06 实测）
+
+PLAN §7.4 与 PITFALLS E1 都写着"MP 和新系统不能同时连，必须用 mavproxy 转发成两个端点"。
+**对 SITL 而言这是错的**：
+
+```text
+实测：两个 gcsd 同时跑，一个连 tcp:5760、一个连 tcp:5762
+      两边都 20 fps、字段 1..42 齐全、malformed = 0
+```
+
+ArduPilot SITL 默认开 **5760 / 5762 / 5763** 三路 TCP（SERIAL0/1/2），各接一个客户端。
+所以 SITL 下的对照联调直接分端口即可，**mavproxy 只在真机单串口场景才需要**。
+
+已更新 `docs/PITFALLS.md` E1 与 `scripts/sitl.ps1` 的说明。
+
+> 这类"文档互相抄、没人实测"的假设是最贵的一种债：它会让每个新人多装一套 mavproxy，
+> 还会让人误以为"多客户端"是不可能的，从而放弃 PLAN §2.3 的杀手特性。
