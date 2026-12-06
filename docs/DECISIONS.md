@@ -134,3 +134,32 @@ TASKS T0-001 写 7 个（漏了 `logparse`），PLAN §4 目录结构有 8 个�
 **关键架构选择：回放放在后端**
 `gcsd --source mcap:x.mcap` 让后端按 `log_time` 回放，**前端一行不改**，因为帧格式与 live 完全相同。
 这样 `--record` 与 `--source mcap:` 形成"录 → 回放"闭环，正是 Foxglove 的核心工作流。
+
+---
+
+## D-012 依赖漏洞审计结果（2026-12-06）
+
+**前端**（`pnpm audit --registry=https://registry.npmjs.org`）：
+
+```
+4 vulnerabilities found
+Severity: 4 moderate
+Package: glob <=14.0.5
+Advisory: GHSA-c6wh-w8c3-cv3g（路径含花括号时 ignore 模式被静默绕过）
+Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
+```
+
+**判断：暂不处理，理由如下**（不是"没看见"）：
+
+1. **只在开发期**：这条链全在 `devDependencies`，`web/dist` 产物里不含 glob。
+2. **触发条件不成立**：要利用它需要把带 `{}` 的路径作为 `ignore` 的 `root`/`cwd`；
+   我们的 eslint 配置和 scripts 里没有这种用法。
+3. **修法受上游限制**：glob 由 `rimraf@5.0.5` 间接引入，直接 override 到 14.x 有 API 断裂风险
+   （rimraf 5 用 glob 10 的 API）。实测在本项目里给 `package.json` 加
+   `pnpm.overrides.glob = ">=14.0.6"` **没有生效**（`pnpm install --force` 后 `pnpm why glob`
+   仍是 10.5.0）——为了一个不成立的触发条件去动锁文件不划算。
+
+**后端**：`cargo audit` 未安装，本轮未跑。下次有余力时应补上并记录结果。
+
+> 记这条的目的是：审计做过、结论是什么、为什么不做修复。
+> "扫出漏洞但不看" 和 "扫出漏洞后判断不影响" 是两件事，后者需要写清楚。
