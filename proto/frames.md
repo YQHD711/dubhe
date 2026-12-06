@@ -109,6 +109,35 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 { "type": "snapshot" }
 ```
 
+#### `link.connect` —— 运行期切换数据源
+```json
+{ "type": "link.connect", "source": "tcp:192.168.1.10:5760" }
+```
+客户端请求把后端接到另一个数据源。服务端**先回一帧 `link.switching`**（表示已接受、正在切），
+成功与否随后体现在 `status` 帧的 `link` 字段上。
+
+失败时回：
+```json
+{ "type": "link.error", "code": "bad_endpoint", "message": "..." }
+```
+`code` 有两种：`bad_endpoint`（端点格式不对）与 `bad_request`（缺 `source` 字段）。
+
+> **这组帧之前完全没有写在这份文档里**（`crates/` 里有，`proto/` 里 grep 不到）。
+> 前端做数据源切换时只能去读代码——补上。
+
+---
+
+### 2.5 其他会主动推送的帧（之前漏记的）
+
+| 帧 | 何时发 |
+|---|---|
+| `link.switching` | 收到 `link.connect` 后立刻发，表示开始切 |
+| `command.queued` | `command.send` 入队成功，带后端分配的 `id` |
+| `raw.unsubscribed` | 收到 `raw.unsubscribe` 后的确认 |
+| `log.closed` | 日志文件关闭（切换文件或结束时） |
+
+这几个都是**服务端主动发、前端必须能处理**的帧，缺了会让前端在做状态机时卡住。
+
 ---
 
 ## 3. 字段字典（field_id → 名称 / 单位 / 来源消息）

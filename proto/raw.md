@@ -21,8 +21,12 @@
 ```
 - `names`：按 MAVLink 消息名过滤（即 `MavMessage` 的变体名，如 `HEARTBEAT`、`SYS_STATUS`）。
   **空数组或省略 = 全部消息**（调试时常用，但务必配小 `max_hz`）。
-- `max_hz`：每个客户端的总推送上限，默认 **10**，上限 50。服务端按"该客户端已推条数 / 秒"限流，
+- `max_hz`：每个客户端的总推送上限，默认 **10**，有效范围 **1–50**。服务端按"该客户端已推条数 / 秒"限流，
   超出部分**直接丢弃并计数**，不排队（调试面板不需要完整性）。
+
+  > **超出范围是 clamp 不是报错**：`unwrap_or(10).clamp(1, 50)`（`crates/server/src/lib.rs`）。
+  > 传 `max_hz: 999` 会得到 50，传 0 会得到 1，**不会回 `raw.error`**。
+  > 早先这份文档在这里写了一个 `raw.error` 的例子，但那段代码根本不存在——已删。
 
 ### `raw.unsubscribe`
 ```json
@@ -52,10 +56,13 @@
 { "type": "raw.dropped", "dropped": 37, "window_s": 1 }
 ```
 
-### `raw.error`
-```json
-{ "type": "raw.error", "code": "bad_request", "message": "max_hz 超过 50" }
-```
+### 没有 `raw.error`
+
+`raw.subscribe` 的非法输入**不会回错误帧**：`max_hz` 越界被 clamp，`names` 不是数组会被丢成"全部"。
+只有整条 WS 消息不是合法 JSON 时才走通用的连接级错误处理。
+
+> 这份文档之前在这里列了一个 `raw.error` 的例子，但 `crates/` 里 grep 不到这个字符串。
+> **文档声称了一个不存在的帧**——已经删掉，改成如实描述。
 
 ## 4. 规则
 

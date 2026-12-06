@@ -29,19 +29,22 @@ function Step([string]$name, [string]$workdir, [scriptblock]$run, [int]$tail = 3
   else { Write-Host "  FAILED (exit $code)" -ForegroundColor Red; $script:fail += $name }
 }
 
-Step '1/7 cargo fmt --check' $root { cargo fmt --all -- --check } 2
+Step '1/8 cargo fmt --check' $root { cargo fmt --all -- --check } 2
 # 必须带 -D warnings：CI 的 RUSTFLAGS 会把 warning 升成 error
-Step '2/7 cargo clippy -D warnings' $root { cargo clippy --workspace --all-targets -- -D warnings } 2
-Step '3/7 cargo test' $root { cargo test --workspace } 3
+Step '2/8 cargo clippy -D warnings' $root { cargo clippy --workspace --all-targets -- -D warnings } 2
+Step '3/8 cargo test' $root { cargo test --workspace } 3
 
 $web = Join-Path $root 'web'
-Step '4/7 pnpm format:check' $web { pnpm format:check } 2
-Step '5/7 pnpm lint' $web { pnpm lint } 2
-Step '6/7 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm build } } 2
+Step '4/8 pnpm format:check' $web { pnpm format:check } 2
+Step '5/8 pnpm lint' $web { pnpm lint } 2
+Step '6/8 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm build } } 2
 # DSL 定义与 pdef 的一致性：**JSON 合法、类型对得上界面、build 也过**，
 # 但可能把 enum 写在只有 Range 的参数上 —— 只有真跑起来看到「该参数没有枚举定义」
 # 才会发现。所以放进静态门禁。
-Step '7/7 check-dsl-types' $root { node scripts/check-dsl-types.mjs } 3
+Step '7/8 check-dsl-types' $root { node scripts/check-dsl-types.mjs } 3
+# 契约文档声称的帧类型 vs 代码里实际处理的字符串。
+# 上一轮核的是数字（容量/超时），这一轮核帧名——两者都是"文档说了但代码没有"的重灾区。
+Step '8/8 check-proto-types' $root { node scripts/check-proto-types.mjs } 4
 
 Write-Host ''
 if ($fail.Count -eq 0) {
