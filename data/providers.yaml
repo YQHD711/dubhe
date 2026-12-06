@@ -90,3 +90,65 @@ providers:
       这是影像源自身的正射精度，不是坐标系偏移。海陆判据 z=4：XYZ 4/7 vs TMS 3/7（弱）。
     notes: >-
       URL 的路径顺序是 /tile/{z}/{y}/{x}（y 在前），但瓦片编号本身仍是标准 XYZ。
+  # ---- 必应（2026-12-06 新增）----
+  # 瓦片编号是 **quadkey** 不是 z/x/y：由 (z,x,y) 逐位拼成，渲染前必须转换。
+  # 实测：t0..t3 四个子域可用，卫星是 JPEG、路网是 PNG（**不透明**，不能当叠加层）。
+  - id: bing-sat
+    name: 必应 卫星（Bing Aerial）
+    url_template: https://t0.tiles.virtualearth.net/tiles/a{quadkey}.jpeg?g=1
+    crs: WGS84
+    tile_scheme: xyz
+    scheme_type: quadkey
+    confidence: medium
+    attribution: © Microsoft Bing Maps
+    verified_at: 2026-12-06
+    evidence: >-
+      苏黎世 z=15 quadkey=12020232333 返回 HTTP 200 / image/jpeg / 31,667 字节（非空白瓦片）。
+      坐标系未做图像配准实测，按 Web Mercator 标准 XYZ 处理 —— 故只给 medium。
+    notes: 坐标转换未实测，只验证了可用性。
+
+  - id: bing-road
+    name: 必应 路网（Bing Road）
+    url_template: https://t0.tiles.virtualearth.net/tiles/r{quadkey}.png?g=1
+    crs: WGS84
+    tile_scheme: xyz
+    scheme_type: quadkey
+    confidence: medium
+    attribution: © Microsoft Bing Maps
+    verified_at: 2026-12-06
+    evidence: >-
+      同一 quadkey 返回 200 / image/png / 10,002 字节。
+      实测透明像素 0/65536 —— **整张不透明**，所以不能拿来当混合图的叠加层。
+    notes: 不透明，只能单独当底图。
+
+  # ---- 混合图（底图 + 透明注记层）----
+  # 混合 = overlay_template 叠在 url_template 之上。
+  # 只有**带 alpha 通道**的图层能做叠加：实测 Esri 参考层透明像素 99.8%，符合。
+  - id: esri-hybrid
+    name: Esri 混合（影像 + 边界地名）
+    url_template: https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}
+    overlay_template: https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}
+    crs: WGS84
+    tile_scheme: xyz
+    confidence: medium
+    attribution: © Esri, Maxar, Earthstar Geographics
+    verified_at: 2026-12-06
+    evidence: >-
+      底图 World_Imagery 与叠加层 World_Boundaries_and_Places 在同一 (z,y,x) 均返回 200；
+      叠加层实测透明像素 65410/65536 = 99.8%，确认是纯注记层（只有边界线与地名）。
+    notes: 卫星影像与矢量底图存在 30-40 px 系统配准差（见 esri-world-imagery 的 evidence）。
+
+  - id: amap-hybrid
+    name: 高德 混合（卫星 + 路网）
+    url_template: https://webst0{1-4}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}
+    overlay_template: https://webrd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}
+    crs: GCJ-02
+    tile_scheme: xyz
+    confidence: medium
+    attribution: © 高德地图（AutoNavi / AMap）
+    verified_at: 2026-12-06
+    evidence: >-
+      两个图层共用同一套瓦片编号（已由 amap-sat 的 evidence 佐证），叠加即得地物 + 路网。
+      注意：webrd 路网瓦片**不透明**（境外返回 179 字节空白图），叠加后会盖住卫星影像；
+      在国内因路网瓦片本身是白底路网图，视觉上等价于'高德混合'，但不是真正的透明注记。
+    notes: 国内常用；叠加层不透明，效果依赖底图被完全遮住。

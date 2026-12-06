@@ -85,6 +85,34 @@
     lastError: ''
   });
 
+  // ---- 连接管理：不重启 gcsd 就能换数据源 ----
+  /** 快捷项：现场最常用的几种，按出现频率排 */
+  const LINK_PRESETS = [
+    { label: 'SITL (tcp 5760)', source: 'tcp:127.0.0.1:5760' },
+    { label: 'UDP 监听 14550', source: 'udpin:0.0.0.0:14550' },
+    { label: 'UDP 输出 14550', source: 'udpout:127.0.0.1:14550' },
+    { label: '串口 COM3 57600', source: 'serial:COM3:57600' },
+    { label: '串口 COM7 115200', source: 'serial:COM7:115200' }
+  ];
+  let linkOpen = $state(false);
+  let linkDraft = $state('');
+  /** 切换请求提交后的短暂反馈 */
+  let linkNote = $state('');
+  /**
+   * 发控制帧的出口。`link` 是初始化函数里的局部变量，模块级拿不到，
+   * 所以这里存一份引用（初始化时赋值）。
+   */
+  let controlSink: ((text: string) => boolean) | null = null;
+
+  /** 提交切换请求。失败时不关浮层，让用户能改输入再试。 */
+  function switchLink(source: string): void {
+    const s = source.trim();
+    if (s === '') return;
+    const ok = controlSink?.(JSON.stringify({ type: 'link.connect', source: s })) ?? false;
+    linkNote = ok ? '已提交：' + s : '没有可用的连接，无法提交切换';
+    if (ok) linkOpen = false;
+  }
+
   const LINK_LABEL: Record<LinkUiState, string> = {
     connected: 'connected',
     connecting: 'connecting',
@@ -289,6 +317,7 @@
           }
         }
       });
+      controlSink = (text: string) => link?.sendControl(text) ?? false;
       link.start();
       rawSource = {
         configure(rawNames: string[], rawMaxHz: number) {
@@ -396,6 +425,38 @@
       {ui.datasource === 'replay' ? 'replay' : ui.datasource === 'live' ? 'live' : '—'}
       {#if ui.endpoint}<span class="dim">({ui.endpoint})</span>{/if}
     </span>
+    {#if ui.datasource !== 'replay'}
+      <span class="kv conn">
+        <button class="mini" title="切换数据源（不用重启）" onclick={() => (linkOpen = !linkOpen)}> 连接 </button>
+        {#if linkNote}<span class="dim">{linkNote}</span>{/if}
+      </span>
+    {/if}
+    {#if linkOpen}
+      <div class="linkpop">
+        <div class="lph">切换数据源</div>
+        {#each LINK_PRESETS as p (p.source)}
+          <button class="lp" onclick={() => switchLink(p.source)}>
+            {p.label}<span class="dim">{p.source}</span>
+          </button>
+        {/each}
+        <div class="lprow">
+          <input
+            class="lpin"
+            placeholder="自定义，如 tcp:192.168.1.20:5760"
+            bind:value={linkDraft}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') switchLink(linkDraft);
+              if (e.key === 'Escape') linkOpen = false;
+            }}
+          />
+          <button class="mini" onclick={() => switchLink(linkDraft)}>切换</button>
+        </div>
+        <div class="lpn">
+          切换会断开当前链路并重建。串口格式 <code>serial:COM7:57600</code>， UDP 监听
+          <code>udpin:0.0.0.0:14550</code>。
+        </div>
+      </div>
+    {/if}
     {#if ui.server}
       <span class="kv dim">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
     {/if}
@@ -480,6 +541,82 @@
     flex-direction: column;
     height: 100dvh;
     overflow: hidden;
+  }
+
+  /* ---- 连接管理浮层 ---- */
+  .mini {
+    padding: 2px 8px;
+    background: #16222e;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .mini:hover {
+    background: #1d2c3a;
+  }
+
+  .linkpop {
+    position: absolute;
+    top: 38px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 50;
+    width: 340px;
+    padding: 8px;
+    background: #0e1620;
+    border: 1px solid #24303d;
+    border-radius: 5px;
+    box-shadow: 0 8px 24px #0008;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .lph {
+    font-size: 11px;
+    color: #8aa4bb;
+    padding: 2px 4px 6px;
+  }
+  .lp {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    background: #121c26;
+    color: #cfe3f5;
+    border: 1px solid #1d2a36;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .lp:hover {
+    background: #182838;
+    border-color: #2b3d4f;
+  }
+  .lprow {
+    display: flex;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .lpin {
+    flex: 1;
+    padding: 4px 6px;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+  }
+  .lpn {
+    font-size: 10px;
+    color: #6c8399;
+    padding: 6px 4px 2px;
+    line-height: 1.45;
+  }
+  .lpn code {
+    color: #9ab8d4;
   }
 
   .bar {

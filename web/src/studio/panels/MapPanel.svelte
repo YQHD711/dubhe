@@ -15,7 +15,7 @@
   import { onMount } from 'svelte';
   import { createMap, type MapHandle } from '../../render/map';
   import { registerPanelFps } from '../fpsBus';
-  import { providerById, resolveProvider } from '../../lib/providers';
+  import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
   import type { PanelProps } from '../registry';
   import {
     CMD_NAMES,
@@ -32,7 +32,9 @@
     submitUpload
   } from '../missionFeed';
 
-  let { config, panelId }: PanelProps = $props();
+  let { config, panelId, updateConfig }: PanelProps = $props();
+  // updateConfig 可能是 undefined（单独渲染面板做测试时），所以用可选调用
+  const setConfig = (patch: Record<string, unknown>) => updateConfig?.(patch);
   let el: HTMLCanvasElement | undefined = $state();
   let map: MapHandle | null = null;
 
@@ -212,6 +214,18 @@
 
 <div class="mp">
   <div class="bar">
+    <!-- 地图源选择：改 config.provider 会持久化到布局里 -->
+    <select
+      class="src"
+      title="地图源（混合图 = 底图 + 透明注记层）"
+      onchange={(e) => setConfig({ provider: (e.currentTarget as HTMLSelectElement).value })}
+    >
+      {#each PROVIDERS as pv (pv.id)}
+        <option value={pv.id} selected={config.provider === pv.id}>
+          {pv.name}{pv.overlayTemplate ? '（混合）' : ''}
+        </option>
+      {/each}
+    </select>
     <button
       class="tb"
       disabled={!snap.available}
@@ -359,6 +373,17 @@
     background: #35d07f;
     border-color: #35d07f;
   }
+  /* 地图源下拉：宽度随内容，别让它挤掉按钮 */
+  .src {
+    max-width: 15rem;
+    padding: 2px 4px;
+    background: #111a24;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+  }
+
   .tb.warn {
     color: #ffb020;
     border-color: #4a3a12;

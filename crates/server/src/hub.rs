@@ -64,6 +64,9 @@ pub struct Hub {
     pub drop_frames: AtomicU64,
     pub clients: AtomicU64,
     no_subscriber_logged: std::sync::atomic::AtomicBool,
+    /// 运行期切换数据源：server 收 "link.connect" -> 投递新 source 字符串 -> gcsd 重建链路。
+    /// 用 mpsc 而不是 watch：切换是有序命令，不需要"最新值覆盖"语义。
+    link_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
 }
 
 impl Hub {
@@ -90,7 +93,22 @@ impl Hub {
             drop_frames: AtomicU64::new(0),
             clients: AtomicU64::new(0),
             no_subscriber_logged: std::sync::atomic::AtomicBool::new(false),
+            link_tx: std::sync::Mutex::new(None),
         })
+    }
+
+    /// 由 gcsd 在启动时注入：接收"换数据源"请求。
+    pub fn set_link_sender(&self, tx: tokio::sync::mpsc::Sender<String>) {
+        *self.link_tx.lock().expect("link_tx poisoned") = Some(tx);
+    }
+
+    /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式 / 合成源）。
+    pub fn switch_link(&self, source: String) -> Result<(), &'static str> {
+        let guard = self.link_tx.lock().expect("link_tx poisoned");
+        match guard.as_ref() {
+            Some(tx) => tx.try_send(source).map_err(|_| "busy"),
+            None => Err("not_switchable"),
+        }
     }
 
     pub fn uptime_s(&self) -> f64 {

@@ -47,17 +47,57 @@ export interface TileStats {
  * tile_scheme: 实测 5 个端点全是 xyz，所以正常只会走 y 原样；tms 分支保留是为了
  * 将来换源时只改 provider 表、不改代码（PITFALLS C2 / REVIEW 2.2）。
  */
-export function buildTileUrl(provider: Provider, z: number, x: number, y: number): string {
-  let u = provider.urlTemplate;
+/**
+ * 必应的 quadkey：把 (z,x,y) 逐位编码成一串 0-3 的数字。
+ *
+ * 每一位对应一个缩放层，从最深一层往浅一层取 x/y 的对应位：
+ *   x 位为 1 -> +1，y 位为 1 -> +2，两者相加就是该位的数字。
+ *
+ * 必应是唯一用这套编号的源，所以这个函数只在 schemeType==='quadkey' 时被调用。
+ */
+export function quadkeyOf(z: number, x: number, y: number): string {
+  let key = '';
+  for (let i = z; i > 0; i--) {
+    let digit = 0;
+    const mask = 1 << (i - 1);
+    if ((x & mask) !== 0) digit += 1;
+    if ((y & mask) !== 0) digit += 2;
+    key += String(digit);
+  }
+  return key;
+}
+
+function expandSubdomains(u: string): string {
   if (u.indexOf('{1-4}') !== -1 || /\{\d+-\d+\}/.test(u)) {
-    u = u.replace(/\{(\d+)-(\d+)\}/g, (_m, a: string, b: string) => {
+    return u.replace(/\{(\d+)-(\d+)\}/g, (_m, a: string, b: string) => {
       const lo = Number(a);
       const hi = Number(b);
       return String(lo + Math.floor(Math.random() * (hi - lo + 1)));
     });
   }
+  return u;
+}
+
+function fillTemplate(template: string, provider: Provider, z: number, x: number, y: number): string {
+  const u = expandSubdomains(template);
+  if (provider.schemeType === 'quadkey') {
+    return u.replace('{quadkey}', quadkeyOf(z, x, y));
+  }
   const tileY = provider.tileScheme === 'tms' ? 2 ** z - 1 - y : y;
   return u.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(tileY));
+}
+
+/** 同一 (z,x,y) 的两张图：底图与叠加层 */
+export type TileLayer = 'base' | 'overlay';
+
+export function buildTileUrl(provider: Provider, z: number, x: number, y: number): string {
+  return fillTemplate(provider.urlTemplate, provider, z, x, y);
+}
+
+/** 混合图的叠加层地址。没有 overlayTemplate 时返回 null。 */
+export function buildOverlayUrl(provider: Provider, z: number, x: number, y: number): string | null {
+  if (!provider.overlayTemplate) return null;
+  return fillTemplate(provider.overlayTemplate, provider, z, x, y);
 }
 
 interface PendingJob {
@@ -97,16 +137,18 @@ export class TileCache {
     this.maxAttempts = opts.maxAttempts ?? 3;
   }
 
-  private keyOf(provider: Provider, z: number, x: number, y: number): string {
-    return provider.id + '/' + z + '/' + x + '/' + y;
+  private keyOf(provider: Provider, z: number, x: number, y: number, layer: TileLayer): string {
+    // layer 进 key：混合图里底图与叠加层是同一个 (z,x,y) 的两张不同图片，
+    // 不区分的话两者会互相顶掉。
+    return provider.id + '/' + layer + '/' + z + '/' + x + '/' + y;
   }
 
   /**
    * 取一张瓦片。
    * @returns 已就绪的条目；未命中或仍在加载时返回 undefined（同时会在内部排队）
    */
-  get(provider: Provider, z: number, x: number, y: number): TileEntry | undefined {
-    const key = this.keyOf(provider, z, x, y);
+  get(provider: Provider, z: number, x: number, y: number, layer: TileLayer = 'base'): TileEntry | undefined {
+    const key = this.keyOf(provider, z, x, y, layer);
     this.clock++;
     let e = this.entries.get(key);
 
@@ -121,7 +163,10 @@ export class TileCache {
 
     if (this.entries.size >= this.maxEntries) this.evictOne();
 
-    const url = buildTileUrl(provider, z, x, y);
+    const url =
+      layer === 'overlay'
+        ? (buildOverlayUrl(provider, z, x, y) ?? buildTileUrl(provider, z, x, y))
+        : buildTileUrl(provider, z, x, y);
     e = { img: null, state: 'loading', url, attempts: 0, retryAt: 0, lastUsed: this.clock };
     this.entries.set(key, e);
     this.queue.push({ key, url, entry: e });

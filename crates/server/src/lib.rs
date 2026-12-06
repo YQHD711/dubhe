@@ -420,6 +420,34 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     let _ = send_text(&mut socket, &json!({"type":"error","code":"not_replay"}).to_string()).await;
                                 }
                             }
+                            // ---- 运行期切换数据源（连接管理）----
+                            // 不重启进程就能从 SITL 换到串口、从串口换到 UDP。
+                            // 回放/合成源不支持，会回 not_switchable。
+                            "link.connect" => {
+                                let src = v.get("source").and_then(|x| x.as_str()).unwrap_or("").trim();
+                                if src.is_empty() {
+                                    let e = json!({"type":"link.error","code":"bad_request",
+                                        "message":"source 不能为空，例如 tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550"});
+                                    if send_text(&mut socket, &e.to_string()).await.is_err() { break }
+                                    continue;
+                                }
+                                // 语法校验交给 gcsd 的链路循环（server 不依赖 transport，避免耦合）。
+                                // 非法端点会经 link.error/bad_endpoint 回来，UI 照样能看到原因。
+                                match st.hub.switch_link(src.to_string()) {
+                                    Ok(()) => {
+                                        let out = json!({"type":"link.switching","endpoint":src});
+                                        st.hub.broadcast_control(out.to_string());
+                                    }
+                                    Err(code) => {
+                                        let msg = match code {
+                                            "busy" => "上一次切换还没处理完",
+                                            _ => "当前数据源不支持切换（回放 / 合成源）",
+                                        };
+                                        let out = json!({"type":"link.error","code":code,"message":msg});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    }
+                                }
+                            }
                             "replay.seek" => {
                                 if !authed { continue }
                                 if let Some(ctl) = st.hub.replay() {

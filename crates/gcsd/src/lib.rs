@@ -164,17 +164,45 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         let ctl2 = ctl.clone();
         tokio::spawn(async move { replay::run(clip, hub, ctl2).await });
     } else {
-        let ep = transport::Endpoint::from_str(&args.source)?;
+        let mut ep = transport::Endpoint::from_str(&args.source)?;
         info!(endpoint = %ep, "链路端点");
         let hub = hub.clone();
         let params = params.clone();
         let delay = Duration::from_secs_f64(args.reconnect_delay.max(0.2));
+        // 运行期切换数据源：WS 的 link.connect -> Hub::switch_link -> 这里收到新 source。
+        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        hub.set_link_sender(link_tx);
         tokio::spawn(async move {
             loop {
                 hub.broadcast_control(
                     serde_json::json!({"type":"status","link":"connecting","endpoint":ep.to_string()})
                         .to_string(),
                 );
+                // 有切换请求就先处理：换端点、跳过一次 sleep，立刻重连新源。
+                // 有排队中的切换请求就先消化掉（比如切换时端点是坏的）
+                let mut pending: Option<String> = link_rx.try_recv().ok();
+                while let Some(src) = pending {
+                    match src.parse::<transport::Endpoint>() {
+                        Ok(next) => {
+                            info!(from = %ep, to = %next, "切换数据源");
+                            ep = next;
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"status","link":"connecting",
+                                 "endpoint":ep.to_string(),"switched":true})
+                                .to_string(),
+                            );
+                        }
+                        Err(e) => {
+                            warn!(error = %e, source = %src, "切换失败：端点解析不了");
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"link.error","code":"bad_endpoint",
+                                 "message":format!("端点无法解析：{e}")})
+                                .to_string(),
+                            );
+                        }
+                    }
+                    pending = link_rx.try_recv().ok();
+                }
                 match transport::open(&ep).await {
                     Ok(io) => {
                         info!("链路已建立");
@@ -183,8 +211,33 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                                 .to_string(),
                         );
                         // 会话停止时 rx 会关闭，循环自然退出
-                        if let Err(e) = pump(io, hub.clone(), params.clone(), tlog.clone()).await {
-                            warn!(error = %e, "链路中断");
+                        match pump(io, hub.clone(), params.clone(), tlog.clone(), &mut link_rx)
+                            .await
+                        {
+                            Ok(Some(next)) => {
+                                // 用户要求切换：解析新端点后立刻重连，不走退避 sleep
+                                match next.parse::<transport::Endpoint>() {
+                                    Ok(ep2) => {
+                                        info!(from = %ep, to = %ep2, "切换数据源");
+                                        ep = ep2;
+                                        hub.broadcast_control(
+                                            serde_json::json!({"type":"status","link":"connecting",
+                                             "endpoint":ep.to_string(),"switched":true})
+                                            .to_string(),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        warn!(error = %e, source = %next, "切换失败：端点解析不了");
+                                        hub.broadcast_control(
+                                            serde_json::json!({"type":"link.error","code":"bad_endpoint",
+                                             "message":format!("端点无法解析：{e}")}).to_string(),
+                                        );
+                                    }
+                                }
+                                continue;
+                            }
+                            Ok(None) => {}
+                            Err(e) => warn!(error = %e, "链路中断"),
                         }
                         hub.broadcast_control(
                             serde_json::json!({"type":"status","link":"disconnected","endpoint":ep.to_string()})
@@ -446,7 +499,9 @@ async fn pump(
     hub: Arc<Hub>,
     params_handle: Option<params::ParamsHandle>,
     tlog: Option<Arc<tlog_rec::TlogRecorder>>,
-) -> anyhow::Result<()> {
+    // 运行期切换数据源：收到新 source 就返回给它，由外层循环重建链路。
+    link_rx: &mut tokio::sync::mpsc::Receiver<String>,
+) -> anyhow::Result<Option<String>> {
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
     let counters = session.counters();
@@ -747,6 +802,11 @@ async fn pump(
                     );
                 }
             }
+            // 切换数据源：立刻退出当前会话，把新端点交给外层循环
+            Some(src) = link_rx.recv() => {
+                info!(source = %src, "收到切换请求，断开当前链路");
+                return Ok(Some(src));
+            }
             _ = sec.tick() => {
                 // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃
                 if mission_idle.elapsed() > std::time::Duration::from_secs(3) {
@@ -815,7 +875,7 @@ async fn pump(
             "tlog 已收尾"
         );
     }
-    Ok(())
+    Ok(None)
 }
 
 /// 把状态机的进度搬进共享句柄（server 的 1 Hz `params.progress` 就读它）。

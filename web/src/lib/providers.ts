@@ -22,8 +22,12 @@ export type TileScheme = 'xyz' | 'tms';
 export interface Provider {
   id: string;
   name: string;
-  /** 含 {z}/{x}/{y} 占位符；可能含 {1-4} 这类子域范围写法 */
+  /** 含 {z}/{x}/{y} 占位符；可能含 {1-4} 这类子域范围写法；quadkey 方案用 {quadkey} */
   urlTemplate: string;
+  /** 叠加层模板（混合图）。给了就画在底图之上，必须带 alpha 通道 */
+  overlayTemplate?: string;
+  /** 瓦片编号方案：xyz（默认）或 quadkey（必应） */
+  schemeType: 'xyz' | 'quadkey';
   crs: Crs;
   tileScheme: TileScheme;
   /** high / medium —— 来自实测结论的强度，UI 上要能区分 */
@@ -112,6 +116,18 @@ function parseProvidersYaml(text: string): RawEntry[] {
     if (scheme !== 'xyz' && scheme !== 'tms') {
       throw new Error('providers.yaml 里 ' + p.id + ' 的 tile_scheme 不认识: ' + scheme);
     }
+    const st = p.scheme_type;
+    if (st !== undefined && st !== 'xyz' && st !== 'quadkey') {
+      throw new Error('providers.yaml 里 ' + p.id + ' 的 scheme_type 不认识: ' + st);
+    }
+    // quadkey 方案必须有 {quadkey} 占位符，否则永远请求同一个瓦片
+    if (st === 'quadkey' && !p.url_template.includes('{quadkey}')) {
+      throw new Error('providers.yaml 里 ' + p.id + ' 声明了 quadkey 但模板里没有 {quadkey}');
+    }
+    // 叠加层必须是能叠的：模板里不能是 quadkey 之外的花样，这条留给运行时检查 alpha
+    if (p.overlay_template && !p.overlay_template.includes('{')) {
+      throw new Error('providers.yaml 里 ' + p.id + ' 的 overlay_template 没有占位符');
+    }
   }
   return out;
 }
@@ -121,6 +137,8 @@ function normalize(raw: RawEntry): Provider {
     id: raw.id,
     name: raw.name,
     urlTemplate: raw.url_template,
+    overlayTemplate: raw.overlay_template,
+    schemeType: (raw.scheme_type as 'xyz' | 'quadkey') ?? 'xyz',
     crs: raw.crs as Crs,
     tileScheme: raw.tile_scheme as TileScheme,
     confidence: raw.confidence ?? '',

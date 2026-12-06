@@ -509,6 +509,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         // 实测（见 docs/PROGRESS.md）：整数级别下走 1:1 拷贝，CPU 明显下降。
         const w = exactTile ? tileCssInt : Math.ceil(tileCss) + 1;
         ctx.drawImage(entry.img, Math.floor(dx), Math.floor(dy), w, w);
+        // 混合图：叠加层（透明注记）画在底图之上。没就绪就跳过，不等待。
+        if (provider.overlayTemplate) {
+          const ov = cache.get(provider, tileZ, tx, ty, 'overlay');
+          if (ov?.img) {
+            ctx.drawImage(ov.img, Math.floor(dx), Math.floor(dy), w, w);
+          }
+        }
         drawn++;
       }
     }
