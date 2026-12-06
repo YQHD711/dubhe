@@ -113,12 +113,16 @@
   {/if}
 
   {#if !ready}
+    <!-- 这一段几乎不会出现：ready 的判断是「pdef 里有这些参数就算 ready」，
+         而 FENCE_* 在 ArduCopter 的 pdef 里是有的，所以即使没连飞控
+         也会渲染出完整表单（只是值显示 —）。
+         真正会走到这里的只有「pdef 里完全没有这些参数」——比如换了个
+         没有围栏功能的固件。保留它是为了那种情况不说假话。 -->
     <div class="empty">
       {#if paramsState.stage === 'idle'}
-        未连接飞控 —— 围栏参数需要从飞控读取，连上后会自动出现。
+        未连接飞控，且这份 pdef 里也没有围栏参数 —— 两处都拿不到，无法显示。
       {:else}
-        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），完成后这里会显示围栏参数。
-        {#if paramsState.stage === 'retrying'}（正在重试缺失项）{/if}
+        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有围栏参数。
       {/if}
     </div>
   {:else}

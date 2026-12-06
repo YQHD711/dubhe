@@ -120,11 +120,14 @@
   <div class="warn">每次只改**一个**轴、**一项**，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。</div>
 
   {#if !loaded}
+    <!-- 与围栏面板同理：loaded 的判断是「pdef 里有 ATC_RAT_* 就算 loaded」，
+         所以在没连飞控时也会渲染滑块（值显示 —）。
+         走到这里只可能是 pdef 里没有这些参数。 -->
     <div class="empty">
       {#if paramsState.stage === 'idle'}
-        未连接飞控 —— PID 参数需要从飞控读取，连上后会自动出现。
+        未连接飞控，且这份 pdef 里也没有 ATC_RAT_* 参数 —— 无法显示。
       {:else}
-        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），完成后这里会显示三轴滑块。
+        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有 PID 参数。
       {/if}
     </div>
   {:else}
