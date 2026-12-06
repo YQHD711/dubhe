@@ -31,11 +31,30 @@ pub const ALLOWED: &[u16] = &[
     300,   // MISSION_START
     21,    // NAV_LAND
     22,    // NAV_TAKEOFF
+    200,   // DO_DIGICAM_CONTROL   触发拍照（相机快门）
+    205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw）
 ];
 
 fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     // 重启/关机：只允许"重启飞控"（param1=1）与"啥也不做"（param1=0），
     // 不允许关机、不允许重启外设（param2..4 != 0 会重启传感器/IO 板）
+    // 云台角度：pitch/roll/yaw 限在 ±180°，避免把云台拧到机械限位后堵转。
+    // param7 = MAV_MOUNT_MODE（0=retract 1=neutral 2=MAVLINK_TARGETING 3=RC_TARGETING ...），
+    // 只允许 2（MAVLINK_TARGETING），其余模式依赖遥控输入或预置位，地面站发了也没用。
+    if command == 205 {
+        let mode = params[6];
+        if mode != 2.0 {
+            return Err(format!(
+                "DO_MOUNT_CONTROL 只允许 param7=2（MAVLINK_TARGETING），收到 {mode}"
+            ));
+        }
+        let (p, r, y) = (params[0], params[1], params[2]);
+        for (name, v) in [("pitch", p), ("roll", r), ("yaw", y)] {
+            if !(-180.0..=180.0).contains(&v) {
+                return Err(format!("云台 {name} 超出 ±180°，收到 {v}"));
+            }
+        }
+    }
     // 切模式：只接受 MAV_MODE_FLAG_CUSTOM_MODE_ENABLED(1)，
     // 且 custom_mode 必须是我们认识的值 —— ArduCopter 的 0..27。
     // 允许任意数值等于把"切到未定义模式"放开，飞控对未知 mode 的行为随版本变。

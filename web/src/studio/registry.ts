@@ -25,6 +25,7 @@ import MotorTestPanel from './panels/MotorTestPanel.svelte';
 import PidPanel from './panels/PidPanel.svelte';
 import CalibPanel from './panels/CalibPanel.svelte';
 import FencePanel from './panels/FencePanel.svelte';
+import CameraPanel from './panels/CameraPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -60,6 +61,14 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'camera',
+    title: '相机 / 云台',
+    defaultConfig: {},
+    component: CameraPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    description: '触发拍照 + 云台指向（MAVLINK_TARGETING）；配置项只读'
   },
   {
     type: 'fence',
