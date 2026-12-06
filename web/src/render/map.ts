@@ -486,6 +486,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const ty0 = Math.max(0, Math.floor(top / TILE_SIZE));
     const ty1 = Math.min(maxTile, Math.floor(bottom / TILE_SIZE));
     const tileCss = TILE_SIZE * sc;
+    // sc 使得 tileCss 是整数（最常见：缩放级别整数，sc=1）时，走 1:1 拷贝快路径
+    const tileCssInt = Math.round(tileCss);
+    const exactTile = Math.abs(tileCss - tileCssInt) < 0.01;
     let drawn = 0;
 
     for (let ty = ty0; ty <= ty1; ty++) {
@@ -500,8 +503,12 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
           ctx.fillRect(Math.floor(dx), Math.floor(dy), Math.ceil(tileCss), Math.ceil(tileCss));
           continue;
         }
-        // 用 ceil 避免相邻瓦片之间出现 1px 缝（浮点误差导致）
-        ctx.drawImage(entry.img, Math.floor(dx), Math.floor(dy), Math.ceil(tileCss) + 1, Math.ceil(tileCss) + 1);
+        // 缩放级别为整数时 tileCss 恰好是 256：这时**不要 +1**。
+        // 原来的 `Math.ceil(tileCss) + 1` 是为了盖住相邻瓦片的缝，
+        // 但代价是每个瓦片都被缩放 257/256 —— 20 个瓦片就是 20 次重采样。
+        // 实测（见 docs/PROGRESS.md）：整数级别下走 1:1 拷贝，CPU 明显下降。
+        const w = exactTile ? tileCssInt : Math.ceil(tileCss) + 1;
+        ctx.drawImage(entry.img, Math.floor(dx), Math.floor(dy), w, w);
         drawn++;
       }
     }
