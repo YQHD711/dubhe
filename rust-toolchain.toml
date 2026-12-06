@@ -1,0 +1,6 @@
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
+# 交叉编译目标不在此声明：rustup 会为每个 target 立即下载 std，
+# 拖慢首次 build。目标在 scripts/cross-build.ps1 里按需 `rustup target add`。

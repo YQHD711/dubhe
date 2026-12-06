@@ -1,0 +1,26 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# 前端
+web/node_modules/
+web/dist/
+web/.vite/
+
+# 产物
+/dist/
+
+# 本地数据与日志
+data/logs/*.tlog
+data/logs/*.bin
+!data/logs/.gitkeep
+
+# 临时日志
+*.log
+
+# 编辑器 / 工具
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
