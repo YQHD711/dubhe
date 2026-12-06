@@ -20,7 +20,7 @@
         { "param": "NTF_BUZZ_TYPES", "type": "bitmask", "help": "蜂鸣器类型，0=无" },
         { "param": "NTF_BUZZ_ENABLE", "type": "bool" },
         { "param": "NTF_BUZZ_VOLUME", "type": "number", "unit": "%", "min": 0, "max": 100 },
-        { "param": "NTF_BUZZ_PIN", "type": "number", "min": -1, "max": 127, "help": "-1 = 用默认引脚" }
+        { "param": "NTF_BUZZ_PIN", "type": "enum", "help": "-1 = 用默认引脚" }
       ]
     },
     {

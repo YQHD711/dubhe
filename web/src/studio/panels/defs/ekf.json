@@ -9,7 +9,13 @@
       "title": "核心开关",
       "items": [
         { "param": "EK3_ENABLE", "type": "bool", "help": "EKF3 总开关。关掉基本等于放弃定点" },
-        { "param": "EK3_PRIMARY", "type": "enum", "help": "主 EKF 实例（0=第一个 1=第二个 2=第三个）" },
+        {
+          "param": "EK3_PRIMARY",
+          "type": "number",
+          "min": 0,
+          "max": 2,
+          "help": "主 EKF 实例（0=第一个 1=第二个 2=第三个）；pdef 只给了 Range 0-2，所以用 number 不是 enum"
+        },
         { "param": "EK3_IMU_MASK", "type": "bitmask", "help": "用哪几个 IMU 跑 EKF，通常全开" },
         { "param": "EK3_AFFINITY", "type": "bitmask", "help": "把 EKF 实例绑到指定 CPU 核（高级，一般不改）" }
       ]

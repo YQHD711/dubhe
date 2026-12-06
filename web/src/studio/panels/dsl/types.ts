@@ -96,6 +96,16 @@ export interface ItemDef {
    * 免得以后有人以为是 pdef 的。
    */
   bits?: { bit: number; text: string }[];
+  /**
+   * **覆盖 pdef 的枚举值**。
+   *
+   * 为什么需要：pdef 对同一组参数的定义可能不一致。
+   * 实测 FLTMODE1 有完整的 0..27 枚举，而 FLTMODE2..6 在 pdef 里是自闭合的
+   * （既没有 values 也没有 Range）——但它们语义上完全一样。
+   *
+   * 与 `bits` 是平行的两套覆盖，各管一种字段类型。
+   */
+  values?: { value: number; text: string }[];
   // ---- §3.1 action 专用 ----
   /** 二次确认原文，**不允许省略** */
   danger?: string;

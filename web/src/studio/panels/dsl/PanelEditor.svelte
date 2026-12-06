@@ -478,7 +478,8 @@
                     {#if actionNote !== ''}<span class="bad">{actionNote}</span>{/if}
                   </div>
                 {:else if it.type === 'enum'}
-                  {#if (metas[it.param]?.values ?? []).length === 0}
+                  {@const enumVals = it.values ?? metas[it.param]?.values ?? []}
+                  {#if enumVals.length === 0}
                     <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分。
                          而且"没有枚举值"有三种原因（加载中/固件没有/裸参数），要分开说。 -->
                     <span class="ro" title={metaHint(it)}>
@@ -503,7 +504,7 @@
                       {#if values[it.param] === null || values[it.param] === undefined}
                         <option value="">—</option>
                       {/if}
-                      {#each metas[it.param]?.values ?? [] as o (o.value)}
+                      {#each enumVals as o (o.value)}
                         <option value={String(o.value)} selected={values[it.param] === o.value}>
                           {o.value} · {o.text}
                         </option>
