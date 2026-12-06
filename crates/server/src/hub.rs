@@ -193,7 +193,9 @@ impl Hub {
     pub fn submit_mission(&self, cmd: crate::mission_cmd::MissionCmd) -> Result<(), String> {
         let tx = self.mission_tx.lock().expect("mission_tx lock").clone();
         let Some(tx) = tx else {
-            tracing::warn!("submit_mission: 还没有链路注册任务通道（pump 未启动？）");
+            // 合成源与回放模式没有 MAVLink 链路，自然没有任务通道 —— 这是预期行为，
+            // 不是"接线漏了"。用户看到的应该是 not_supported 而不是一条惊悚的 warn。
+            tracing::debug!("submit_mission: 当前数据源没有链路（回放/合成源）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
