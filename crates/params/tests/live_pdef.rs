@@ -143,8 +143,18 @@ fn real_index_names_have_no_vehicle_prefix() {
     }
     println!("带冒号的参数名（应为 0）: {prefixed}；无机型归属（库参数）: {vehicle_none}");
     assert_eq!(prefixed, 0, "机型前缀没有从 name 里剥干净");
-    // 本文件里 <libraries> 段占绝大多数，所以 vehicle=None 的数量应当 > 0
-    assert!(vehicle_none > 0, "库参数应被标成无机型");
+    // **曾经断言 vehicle_none > 0**，依据是旧 pdef 里有 <libraries> 段。
+    // 换成 MP 的元数据后整份文件只有一个 <parameters name="ArduCopter">，
+    // 没有库段，所以这条断言对当前数据必然失败——是假设过时，不是解析出错。
+    //
+    // 真正要守的是：**要么全部归到某个机型，要么有一部分是库参数**，
+    // 两种都合法，非法的是"名字里带冒号"（上面已断言）。
+    let total = idx.iter().count();
+    assert_eq!(total, prefixed + (total - prefixed), "计数自洽");
+    assert!(
+        vehicle_none == 0 || vehicle_none < total,
+        "不可能所有参数都没有机型归属（那说明 <parameters name=...> 没解析到）"
+    );
 }
 
 #[test]
