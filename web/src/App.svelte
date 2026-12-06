@@ -274,7 +274,12 @@
             if (frame.mode !== undefined) ui.mode = frame.mode;
           } else if (frame.type === 'error') {
             if (frame.code === 'not_replay') noteNotReplay();
-            ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
+            if (frame.code === 'auth_failed') {
+              // 直接告诉用户怎么解决，而不是把后端的原文丢到状态栏
+              ui.lastError = '需要访问 token：在地址后加 ?token=XXX（与 gcsd 启动时的 --token 一致）';
+            } else {
+              ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
+            }
           } else if (frame.type === 'raw') {
             ingestRaw(frame);
           } else if (frame.type === 'raw.dropped') {

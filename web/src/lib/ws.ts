@@ -74,8 +74,32 @@ function defaultUrl(): string {
 
 export function createLink(options: LinkOptions = {}): LinkHandle {
   // ?ws=ws://192.168.1.20:8080/ws 可以在 iPad 上直接指向真机后端，不用改构建
-  const override = new URLSearchParams(location.search).get('ws');
+  const params = new URLSearchParams(location.search);
+  const override = params.get('ws');
   const url = options.url ?? override ?? defaultUrl();
+
+  // ---- 访问 token（gcsd --listen 0.0.0.0 --token XXX 时必须）----
+  //
+  // 后端在非回环监听时强制要求 token。原来前端**完全没有 token 支持**——
+  // 也就是说局域网 / iPad 那种场景根本连不上，只会收到 auth_failed。
+  // 取值顺序：URL 的 ?token=（一次性、可分享）→ localStorage（记住上一次，省得每次输）。
+  const TOKEN_KEY = 'rgcs.token';
+  const tokenFromUrl = params.get('token');
+  if (tokenFromUrl !== null && tokenFromUrl !== '') {
+    try {
+      localStorage.setItem(TOKEN_KEY, tokenFromUrl);
+    } catch {
+      /* 隐私模式下 localStorage 可能不可用，不影响本次连接 */
+    }
+  }
+  let token = tokenFromUrl ?? '';
+  if (token === '') {
+    try {
+      token = localStorage.getItem(TOKEN_KEY) ?? '';
+    } catch {
+      token = '';
+    }
+  }
 
   let ws: WebSocket | null = null;
   let attempt = 0;
@@ -167,6 +191,11 @@ export function createLink(options: LinkOptions = {}): LinkHandle {
       everConnected = true;
       lastInboundAt = performance.now();
       setState('connected', url);
+      // **先鉴权，再发任何请求**：未鉴权的请求会被后端回 auth_failed 并丢弃。
+      // 放下面的 snapshot 之前，顺序不能反。
+      if (token !== '') {
+        sock.send(JSON.stringify({ type: 'auth', token }));
+      }
       // §4：客户端连上后 server 会先发 hello 再发快照。这里仍然主动要一次 snapshot，
       // 因为 iOS 后台唤醒时可能错过了那句 hello（F1），不能指望 server 记得我们。
       sock.send(encodeSnapshotRequest());
