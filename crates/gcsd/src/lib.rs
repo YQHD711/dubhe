@@ -489,6 +489,7 @@ async fn pump(
     let mut autofetch_ticks: u32 = 5;
     // 本次拉取的起始时刻（用于"全量拉取耗时"日志）
     let mut fetch_started: Option<std::time::Instant> = None;
+    let mut last_stage = params::ParamStage::Idle;
     // tokio 的 interval 第一次 tick 立即就绪。此时还没收到任何消息，
     // counters 里 last_heartbeat 是 None（age = INFINITY），会在建链瞬间
     // 误判"5 秒无心跳"并立刻断链。先把这个立即 tick 吃掉。
@@ -674,6 +675,19 @@ async fn pump(
                     send_param_request(&session, req).await;
                 }
                 handle.set_progress(progress_of(svc, handle.progress().total));
+                // 阶段变化打点："列表阶段"→"补发阶段"会让总耗时从 ~113 ms 跳到 ~800 ms，
+                // 而这条转换在日志里原本完全看不到（只能从总耗时反推）。
+                let stage_now = svc.stage();
+                if stage_now != last_stage {
+                    let (got, _) = svc.progress();
+                    if last_stage == params::ParamStage::Listing && stage_now == params::ParamStage::Retrying {
+                        warn!(
+                            received = got,
+                            "参数列表阶段未收齐，进入逐条补发（这会显著拉长总耗时）"
+                        );
+                    }
+                    last_stage = stage_now;
+                }
                 // 收齐（或放弃）时打一条带耗时与条数的日志，方便验收时直接抄数字
                 if svc.stage() == params::ParamStage::Done
                     && let Some(started) = fetch_started.take()
