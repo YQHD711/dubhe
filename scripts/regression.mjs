@@ -45,7 +45,13 @@ function run(step) {
     let out = '';
     p.stdout.on('data', (d) => (out += d.toString()));
     p.stderr.on('data', (d) => (out += d.toString()));
+    // 单项硬超时：某个探针在"数据源不对"时会一直等自己的超时，
+    // 累加起来能让整个回归跑上十几分钟。30 秒足够覆盖最慢的一项（command 约 9 秒）。
+    const killer = setTimeout(() => {
+      try { p.kill(); } catch {}
+    }, 30000);
     p.on('close', (code) => {
+      clearTimeout(killer);
       const ms = Date.now() - t0;
       const passed = code === 0;
       // 只留最后几行（每个探针都会打印 RESULT: PASS/FAIL）
