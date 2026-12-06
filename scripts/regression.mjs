@@ -28,6 +28,7 @@ const STEPS = [
   { name: 'mission-roundtrip', script: 'mission-upload-e2e.mjs', args: [WS], what: '任务上传 -> 下载 int32 相等' },
   { name: 'command', script: 'command-probe.mjs', args: [WS], what: '命令白名单 + ACK' },
   { name: 'security', script: 'security-probe.mjs', args: [WS], what: '安全边界（路径穿越/坐标越界/危险命令）' },
+  { name: 'ui', script: 'ui-smoke.mjs', args: ['--', 'http://127.0.0.1:8080'], what: '10 种面板类型全部能渲染' },
   { name: 'replay', script: 'replay-probe.mjs', args: [WS], what: '回放时间轴（仅回放模式有意义）' },
 ];
 
