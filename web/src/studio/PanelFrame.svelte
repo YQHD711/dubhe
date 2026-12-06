@@ -89,8 +89,13 @@
       <div class="unknown">未知面板类型：{node.type}</div>
     {:else}
       {@const Comp = spec.component}
+      <!--
+        **必须合并 defaultConfig**：布局里存的是 node.config，新建面板时通常是空的。
+        不合并的话，"def-failsafe" 这类靠 defaultConfig 指定子定义的注册项
+        会把 undefined 传给面板，面板只能退回第一个定义（实测：失效保护显示成了空速计）。
+      -->
       <Comp
-        config={node.config}
+        config={{ ...spec.defaultConfig, ...node.config }}
         {editing}
         panelId={node.id}
         updateConfig={(patch) => actions.changeConfig(node.id, patch)}

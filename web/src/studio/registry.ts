@@ -145,11 +145,87 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     description: 'DataFlash 日志：文件列表 / 消息类型 / 字段曲线（缩放平移）'
   },
+  // ---- 声明式面板：每份 defs/*.json 提升成一个独立面板类型 ----
+  // 好处是面板栏里能直接看到「失效保护」「电池监控」这类名字，
+  // 而不是先加一个"面板"再在它的下拉里找 —— 后者没人找得到。
+  // 全部共用一个渲染器（PanelEditor），差异只在 JSON。
+  {
+    type: 'def-battery',
+    title: '电池监控',
+    defaultConfig: { def: 'battery' },
+    // 全部走同一个声明式渲染器：差异只在 defs/battery.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：battery（defs/battery.json）'
+  },
+  {
+    type: 'def-flight-modes',
+    title: '飞行模式',
+    defaultConfig: { def: 'flight-modes' },
+    // 全部走同一个声明式渲染器：差异只在 defs/flight-modes.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：flight-modes（defs/flight-modes.json）'
+  },
+  {
+    type: 'def-failsafe',
+    title: '失效保护',
+    defaultConfig: { def: 'failsafe' },
+    // 全部走同一个声明式渲染器：差异只在 defs/failsafe.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：failsafe（defs/failsafe.json）'
+  },
+  {
+    type: 'def-rc-input',
+    title: '遥控输入',
+    defaultConfig: { def: 'rc-input' },
+    // 全部走同一个声明式渲染器：差异只在 defs/rc-input.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：rc-input（defs/rc-input.json）'
+  },
+  {
+    type: 'def-compass',
+    title: '罗盘',
+    defaultConfig: { def: 'compass' },
+    // 全部走同一个声明式渲染器：差异只在 defs/compass.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：compass（defs/compass.json）'
+  },
+  {
+    type: 'def-airspeed',
+    title: '空速计',
+    defaultConfig: { def: 'airspeed' },
+    // 全部走同一个声明式渲染器：差异只在 defs/airspeed.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：airspeed（defs/airspeed.json）'
+  },
+  {
+    type: 'def-tuning',
+    title: '调参',
+    defaultConfig: { def: 'tuning' },
+    // 全部走同一个声明式渲染器：差异只在 defs/tuning.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：tuning（defs/tuning.json）'
+  },
+  {
+    type: 'def-motor-test',
+    title: '电机测试(DSL)',
+    defaultConfig: { def: 'motor-test' },
+    // 全部走同一个声明式渲染器：差异只在 defs/motor-test.json
+    component: PanelEditor,
+    highFrequency: false,
+    description: '声明式面板：motor-test（defs/motor-test.json）'
+  },
   {
     type: 'panel',
-    title: '面板',
-    // 声明式：一份 JSON 定义 + 同一个渲染器（docs/PANEL_DSL.md §1）
-    defaultConfig: { def: 'battery-monitoring' },
+    title: '面板（可选定义）',
+    // 保留这个通用入口：放了所有定义的下拉，方便临时切换
+    defaultConfig: { def: 'battery' },
     component: PanelEditor,
     highFrequency: false,
     // TODO(阶段 3): 电机测试面板不在 DSL 里做——它需要 COMMAND_LONG 这类控制动作，
