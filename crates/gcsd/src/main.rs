@@ -140,6 +140,11 @@ async fn pump(io: Box<dyn transport::Duplex>, hub: Arc<Hub>) -> anyhow::Result<(
     let mut rx = session.subscribe();
     let mut sec = tokio::time::interval(Duration::from_secs(1));
     sec.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // tokio 的 interval 第一次 tick 立即就绪。此时还没收到任何消息，
+    // counters 里 last_heartbeat 是 None（age = INFINITY），会在建链瞬间
+    // 误判"5 秒无心跳"并立刻断链。先把这个立即 tick 吃掉。
+    sec.tick().await;
+    let established = std::time::Instant::now();
 
     loop {
         tokio::select! {
@@ -163,8 +168,12 @@ async fn pump(io: Box<dyn transport::Duplex>, hub: Arc<Hub>) -> anyhow::Result<(
                     // 期望帧率约 68 msg/s（见 docs/REVIEW.md 2.5），按此归一
                     st.set(41, (rxps / 68.0 * 100.0).min(100.0));
                 }).await;
-                if hb_age > 5.0 {
-                    warn!("5 秒没有心跳，判定链路失效");
+                // 只有"确实收到过消息"或"建链已超过宽限期"时，才用心跳超时判链路失效。
+                // 否则 SITL 刚接上、飞控还没发第一条心跳的那几百毫秒会被误判。
+                let ever_rx = counters.rx_msgs.load(std::sync::atomic::Ordering::Relaxed) > 0;
+                let past_grace = established.elapsed() > Duration::from_secs(10);
+                if (ever_rx || past_grace) && hb_age > 5.0 {
+                    warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
                     break;
                 }
             }

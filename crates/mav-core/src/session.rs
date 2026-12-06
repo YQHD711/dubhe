@@ -80,10 +80,14 @@ impl MavSession {
         let mut tasks = Vec::new();
 
         // ---- 读取任务 ----
+        let streams_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
             let in_tx = in_tx.clone();
             let counters = counters.clone();
             let version = version.clone();
+            let streams_done = streams_requested.clone();
+            let streams_tx = out_tx.clone();
+            let want_streams = cfg.request_streams;
             let mut reader = mavlink::AsyncMavlinkReader::new(reader);
             tasks.push(tokio::spawn(async move {
                 loop {
@@ -102,6 +106,30 @@ impl MavSession {
                             match MavMessage::parse(v, raw.message_id(), raw.payload()) {
                                 Ok(msg) => {
                                     counters.on_rx(raw.payload().len() + 12, &msg).await;
+                                    // 数据流请求必须**在收到飞控心跳之后**发：此刻才知道目标 sysid，
+                                    // 而且 ArduPilot 只对已识别的 GCS 开放流率设置。
+                                    if want_streams
+                                        && matches!(msg, MavMessage::HEARTBEAT(_))
+                                        && !streams_done.swap(true, Ordering::Relaxed)
+                                    {
+                                        let tx = streams_tx.clone();
+                                        let target = header.system_id as u8;
+                                        tokio::spawn(async move {
+                                            // 稍等一下，别和飞控刚连接时的参数同步抢带宽
+                                            tokio::time::sleep(Duration::from_millis(200)).await;
+                                            for m in
+                                                crate::streams::stream_request_commands(target, 0)
+                                            {
+                                                if tx.send(m).await.is_err() {
+                                                    return;
+                                                }
+                                            }
+                                            info!(
+                                                target_system = target,
+                                                "已通过 MAV_CMD_SET_MESSAGE_INTERVAL 请求数据流"
+                                            );
+                                        });
+                                    }
                                     debug!(
                                         sysid = header.system_id,
                                         compid = header.component_id,
@@ -173,21 +201,6 @@ impl MavSession {
             counters,
             tasks,
         };
-
-        if cfg.request_streams {
-            let tx = session.tx.clone();
-            tokio::spawn(async move {
-                // 建链后 300ms 再请求：SITL 与真机都能容忍立刻到达的
-                // MESSAGE_INTERVAL，但刚连上时飞控可能还在同步参数，稍等更稳。
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                for m in crate::streams::stream_requests() {
-                    if tx.send(m).await.is_err() {
-                        return;
-                    }
-                }
-                info!("requested data streams");
-            });
-        }
 
         session
     }

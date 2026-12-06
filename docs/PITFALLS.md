@@ -28,6 +28,30 @@ ArduPilot 4.0+ 默认 v2，但大量在役飞控（3.5 及更早）**只支持 v
 - 消息 ID 有大量历史遗留，必须全部支持
 - **不能**"现代化"成 JSON 或压缩格式
 
+### A5. v2 payload 尾部零截断
+已写在上文（README 里也有）：v2 会把 payload 末尾的 `0x00` 去掉，`len` 是实际长度。
+解析时必须按 msgid 的固定长度补零。`mavlink` crate 已处理，手写解析必踩。
+
+### A6. **`SET_MESSAGE_INTERVAL` 是命令，不是消息**（2026-12-06 实测）
+
+MAVLink 里有两个名字几乎一样的东西，而 **ArduPilot 只认其中一个**：
+
+| | id | 形态 | ArduPilot |
+|---|---|---|---|
+| `SET_MESSAGE_INTERVAL` 消息 | 244 | 独立消息 | **不处理**（`GCS_Common.cpp` 里没有 `MAVLINK_MSG_ID_SET_MESSAGE_INTERVAL` 分支） |
+| `MAV_CMD_SET_MESSAGE_INTERVAL` 命令 | 511 | `COMMAND_LONG`.command | 处理（`handle_command_set_message_interval`） |
+
+**实测症状**：发消息 244 之后，SITL 只回它自己的 1 Hz 心跳，
+`ATTITUDE` 一条都不发，前端全部字段显示 `n/a`，日志里没有任何报错。
+改成 `COMMAND_LONG{command=511, param1=msgid, param2=interval_us}` 后流率立即生效，
+rx 从 **1 msg/s 变成 78 msg/s**。
+
+**另一条**：请求数据流必须**在收到飞控 HEARTBEAT 之后**发——此刻才知道目标 sysid，
+且 ArduPilot 只对已识别的 GCS 开放流率设置。
+
+**还有**：ArduPilot 的 `cap_message_interval()` 会夹紧最高频率。请求 50 Hz 实测拿到
+约 28 Hz（`attitude_age` ≈ 0.036 s），属正常，不要以为是 bug。
+
 ---
 
 ## B. 单位与坐标（最容易错，错了不报错只是数据全偏）

@@ -86,3 +86,60 @@ gcsd --synth --listen 127.0.0.1:8080 --web web/dist
 ## 遗留
 * HUD 仍是 Canvas2D（WebGL2 只留接口注释）——见 `docs/REVIEW.md` 与本文件 §4.1
 * 地图未做（等 T0-015 实测表）
+
+---
+
+# 追加：真实 SITL 联调（2026-12-06）
+
+## 环境
+本机 Mission Planner 自带的 SITL（`C:\Users\asus1\Documents\Mission Planner\sitl`）。
+
+```powershell
+# 按 MP 的方式起（-M+ -O... 在 PowerShell 里会被逗号拆成数组，所以用长选项+引号）
+$env:HOME = "$env:USERPROFILE\Documents\Mission Planner\sitl\copter"
+.\ArduCopter.exe --model "+" --home "47.3977419,8.5455939,488,270" `
+  --defaults "...\default_params\copter.parm" --serial0 "tcp:0"
+
+# 另开一个：连 SITL
+gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
+```
+
+## 实测结果（真实 MAVLink，不是合成源）
+
+```text
+rx_msgs: 721 → 800 → 878 → 955 → 1033   即 ~78 msg/s
+frames=101 in 5s => 20.2 fps, malformed=0
+field ids: 1..42 全部有值
+  roll  = 0.0003 rad      （静止，水平）
+  yaw   = -1.5574 rad     （= -89.2°，home hdg=270 → 完全对）
+  alt_msl = 488.1 m       （home alt=488）
+  heading = 271.0 deg
+  battery_voltage = 12.60 V, 100%
+  gps_fix = 6 (RTK Fixed), 10 sats
+  autopilot = 3 (ArduPilotMega), system_status = 3 (STANDBY)
+  attitude_age = 0.036 s  → 实际 ATTITUDE ≈ 28 Hz（请求 50 Hz，被 cap_message_interval 夹紧）
+```
+
+截图：`docs/shot-sitl.png`
+
+## 这轮抓到并修掉的两个真 bug
+
+1. **心跳误判导致建链瞬间断链**：`tokio::time::interval` 的第一次 tick 立即就绪，
+   此时 `last_heartbeat` 还是 `None`（age = INFINITY），于是刚连上就判"5 秒无心跳"。
+   修法：吃掉第一次 tick + 加 10 秒宽限期 + 只有"确实收到过消息"后才用心跳超时判死。
+2. **数据流请求用错了协议**：发 `MESSAGE_INTERVAL` 消息（id 244）ArduPilot 根本不处理，
+   症状是只收到 1 Hz 心跳、没有任何姿态数据、日志零报错。改成
+   `COMMAND_LONG{command=MAV_CMD_SET_MESSAGE_INTERVAL, param1=msgid, param2=interval_us}`
+   并放在收到飞控心跳之后发，rx 从 1 msg/s 变 78 msg/s。已写入 PITFALLS A6。
+
+## T0-V1 的判定
+
+| 指标 | 实测 | 结论 |
+|---|---|---|
+| 后端能否吃下真实速率 | 78 msg/s 无丢帧，`bad_frames` 0 | ✅ |
+| 推流频率 | 20.2 fps 稳定（配置 20 Hz） | ✅ |
+| 帧格式 | malformed = 0，字段 1..42 | ✅ |
+| 前端 CPU | headless 截图无法测；需在真浏览器看 fps 面板 | 🟡 待真机 |
+
+**结论**：T0-V1（30 Hz × 几百字段不卡）在**后端侧**通过；前端侧的结论需要真实浏览器/ iPad 现场看，
+符合原计划"第一周内验证"的节奏。
