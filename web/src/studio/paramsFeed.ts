@@ -28,8 +28,10 @@ export interface ParamEntry {
   meta: ParamMetaItem | null;
   /** 当前值；没收到就是 null */
   value: number | null;
-  /** 分组（参数名前缀聚类） */
+  /** 一级分组（参数名第一段，去掉实例号） */
   group: string;
+  /** 二级分组（前两段，如 ATC_RAT）；只有一段时与 group 相同 */
+  sub: string;
 }
 
 export const paramsState = {
@@ -65,18 +67,38 @@ let searchRows: ParamEntry[] = [];
 let mode: 'all' | 'search' = 'all';
 let searchActive = false;
 
-/** 参数名前缀分组：去掉尾部实例号（RC1→RC、BATT2→BATT、INS3→INS，PITFALLS D3） */
+function stripIndex(s: string): string {
+  // 去掉尾部实例号（RC1→RC、BATT2→BATT、INS3→INS，PITFALLS D3）
+  const t = s.replace(/\d+$/, '');
+  return t === '' ? s : t;
+}
+
+/** 一级分组：第一段（ATC / MOT / PILOT ...） */
 export function groupOf(name: string): string {
   const i = name.indexOf('_');
-  let g = i > 0 ? name.slice(0, i) : name.slice(0, 3);
-  g = g.replace(/\d+$/, '');
+  const g = stripIndex(i > 0 ? name.slice(0, i) : name.slice(0, 3));
   return g === '' ? 'OTHER' : g;
+}
+
+/**
+ * 二级分组：前两段（ATC_RAT / ATC_ANG / BATT_ARM ...）。
+ * 只有一段时退回一级分组名，这样树里不会出现"父节点是它自己"。
+ *
+ * 为什么按第二段而不是别的规则：参数名的命名约定是
+ * `<子系统>_<子模块>_<量>`，第三段起才是具体量的名字，再细分会切得太碎。
+ */
+export function subGroupOf(name: string): string {
+  const parts = name.split('_');
+  if (parts.length < 2) return groupOf(name);
+  const a = stripIndex(parts[0]!);
+  const b = stripIndex(parts[1]!);
+  return a + '_' + b;
 }
 
 function upsert(name: string, meta?: ParamMetaItem): ParamEntry {
   let e = byName.get(name);
   if (e === undefined) {
-    e = { name, meta: null, value: null, group: groupOf(name) };
+    e = { name, meta: null, value: null, group: groupOf(name), sub: subGroupOf(name) };
     byName.set(name, e);
   }
   if (meta !== undefined && e.meta === null) e.meta = meta;

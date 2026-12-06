@@ -45,12 +45,22 @@
    * MP 也是这个设计——Ctrl+F 之前你只能看到常用的那部分。
    */
   let showAdvanced = $state(false);
+  /** 当前过滤的分组（一级或二级都存这里，用 sub 区分） */
   let groupFilter = $state('');
+  /** 非空表示 groupFilter 是二级分组名 */
+  let subFilter = $state('');
   let keyword = $state('');
 
   // 行数据：每次刷新从 paramsFeed 取当前列表，再按开关过滤
   let rows = $state<ParamEntry[]>([]);
-  let groups = $state<{ name: string; count: number; withValue: number }[]>([]);
+  /**
+   * 两级分组树：一级按第一段（ATC/MOT），二级按前两段（ATC_RAT/ATC_ANG）。
+   * 5855 条参数分到 156 个一级组，其中 ATC 一组就占 500 多条——
+   * 一级列表能定位到"哪一类"，二级才能定位到"哪个子模块"。
+   */
+  let groups = $state<{ name: string; count: number; subs: { name: string; count: number }[] }[]>([]);
+  /** 已展开的一级分组（折叠状态不放响应式，避免每次 refresh 重算） */
+  let expanded = $state<Record<string, boolean>>({});
   let selected = $state<ParamEntry | null>(null);
   let readOnlyHint = $state('');
 
@@ -80,7 +90,7 @@
     const out: ParamEntry[] = [];
     // 原生 Map：这是每次刷新重建的临时聚合表，不需要任何响应式语义
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
-    const groupMap = new Map<string, { count: number; withValue: number }>();
+    const groupMap = new Map<string, { count: number; withValue: number; subs: Map<string, number> }>();
     let withValue = 0;
 
     for (let i = 0; i < all.length; i++) {
@@ -91,14 +101,16 @@
       // 分组统计要基于未过滤的全集，否则点了分组之后其他组会消失
       let g = groupMap.get(e.group);
       if (g === undefined) {
-        g = { count: 0, withValue: 0 };
+        g = { count: 0, withValue: 0, subs: new Map() };
         groupMap.set(e.group, g);
       }
       g.count++;
       if (hasVal) g.withValue++;
+      g.subs.set(e.sub, (g.subs.get(e.sub) ?? 0) + 1);
 
       if (onlyWithValue && !hasVal) continue;
       if (groupFilter !== '' && e.group !== groupFilter) continue;
+      if (subFilter !== '' && e.sub !== subFilter) continue;
       // 高级参数过滤：只认 'Standard' 与缺省；Advanced / Dev / Mandatory 都藏起来
       if (!showAdvanced) {
         const u = e.meta?.user;
@@ -110,9 +122,23 @@
     rows = out;
     totalWithValue = withValue;
     const gs = Array.from(groupMap.entries())
-      .map(([name, v]) => ({ name, count: v.count, withValue: v.withValue }))
+      .map(([name, v]) => ({
+        name,
+        count: v.count,
+        subs: Array.from(v.subs.entries())
+          .map(([s, c]) => ({ name: s, count: c }))
+          .sort((a, b) => b.count - a.count)
+      }))
       .sort((a, b) => b.count - a.count);
     groups = gs;
+  }
+
+  /** 点二级分组：同时定住父组，避免别的组同名子模块混进来 */
+  function pickSub(parent: string, sub: string): void {
+    const same = groupFilter === parent && subFilter === sub;
+    groupFilter = same ? '' : parent;
+    subFilter = same ? '' : sub;
+    rebuild();
   }
 
   function refresh(): void {
@@ -187,7 +213,10 @@
   }
 
   function pickGroup(g: string): void {
-    groupFilter = groupFilter === g ? '' : g;
+    const same = groupFilter === g && subFilter === '';
+    groupFilter = same ? '' : g;
+    subFilter = '';
+    rebuild();
     rebuild();
   }
 
@@ -310,10 +339,34 @@
     <div class="groups">
       <div class="gh">分组（{groups.length}）</div>
       {#each groups as g (g.name)}
-        <button class="gitem" class:on={groupFilter === g.name} onclick={() => pickGroup(g.name)}>
-          <span class="gn">{g.name}</span>
-          <span class="gc">{g.count}</span>
-        </button>
+        <!-- 一级：点名字过滤整组，点箭头展开子模块 -->
+        <div class="grow1">
+          <button class="gitem" class:on={groupFilter === g.name && subFilter === ''} onclick={() => pickGroup(g.name)}>
+            <span class="gn">{g.name}</span>
+            <span class="gc">{g.count}</span>
+          </button>
+          {#if g.subs.length > 1}
+            <button
+              class="gexp"
+              title={expanded[g.name] ? '收起子模块' : '展开子模块'}
+              onclick={() => (expanded = { ...expanded, [g.name]: !expanded[g.name] })}
+            >
+              {expanded[g.name] ? '▾' : '▸'}
+            </button>
+          {/if}
+        </div>
+        {#if expanded[g.name] && g.subs.length > 1}
+          {#each g.subs as s (s.name)}
+            <button
+              class="gitem sub"
+              class:on={groupFilter === g.name && subFilter === s.name}
+              onclick={() => pickSub(g.name, s.name)}
+            >
+              <span class="gn">{s.name}</span>
+              <span class="gc">{s.count}</span>
+            </button>
+          {/each}
+        {/if}
       {/each}
     </div>
 
@@ -508,6 +561,31 @@
     font-size: 10px;
     padding: 2px 6px;
   }
+  .grow1 {
+    display: flex;
+    align-items: stretch;
+  }
+  .grow1 .gitem {
+    flex: 1;
+    min-width: 0;
+  }
+  .gexp {
+    width: 1.2rem;
+    background: none;
+    border: none;
+    color: #5d7486;
+    cursor: pointer;
+    font-size: 10px;
+    padding: 0;
+  }
+  .gexp:hover {
+    color: #8aa4bb;
+  }
+  .gitem.sub {
+    padding-left: 1.4rem;
+    font-size: 10px;
+  }
+
   .gitem {
     display: flex;
     justify-content: space-between;
