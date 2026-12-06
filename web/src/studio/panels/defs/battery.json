@@ -2,20 +2,44 @@
   "id": "battery",
   "title": "电池监测",
   "vehicle": "ArduCopter",
-  "danger": "改电池参数会影响低压保护与失控保护。地面测试请先拆桨；改完先在地面看一遍电压读数与低压告警是否合理。",
+  "danger": "改电池参数会影响低压保护与失效保护。地面测试请先拆桨；改完先在地面看一遍电压读数与告警是否合理——**电压乘数（VOLT_MULT）填错会让飞控以为电量充足**，空中才发现就没救了。",
+  "note": "电压/电流的引脚与乘数是「校准出来的」，不是查表得来的。换电池/换电流计后必须重新校准，否则读数不可信。",
   "groups": [
     {
       "title": "主电池",
       "items": [
         { "param": "BATT_MONITOR", "type": "enum", "help": "0 = 关闭监测（下面几项随即失效）" },
+        { "param": "BATT_CAPACITY", "type": "number", "unit": "mAh", "min": 0, "max": 100000 },
+        { "param": "BATT_SERIAL_NUM", "type": "number", "min": -1, "max": 127, "help": "-1 = 自动" }
+      ]
+    },
+    {
+      "title": "电压与电流校准",
+      "items": [
+        { "param": "BATT_VOLT_PIN", "type": "number", "min": -1, "max": 16, "help": "电压检测引脚；-1 = 用默认" },
         {
-          "param": "BATT_CAPACITY",
+          "param": "BATT_VOLT_MULT",
           "type": "number",
-          "unit": "mAh",
           "min": 0,
-          "max": 100000,
-          "cond": { "param": "BATT_MONITOR", "neq": 0 }
+          "max": 100,
+          "step": 0.01,
+          "help": "**校准值**：万用表读数 ÷ 飞控读数 × 当前值"
         },
+        { "param": "BATT_CURR_PIN", "type": "number", "min": -1, "max": 16 },
+        {
+          "param": "BATT_AMP_PERVLT",
+          "type": "number",
+          "min": 0,
+          "max": 200,
+          "step": 0.01,
+          "help": "每伏对应多少安；0 = 不测电流"
+        },
+        { "param": "BATT_AMP_OFFSET", "type": "number", "min": -1, "max": 1, "step": 0.001, "help": "零电流时的偏移" }
+      ]
+    },
+    {
+      "title": "告警门限",
+      "items": [
         {
           "param": "BATT_ARM_VOLT",
           "type": "number",
@@ -23,16 +47,37 @@
           "min": 0,
           "max": 60,
           "step": 0.1,
-          "cond": { "param": "BATT_MONITOR", "neq": 0 }
+          "help": "低于此值不允许解锁"
         },
+        { "param": "BATT_ARM_MAH", "type": "number", "unit": "mAh", "min": 0, "max": 100000 },
         {
-          "param": "BATT_ARM_MAH",
+          "param": "BATT_LOW_VOLT",
           "type": "number",
-          "unit": "mAh",
+          "unit": "V",
           "min": 0,
-          "max": 100000,
-          "cond": { "param": "BATT_MONITOR", "neq": 0 }
-        }
+          "max": 60,
+          "step": 0.1,
+          "help": "低压告警门限"
+        },
+        { "param": "BATT_LOW_MAH", "type": "number", "unit": "mAh", "min": 0, "max": 100000 },
+        {
+          "param": "BATT_CRT_VOLT",
+          "type": "number",
+          "unit": "V",
+          "min": 0,
+          "max": 60,
+          "step": 0.1,
+          "help": "严重低压门限，触发失效保护"
+        },
+        { "param": "BATT_CRT_MAH", "type": "number", "unit": "mAh", "min": 0, "max": 100000 }
+      ]
+    },
+    {
+      "title": "失效保护动作",
+      "items": [
+        { "param": "BATT_FS_LOW_ACT", "type": "enum", "help": "0=无 1=Land 2=RTL 3=SmartRTL 4=SmartRTL或RTL 5=终止" },
+        { "param": "BATT_FS_CRT_ACT", "type": "enum", "help": "严重低压时的动作，通常比低压缩短" },
+        { "param": "BATT_FS_VOLTSRC", "type": "enum", "help": "0=原始电压 1=滤波后电压" }
       ]
     }
   ]

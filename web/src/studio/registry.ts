@@ -360,6 +360,15 @@ export const PANELS: readonly PanelSpec[] = [
     description: 'ATC_ANG_* 角度环增益；内环速率环在「PID 调参」面板'
   },
   {
+    type: 'def-rtl',
+    title: '返航行为',
+    defaultConfig: { def: 'rtl' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'RTL_* 高度/路径/速度；单位是厘米不是米'
+  },
+  {
     type: 'panel',
     title: '面板（可选定义）',
     // 保留这个通用入口：放了所有定义的下拉，方便临时切换
