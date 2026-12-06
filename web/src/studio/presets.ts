@@ -7,6 +7,7 @@
  *   规划      —— 画航线、上传、核对（地图占大头）。
  *   日志分析  —— 落地复盘，主角是日志面板与曲线。
  *   参数调校  —— 改参数时的专用台：PID/调参/EKF/串口，左侧参数树对照。
+ *   装机检查  —— 新机装好后的第一屏：向导 + 健康度 + 校准 + 遥控 + 电机。
  *   安全设置  —— 围栏/失效保护/飞行模式，起飞前逐项核对用。
  *
  * 每套只放这个场景真的会看的面板。加面板的成本很低（面板栏点一下），
@@ -171,6 +172,25 @@ export const PRESETS: readonly Preset[] = [
         'row',
         [0.25, 0.25, 0.25, 0.25],
         [panel('def-fence'), panel('def-failsafe'), panel('def-flight-modes'), panel('status')]
+      )
+    })
+  },
+  {
+    id: 'setup',
+    name: '装机检查',
+    build: () => ({
+      version: 1,
+      name: '装机检查',
+      // 新机组装完的第一屏。向导放最大——它是"告诉你下一步该做什么"的，
+      // 其余三块是它指向的工具（健康度看结果，校准/遥控/电机是它让你去做的动作）。
+      root: splitAt(
+        'row',
+        [0.36, 0.24, 0.4],
+        [
+          panel('wizard'),
+          panel('status'),
+          splitAt('column', [1, 1, 1], [panel('calib'), panel('rc'), panel('motortest')])
+        ]
       )
     })
   }
