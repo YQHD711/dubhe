@@ -55,7 +55,7 @@ impl Tlog {
             *m.entry(e.name.as_str()).or_insert(0) += 1;
         }
         let mut v: Vec<(String, usize)> = m.into_iter().map(|(k, n)| (k.to_string(), n)).collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
         v
     }
 
