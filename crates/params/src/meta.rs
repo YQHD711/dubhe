@@ -210,6 +210,11 @@ impl ParamIndex {
         self.params.iter()
     }
 
+    /// 按（字典序）位置取一条 —— WS 分页用，避免为每一页重新分配一次迭代器。
+    pub fn get_at(&self, i: usize) -> Option<&ParamMeta> {
+        self.params.get(i)
+    }
+
     /// 搜索 API（T1-001 验收项）。
     ///
     /// - 大小写不敏感；

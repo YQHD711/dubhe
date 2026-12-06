@@ -30,13 +30,18 @@
 
 ### `params.progress` —— 拉取进度（1 Hz 或每 100 条）
 ```json
-{ "type": "params.progress", "received": 1234, "total": 2800, "stage": "fetching" }
+{ "type": "params.progress", "received": 1234, "total": 1370, "stage": "fetching" }
 ```
-`stage`: `fetching` | `retrying` | `done`
+`stage`: `idle` | `fetching` | `retrying` | `done`
 
-### `params.meta` —— 元数据分页（每条 ≤ 200 个参数，避免单帧过大）
+> **`total` 的语义**（实测踩过）：飞控在第一条 `PARAM_VALUE` 里才告诉总数。
+> 在未知之前**不要**拿 pdef 的条数（5855）冒充，否则前端会先显示 `0/5855` 再跳成 `0/1370`。
+> 未知时用 `total: 0` + `stage: "fetching"`。
+> （实现里还加了 `idle`：从未开始拉取时用它，别把 idle 映射成 fetching。）
+
+### `params.meta` —— 元数据分页（每页 ≤ 200 个参数，避免单帧过大）
 ```json
-{ "type": "params.meta", "page": 0, "pages": 14, "items": [
+{ "type": "params.meta", "page": 0, "pages": 30, "items": [
   { "name": "ATC_RAT_RLL_P",
     "vehicle": "ArduCopter",
     "human_name": "Roll axis rate controller P gain",
@@ -45,16 +50,30 @@
     "units": "",
     "range": [0.0, 0.5],
     "increment": 0.005,
-    "bitmask": [],
-    "values": [] } ] }
+    "bitmask": [ { "bit": 0, "text": "Feedback from mid stick" } ],
+    "values":  [ { "value": 1.0, "text": "Shallow (45deg)" } ] } ] }
 ```
 
-### `params.values` —— 当前值（可增量）
+**`bitmask` / `values` 的元素结构是契约的一部分**（原版只写了空形态，实现时定的）：
+- `bitmask[]` = `{ bit: u8, text: string }`
+- `values[]`  = `{ value: f64, text: string }`
+
+前端按这个解析；要改只能改 `crates/server/src/params_ws.rs` 的 `meta_item_json`，并同步升版本。
+
+> **体积实测（重要）**：5855 条元数据 = **30 页 / 2.42 MB JSON**。
+> 比设计时的假设（2800 条 / 1.5 MB）大一倍——因为 `apm.pdef.xml` 含 `<libraries>` 段（5762 条），
+> 不只是机型参数（93 条）。局域网 418 ms 收完，但**在 iPad 上解析 2.4 MB JSON 是需要警惕的成本**。
+> 阶段 1 前端要么按需加载 `documentation`（最长字段），要么接受这个量级。
+
+### `params.values` —— 当前值（分帧推送）
 ```json
-{ "type": "params.values", "items": [
-  { "name": "ATC_RAT_RLL_P", "value": 0.135, "type": 9, "index": 0, "count": 2800 } ] }
+{ "type": "params.values", "chunk": 0, "chunks": 7, "items": [
+  { "name": "ATC_RAT_RLL_P", "value": 0.135, "type": 9, "index": 0, "count": 1370 } ] }
 ```
 `type` 是 `MAV_PARAM_TYPE`（9 = REAL32）。值为 **f32**，展示层按 `increment` 决定小数位。
+
+> `chunk` / `chunks` 是实现时补的（契约原版没有），用于让前端知道分了多少帧、是否收齐。
+> **向后兼容**：不认识的客户端忽略这两个字段即可。1370 条实测分 7 帧。
 
 ### `params.error`
 ```json
@@ -70,6 +89,6 @@
 2. **单位与范围来自 pdef.xml，不是猜的**；pdef 里没有就留空。
 3. 位掩码（`bitmask` 非空）必须按位编辑，不能当普通整数（PITFALLS D2）。
 4. 多实例参数（`BATT2_`、`INS3_`）在 UI 上必须带实例号（PITFALLS D3）。
-5. 搜索在**服务端**做（索引已建），客户端不要下载全量再本地过滤 —— 2800 条元数据约 1.5 MB JSON，
+5. 搜索在**服务端**做（索引已建），客户端不要下载全量再本地过滤 —— 实测 5855 条元数据 **2.42 MB**，
    在 iPad 上是明显负担。
 6. 阶段 1 服务端对 `params.set` 一律回 `{"code":"forbidden"}`，直到阶段 2 的写通道就绪。

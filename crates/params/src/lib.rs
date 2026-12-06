@@ -10,6 +10,10 @@
 //!    **与 MAVLink 编解码完全解耦**：只吃 [`IncomingParam`]、吐 [`ParamRequest`]，
 //!    因此可以脱网单测，gcsd 侧只需要做一层"消息 <-> 结构体"的搬运。
 //!
+//! 3. [`ParamsHandle`]（阶段 2 接线）：给 server 的 WS 连接用的只读共享视图
+//!    （元数据快照 / 值快照 / 服务端搜索 / 进度 / "重新拉全量"请求位），
+//!    与 gcsd 里那个 `&mut` 的 [`ParamService`] 通过 [`ParamsHandle::publish`] 单向同步。
+//!
 //! 单位与来源：所有字段直接来自 pdef.xml，不做任何单位换算（`units` 字段就是飞控固件里的原始单位，
 //! 例如 `Hz` / `m/s` / `centidegree`）。
 //!
@@ -17,11 +21,13 @@
 //! 的全量拉取方式（飞控收到后连续推送 `PARAM_VALUE`），逐条 `PARAM_REQUEST_READ` 只用作
 //! **缺失参数的重传兜底**，且并发窗口限制在 8–16 条。
 
+mod handle;
 mod meta;
 mod pdef;
 mod service;
 mod value;
 
+pub use handle::{ParamValue, ParamsHandle, ParamsProgress};
 pub use meta::{IndexStats, ParamIndex, ParamMeta, ParamRange, UserLevel};
 pub use pdef::{load_pdef_file, parse_pdef_str};
 pub use service::{

@@ -6,6 +6,7 @@
 //! 3. 把消息喂给 `telemetry` 聚合，再交给 `server` 推给浏览器
 //! 4. 断线重连
 
+mod params_link;
 mod synth;
 
 use std::net::SocketAddr;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
+use mav_core::MavMessage;
 use server::ServerConfig;
 use server::hub::Hub;
 use tracing::{error, info, warn};
@@ -58,6 +60,14 @@ struct Args {
     /// 起 Foxglove Studio 的实时数据源（默认关闭）。例：127.0.0.1:8765
     #[arg(long, value_name = "ADDR")]
     foxglove_listen: Option<SocketAddr>,
+
+    /// 关闭参数通道（默认开启：解析 pdef.xml 建索引，链路收到 PARAM_VALUE 就喂进去）
+    #[arg(long)]
+    no_params: bool,
+
+    /// 参数元数据 pdef.xml 路径（默认 data/apm.pdef.xml，ArduPilot 官方参数文档）
+    #[arg(long, value_name = "PATH", default_value = "data/apm.pdef.xml")]
+    pdef: PathBuf,
 }
 
 #[tokio::main]
@@ -82,6 +92,33 @@ async fn main() -> anyhow::Result<()> {
 
     let hub = Hub::new(4096);
 
+    // ---- 参数通道（阶段 1）----
+    // 元数据索引只建一次（release 约 25 ms / 5855 条），然后 clone 给链路任务与 server。
+    let params = if args.no_params {
+        info!("参数通道已关闭（--no-params）");
+        None
+    } else {
+        match params::load_pdef_file(&args.pdef) {
+            Ok(idx) => {
+                let handle = params::ParamsHandle::new(Arc::new(idx));
+                info!(
+                    pdef = %args.pdef.display(),
+                    meta = handle.meta_len(),
+                    "参数通道已就绪（WS 帧：params.list / params.search，写参数阶段 1 一律 forbidden）"
+                );
+                Some(handle)
+            }
+            Err(e) => {
+                warn!(
+                    error = %e,
+                    pdef = %args.pdef.display(),
+                    "参数元数据加载失败，参数通道关闭（遥测不受影响）"
+                );
+                None
+            }
+        }
+    };
+
     // ---- 录制 / Foxglove 实时数据源（可选）----
     // 必须在链路任务之前建好：链路一起来就会广播 status 控制帧，
     // 录制方要能收到第一条 "connecting"。
@@ -95,6 +132,7 @@ async fn main() -> anyhow::Result<()> {
         let ep = transport::Endpoint::from_str(&args.source)?;
         info!(endpoint = %ep, "链路端点");
         let hub = hub.clone();
+        let params = params.clone();
         let delay = Duration::from_secs_f64(args.reconnect_delay.max(0.2));
         tokio::spawn(async move {
             loop {
@@ -110,7 +148,7 @@ async fn main() -> anyhow::Result<()> {
                                 .to_string(),
                         );
                         // 会话停止时 rx 会关闭，循环自然退出
-                        if let Err(e) = pump(io, hub.clone()).await {
+                        if let Err(e) = pump(io, hub.clone(), params.clone()).await {
                             warn!(error = %e, "链路中断");
                         }
                         hub.broadcast_control(
@@ -133,6 +171,7 @@ async fn main() -> anyhow::Result<()> {
         token: args.token.clone(),
         web_dir: Some(args.web.clone()),
         push_hz: args.push_hz,
+        params: params.clone(),
     };
     if let Some(t) = &args.token {
         info!("已启用 token 鉴权（长度 {}）", t.len());
@@ -275,13 +314,32 @@ async fn start_recorder(args: &Args, hub: Arc<Hub>) -> anyhow::Result<Option<rec
 /// 链路失效的判定有两种：
 /// * `broadcast` 关闭 —— 会话任务全部退出
 /// * **5 秒没有心跳** —— 读任务死了但发送端还活着（TCP 半开、USB 拔出）
-async fn pump(io: Box<dyn transport::Duplex>, hub: Arc<Hub>) -> anyhow::Result<()> {
+async fn pump(
+    io: Box<dyn transport::Duplex>,
+    hub: Arc<Hub>,
+    params_handle: Option<params::ParamsHandle>,
+) -> anyhow::Result<()> {
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
     let counters = session.counters();
     let mut rx = session.subscribe();
     let mut sec = tokio::time::interval(Duration::from_secs(1));
     sec.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    // ---- 参数状态机（每条链路一份；重连即重置，值由 handle 保留到新链路覆盖）----
+    //
+    // ParamService 有状态（在途请求、重传计数、超时），所以它活在这里而不是 server 里；
+    // server 只拿到 ParamsHandle 的只读快照。
+    let mut param_svc = params_handle
+        .as_ref()
+        .map(|h| params::ParamService::new(h.snapshot_meta()));
+    let mut param_tick = tokio::time::interval(Duration::from_millis(200));
+    param_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    param_tick.tick().await; // 吃掉 tokio interval 的立即首次 tick
+    // 建链后先等 1 秒（5 × 200 ms）再拉参数：别和飞控刚连上时的数据流协商抢带宽
+    let mut autofetch_ticks: u32 = 5;
+    // 本次拉取的起始时刻（用于"全量拉取耗时"日志）
+    let mut fetch_started: Option<std::time::Instant> = None;
     // tokio 的 interval 第一次 tick 立即就绪。此时还没收到任何消息，
     // counters 里 last_heartbeat 是 None（age = INFINITY），会在建链瞬间
     // 误判"5 秒无心跳"并立刻断链。先把这个立即 tick 吃掉。
@@ -292,11 +350,61 @@ async fn pump(io: Box<dyn transport::Duplex>, hub: Arc<Hub>) -> anyhow::Result<(
         tokio::select! {
             frame = rx.recv() => {
                 match frame {
-                    Ok(f) => { hub.update(&f.msg).await; }
+                    Ok(f) => {
+                        hub.update(&f.msg).await;
+                        // 参数：喂状态机 + 更新给 server 的快照
+                        if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
+                            (param_svc.as_mut(), params_handle.as_ref(), &f.msg)
+                        {
+                            let incoming = params_link::incoming_from_value(d);
+                            svc.on_param_value(incoming.clone());
+                            handle.publish(incoming);
+                            handle.set_progress(progress_of(svc, handle.progress().total));
+                        }
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         warn!(skipped = n, "聚合跟不上，丢弃旧帧");
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            // ---- 参数：超时重传 / 补拉 / 处理 WS 侧"重新拉全量"请求 ----
+            _ = param_tick.tick(), if param_svc.is_some() => {
+                let (Some(svc), Some(handle)) = (param_svc.as_mut(), params_handle.as_ref())
+                else { continue };
+                if autofetch_ticks > 0 {
+                    autofetch_ticks -= 1;
+                    if autofetch_ticks == 0 {
+                        // 客户端可能已经先一步触发了拉取（params.list），别让飞控把列表
+                        // 从头再推一遍 —— 那会让前端看到进度条归零后重来。
+                        if handle.fetching() {
+                            info!("参数拉取已由客户端触发，跳过自动拉取");
+                        } else {
+                            info!("建链已稳定，开始拉取全量参数（PARAM_REQUEST_LIST）");
+                            handle.request_all();
+                        }
+                    }
+                }
+                if handle.take_fetch_request() {
+                    for req in svc.request_all() {
+                        send_param_request(&session, req).await;
+                    }
+                    fetch_started = Some(std::time::Instant::now());
+                }
+                for req in svc.poll() {
+                    send_param_request(&session, req).await;
+                }
+                handle.set_progress(progress_of(svc, handle.progress().total));
+                // 收齐（或放弃）时打一条带耗时与条数的日志，方便验收时直接抄数字
+                if svc.stage() == params::ParamStage::Done
+                    && let Some(started) = fetch_started.take()
+                {
+                    let (received, total) = svc.progress();
+                    info!(
+                        received, total,
+                        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                        "参数拉取结束"
+                    );
                 }
             }
             _ = sec.tick() => {
@@ -322,4 +430,33 @@ async fn pump(io: Box<dyn transport::Duplex>, hub: Arc<Hub>) -> anyhow::Result<(
         }
     }
     Ok(())
+}
+
+/// 把状态机的进度搬进共享句柄（server 的 1 Hz `params.progress` 就读它）。
+///
+/// `prev_total` 是句柄里上一次已知的总条数：飞控还没上报 `param_count` 时
+/// [`params::ParamService::target_count`] 会退回 pdef 条数（5855），那个数字发到前端
+/// 会让进度条先显示 0/5855 再跳回 0/1370。因此在"未知"阶段沿用上一次的真值（或 0）。
+fn progress_of(svc: &params::ParamService, prev_total: usize) -> params::ParamsProgress {
+    let (received, target) = svc.progress();
+    let total = if svc.declared_count() > 0 || target == 0 {
+        target
+    } else if prev_total > 0 {
+        prev_total
+    } else {
+        0
+    };
+    params::ParamsProgress {
+        received,
+        total,
+        stage: svc.stage(),
+    }
+}
+
+/// 发一条参数请求。目标 sys/comp 固定 1/1（ArduPilot 标准地址）。
+async fn send_param_request(session: &mav_core::MavSession, req: params::ParamRequest) {
+    let msg = params_link::request_to_msg(req, 1, 1);
+    if !session.send(msg).await {
+        warn!("参数请求发送失败（出站队列已关闭）");
+    }
 }

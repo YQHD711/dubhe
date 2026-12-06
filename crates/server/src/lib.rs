@@ -5,6 +5,7 @@
 //! 写参数。
 
 pub mod hub;
+pub mod params_ws;
 pub mod protocol;
 
 use std::path::PathBuf;
@@ -24,6 +25,8 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::{debug, info, warn};
 
 use crate::hub::Hub;
+use crate::params_ws::ParamClientMsg;
+use params::ParamsHandle;
 
 pub const SERVER_ID: &str = "gcsd/0.1.0";
 
@@ -44,12 +47,15 @@ pub struct ServerConfig {
     pub web_dir: Option<PathBuf>,
     /// 数据帧推送频率（Hz）。
     pub push_hz: f32,
+    /// 参数通道句柄；`None` = 不启用（`gcsd --no-params`）。
+    pub params: Option<ParamsHandle>,
 }
 
 #[derive(Clone)]
 struct AppState {
     hub: Arc<Hub>,
     token: Option<String>,
+    params: Option<ParamsHandle>,
 }
 
 pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> {
@@ -57,6 +63,7 @@ pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> 
     let state = AppState {
         hub: hub.clone(),
         token: cfg.token.clone(),
+        params: cfg.params.clone(),
     };
 
     let mut app = Router::new()
@@ -94,6 +101,9 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
     let mut frames = st.hub.subscribe_frames();
     let mut control = st.hub.subscribe_control();
     let mut authed = st.token.is_none();
+    // 只有主动发过 params.list / params.search 的客户端才收 1 Hz 参数进度，
+    // 避免给不关心参数的页面平白加压。
+    let mut params_subscribed = false;
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -125,6 +135,78 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             Ok(v) => v,
                             Err(_) => continue,
                         };
+
+                        // ---- 参数控制帧（proto/params.md，全走 JSON，不进二进制数据面）----
+                        if v
+                            .get("type")
+                            .and_then(|x| x.as_str())
+                            .is_some_and(|t| t.starts_with("params."))
+                        {
+                            if !authed {
+                                continue;
+                            }
+                            let Some(handle) = st.params.clone() else {
+                                let err = params_ws::error_frame(
+                                    "bad_request",
+                                    "本进程未启用参数通道（gcsd --no-params）",
+                                );
+                                if send_text(&mut socket, &err.to_string()).await.is_err() {
+                                    break;
+                                }
+                                continue;
+                            };
+                            match params_ws::parse_client_msg(&v) {
+                                Err(e) => {
+                                    let err = params_ws::error_frame("bad_request", e.message());
+                                    if send_text(&mut socket, &err.to_string()).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(None) => {
+                                    let err = params_ws::error_frame(
+                                        "bad_request",
+                                        "未知的参数帧，只支持 params.list / params.search / params.set",
+                                    );
+                                    if send_text(&mut socket, &err.to_string()).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(Some(ParamClientMsg::List)) => {
+                                    // 没拉全就顺手触发一次（gcsd 的链路任务消费这个请求位）。
+                                    // 已经在拉的时候不重复触发：否则飞控会把列表从头再推一遍，
+                                    // 前端进度条会莫名其妙归零。
+                                    if handle.requires_all() && !handle.fetching() {
+                                        handle.request_all();
+                                    }
+                                    params_subscribed = true;
+                                    if params_ws::stream_list(&mut socket, &handle)
+                                        .await
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                Ok(Some(ParamClientMsg::Search { q, limit })) => {
+                                    params_subscribed = true;
+                                    if params_ws::stream_search(&mut socket, &handle, &q, limit)
+                                        .await
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                Ok(Some(ParamClientMsg::Set { name, .. })) => {
+                                    // 阶段 1：写入一律 forbid（契约 §3.6）
+                                    warn!(name = %name, "收到 params.set，阶段 1 直接拒绝");
+                                    let err = params_ws::forbidden_frame();
+                                    if send_text(&mut socket, &err.to_string()).await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
                         match v.get("type").and_then(|x| x.as_str()).unwrap_or("") {
                             "auth" => {
                                 let got = v.get("token").and_then(|x| x.as_str()).unwrap_or("");
@@ -193,6 +275,11 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                     "uptime_s": st.hub.uptime_s(),
                 });
                 if send_text(&mut socket, &stats.to_string()).await.is_err() { break }
+                // 拉取期间按 1 Hz 推参数进度（proto/params.md §2：1 Hz 或每 100 条）
+                if params_subscribed && let Some(handle) = st.params.as_ref() {
+                    let prog = params_ws::progress_frame(&handle.progress());
+                    if send_text(&mut socket, &prog.to_string()).await.is_err() { break }
+                }
             }
         }
     }

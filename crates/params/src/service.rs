@@ -397,6 +397,15 @@ impl ParamService {
         }
     }
 
+    /// 飞控上报的参数总数（0 = 还没收到任何 `PARAM_VALUE`，未知）。
+    ///
+    /// 与 [`ParamService::target_count`] 的区别：后者在未知时会退回 pdef 条数
+    /// （6092/5855 这类数量级），适合做"进度分母"展示，但**不适合直接发给前端**——
+    /// 那会让 UI 先显示一个错的 5855，再跳回真实的 1370。
+    pub fn declared_count(&self) -> u16 {
+        self.declared_count
+    }
+
     /// 期望条数。
     pub fn target_count(&self) -> usize {
         if self.declared_count > 0 {

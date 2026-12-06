@@ -1,0 +1,426 @@
+//! 参数通道的 JSON 控制帧（契约：`proto/params.md` v1）。
+//!
+//! 为什么参数不走 `proto/frames.md` 的定长二进制帧：那是给 20–50 Hz 遥测用的；
+//! 参数是低频、大体积、带元数据，而且**必须能按需分页**，JSON 控制帧更合适。
+//!
+//! 本文件只做三件事：
+//! 1. 解析客户端帧（[`parse_client_msg`]）；
+//! 2. 编码服务端帧（meta / values / progress / error）并**分页**；
+//! 3. 把分页结果按帧推给 socket，**每页之间让出**（[`stream_list`] / [`stream_search`]）。
+//!
+//! 分页大小 200 是契约硬要求（`proto/params.md` §2：每条 ≤ 200 个参数，避免单帧过大）。
+//! 5855 条 pdef 元数据 ≈ 1.5 MB JSON，一次性推给 iPad 会明显拖慢首屏。
+
+use axum::extract::ws::{Message, WebSocket};
+use params::{ParamIndex, ParamMeta, ParamValue, ParamsHandle, ParamsProgress};
+use serde_json::{Value, json};
+
+/// 每页元数据条数上限（契约 §2）
+pub const META_PER_PAGE: usize = 200;
+/// `params.values` 每帧条数（契约没规定，沿用同一节奏，避免单帧过大）
+pub const VALUES_PER_CHUNK: usize = 200;
+/// 搜索默认返回条数
+pub const SEARCH_LIMIT_DEFAULT: usize = 50;
+/// 搜索条数上限（客户端传再大也夹到 200）
+pub const SEARCH_LIMIT_MAX: usize = 200;
+/// 每推这么多页就让出一次更长的 yield（给 axum 写缓冲与其它任务机会）
+const YIELD_EVERY_PAGES: usize = 8;
+
+/// 客户端 → 服务端（`proto/params.md` §1）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParamClientMsg {
+    /// `params.list`
+    List,
+    /// `params.search`
+    Search { q: String, limit: usize },
+    /// `params.set`（阶段 1 一律回 forbidden，这里只解析出来好回错误）
+    Set { name: String, value: f64 },
+}
+
+/// 解析失败原因 —— 统一映射成 `params.error` 的 `bad_request`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamMsgError {
+    /// `type` 字段缺失
+    MissingType,
+    /// `params.search` 缺 `q`
+    MissingQuery,
+    /// `limit` 不是正整数
+    BadLimit,
+    /// `params.set` 缺 `name`/`value`
+    BadSet,
+}
+
+impl ParamMsgError {
+    /// 给客户端的提示文本
+    pub fn message(&self) -> &'static str {
+        match self {
+            ParamMsgError::MissingType => "缺少 type 字段",
+            ParamMsgError::MissingQuery => "params.search 需要 q 字段",
+            ParamMsgError::BadLimit => "limit 必须是正整数",
+            ParamMsgError::BadSet => "params.set 需要 name 与 value",
+        }
+    }
+}
+
+/// 解析一条客户端 JSON 帧；不是参数帧时返回 `Ok(None)`（交给调用方按未知帧处理）。
+pub fn parse_client_msg(v: &Value) -> Result<Option<ParamClientMsg>, ParamMsgError> {
+    let Some(kind) = v.get("type").and_then(|x| x.as_str()) else {
+        return Err(ParamMsgError::MissingType);
+    };
+    let msg = match kind {
+        "params.list" => ParamClientMsg::List,
+        "params.search" => {
+            let q = v
+                .get("q")
+                .and_then(|x| x.as_str())
+                .ok_or(ParamMsgError::MissingQuery)?;
+            let limit = match v.get("limit") {
+                None | Some(Value::Null) => SEARCH_LIMIT_DEFAULT,
+                Some(x) => {
+                    // 只接受正整数；浮点（如 200.0）也放过，避免前端 JSON 数字类型抖动
+                    let n = x
+                        .as_u64()
+                        .or_else(|| x.as_f64().filter(|f| *f > 0.0).map(|f| f as u64))
+                        .ok_or(ParamMsgError::BadLimit)?;
+                    if n == 0 {
+                        return Err(ParamMsgError::BadLimit);
+                    }
+                    (n as usize).min(SEARCH_LIMIT_MAX)
+                }
+            };
+            ParamClientMsg::Search {
+                q: q.to_string(),
+                limit,
+            }
+        }
+        "params.set" => {
+            let name = v
+                .get("name")
+                .and_then(|x| x.as_str())
+                .ok_or(ParamMsgError::BadSet)?;
+            let value = v
+                .get("value")
+                .and_then(|x| x.as_f64())
+                .ok_or(ParamMsgError::BadSet)?;
+            ParamClientMsg::Set {
+                name: name.to_string(),
+                value,
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(msg))
+}
+
+/// 需要多少页（`total` 条 / 每页 `per_page` 条）。0 条 → 0 页。
+pub fn page_count(total: usize, per_page: usize) -> usize {
+    let per_page = per_page.max(1);
+    total.div_ceil(per_page)
+}
+
+/// 单条元数据的 JSON 形态（`proto/params.md` §2 `params.meta.items[]`）。
+///
+/// 字段缺失的约定：`vehicle` / `range` / `increment` 没有就给 `null`，
+/// `units` 没有给空串（契约示例里就是 `""`），数组类字段给空数组。
+pub fn meta_item_json(m: &ParamMeta) -> Value {
+    json!({
+        "name": m.name,
+        "vehicle": m.vehicle,
+        "human_name": m.human_name,
+        "documentation": m.documentation,
+        "user": user_str(m),
+        "units": m.units.clone().unwrap_or_default(),
+        "range": m.range.map(|r| json!([r.min, r.max])),
+        "increment": m.increment,
+        // TODO(unknown-spec)：契约只给了 "bitmask": [] 的空形态，没定义元素结构。
+        // 这里取 {bit, text}；若前端改用别的位置，只改这一个函数。
+        "bitmask": m.bitmask.iter().map(|(bit, text)| json!({"bit": bit, "text": text})).collect::<Vec<_>>(),
+        // TODO(unknown-spec)：同上，取 {value, text}。
+        "values": m.values.iter().map(|(v, text)| json!({"value": v, "text": text})).collect::<Vec<_>>(),
+    })
+}
+
+fn user_str(m: &ParamMeta) -> String {
+    use params::UserLevel;
+    match &m.user_level {
+        UserLevel::Standard => "Standard".to_string(),
+        UserLevel::Advanced => "Advanced".to_string(),
+        UserLevel::Mandatory => "Mandatory".to_string(),
+        UserLevel::Other(s) => s.clone(),
+    }
+}
+
+/// `params.meta` 帧（单页）。
+pub fn meta_frame(page: usize, pages: usize, items: &[Value]) -> Value {
+    json!({"type": "params.meta", "page": page, "pages": pages, "items": items})
+}
+
+/// `params.meta` 帧（按索引直接取第 `page` 页）。
+pub fn meta_page(index: &ParamIndex, page: usize, per_page: usize) -> Value {
+    let per_page = per_page.clamp(1, META_PER_PAGE);
+    let pages = page_count(index.len(), per_page);
+    let start = page * per_page;
+    let mut items = Vec::with_capacity(per_page);
+    for i in start..(start + per_page).min(index.len()) {
+        if let Some(m) = index.get_at(i) {
+            items.push(meta_item_json(m));
+        }
+    }
+    meta_frame(page, pages, &items)
+}
+
+/// `params.values` 帧（单块）。
+pub fn values_frame(chunk: usize, chunks: usize, items: &[ParamValue]) -> Value {
+    json!({
+        "type": "params.values",
+        "chunk": chunk,
+        "chunks": chunks,
+        "items": items.iter().map(|v| json!({
+            "name": v.name,
+            "value": v.value,
+            "type": v.param_type.as_u8(),
+            "index": v.index,
+            "count": v.count,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// `params.progress` 帧。
+pub fn progress_frame(p: &ParamsProgress) -> Value {
+    json!({
+        "type": "params.progress",
+        "received": p.received,
+        "total": p.total,
+        "stage": p.stage_str(),
+    })
+}
+
+/// `params.error` 帧。
+pub fn error_frame(code: &str, message: &str) -> Value {
+    json!({"type": "params.error", "code": code, "message": message})
+}
+
+/// 阶段 1 的 `params.set` 一律回这个（契约 §3.6：不要偷偷实现写入）。
+pub fn forbidden_frame() -> Value {
+    error_frame(
+        "forbidden",
+        "阶段 1 不支持写参数（params.set 将在阶段 2 启用）",
+    )
+}
+
+async fn send_json(socket: &mut WebSocket, v: &Value) -> Result<(), axum::Error> {
+    socket.send(Message::Text(v.to_string().into())).await
+}
+
+/// 推全量：先推一条 progress，再分页推 meta，再分块推 values，最后再推一条 progress。
+///
+/// **每页之间让出**：`yield_now()` 让 axum 把已写的数据真正刷出去，
+/// 也给遥测广播分支机会运行 —— 否则 30 页一口气推完会短暂饿死其它 select 分支。
+pub async fn stream_list(socket: &mut WebSocket, handle: &ParamsHandle) -> Result<(), axum::Error> {
+    send_json(socket, &progress_frame(&handle.progress())).await?;
+
+    let index = handle.snapshot_meta();
+    let pages = page_count(index.len(), META_PER_PAGE);
+    for page in 0..pages {
+        let frame = meta_page(&index, page, META_PER_PAGE);
+        send_json(socket, &frame).await?;
+        if (page + 1) % YIELD_EVERY_PAGES == 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    let values = handle.snapshot_values();
+    let chunks = page_count(values.len(), VALUES_PER_CHUNK).max(1);
+    for chunk in 0..chunks {
+        let start = chunk * VALUES_PER_CHUNK;
+        if start >= values.len() {
+            break;
+        }
+        let end = (start + VALUES_PER_CHUNK).min(values.len());
+        let frame = values_frame(chunk, chunks, &values[start..end]);
+        send_json(socket, &frame).await?;
+        tokio::task::yield_now().await;
+    }
+
+    send_json(socket, &progress_frame(&handle.progress())).await?;
+    Ok(())
+}
+
+/// 推搜索结果：**单帧**（limit 已夹到 ≤200，不需要分页）。
+pub async fn stream_search(
+    socket: &mut WebSocket,
+    handle: &ParamsHandle,
+    q: &str,
+    limit: usize,
+) -> Result<(), axum::Error> {
+    let limit = limit.clamp(1, SEARCH_LIMIT_MAX);
+    let hits = handle.search(q, limit);
+    let items: Vec<Value> = hits.iter().map(meta_item_json).collect();
+    let frame = meta_frame(0, 1, &items);
+    send_json(socket, &frame).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use params::parse_pdef_str;
+
+    fn index_with(n: usize) -> ParamIndex {
+        let mut xml =
+            String::from("<?xml version=\"1.0\"?><paramfile><libraries><parameters name=\"T_\">");
+        for i in 0..n {
+            xml.push_str(&format!(
+                "<param humanName=\"P {i}\" name=\"T_P{i:04}\" documentation=\"d\" user=\"Standard\"><field name=\"Units\">m</field></param>"
+            ));
+        }
+        xml.push_str("</parameters></libraries></paramfile>");
+        parse_pdef_str(&xml).expect("合成 pdef 解析失败")
+    }
+
+    #[test]
+    fn parses_list() {
+        let v: Value = serde_json::from_str(r#"{"type":"params.list"}"#).unwrap();
+        assert_eq!(parse_client_msg(&v).unwrap(), Some(ParamClientMsg::List));
+    }
+
+    #[test]
+    fn parses_search_with_default_and_clamped_limit() {
+        let v: Value = serde_json::from_str(r#"{"type":"params.search","q":"ATC_"}"#).unwrap();
+        assert_eq!(
+            parse_client_msg(&v).unwrap(),
+            Some(ParamClientMsg::Search {
+                q: "ATC_".into(),
+                limit: SEARCH_LIMIT_DEFAULT
+            })
+        );
+
+        // 超上限夹到 200
+        let v: Value =
+            serde_json::from_str(r#"{"type":"params.search","q":"A","limit":9999}"#).unwrap();
+        assert_eq!(
+            parse_client_msg(&v).unwrap(),
+            Some(ParamClientMsg::Search {
+                q: "A".into(),
+                limit: SEARCH_LIMIT_MAX
+            })
+        );
+
+        // 浮点数字也接受（前端 JSON 序列化可能给 200.0）
+        let v: Value =
+            serde_json::from_str(r#"{"type":"params.search","q":"A","limit":200.0}"#).unwrap();
+        assert_eq!(
+            parse_client_msg(&v).unwrap(),
+            Some(ParamClientMsg::Search {
+                q: "A".into(),
+                limit: 200
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_bad_search_frame() {
+        let v: Value = serde_json::from_str(r#"{"type":"params.search"}"#).unwrap();
+        assert_eq!(parse_client_msg(&v), Err(ParamMsgError::MissingQuery));
+        let v: Value =
+            serde_json::from_str(r#"{"type":"params.search","q":"A","limit":0}"#).unwrap();
+        assert_eq!(parse_client_msg(&v), Err(ParamMsgError::BadLimit));
+        let v: Value =
+            serde_json::from_str(r#"{"type":"params.search","q":"A","limit":"x"}"#).unwrap();
+        assert_eq!(parse_client_msg(&v), Err(ParamMsgError::BadLimit));
+    }
+
+    #[test]
+    fn parses_set_but_server_still_forbids() {
+        let v: Value =
+            serde_json::from_str(r#"{"type":"params.set","name":"ATC_RAT_RLL_P","value":0.15}"#)
+                .unwrap();
+        assert_eq!(
+            parse_client_msg(&v).unwrap(),
+            Some(ParamClientMsg::Set {
+                name: "ATC_RAT_RLL_P".into(),
+                value: 0.15
+            })
+        );
+        let f = forbidden_frame();
+        assert_eq!(f["type"], "params.error");
+        assert_eq!(f["code"], "forbidden");
+    }
+
+    #[test]
+    fn non_param_frames_are_not_ours() {
+        let v: Value = serde_json::from_str(r#"{"type":"ping","t":1}"#).unwrap();
+        assert_eq!(parse_client_msg(&v).unwrap(), None);
+        let v: Value = serde_json::from_str(r#"{"t":1}"#).unwrap();
+        assert!(parse_client_msg(&v).is_err());
+    }
+
+    #[test]
+    fn page_boundaries() {
+        // 0 条：0 页（解析器不接受空 pdef，这里直接测分页函数）
+        assert_eq!(page_count(0, META_PER_PAGE), 0);
+        assert_eq!(page_count(1, META_PER_PAGE), 1);
+        assert_eq!(page_count(199, META_PER_PAGE), 1);
+        assert_eq!(page_count(201, META_PER_PAGE), 2);
+
+        // 正好 200 条：1 页，整页填满
+        let idx = index_with(200);
+        assert_eq!(page_count(idx.len(), META_PER_PAGE), 1);
+        let p0 = meta_page(&idx, 0, META_PER_PAGE);
+        assert_eq!(p0["pages"], 1);
+        assert_eq!(p0["page"], 0);
+        assert_eq!(p0["items"].as_array().unwrap().len(), 200);
+
+        // 2001 条：11 页，最后一页 1 条
+        let idx = index_with(2001);
+        assert_eq!(page_count(idx.len(), META_PER_PAGE), 11);
+        let last = meta_page(&idx, 10, META_PER_PAGE);
+        assert_eq!(last["pages"], 11);
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        // 越界页给空 items（不 panic）
+        let over = meta_page(&idx, 11, META_PER_PAGE);
+        assert_eq!(over["items"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn meta_item_matches_contract_shape() {
+        let idx = index_with(1);
+        let m = idx.get_at(0).unwrap();
+        let v = meta_item_json(m);
+        for key in [
+            "name",
+            "vehicle",
+            "human_name",
+            "documentation",
+            "user",
+            "units",
+            "range",
+            "increment",
+            "bitmask",
+            "values",
+        ] {
+            assert!(v.get(key).is_some(), "缺少字段 {key}");
+        }
+        assert_eq!(v["units"], "m");
+        assert_eq!(v["range"], Value::Null);
+        assert_eq!(v["increment"], Value::Null);
+        assert_eq!(v["vehicle"], Value::Null);
+        assert_eq!(v["user"], "Standard");
+    }
+
+    #[test]
+    fn values_frame_shape() {
+        let v = ParamValue {
+            name: "ATC_RAT_RLL_P".into(),
+            value: 0.135,
+            param_type: params::ParamType::Real32,
+            index: 0,
+            count: 1370,
+        };
+        let f = values_frame(0, 1, std::slice::from_ref(&v));
+        let item = &f["items"][0];
+        assert_eq!(item["name"], "ATC_RAT_RLL_P");
+        assert_eq!(item["type"], 9);
+        assert_eq!(item["count"], 1370);
+        assert!((item["value"].as_f64().unwrap() - 0.135).abs() < 1e-6);
+    }
+}
