@@ -19,6 +19,7 @@ import PanelEditor from './panels/dsl/PanelEditor.svelte';
 import LogPanel from './panels/LogPanel.svelte';
 import ParamBackupPanel from './panels/ParamBackupPanel.svelte';
 import ActionsPanel from './panels/ActionsPanel.svelte';
+import StatusPanel from './panels/StatusPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -54,6 +55,15 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'status',
+    title: '状态总览',
+    defaultConfig: {},
+    component: StatusPanel as unknown as Component<PanelProps>,
+    // 5 Hz 轮询 + 阈值判定，低频
+    highFrequency: false,
+    description: '链路/电池/GPS/EKF/振动/导航/环境 七组健康度，超阈值变黄变红'
   },
   {
     type: 'actions',
