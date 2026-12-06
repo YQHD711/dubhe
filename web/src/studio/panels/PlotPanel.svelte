@@ -96,7 +96,10 @@
     });
     const usable = cols.filter((c): c is { name: string; data: { t: number[]; v: number[] } } => c.data !== null);
     if (usable.length === 0) {
-      exportNote = '缓冲里还没有数据';
+      exportNote =
+        series.length === 0
+          ? '还没选曲线 —— 先用上方的「+ 字段」加一条'
+          : '缓冲里还没有采样点 —— 曲线在画吗？没画说明字段没在推送';
       return;
     }
     // 取最短长度，保证每行都完整（各序列采样时刻不同，长度通常差几条）

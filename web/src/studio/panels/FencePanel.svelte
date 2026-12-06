@@ -10,7 +10,7 @@
    * 实际上不打开 FENCE_ENABLE 什么都不会发生。所以面板顶部单独强调这一条。
    */
   import { onMount } from 'svelte';
-  import { acquireParams, getParamMeta, getParamValue, submitWrite, writeStateOf } from '../paramsFeed';
+  import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
 
   const REFRESH_MS = 400;
 
@@ -113,7 +113,14 @@
   {/if}
 
   {#if !ready}
-    <div class="empty">还没有参数（等参数拉取完成）</div>
+    <div class="empty">
+      {#if paramsState.stage === 'idle'}
+        未连接飞控 —— 围栏参数需要从飞控读取，连上后会自动出现。
+      {:else}
+        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），完成后这里会显示围栏参数。
+        {#if paramsState.stage === 'retrying'}（正在重试缺失项）{/if}
+      {/if}
+    </div>
   {:else}
     {#each rows as r (r.param)}
       <div class="item">

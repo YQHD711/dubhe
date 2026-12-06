@@ -9,7 +9,7 @@
    * 范围可能不同，硬编码会让人撞到"拖到底还是不够"或"一拖就超限被飞控取整"。
    */
   import { onMount } from 'svelte';
-  import { acquireParams, getParamMeta, getParamValue, submitWrite, writeStateOf } from '../paramsFeed';
+  import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
 
   const REFRESH_MS = 300;
 
@@ -120,7 +120,13 @@
   <div class="warn">每次只改**一个**轴、**一项**，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。</div>
 
   {#if !loaded}
-    <div class="empty">还没有参数（等参数拉取完成）</div>
+    <div class="empty">
+      {#if paramsState.stage === 'idle'}
+        未连接飞控 —— PID 参数需要从飞控读取，连上后会自动出现。
+      {:else}
+        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），完成后这里会显示三轴滑块。
+      {/if}
+    </div>
   {:else}
     {#each axes as ax (ax.title)}
       {#if ax.rows.length > 0}
