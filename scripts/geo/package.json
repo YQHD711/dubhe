@@ -1,0 +1,18 @@
+{
+  "name": "rgcs-geo-probe",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "provider 坐标系实测探针（T0-015）",
+  "scripts": {
+    "probe": "node probe.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.34.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "sharp"
+    ]
+  }
+}

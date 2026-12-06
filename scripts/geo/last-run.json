@@ -1,0 +1,942 @@
+{
+  "ranAt": "2026-12-06T07:20:51.542Z",
+  "z": 15,
+  "gcj": [
+    {
+      "point": "beijing",
+      "wgs84": {
+        "lat": 39.9087,
+        "lon": 116.3975
+      },
+      "gcj02": {
+        "lat": 39.91010349934476,
+        "lon": 116.40374357265176
+      },
+      "shifted": true,
+      "meters": {
+        "north": 155.19053654658626,
+        "east": 533.1385509939518,
+        "distance": 555.2664380183155
+      },
+      "bearingDeg": 73.77032591388956
+    },
+    {
+      "point": "wuhan",
+      "wgs84": {
+        "lat": 30.5928,
+        "lon": 114.3055
+      },
+      "gcj02": {
+        "lat": 30.590390564305725,
+        "lon": 114.31094488843175
+      },
+      "shifted": true,
+      "meters": {
+        "north": -266.4209424589434,
+        "east": 521.7560125964334,
+        "distance": 585.840810511901
+      },
+      "bearingDeg": 117.04992983011527
+    },
+    {
+      "point": "zurich",
+      "wgs84": {
+        "lat": 47.3977,
+        "lon": 8.5456
+      },
+      "gcj02": {
+        "lat": 47.3977,
+        "lon": 8.5456
+      },
+      "shifted": false,
+      "meters": {
+        "north": 0,
+        "east": 0,
+        "distance": 0
+      },
+      "bearingDeg": 0
+    }
+  ],
+  "offsets": [
+    {
+      "point": "beijing",
+      "provider": "osm-fr-hot",
+      "z": 15,
+      "measured": {
+        "dx": 0,
+        "dy": 0
+      },
+      "predictedGcj": {
+        "dx": 145.4857874866575,
+        "dy": -42.63540008524433
+      },
+      "residualWgs84Px": 0,
+      "residualGcjPx": 151.60439209020865,
+      "method": "water",
+      "ncc": 0.7484990819513848,
+      "peakRatio": 1.3475156683738276,
+      "votes": "gray:WGS edge:WGS water:WGS",
+      "byVote": "WGS84",
+      "agree": "3/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.3035219817218597,
+          "peakRatio": 1.8834809483384365,
+          "nccWgs84": 0.3035219817218597,
+          "nccGcj02": 0.010496347893796446,
+          "valid": true
+        },
+        "edge": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.2235439833549312,
+          "peakRatio": 2.338787110121443,
+          "nccWgs84": 0.2235439833549312,
+          "nccGcj02": -0.006999804538001563,
+          "valid": true
+        },
+        "water": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.7484990819513848,
+          "peakRatio": 1.3475156683738276,
+          "nccWgs84": 0.7484990819513848,
+          "nccGcj02": 0.00794389238828264,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26978,
+        "y": 12416
+      },
+      "verdict": "WGS84(3/3)"
+    },
+    {
+      "point": "beijing",
+      "provider": "amap-road",
+      "z": 15,
+      "measured": {
+        "dx": 145,
+        "dy": -43
+      },
+      "predictedGcj": {
+        "dx": 145.4857874866575,
+        "dy": -42.63540008524433
+      },
+      "residualWgs84Px": 151.24152868838638,
+      "residualGcjPx": 0.6073899736025072,
+      "method": "water",
+      "ncc": 0.6675328813578727,
+      "peakRatio": 1.2383402085835165,
+      "votes": "gray:GCJ edge:GCJ water:GCJ",
+      "byVote": "GCJ-02",
+      "agree": "3/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": 146,
+          "dy": -43,
+          "ncc": 0.10847742327424906,
+          "peakRatio": 1.4986474329047126,
+          "nccWgs84": 0.006233135847666419,
+          "nccGcj02": 0.10836951166646785,
+          "valid": true
+        },
+        "edge": {
+          "dx": 145,
+          "dy": -45,
+          "ncc": 0.06586369548966715,
+          "peakRatio": 1.4695186136383958,
+          "nccWgs84": -0.008245675327520189,
+          "nccGcj02": 0.06508452516608225,
+          "valid": true
+        },
+        "water": {
+          "dx": 145,
+          "dy": -43,
+          "ncc": 0.6675328813578727,
+          "peakRatio": 1.2383402085835165,
+          "nccWgs84": 0.002294233777439531,
+          "nccGcj02": 0.6675328813578727,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26978,
+        "y": 12416
+      },
+      "verdict": "GCJ-02(3/3)"
+    },
+    {
+      "point": "beijing",
+      "provider": "amap-sat",
+      "z": 15,
+      "measured": {
+        "dx": 159,
+        "dy": -66
+      },
+      "predictedGcj": {
+        "dx": 145.4857874866575,
+        "dy": -42.63540008524433
+      },
+      "residualWgs84Px": 172.15400082484285,
+      "residualGcjPx": 26.991451777042,
+      "method": "edge",
+      "ncc": 0.03492473740868015,
+      "peakRatio": 1.0471492934032727,
+      "votes": "gray:弱 edge:弱 water:弱",
+      "byVote": "不确定",
+      "agree": "2/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": 144,
+          "dy": -48,
+          "ncc": 0.09252348312403277,
+          "peakRatio": 1.3153064209626735,
+          "nccWgs84": 0.0008041022668843231,
+          "nccGcj02": 0.019021491374011403,
+          "valid": true
+        },
+        "edge": {
+          "dx": 159,
+          "dy": -66,
+          "ncc": 0.03492473740868015,
+          "peakRatio": 1.0471492934032727,
+          "nccWgs84": 0.005158420231665947,
+          "nccGcj02": 0.025711288355890274,
+          "valid": true
+        },
+        "water": {
+          "dx": -169,
+          "dy": -256,
+          "ncc": 0.028934787426985936,
+          "peakRatio": 1.092105838846871,
+          "nccWgs84": -0.009744077936073495,
+          "nccGcj02": 0.009493705271311917,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26978,
+        "y": 12416
+      },
+      "verdict": "倾向GCJ-02(盲搜27px)"
+    },
+    {
+      "point": "beijing",
+      "provider": "esri-world-imagery",
+      "z": 15,
+      "measured": {
+        "dx": 17,
+        "dy": -23
+      },
+      "predictedGcj": {
+        "dx": 145.4857874866575,
+        "dy": -42.63540008524433
+      },
+      "residualWgs84Px": 28.600699292150182,
+      "residualGcjPx": 129.97748467551648,
+      "method": "edge",
+      "ncc": 0.030411107968987907,
+      "peakRatio": 1.0047688677449547,
+      "votes": "gray:弱 edge:弱 water:WGS",
+      "byVote": "WGS84",
+      "agree": "1/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": -30,
+          "dy": 6,
+          "ncc": 0.045525536727886146,
+          "peakRatio": 1.02342694615552,
+          "nccWgs84": -0.001917680918987078,
+          "nccGcj02": -0.004609427519373656,
+          "valid": true
+        },
+        "edge": {
+          "dx": 17,
+          "dy": -23,
+          "ncc": 0.030411107968987907,
+          "peakRatio": 1.0047688677449547,
+          "nccWgs84": 0.03850776649754769,
+          "nccGcj02": 0.010300694215316457,
+          "valid": true
+        },
+        "water": {
+          "dx": 0,
+          "dy": -1,
+          "ncc": 0.18183590803353694,
+          "peakRatio": 1.182610044754194,
+          "nccWgs84": 0.1814043959900819,
+          "nccGcj02": -0.01571757202929208,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26978,
+        "y": 12416
+      },
+      "verdict": "倾向WGS84(盲搜29px)"
+    },
+    {
+      "point": "wuhan",
+      "provider": "osm-fr-hot",
+      "z": 15,
+      "measured": {
+        "dx": 0,
+        "dy": 0
+      },
+      "predictedGcj": {
+        "dx": 126.87509627174586,
+        "dy": 65.22169199120253
+      },
+      "residualWgs84Px": 0,
+      "residualGcjPx": 142.65748897327498,
+      "method": "water",
+      "ncc": 0.9311384783023867,
+      "peakRatio": 1.045210742544115,
+      "votes": "gray:WGS edge:WGS water:WGS",
+      "byVote": "WGS84",
+      "agree": "3/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.38153342011930047,
+          "peakRatio": 1.4585804299975969,
+          "nccWgs84": 0.38153342011930047,
+          "nccGcj02": 0.07799025988200105,
+          "valid": true
+        },
+        "edge": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.32116083369489007,
+          "peakRatio": 2.256158576254326,
+          "nccWgs84": 0.32116083369489007,
+          "nccGcj02": 0.027835996913528938,
+          "valid": true
+        },
+        "water": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.9311384783023867,
+          "peakRatio": 1.045210742544115,
+          "nccWgs84": 0.9311384783023867,
+          "nccGcj02": 0.3065029568531638,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26788,
+        "y": 13456
+      },
+      "verdict": "WGS84(3/3)"
+    },
+    {
+      "point": "wuhan",
+      "provider": "amap-road",
+      "z": 15,
+      "measured": {
+        "dx": 127,
+        "dy": 64
+      },
+      "predictedGcj": {
+        "dx": 126.87509627174586,
+        "dy": 65.22169199120253
+      },
+      "residualWgs84Px": 142.2146265332789,
+      "residualGcjPx": 1.2280603660652005,
+      "method": "water",
+      "ncc": 0.8702598006917747,
+      "peakRatio": 1.0398047890124882,
+      "votes": "gray:GCJ edge:GCJ water:GCJ",
+      "byVote": "GCJ-02",
+      "agree": "3/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": 129,
+          "dy": 65,
+          "ncc": 0.1735722946697925,
+          "peakRatio": 1.151581044750733,
+          "nccWgs84": 0.0496213496344676,
+          "nccGcj02": 0.171884117888276,
+          "valid": true
+        },
+        "edge": {
+          "dx": 126,
+          "dy": 62,
+          "ncc": 0.13110933851283274,
+          "peakRatio": 1.5739738202630036,
+          "nccWgs84": 0.030835591262938344,
+          "nccGcj02": 0.12593679742930122,
+          "valid": true
+        },
+        "water": {
+          "dx": 127,
+          "dy": 64,
+          "ncc": 0.8702598006917747,
+          "peakRatio": 1.0398047890124882,
+          "nccWgs84": 0.3301768372512902,
+          "nccGcj02": 0.8698583229244903,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26788,
+        "y": 13456
+      },
+      "verdict": "GCJ-02(3/3)"
+    },
+    {
+      "point": "wuhan",
+      "provider": "amap-sat",
+      "z": 15,
+      "measured": {
+        "dx": 124,
+        "dy": 48
+      },
+      "predictedGcj": {
+        "dx": 126.87509627174586,
+        "dy": 65.22169199120253
+      },
+      "residualWgs84Px": 132.9661611087573,
+      "residualGcjPx": 17.460035899495065,
+      "method": "edge",
+      "ncc": 0.15111104065814884,
+      "peakRatio": 1.022857201541501,
+      "votes": "gray:弱 edge:GCJ water:—",
+      "byVote": "GCJ-02",
+      "agree": "1/2",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": -185,
+          "dy": -196,
+          "ncc": 0.04312079408982949,
+          "peakRatio": 1.0358030219674896,
+          "nccWgs84": -0.05983848058605351,
+          "nccGcj02": -0.050133479235290074,
+          "valid": true
+        },
+        "edge": {
+          "dx": 124,
+          "dy": 48,
+          "ncc": 0.15111104065814884,
+          "peakRatio": 1.022857201541501,
+          "nccWgs84": 0.06976029422473792,
+          "nccGcj02": 0.132787663599888,
+          "valid": true
+        },
+        "water": {
+          "dx": -249,
+          "dy": 187,
+          "ncc": -0.01971530190485485,
+          "peakRatio": null,
+          "nccWgs84": -0.05896188912397494,
+          "nccGcj02": -0.061819336673178835,
+          "valid": false
+        }
+      },
+      "tile": {
+        "x": 26788,
+        "y": 13456
+      },
+      "verdict": "倾向GCJ-02(盲搜17px)"
+    },
+    {
+      "point": "wuhan",
+      "provider": "esri-world-imagery",
+      "z": 15,
+      "measured": {
+        "dx": -7,
+        "dy": 38
+      },
+      "predictedGcj": {
+        "dx": 126.87509627174586,
+        "dy": 65.22169199120253
+      },
+      "residualWgs84Px": 38.63935817272331,
+      "residualGcjPx": 136.6146475186066,
+      "method": "edge",
+      "ncc": 0.1605756964033927,
+      "peakRatio": 1.003140315354821,
+      "votes": "gray:弱 edge:WGS water:弱",
+      "byVote": "WGS84",
+      "agree": "1/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": -213,
+          "dy": -256,
+          "ncc": 0.029705454321134445,
+          "peakRatio": 1.0381981722520806,
+          "nccWgs84": -0.04408235487901189,
+          "nccGcj02": -0.0587301092405733,
+          "valid": true
+        },
+        "edge": {
+          "dx": -7,
+          "dy": 38,
+          "ncc": 0.1605756964033927,
+          "peakRatio": 1.003140315354821,
+          "nccWgs84": 0.15538668282398932,
+          "nccGcj02": 0.059679792362482754,
+          "valid": true
+        },
+        "water": {
+          "dx": 256,
+          "dy": 181,
+          "ncc": 0.013519891192145781,
+          "peakRatio": 1.2550136382221653,
+          "nccWgs84": -0.02070172072884394,
+          "nccGcj02": -0.011445331900362477,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 26788,
+        "y": 13456
+      },
+      "verdict": "倾向WGS84(盲搜39px)"
+    },
+    {
+      "point": "zurich",
+      "provider": "osm-fr-hot",
+      "z": 15,
+      "measured": {
+        "dx": 0,
+        "dy": 0
+      },
+      "predictedGcj": {
+        "dx": 0,
+        "dy": 0
+      },
+      "residualWgs84Px": 0,
+      "residualGcjPx": 0,
+      "method": "water",
+      "ncc": 0.5102556168579339,
+      "peakRatio": 1.82452406773082,
+      "votes": "gray:平 edge:平 water:平",
+      "byVote": "不确定",
+      "agree": "3/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": 0,
+          "dy": -1,
+          "ncc": 0.2924654664628487,
+          "peakRatio": 1.836887743556757,
+          "nccWgs84": 0.28593795500441843,
+          "nccGcj02": 0.28593795500441843,
+          "valid": true
+        },
+        "edge": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.33862278164896176,
+          "peakRatio": 3.140458427596621,
+          "nccWgs84": 0.33862278164896176,
+          "nccGcj02": 0.33862278164896176,
+          "valid": true
+        },
+        "water": {
+          "dx": 0,
+          "dy": 0,
+          "ncc": 0.5102556168579339,
+          "peakRatio": 1.82452406773082,
+          "nccWgs84": 0.5102556168579339,
+          "nccGcj02": 0.5102556168579339,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 17161,
+        "y": 11472
+      },
+      "verdict": "无偏移(0.0px)"
+    },
+    {
+      "point": "zurich",
+      "provider": "amap-sat",
+      "z": 15,
+      "measured": {
+        "dx": -71,
+        "dy": -27
+      },
+      "predictedGcj": {
+        "dx": 0,
+        "dy": 0
+      },
+      "residualWgs84Px": 75.96051605933177,
+      "residualGcjPx": 75.96051605933177,
+      "method": "gray",
+      "ncc": 0.012807924405371087,
+      "peakRatio": 1,
+      "votes": "gray:弱 edge:弱 water:—",
+      "byVote": "不确定",
+      "agree": "1/2",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": -71,
+          "dy": -27,
+          "ncc": 0.012807924405371087,
+          "peakRatio": 1,
+          "nccWgs84": 0.00342669607798952,
+          "nccGcj02": 0.00342669607798952,
+          "valid": true
+        },
+        "edge": {
+          "dx": -182,
+          "dy": -87,
+          "ncc": 0.01874880489080745,
+          "peakRatio": 1,
+          "nccWgs84": -0.01693862048361223,
+          "nccGcj02": -0.01693862048361223,
+          "valid": true
+        },
+        "water": {
+          "dx": -256,
+          "dy": -256,
+          "ncc": 0,
+          "peakRatio": null,
+          "nccWgs84": 0,
+          "nccGcj02": 0,
+          "valid": false
+        }
+      },
+      "tile": {
+        "x": 17161,
+        "y": 11472
+      },
+      "verdict": "无信号(NCC 0.013)"
+    },
+    {
+      "point": "zurich",
+      "provider": "esri-world-imagery",
+      "z": 15,
+      "measured": {
+        "dx": -17,
+        "dy": -79
+      },
+      "predictedGcj": {
+        "dx": 0,
+        "dy": 0
+      },
+      "residualWgs84Px": 80.80841540334768,
+      "residualGcjPx": 80.80841540334768,
+      "method": "gray",
+      "ncc": 0.04050562667373326,
+      "peakRatio": 1.0280684689053254,
+      "votes": "gray:弱 edge:平 water:弱",
+      "byVote": "不确定",
+      "agree": "1/3",
+      "blankRatio": 0,
+      "perFeature": {
+        "gray": {
+          "dx": -17,
+          "dy": -79,
+          "ncc": 0.04050562667373326,
+          "peakRatio": 1.0280684689053254,
+          "nccWgs84": -0.005191216220548992,
+          "nccGcj02": -0.005191216220548992,
+          "valid": true
+        },
+        "edge": {
+          "dx": 0,
+          "dy": 1,
+          "ncc": 0.09931528428701125,
+          "peakRatio": 1.4509365059293677,
+          "nccWgs84": 0.09896108508273922,
+          "nccGcj02": 0.09896108508273922,
+          "valid": true
+        },
+        "water": {
+          "dx": -7,
+          "dy": 164,
+          "ncc": 0.0917835284061742,
+          "peakRatio": 1.040626240649458,
+          "nccWgs84": 0.009468295236812373,
+          "nccGcj02": 0.009468295236812373,
+          "valid": true
+        }
+      },
+      "tile": {
+        "x": 17161,
+        "y": 11472
+      },
+      "verdict": "无信号(NCC 0.041)"
+    }
+  ],
+  "scheme": [
+    {
+      "provider": "osm-de",
+      "hitXyz": 7,
+      "hitTms": 4,
+      "total": 7,
+      "verdict": "xyz",
+      "rows": [
+        {
+          "point": "北京",
+          "expect": "陆",
+          "xyz": "陆(83,83,76)",
+          "tms": "陆(242,239,233)"
+        },
+        {
+          "point": "武汉",
+          "expect": "陆",
+          "xyz": "陆(157,156,148)",
+          "tms": "海(170,211,223)"
+        },
+        {
+          "point": "撒哈拉",
+          "expect": "陆",
+          "xyz": "陆(242,239,233)",
+          "tms": "海(170,211,223)"
+        },
+        {
+          "point": "亚马逊",
+          "expect": "陆",
+          "xyz": "陆(242,239,233)",
+          "tms": "海(170,211,223)"
+        },
+        {
+          "point": "大西洋中部",
+          "expect": "海",
+          "xyz": "海(170,211,223)",
+          "tms": "海(170,211,223)"
+        },
+        {
+          "point": "太平洋中部",
+          "expect": "海",
+          "xyz": "海(170,211,223)",
+          "tms": "海(170,211,223)"
+        },
+        {
+          "point": "印度洋",
+          "expect": "海",
+          "xyz": "海(170,211,223)",
+          "tms": "海(170,211,223)"
+        }
+      ]
+    },
+    {
+      "provider": "osm-fr-hot",
+      "hitXyz": 7,
+      "hitTms": 4,
+      "total": 7,
+      "verdict": "xyz",
+      "rows": [
+        {
+          "point": "北京",
+          "expect": "陆",
+          "xyz": "陆(83,83,83)",
+          "tms": "陆(244,241,222)"
+        },
+        {
+          "point": "武汉",
+          "expect": "陆",
+          "xyz": "陆(247,246,241)",
+          "tms": "海(144,204,203)"
+        },
+        {
+          "point": "撒哈拉",
+          "expect": "陆",
+          "xyz": "陆(247,246,241)",
+          "tms": "海(144,204,203)"
+        },
+        {
+          "point": "亚马逊",
+          "expect": "陆",
+          "xyz": "陆(241,240,231)",
+          "tms": "海(144,204,203)"
+        },
+        {
+          "point": "大西洋中部",
+          "expect": "海",
+          "xyz": "海(144,204,203)",
+          "tms": "海(144,204,203)"
+        },
+        {
+          "point": "太平洋中部",
+          "expect": "海",
+          "xyz": "海(144,204,203)",
+          "tms": "海(144,204,203)"
+        },
+        {
+          "point": "印度洋",
+          "expect": "海",
+          "xyz": "海(144,204,203)",
+          "tms": "海(144,204,203)"
+        }
+      ]
+    },
+    {
+      "provider": "amap-road",
+      "hitXyz": 6,
+      "hitTms": 4,
+      "total": 7,
+      "verdict": "xyz",
+      "rows": [
+        {
+          "point": "北京",
+          "expect": "陆",
+          "xyz": "陆(252,249,242)",
+          "tms": "陆(252,249,242)"
+        },
+        {
+          "point": "武汉",
+          "expect": "陆",
+          "xyz": "海(201,223,249)",
+          "tms": "海(163,204,255)"
+        },
+        {
+          "point": "撒哈拉",
+          "expect": "陆",
+          "xyz": "陆(252,249,242)",
+          "tms": "海(163,204,255)"
+        },
+        {
+          "point": "亚马逊",
+          "expect": "陆",
+          "xyz": "陆(252,249,242)",
+          "tms": "海(163,204,255)"
+        },
+        {
+          "point": "大西洋中部",
+          "expect": "海",
+          "xyz": "海(163,204,255)",
+          "tms": "海(163,204,255)"
+        },
+        {
+          "point": "太平洋中部",
+          "expect": "海",
+          "xyz": "海(163,204,255)",
+          "tms": "海(163,204,255)"
+        },
+        {
+          "point": "印度洋",
+          "expect": "海",
+          "xyz": "海(163,204,255)",
+          "tms": "海(163,204,255)"
+        }
+      ]
+    },
+    {
+      "provider": "amap-sat",
+      "hitXyz": 4,
+      "hitTms": 4,
+      "total": 7,
+      "verdict": "不确定",
+      "rows": [
+        {
+          "point": "北京",
+          "expect": "陆",
+          "xyz": "陆(128,133,110)",
+          "tms": "陆(144,111,96)"
+        },
+        {
+          "point": "武汉",
+          "expect": "陆",
+          "xyz": "陆(101,112,78)",
+          "tms": "陆(2,5,36)"
+        },
+        {
+          "point": "撒哈拉",
+          "expect": "陆",
+          "xyz": "陆(222,205,185)",
+          "tms": "陆(4,7,40)"
+        },
+        {
+          "point": "亚马逊",
+          "expect": "陆",
+          "xyz": "陆(38,64,25)",
+          "tms": "陆(4,7,40)"
+        },
+        {
+          "point": "大西洋中部",
+          "expect": "海",
+          "xyz": "陆(4,7,40)",
+          "tms": "陆(4,7,40)"
+        },
+        {
+          "point": "太平洋中部",
+          "expect": "海",
+          "xyz": "陆(4,7,40)",
+          "tms": "陆(4,7,40)"
+        },
+        {
+          "point": "印度洋",
+          "expect": "海",
+          "xyz": "陆(4,7,40)",
+          "tms": "陆(4,7,40)"
+        }
+      ]
+    },
+    {
+      "provider": "esri-world-imagery",
+      "hitXyz": 4,
+      "hitTms": 3,
+      "total": 7,
+      "verdict": "xyz",
+      "rows": [
+        {
+          "point": "北京",
+          "expect": "陆",
+          "xyz": "陆(106,105,75)",
+          "tms": "陆(146,107,66)"
+        },
+        {
+          "point": "武汉",
+          "expect": "陆",
+          "xyz": "陆(103,104,72)",
+          "tms": "海(42,110,123)"
+        },
+        {
+          "point": "撒哈拉",
+          "expect": "陆",
+          "xyz": "陆(254,224,172)",
+          "tms": "陆(0,51,70)"
+        },
+        {
+          "point": "亚马逊",
+          "expect": "陆",
+          "xyz": "陆(41,66,27)",
+          "tms": "陆(0,42,66)"
+        },
+        {
+          "point": "大西洋中部",
+          "expect": "海",
+          "xyz": "陆(11,62,81)",
+          "tms": "陆(1,48,68)"
+        },
+        {
+          "point": "太平洋中部",
+          "expect": "海",
+          "xyz": "陆(16,59,76)",
+          "tms": "陆(0,47,67)"
+        },
+        {
+          "point": "印度洋",
+          "expect": "海",
+          "xyz": "陆(1,48,68)",
+          "tms": "陆(4,57,73)"
+        }
+      ]
+    }
+  ],
+  "failed": [
+    {
+      "provider": "amap-road",
+      "point": "zurich",
+      "error": "瓦片空白 100%（该 provider 此区域无内容）"
+    }
+  ]
+}

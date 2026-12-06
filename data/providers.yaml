@@ -1,0 +1,92 @@
+# 地图 provider 实测表（T0-015）
+#
+# 铁律：**只放实测确认过的条目**。没有实测证据的 provider 不放进来，
+# 在 docs/PROVIDERS.md 的 "未验证项" 里标 TODO(unknown-spec)。
+#
+# 字段说明：
+#   crs           瓦片内容所用的坐标系。WGS84 = 与 GPS 原值一致；GCJ-02 = 国测局火星坐标；
+#                 BD-09 = 百度在 GCJ-02 之上再加一次偏移。
+#   tile_scheme   瓦片 y 轴方向。xyz = y 向下（北极 y=0，标准 Web Mercator）；
+#                 tms = y 向上（南极 y=0）。
+#                 **渲染时必须逐 provider 处理，不能全局假设**（docs/REVIEW.md 2.2）。
+#   confidence    实测结论的强度：high = 三条独立特征全部一致且 NCC > 0.6；
+#                 medium = 证据方向一致但单次 NCC < 0.3（卫星图 vs 矢量底图风格差异导致）。
+#   evidence      得出该结论的具体数字，可在 docs/PROVIDERS.md 里查到同一行的表格。
+#
+# 实测时间：2026-12-06（本机 Windows，Node 26，scripts/geo/probe.mjs）
+
+providers:
+  - id: osm-de
+    name: OpenStreetMap 标准样式（openstreetmap.de）
+    url_template: https://tile.openstreetmap.de/{z}/{x}/{y}.png
+    crs: WGS84
+    tile_scheme: xyz
+    confidence: high
+    attribution: © OpenStreetMap contributors (ODbL)
+    verified_at: 2026-12-06
+    evidence: >-
+      z=15 与参考底图配准结果为 0.0,0.0 px（本探针即用它当真值）；
+      海陆判据 z=4 XYZ 命中 7/7、TMS 命中 4/7，判定 xyz。
+    role: reference
+
+  - id: osm-fr-hot
+    name: OSM France HOT 样式
+    url_template: https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png
+    crs: WGS84
+    tile_scheme: xyz
+    confidence: high
+    attribution: © OpenStreetMap contributors, HOT style (ODbL)
+    verified_at: 2026-12-06
+    evidence: >-
+      北京 盲搜偏移 +0.0,+0.0 px、NCC@WGS84 0.748 vs NCC@GCJ-02 0.008、三特征 3/3 投 WGS84；
+      武汉 +0.0,+0.0 px、NCC 0.931 vs 0.307、3/3 投 WGS84；
+      瑞士 无偏移 0.0 px；海陆判据 XYZ 7/7 vs TMS 4/7。
+
+  - id: amap-road
+    name: 高德地图 路网瓦片（webrd）
+    url_template: https://webrd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}
+    crs: GCJ-02
+    tile_scheme: xyz
+    confidence: high
+    attribution: © 高德地图（AutoNavi / AMap）
+    verified_at: 2026-12-06
+    evidence: >-
+      北京 盲搜偏移 +145.0,-43.0 px，GCJ-02 理论值 +145.5,-42.6 px，残差 0.6 px；
+      NCC@GCJ-02 0.668 vs NCC@WGS84 0.002（水体掩膜特征），三特征 3/3 投 GCJ-02。
+      武汉 盲搜偏移 +127.0,+64.0 px，理论 +126.9,+65.2 px，残差 1.2 px；
+      NCC@GCJ-02 0.870 vs NCC@WGS84 0.330，3/3 投 GCJ-02。
+      海陆判据 z=4：XYZ 6/7 vs TMS 4/7（唯一失配点是武汉，该点在 z=4 正好落在长江水面）。
+    notes: 境外（苏黎世）返回纯色空白瓦片，境外偏移无法用图像实测。
+
+  - id: amap-sat
+    name: 高德地图 卫星瓦片（webst style=6）
+    url_template: https://webst0{1-4}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}
+    crs: GCJ-02
+    tile_scheme: xyz
+    confidence: medium
+    attribution: © 高德地图（AutoNavi / AMap）
+    verified_at: 2026-12-06
+    evidence: >-
+      与 amap-road 属同一家的两套图层，使用同一套瓦片编号（北京 z=15 的 26978/12416
+      在两套图层里指向同一区域，盲搜索也把它定位到 GCJ-02 侧）。
+      北京 盲搜偏移 +159,-66 px（GCJ-02 残差 27 px，WGS84 残差 172 px）；
+      武汉 +124,+48 px（残差 17.5 px vs 133 px）。
+      卫星影像与 OSM 矢量底图视觉差异过大，单次 NCC 仅 0.03–0.13，故只给 medium；
+      海陆判据对卫星图无效（海面 RGB≈(4,7,40) 未达到矢量图的水体阈值），tile_scheme
+      由 xyz 一致性佐证，不是独立实测。
+
+  - id: esri-world-imagery
+    name: Esri World Imagery（第三方卫星底图）
+    url_template: https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}
+    crs: WGS84
+    tile_scheme: xyz
+    confidence: medium
+    attribution: © Esri, Maxar, Earthstar Geographics
+    verified_at: 2026-12-06
+    evidence: >-
+      北京 盲搜偏移 +17,-23 px（WGS84 残差 28.6 px，GCJ-02 残差 130 px）；
+      武汉 -7,+38 px（残差 38.6 px vs 136.6 px）。
+      注意：卫星影像与 OSM 矢量底图之间存在 30–40 px（≈140–190 m）的系统性配准差异，
+      这是影像源自身的正射精度，不是坐标系偏移。海陆判据 z=4：XYZ 4/7 vs TMS 3/7（弱）。
+    notes: >-
+      URL 的路径顺序是 /tile/{z}/{y}/{x}（y 在前），但瓦片编号本身仍是标准 XYZ。

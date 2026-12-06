@@ -1,0 +1,4 @@
+# pnpm 11 只认这里的 allowBuilds；sharp 有 postinstall（下载/链接 libvips 二进制），
+# 不放行会静默不装原生模块，跑起来直接 "Could not load the sharp module"。
+allowBuilds:
+  sharp: true

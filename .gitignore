@@ -4,6 +4,7 @@
 
 # 前端
 web/node_modules/
+scripts/geo/node_modules/
 web/dist/
 web/.vite/
 
