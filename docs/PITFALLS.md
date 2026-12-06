@@ -248,6 +248,35 @@ mavproxy.py --master=tcp:127.0.0.1:5760 --out=tcpin:127.0.0.1:5770 --out=tcpin:1
 ### E3. Linux 串口权限
 用户需要在 `dialout` 组，否则 `PermissionDenied`。部署文档必须写明。
 
+### E5. 用 PowerShell `Start-Process` 起 SITL 时，`--defaults` 的路径必须带引号
+
+`Mission Planner` 这个目录名里有**空格**，而 `Start-Process -ArgumentList` 会把参数拼成
+一个字符串再交给 Windows 解析，**空格处直接截断**：
+
+```text
+PANIC: Failed to load defaults from C:\Users\asus1\Documents\Mission
+```
+
+SITL 不会因此退出，而是**起得来但不发流**，gcsd 那边表现为
+`5 秒没有心跳`、前端参数表停在 `retrying 0/未知` —— 看起来像协议或心跳的问题，
+实际是启动参数被截断。这个症状我们排查了好几轮。
+
+**正确写法**：给路径显式加引号
+
+```powershell
+Start-Process -FilePath ".\ArduCopter.exe" -ArgumentList @(
+  "--model","+","--home","47.3977419,8.5455939,488,270",
+  "--defaults","`"$env:USERPROFILE\Documents\Mission Planner\sitl\default_params\copter.parm`"",
+  "--serial0","tcp:0"
+)
+```
+
+成功标志：日志出现 `Loaded defaults from ...\copter.parm`，且 gcsd 打出
+`参数拉取结束 received=1351 total=1351`。
+
+> 顺带：`Get-NetTCPConnection -LocalPort 5760` 这类探测会**建立并断开**一条连接，
+> 而这套 SITL 在最后一个 GCS 断开后会退出。所以不要在启动 SITL 后立刻探测端口。
+
 ### E4. Jetson Orin 上
 - `aarch64-unknown-linux-gnu` 交叉编译产物可直接跑
 - 串口设备通常是 `/dev/ttyTHS1` 或 `/dev/ttyACM0`
