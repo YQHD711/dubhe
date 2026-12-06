@@ -1148,3 +1148,53 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 > 这类问题的危害不是报错，而是**让后面按文档写代码的人做错决策**——
 > 比如前端按 `raw.error` 写了个错误处理分支，那个分支永远不会触发，
 > 真正的失败（clamp 到 50）反而没人处理。
+---
+
+## 28. 第 57 轮全量回归（2026-12-07）
+
+**动机**：这几十轮改了很多东西（pdef 换源、16 份 DSL 定义、8 套预设、
+若干面板级修复、两个新增检查脚本）。跑一遍确认没有退化。
+
+### 端到端回归 `regression.mjs` —— **12/12 PASS**
+
+```
+telemetry          PASS   3078 ms  遥测帧格式与频率
+raw                PASS   4085 ms  Raw 通道限流与原始单位
+raw-contract       PASS   5294 ms  Raw 前后端契约 4 条
+params             PASS    116 ms  日志通道（顺带验 WS 可用）
+param-write        PASS   6085 ms  参数写入 + 飞控回帧
+dsl-write          PASS   1354 ms  DSL 四类参数真实写入
+mission-download   PASS   6087 ms  任务下载
+mission-roundtrip  PASS    456 ms  任务上传 -> 下载 int32 相等
+command            PASS   9081 ms  命令白名单 + ACK
+security           PASS    120 ms  安全边界（路径穿越/坐标越界/危险命令）
+ui                 PASS  17240 ms  10 种面板类型全部能渲染
+replay             PASS    493 ms  回放时间轴
+```
+
+### 遥测数值抽查 `verify-e2e.mjs` —— **PASS**
+
+```
+frames=61 in 3s => 20.3 fps, malformed=0
+field ids seen: 1..42（41 个）
+  1 (roll) = 0.0012 rad    9 (alt_msl) = 488.0800 m
+  10 (alt_rel) = 0.0090 m  19 (heading) = 271.0000 deg
+  28 (gps_sats) = 10       36 (armed) = 0
+  42 (attitude_age) = 0.0303 s
+```
+
+`alt_msl 488.08 m` 与 SITL 的 `--home ... 488` 吻合，单位是米不是毫米（转换正确）。
+
+### UI 冒烟 `ui-smoke.mjs` —— **10/10 PASS**
+
+十种面板类型全部能渲染，DOM 数在 3.5K–22K 之间（params 最大，符合预期）。
+
+### 三层验证的分工（这套体系已经稳定）
+
+| 层 | 工具 | 防的失败模式 |
+|---|---|---|
+| 门禁 8 项 | `pre-commit.ps1` | 本地绿 CI 红 |
+| 探针自检 5 项 | `probe-check.mjs` | 探针本身崩了但列表还写"12 项" |
+| 端到端 12 项 | `regression.mjs` | 功能坏了没人知道 |
+
+**这一轮三层全绿。**
