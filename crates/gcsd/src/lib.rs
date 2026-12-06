@@ -23,7 +23,6 @@ pub mod replay;
 pub mod synth;
 pub mod tlog_rec;
 
-
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -267,7 +266,10 @@ async fn wait_shutdown_signal() {
 /// * MCAP 是拿来回放/画曲线的，10 Hz 足以还原所有飞行曲线形态；
 /// * 比 server 的 20 Hz 推送低一档，消息数与体积直接减半；
 /// * 想更细就调这里，recorder 的接口（给一条写一条）不用变。
-async fn start_recorder(args: &RunConfig, hub: Arc<Hub>) -> anyhow::Result<Option<recorder::Recorder>> {
+async fn start_recorder(
+    args: &RunConfig,
+    hub: Arc<Hub>,
+) -> anyhow::Result<Option<recorder::Recorder>> {
     let want_ws = args.foxglove_listen.is_some();
     if args.record.is_none() && !want_ws {
         return Ok(None);

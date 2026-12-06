@@ -56,6 +56,9 @@ mod tests {
         // 防回归：直接数反斜杠个数
         let n = normalize_port("COM12");
         let leading = n.chars().take_while(|c| *c == '\\').count();
-        assert_eq!(leading, 2, "前缀必须是 2 个反斜杠，实际 {leading} 个：{n:?}");
+        assert_eq!(
+            leading, 2,
+            "前缀必须是 2 个反斜杠，实际 {leading} 个：{n:?}"
+        );
     }
 }

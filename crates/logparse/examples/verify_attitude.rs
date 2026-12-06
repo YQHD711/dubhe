@@ -42,12 +42,9 @@ fn main() {
                 .find(|(n, _)| n == k)
                 .and_then(|(_, v)| v.parse().ok())
         };
-        let (Some(roll), Some(pitch), Some(yaw), Some(ms)) = (
-            get("roll"),
-            get("pitch"),
-            get("yaw"),
-            get("time_boot_ms"),
-        ) else {
+        let (Some(roll), Some(pitch), Some(yaw), Some(ms)) =
+            (get("roll"), get("pitch"), get("yaw"), get("time_boot_ms"))
+        else {
             continue;
         };
         let r = |x: f64| x.to_degrees();
@@ -75,19 +72,20 @@ fn main() {
                 logparse::FieldValue::Bytes(_) => None,
             }
         };
-        let (Some(us), Some(roll), Some(pitch), Some(yaw)) = (
-            val("TimeUS"),
-            val("Roll"),
-            val("Pitch"),
-            val("Yaw"),
-        ) else {
+        let (Some(us), Some(roll), Some(pitch), Some(yaw)) =
+            (val("TimeUS"), val("Roll"), val("Pitch"), val("Yaw"))
+        else {
             continue;
         };
         fc.push((us as u64 / 1000, [roll, pitch, yaw]));
     }
 
     if ours.is_empty() || fc.is_empty() {
-        eprintln!("样本不足：tlog ATTITUDE {} 条，BIN ATT {} 条", ours.len(), fc.len());
+        eprintln!(
+            "样本不足：tlog ATTITUDE {} 条，BIN ATT {} 条",
+            ours.len(),
+            fc.len()
+        );
         process_exit(1);
     }
 
@@ -160,7 +158,14 @@ fn main() {
     );
     let ok = max[0] < 0.5 && max[1] < 0.5 && max[2] < 0.5;
     println!("---");
-    println!("{}", if ok { "RESULT: PASS（< 0.5°）" } else { "RESULT: FAIL" });
+    println!(
+        "{}",
+        if ok {
+            "RESULT: PASS（< 0.5°）"
+        } else {
+            "RESULT: FAIL"
+        }
+    );
     process_exit(if ok { 0 } else { 1 });
 }
 

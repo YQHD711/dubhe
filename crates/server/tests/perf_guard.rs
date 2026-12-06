@@ -75,12 +75,18 @@ fn param_search_stays_sub_millisecond() {
         eprintln!("跳过：找不到 data/apm.pdef.xml（cwd 不在 crates/ 下？）");
         return;
     };
-    let per = median(|| {
-        let _ = idx.search("rll", 50);
-    }, 200);
+    let per = median(
+        || {
+            let _ = idx.search("rll", 50);
+        },
+        200,
+    );
     // 注意：cargo test 默认是 **debug** 构建，比 release 慢 3–5 倍。
     // 验收清单里写的 "< 1 ms" 是 release 数字；这里 debug 实测约 1.6 ms 属正常。
-    println!("参数搜索（5855 条，含模糊匹配）中位耗时: {:?}（debug 构建）", per);
+    println!(
+        "参数搜索（5855 条，含模糊匹配）中位耗时: {:?}（debug 构建）",
+        per
+    );
     // 阈值放 20 ms 只拦"退化成全表扫描/每次重建索引"这类数量级问题
     assert!(per < Duration::from_millis(20), "参数搜索退化：{per:?}");
 }
