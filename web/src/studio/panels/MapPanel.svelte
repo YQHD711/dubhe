@@ -16,6 +16,7 @@
   import { createMap, type MapHandle } from '../../render/map';
   import { registerPanelFps } from '../fpsBus';
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
+  import { acquireParams, getParamValue } from '../paramsFeed';
   import type { PanelProps } from '../registry';
   import {
     CMD_NAMES,
@@ -189,11 +190,29 @@
     }
     pushMission();
     refreshDebug();
+    // 围栏：参数一变就更新地图上的圈（FENCE_ENABLE=0 时自动清除）
+    const fe = getParamValue('FENCE_ENABLE') ?? 0;
+    const fr = getParamValue('FENCE_RADIUS') ?? 0;
+    map?.setFence(fe > 0.5, fr);
     rev++;
   }
 
   onMount(() => {
-    if (el === undefined) return;
+    // **必须先 acquireParams**：paramsFeed 只在有人订阅时才拉数据，
+    // 否则 getParamValue 恒为 null —— 围栏参数明明写进去了，地图却读不到。
+    // 这里是引用计数，多个面板同时订阅不会重复拉取。
+    const releaseParams = acquireParams();
+    // 围栏参数可能被另一个面板（地理围栏面板）改动，本面板不会收到任何回调。
+    // 所以单独轮询：1.5 秒一次，只读两个参数，代价可忽略。
+    const fenceTimer = window.setInterval(() => {
+      const fe = getParamValue('FENCE_ENABLE') ?? 0;
+      const fr = getParamValue('FENCE_RADIUS') ?? 0;
+      map?.setFence(fe > 0.5, fr);
+    }, 1500);
+    if (el === undefined) {
+      window.clearInterval(fenceTimer);
+      return;
+    }
     const params = new URLSearchParams(location.search);
     const wanted = typeof config.provider === 'string' ? config.provider : null;
     const resolved = resolveProvider(wanted);
@@ -237,6 +256,8 @@
 
     return () => {
       window.clearInterval(poll);
+      window.clearInterval(fenceTimer);
+      releaseParams();
       unregister();
       m.stop();
       map = null;

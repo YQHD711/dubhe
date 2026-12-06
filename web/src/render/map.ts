@@ -80,6 +80,12 @@ export interface MapHandle {
   setFollow(v: boolean): void;
   /** 把飞机移回中心但**不改变跟随状态**（用户只想回中，不想被锁定视角） */
   centerOnAircraft(): void;
+  /**
+   * 地理围栏：以 home 为圆心画一个半径圈。
+   * enabled=false 或 radius<=0 时清除。
+   * **只画圆形围栏**（FENCE_TYPE bit0）；多边形围栏要上传点集，还没做。
+   */
+  setFence(enabled: boolean, radiusM: number): void;
   /** 覆盖航点（预分配 Float32Array，[lat, lon] 交错） */
   setWaypoints(pts: Float32Array, count: number): void;
   /** 追加单点 */
@@ -173,6 +179,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       recenter() {},
       setFollow() {},
       centerOnAircraft() {},
+      setFence() {},
       setWaypoints() {},
       pushWaypoint() {},
       readStats() {},
@@ -197,6 +204,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let missionHomeLat = Number.NaN;
   let missionHomeLon = Number.NaN;
   let hasMissionHome = false;
+  // ---- 地理围栏（FENCE_ENABLE / FENCE_RADIUS）----
+  let fenceEnabled = false;
+  let fenceRadiusM = 0;
   let selectedSeq = 0;
   let editEnabled = false;
   /** 正在拖动的航点 seq（0 = 没在拖） */
@@ -442,6 +452,50 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     return best;
   }
 
+  /**
+   * 画圆形围栏。
+   *
+   * 圆心用 home（没有 home 就退回飞机当前位置，并画成虚线表示"圆心不是真实 home"）。
+   * 半径在图上是**像素**，所以要用 metersPerCssPx 换算——这个值随纬度和缩放变，
+   * 不能写死。
+   */
+  function drawFence(tileZ: number, left: number, top: number, sc: number, mPerCss: number): void {
+    if (!fenceEnabled || fenceRadiusM <= 0) return;
+    if (!Number.isFinite(mPerCss) || mPerCss <= 0) return;
+
+    const haveHome = hasMissionHome && Number.isFinite(missionHomeLat);
+    const cLat = haveHome ? missionHomeLat : aircraftWgs.lat;
+    const cLon = haveHome ? missionHomeLon : aircraftWgs.lon;
+    if (!Number.isFinite(cLat) || !Number.isFinite(cLon)) return;
+
+    projectWorld(cLat, cLon, tileZ, wpScr);
+    const cx = (wpScr.x - left) * sc;
+    const cy = (wpScr.y - top) * sc;
+    const rPx = fenceRadiusM / mPerCss;
+    // 完全在视口外就不画（半径可能上万米）
+    if (cx + rPx < 0 || cy + rPx < 0 || cx - rPx > cssW || cy - rPx > cssH) return;
+
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255,107,107,0.85)';
+    ctx.setLineDash(haveHome ? [] : [6, 6]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+    ctx.stroke();
+    // 半透明填充，让"围栏内"一眼可辨
+    ctx.fillStyle = 'rgba(255,107,107,0.06)';
+    ctx.fill();
+    ctx.setLineDash([]);
+
+    // 半径标注放在圆的右上 45° 处
+    const lx = cx + rPx * 0.71;
+    const ly = cy - rPx * 0.71;
+    ctx.fillStyle = 'rgba(255,107,107,0.95)';
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('围栏 ' + Math.round(fenceRadiusM) + ' m', lx + 4, ly - 4);
+    ctx.restore();
+  }
+
   function drawFrame(now: number): void {
     raf = requestAnimationFrame(drawFrame);
 
@@ -655,6 +709,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.fillText(provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''), 10, cssH - 8);
 
     drawMission(tileZ, left, top, sc);
+    drawFence(tileZ, left, top, sc, metersPerCssPx);
 
     // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
     // 不提示的话用户只会看到白茫茫一片，以为是渲染坏了。
@@ -965,6 +1020,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       follow = v;
     },
     centerOnAircraft,
+    setFence(enabled: boolean, radiusM: number) {
+      fenceEnabled = enabled;
+      fenceRadiusM = radiusM;
+    },
     setWaypoints(pts: Float32Array, count: number) {
       const n = Math.min(count, MAX_WAYPOINTS);
       waypoints.set(pts.subarray(0, n * 2));
