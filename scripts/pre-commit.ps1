@@ -29,15 +29,19 @@ function Step([string]$name, [string]$workdir, [scriptblock]$run, [int]$tail = 3
   else { Write-Host "  FAILED (exit $code)" -ForegroundColor Red; $script:fail += $name }
 }
 
-Step '1/6 cargo fmt --check' $root { cargo fmt --all -- --check } 2
+Step '1/7 cargo fmt --check' $root { cargo fmt --all -- --check } 2
 # 必须带 -D warnings：CI 的 RUSTFLAGS 会把 warning 升成 error
-Step '2/6 cargo clippy -D warnings' $root { cargo clippy --workspace --all-targets -- -D warnings } 2
-Step '3/6 cargo test' $root { cargo test --workspace } 3
+Step '2/7 cargo clippy -D warnings' $root { cargo clippy --workspace --all-targets -- -D warnings } 2
+Step '3/7 cargo test' $root { cargo test --workspace } 3
 
 $web = Join-Path $root 'web'
-Step '4/6 pnpm format:check' $web { pnpm format:check } 2
-Step '5/6 pnpm lint' $web { pnpm lint } 2
-Step '6/6 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm build } } 2
+Step '4/7 pnpm format:check' $web { pnpm format:check } 2
+Step '5/7 pnpm lint' $web { pnpm lint } 2
+Step '6/7 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm build } } 2
+# DSL 定义与 pdef 的一致性：**JSON 合法、类型对得上界面、build 也过**，
+# 但可能把 enum 写在只有 Range 的参数上 —— 只有真跑起来看到「该参数没有枚举定义」
+# 才会发现。所以放进静态门禁。
+Step '7/7 check-dsl-types' $root { node scripts/check-dsl-types.mjs } 3
 
 Write-Host ''
 if ($fail.Count -eq 0) {
