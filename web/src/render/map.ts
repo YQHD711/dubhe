@@ -1,0 +1,729 @@
+/**
+ * 地图渲染（Canvas2D）。与 hud.ts 同一条路径：每帧只读预分配的 Float32Array，
+ * 绘制循环里不创建对象（瓦片条目、轨迹点、航点都是预分配或缓存里的引用）。
+ *
+ * 三个必须讲清楚的实现决定：
+ *
+ * 1) **清晰度与 dpr**：瓦片是 256×256 的位图，如果直接按 CSS 像素 256 画到 dpr=2 的屏上，
+ *    浏览器会把瓦片放大一倍——地图糊掉。做法是：取 k = ceil(log2(dpr)) 级**额外的瓦片层级**
+ *    （tileZ = zoom + k），每张瓦片画成 256/2^k CSS px，这样 1 个瓦片像素正好落在 1 个物理像素上。
+ *    所以 iPad(dpr=2) 上 zoom=15 实际拉的是 z=16 的瓦片，肉眼看到的是清晰图层。
+ *
+ * 2) **坐标系**：飞机给的是 WGS84，provider 可能是 GCJ-02。转换顺序严格是
+ *    「先偏移（geo.wgs84ToProvider）→ 再投影（lonLatToWorldPx）」，见 docs/REVIEW.md 2.3。
+ *    provider 名与 crs 必须显示在界面上——否则用户永远不知道自己在看哪个坐标系下的图。
+ *
+ * 3) **实测都是 xyz**：不写任何 y 翻转逻辑；唯一可能翻转的地方在 tiles.buildTileUrl
+ *    （按 provider.tileScheme），而且当前 provider 表里没有 tms 条目。
+ */
+
+import { get as telemetryView, commit, markClean, hasSeen } from '../state/telemetry';
+import { TileCache, TILE_SIZE, type TileStats } from '../lib/tiles';
+import { lonLatToWorldPx, worldPxToLonLat, wgs84ToProvider, gcj02ToWgs84, outOfChina } from '../lib/geo';
+import type { Provider } from '../lib/providers';
+
+/** 字段 id 用常量，不用显示名（PITFALLS C3） */
+const F_YAW = 3;
+const F_LAT = 7;
+const F_LON = 8;
+const F_ALT_REL = 10;
+
+const MIN_ZOOM = 3;
+const MAX_ZOOM = 18;
+/** 轨迹环形缓冲上限（点数，不是字节） */
+const TRACK_CAPACITY = 4096;
+/** 航点上限（性能验收要求 1000+，留 4 倍余量） */
+const MAX_WAYPOINTS = 4096;
+
+const COLOR_BG = '#0a1017';
+/** 瓦片还没下载完时的占位色（比背景亮一点，能看出"这里有东西在路上"） */
+const COLOR_TILE_PENDING = '#121d28';
+const COLOR_TRACK = '#35d07f';
+const COLOR_WAYPOINT = '#ffb020';
+const COLOR_AIRCRAFT = '#ffffff';
+const COLOR_TEXT = '#c9d7e2';
+const COLOR_DIM = '#5d7486';
+
+export interface MapStats {
+  fps: number;
+  zoom: number;
+  tileZ: number;
+  follow: boolean;
+  waypoints: number;
+  trackPoints: number;
+  tiles: TileStats;
+  /** 当前帧画了多少张瓦片 */
+  drawnTiles: number;
+  /** 视口内可见航点数 */
+  visibleWaypoints: number;
+}
+
+export interface MapHandle {
+  start(): void;
+  stop(): void;
+  resize(): void;
+  readonly fps: number;
+  readonly zoom: number;
+  readonly follow: boolean;
+  readonly provider: Provider;
+  setProvider(p: Provider): void;
+  recenter(): void;
+  /** 覆盖航点（预分配 Float32Array，[lat, lon] 交错） */
+  setWaypoints(pts: Float32Array, count: number): void;
+  /** 追加单点 */
+  pushWaypoint(lat: number, lon: number): void;
+  /** 读统计（写进调用方给的对象，零分配） */
+  readStats(out: MapStats): void;
+  setTrackVisible(v: boolean): void;
+}
+
+export interface MapOptions {
+  provider: Provider;
+  initialZoom?: number;
+}
+
+/** 环形缓冲：只存 WGS84，绘制时再投影（providers 切换后历史轨迹仍然正确） */
+class TrackRing {
+  readonly lat = new Float32Array(TRACK_CAPACITY);
+  readonly lon = new Float32Array(TRACK_CAPACITY);
+  head = 0;
+  count = 0;
+
+  push(lat: number, lon: number): void {
+    this.lat[this.head] = lat;
+    this.lon[this.head] = lon;
+    this.head = (this.head + 1) % TRACK_CAPACITY;
+    if (this.count < TRACK_CAPACITY) this.count++;
+  }
+
+  /** 第 i 个点（0 = 最旧）的索引 */
+  indexAt(i: number): number {
+    return (this.head - this.count + i + TRACK_CAPACITY) % TRACK_CAPACITY;
+  }
+
+  clear(): void {
+    this.head = 0;
+    this.count = 0;
+  }
+}
+
+export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHandle {
+  const got = canvas.getContext('2d', { alpha: false });
+  if (got === null) {
+    return {
+      start() {},
+      stop() {},
+      resize() {},
+      get fps() {
+        return 0;
+      },
+      get zoom() {
+        return options.initialZoom ?? 16;
+      },
+      get follow() {
+        return true;
+      },
+      provider: options.provider,
+      setProvider() {},
+      recenter() {},
+      setWaypoints() {},
+      pushWaypoint() {},
+      readStats() {},
+      setTrackVisible() {}
+    };
+  }
+  const ctx: CanvasRenderingContext2D = got;
+
+  const cache = new TileCache();
+  const track = new TrackRing();
+  const waypoints = new Float32Array(MAX_WAYPOINTS * 2);
+  let waypointCount = 0;
+
+  let provider = options.provider;
+  let zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(options.initialZoom ?? 16)));
+  let follow = true;
+  let trackVisible = true;
+
+  /** 视图中心（WGS84，飞控原始坐标；切换 provider 时地理位置不变） */
+  const centerWgs = { lat: 39.9087, lon: 116.3975 };
+  let hasAircraft = false;
+  const aircraftWgs = { lat: 39.9087, lon: 116.3975 };
+  let aircraftYaw = 0;
+  let lastTrackLat = Number.NaN;
+  let lastTrackLon = Number.NaN;
+
+  let cssW = 1;
+  let cssH = 1;
+  let dpr = 1;
+  /** 额外瓦片层级：dpr=2 时 k=1（用 z+1 的瓦片，1:1 物理像素） */
+  let extraZ = 0;
+  /** 1 CSS px 对应的 tileZ 级世界像素数 = 2^k */
+  let worldPerCss = 1;
+
+  let raf = 0;
+  let running = false;
+  let observer: ResizeObserver | null = null;
+
+  // fps
+  let fps = 0;
+  let fpsFrames = 0;
+  let fpsStart = 0;
+  let lastTs = 0;
+
+  // 每帧复用的统计对象
+  const stats: MapStats = {
+    fps: 0,
+    zoom: 16,
+    tileZ: 17,
+    follow: true,
+    waypoints: 0,
+    trackPoints: 0,
+    tiles: { ready: 0, pending: 0, failed: 0, cached: 0, requests: 0 },
+    drawnTiles: 0,
+    visibleWaypoints: 0
+  };
+
+  function recomputeScale(): void {
+    extraZ = Math.max(0, Math.ceil(Math.log2(Math.max(1, dpr))));
+    worldPerCss = 2 ** extraZ;
+    // zoom 上限让 tileZ 不超过 18（高德最大级别）
+    if (zoom + extraZ > MAX_ZOOM) zoom = MAX_ZOOM - extraZ;
+  }
+
+  function resize(): void {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    const d = Math.min(3, window.devicePixelRatio || 1);
+    if (w === cssW && h === cssH && d === dpr) return;
+    cssW = w;
+    cssH = h;
+    dpr = d;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    recomputeScale();
+  }
+
+  /** WGS84 → 当前 provider + tileZ 级的世界像素 */
+  function projectWorld(lat: number, lon: number, z: number, out: { x: number; y: number }): void {
+    const p = wgs84ToProvider(lat, lon, provider.crs);
+    const w = lonLatToWorldPx(p.lat, p.lon, z);
+    out.x = w.x;
+    out.y = w.y;
+  }
+
+  // 复用的临时对象（绘制循环里不 new）
+  const tmpWorld = { x: 0, y: 0 };
+
+  // ---- 投影缓存 ----
+  // 为什么需要：1000+ 航点 × 每点一次 GCJ-02 转换（每次约 20 次三角函数），
+  // 每帧重算是 2 万次 sin/cos，iPad 上直接吃掉 3–5 ms。
+  // 世界坐标只在「zoom(→tileZ) 或 provider 或数据本身」变化时才变，所以按这三个条件失效。
+  const wpWorldX = new Float32Array(MAX_WAYPOINTS);
+  const wpWorldY = new Float32Array(MAX_WAYPOINTS);
+  const trackWorldX = new Float32Array(TRACK_CAPACITY);
+  const trackWorldY = new Float32Array(TRACK_CAPACITY);
+  let wpKey = '';
+  let trackKey = '';
+  let wpDirty = true;
+  let trackDirty = true;
+
+  function ensureWaypointProjection(tileZ: number): void {
+    const key = provider.id + ':' + tileZ;
+    if (!wpDirty && key === wpKey) return;
+    wpKey = key;
+    wpDirty = false;
+    for (let i = 0; i < waypointCount; i++) {
+      const p = wgs84ToProvider(waypoints[i * 2], waypoints[i * 2 + 1], provider.crs);
+      const w = lonLatToWorldPx(p.lat, p.lon, tileZ);
+      wpWorldX[i] = w.x;
+      wpWorldY[i] = w.y;
+    }
+  }
+
+  function ensureTrackProjection(tileZ: number): void {
+    const key = provider.id + ':' + tileZ;
+    if (!trackDirty && key === trackKey) return;
+    trackKey = key;
+    trackDirty = false;
+    for (let i = 0; i < track.count; i++) {
+      const idx = track.indexAt(i);
+      const p = wgs84ToProvider(track.lat[idx], track.lon[idx], provider.crs);
+      const w = lonLatToWorldPx(p.lat, p.lon, tileZ);
+      trackWorldX[i] = w.x;
+      trackWorldY[i] = w.y;
+    }
+  }
+
+  function drawFrame(now: number): void {
+    raf = requestAnimationFrame(drawFrame);
+
+    if (lastTs !== 0 && now - lastTs > 1000) {
+      fpsStart = now;
+      fpsFrames = 0;
+    }
+    lastTs = now;
+    fpsFrames++;
+    if (fpsStart === 0) fpsStart = now;
+    const win = now - fpsStart;
+    if (win >= 500) {
+      fps = (fpsFrames * 1000) / win;
+      fpsStart = now;
+      fpsFrames = 0;
+    }
+
+    // 1) 把遥测写入端同步到读取端（与 HUD 共用同一套双缓冲）
+    commit();
+    const v = telemetryView();
+
+    const havePos = hasSeen(F_LAT) && hasSeen(F_LON);
+    if (havePos) {
+      hasAircraft = true;
+      aircraftWgs.lat = v[F_LAT];
+      aircraftWgs.lon = v[F_LON];
+      aircraftYaw = v[F_YAW] * (180 / Math.PI);
+      // 轨迹：位移超过 ~2 m 才记点，静止时不会把环形缓冲塞满同一点
+      if (
+        Number.isNaN(lastTrackLat) ||
+        Math.abs(aircraftWgs.lat - lastTrackLat) > 2e-5 ||
+        Math.abs(aircraftWgs.lon - lastTrackLon) > 2e-5
+      ) {
+        track.push(aircraftWgs.lat, aircraftWgs.lon);
+        trackDirty = true;
+        lastTrackLat = aircraftWgs.lat;
+        lastTrackLon = aircraftWgs.lon;
+      }
+      if (follow) {
+        centerWgs.lat = aircraftWgs.lat;
+        centerWgs.lon = aircraftWgs.lon;
+      }
+    }
+
+    const tileZ = zoom + extraZ;
+    const sc = 1 / worldPerCss; // 世界像素 → CSS px
+
+    // 中心（provider 坐标系下的世界像素）
+    const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
+    const centerWorld = lonLatToWorldPx(c.lat, c.lon, tileZ);
+
+    const left = centerWorld.x - cssW / 2 / sc;
+    const top = centerWorld.y - cssH / 2 / sc;
+    const right = left + cssW / sc;
+    const bottom = top + cssH / sc;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = COLOR_BG;
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    // ---- 瓦片 ----
+    const maxTile = 2 ** tileZ - 1;
+    const tx0 = Math.max(0, Math.floor(left / TILE_SIZE));
+    const tx1 = Math.min(maxTile, Math.floor(right / TILE_SIZE));
+    const ty0 = Math.max(0, Math.floor(top / TILE_SIZE));
+    const ty1 = Math.min(maxTile, Math.floor(bottom / TILE_SIZE));
+    const tileCss = TILE_SIZE * sc;
+    let drawn = 0;
+
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const dx = (tx * TILE_SIZE - left) * sc;
+        const dy = (ty * TILE_SIZE - top) * sc;
+        const entry = cache.get(provider, tileZ, tx, ty);
+        if (entry === undefined || entry.img === null) {
+          // 占位块：不画的话用户会以为那是地图边界或渲染坏了。
+          // 用比背景略亮的纯色，性能上是 fillRect，几百次也无所谓。
+          ctx.fillStyle = COLOR_TILE_PENDING;
+          ctx.fillRect(Math.floor(dx), Math.floor(dy), Math.ceil(tileCss), Math.ceil(tileCss));
+          continue;
+        }
+        // 用 ceil 避免相邻瓦片之间出现 1px 缝（浮点误差导致）
+        ctx.drawImage(entry.img, Math.floor(dx), Math.floor(dy), Math.ceil(tileCss) + 1, Math.ceil(tileCss) + 1);
+        drawn++;
+      }
+    }
+    cache.tick(now);
+
+    // ---- 轨迹 ----
+    let trackPoints = 0;
+    if (trackVisible && track.count > 1) {
+      ensureTrackProjection(tileZ);
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < track.count; i++) {
+        const sx = (trackWorldX[i] - left) * sc;
+        const sy = (trackWorldY[i] - top) * sc;
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+        if (!started) {
+          ctx.moveTo(sx, sy);
+          started = true;
+        } else {
+          ctx.lineTo(sx, sy);
+        }
+      }
+      if (started) {
+        ctx.strokeStyle = COLOR_TRACK;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      trackPoints = track.count;
+    }
+
+    // ---- 航点 ----
+    // 1000+ 航点要跑满 30 fps，所以这里刻意用 fillRect 而不是逐个 path + arc：
+    // arc 每次要建弧线段，1000 个就是 1000 次路径构建，实测会掉到 20 fps 以下。
+    let visibleWp = 0;
+    if (waypointCount > 0) {
+      ensureWaypointProjection(tileZ);
+      ctx.fillStyle = COLOR_WAYPOINT;
+      const s = 4;
+      for (let i = 0; i < waypointCount; i++) {
+        const sx = (wpWorldX[i] - left) * sc;
+        const sy = (wpWorldY[i] - top) * sc;
+        if (sx < -8 || sy < -8 || sx > cssW + 8 || sy > cssH + 8) continue;
+        ctx.fillRect(sx - s / 2, sy - s / 2, s, s);
+        visibleWp++;
+      }
+    }
+
+    // ---- 飞机 ----
+    if (hasAircraft) {
+      projectWorld(aircraftWgs.lat, aircraftWgs.lon, tileZ, tmpWorld);
+      const ax = (tmpWorld.x - left) * sc;
+      const ay = (tmpWorld.y - top) * sc;
+      // 视野外时贴边画一个指示箭头，避免"飞机不见了"
+      const clampedX = Math.max(10, Math.min(cssW - 10, ax));
+      const clampedY = Math.max(10, Math.min(cssH - 10, ay));
+      const offscreen = clampedX !== ax || clampedY !== ay;
+
+      ctx.save();
+      ctx.translate(clampedX, clampedY);
+      // yaw 是 0=正北，画布 0 度朝上，所以直接旋转 yaw
+      ctx.rotate((aircraftYaw * Math.PI) / 180);
+      ctx.beginPath();
+      ctx.moveTo(0, -12);
+      ctx.lineTo(8, 10);
+      ctx.lineTo(0, 5);
+      ctx.lineTo(-8, 10);
+      ctx.closePath();
+      ctx.fillStyle = COLOR_AIRCRAFT;
+      ctx.fill();
+      ctx.strokeStyle = offscreen ? COLOR_WAYPOINT : COLOR_TRACK;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+
+      // 航迹环（无数据时也画，给用户一个"这就是你"的锚点）
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 16, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(53,208,127,0.35)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // ---- 左下角叠加信息 ----
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    // 左下角整块垫一层半透明底：地图瓦片是浅色，不垫底文字基本看不见
+    ctx.fillStyle = 'rgba(6,9,13,0.62)';
+    ctx.fillRect(0, cssH - 42, Math.min(cssW, 320), 42);
+    ctx.fillStyle = COLOR_DIM;
+
+    // 比例尺：tileZ 级下 1 世界像素多少米
+    const metersPerWorldPx = (40075016.686 * Math.cos((centerWgs.lat * Math.PI) / 180)) / (TILE_SIZE * 2 ** tileZ);
+    const metersPerCssPx = metersPerWorldPx * worldPerCss;
+    const barMeters = niceScale(metersPerCssPx * 80);
+    const barPx = barMeters / metersPerCssPx;
+
+    ctx.strokeStyle = COLOR_TEXT;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(10, cssH - 26);
+    ctx.lineTo(10 + barPx, cssH - 26);
+    ctx.moveTo(10, cssH - 30);
+    ctx.lineTo(10, cssH - 22);
+    ctx.moveTo(10 + barPx, cssH - 30);
+    ctx.lineTo(10 + barPx, cssH - 22);
+    ctx.stroke();
+    ctx.fillStyle = COLOR_TEXT;
+    ctx.fillText(barMeters >= 1000 ? barMeters / 1000 + ' km' : barMeters + ' m', 10, cssH - 30);
+
+    // 坐标系标签：必须显眼，否则用户不知道自己在看谁的坐标
+    ctx.fillStyle = provider.crs === 'WGS84' ? COLOR_TRACK : COLOR_WAYPOINT;
+    ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''), 10, cssH - 8);
+
+    // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
+    // 不提示的话用户只会看到白茫茫一片，以为是渲染坏了。
+    if (provider.crs !== 'WGS84' && outOfChina(centerWgs.lat, centerWgs.lon)) {
+      const msg = '该图源在境外没有瓦片（高德境外返回空白）· 可加 ?provider=osm-de';
+      ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(msg).width;
+      ctx.fillStyle = 'rgba(255,176,32,0.94)';
+      ctx.fillRect((cssW - tw) / 2 - 10, cssH / 2 + 34, tw + 20, 24);
+      ctx.fillStyle = '#1a1205';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(msg, cssW / 2, cssH / 2 + 46);
+      ctx.textBaseline = 'bottom';
+    }
+
+    // 缩放级别（右上）
+    ctx.textAlign = 'right';
+    ctx.fillStyle = COLOR_DIM;
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(
+      'z' + zoom + ' (tile ' + tileZ + ')  alt ' + (hasAircraft ? v[F_ALT_REL].toFixed(0) + 'm' : '—'),
+      cssW - 10,
+      cssH - 8
+    );
+
+    // 写回统计（同一个对象，零分配）
+    stats.fps = fps;
+    stats.zoom = zoom;
+    stats.tileZ = tileZ;
+    stats.follow = follow;
+    stats.waypoints = waypointCount;
+    stats.trackPoints = trackPoints;
+    stats.drawnTiles = drawn;
+    stats.visibleWaypoints = visibleWp;
+    const ts = cache.stats;
+    stats.tiles.ready = ts.ready;
+    stats.tiles.pending = ts.pending;
+    stats.tiles.failed = ts.failed;
+    stats.tiles.cached = ts.cached;
+    stats.tiles.requests = ts.requests;
+
+    markClean();
+  }
+
+  // -------------------------------------------------------------------------
+  // 交互：拖拽 / 滚轮 / 双指 / 双击复位
+  // -------------------------------------------------------------------------
+
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinchStartDist = 0;
+  let pinchStartZoom = 0;
+  let dragging = false;
+
+  function screenToWorld(sx: number, sy: number, tileZ: number): { x: number; y: number } {
+    const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
+    const cw = lonLatToWorldPx(c.lat, c.lon, tileZ);
+    return {
+      x: cw.x + (sx - cssW / 2) * worldPerCss,
+      y: cw.y + (sy - cssH / 2) * worldPerCss
+    };
+  }
+
+  function setCenterFromWorld(wx: number, wy: number, tileZ: number): void {
+    const ll = worldPxToLonLat(wx, wy, tileZ);
+    // 世界像素是 provider 坐标系下的，转回 WGS84 再存
+    const w = providerToWgs84Local(ll.lat, ll.lon);
+    centerWgs.lat = w.lat;
+    centerWgs.lon = w.lon;
+  }
+
+  function providerToWgs84Local(lat: number, lon: number): { lat: number; lon: number } {
+    if (provider.crs === 'WGS84') return { lat, lon };
+    // 只有 GCJ-02 会出现在当前 provider 表里；反向用迭代（geo.ts 里已单测 < 1 m）
+    return gcj02ToWgs84(lat, lon);
+  }
+
+  function onPointerDown(ev: PointerEvent): void {
+    canvas.setPointerCapture(ev.pointerId);
+    const rect = canvas.getBoundingClientRect();
+    pointers.set(ev.pointerId, { x: ev.clientX - rect.left, y: ev.clientY - rect.top });
+    if (pointers.size === 1) {
+      dragging = true;
+      follow = false; // 用户开始操作就退出跟随，双击或按钮复位
+    } else if (pointers.size === 2) {
+      const it = pointers.values();
+      const a = it.next().value as { x: number; y: number };
+      const b = it.next().value as { x: number; y: number };
+      pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchStartZoom = zoom;
+      dragging = false;
+    }
+  }
+
+  function onPointerMove(ev: PointerEvent): void {
+    const prev = pointers.get(ev.pointerId);
+    if (prev === undefined) return;
+    const rect = canvas.getBoundingClientRect();
+    const nx = ev.clientX - rect.left;
+    const ny = ev.clientY - rect.top;
+
+    if (pointers.size === 1 && dragging) {
+      const dx = nx - prev.x;
+      const dy = ny - prev.y;
+      const tileZ = zoom + extraZ;
+      const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
+      const cw = lonLatToWorldPx(c.lat, c.lon, tileZ);
+      setCenterFromWorld(cw.x - dx * worldPerCss, cw.y - dy * worldPerCss, tileZ);
+    } else if (pointers.size === 2) {
+      prev.x = nx;
+      prev.y = ny;
+      const it = pointers.values();
+      const a = it.next().value as { x: number; y: number };
+      const b = it.next().value as { x: number; y: number };
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchStartDist > 0) {
+        const ratio = dist / pinchStartDist;
+        const next = Math.round(pinchStartZoom + Math.log2(ratio));
+        if (next !== zoom) {
+          zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM - extraZ, next));
+        }
+      }
+      return;
+    }
+    prev.x = nx;
+    prev.y = ny;
+  }
+
+  function onPointerUp(ev: PointerEvent): void {
+    pointers.delete(ev.pointerId);
+    if (pointers.size === 0) dragging = false;
+    if (pointers.size === 1) {
+      dragging = true;
+      pinchStartDist = 0;
+    }
+    if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+  }
+
+  function onWheel(ev: WheelEvent): void {
+    ev.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const before = screenToWorld(mx, my, zoom + extraZ);
+
+    const step = ev.deltaY > 0 ? -1 : 1;
+    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM - extraZ, zoom + step));
+    if (nextZoom === zoom) return;
+    const oldTileZ = zoom + extraZ;
+    zoom = nextZoom;
+    follow = false;
+
+    // 以光标为锚：先把光标处的世界像素换成经纬度，再在**新的** tileZ 下重新投影。
+    // （直接拿旧级世界像素用会差 2 倍，缩一次跳一次）
+    const anchor = worldPxToLonLat(before.x, before.y, oldTileZ);
+    const tileZ = zoom + extraZ;
+    const w = lonLatToWorldPx(anchor.lat, anchor.lon, tileZ);
+    const cwX = w.x - (mx - cssW / 2) * worldPerCss;
+    const cwY = w.y - (my - cssH / 2) * worldPerCss;
+    setCenterFromWorld(cwX, cwY, tileZ);
+  }
+
+  function onDblClick(): void {
+    recenter();
+  }
+
+  function recenter(): void {
+    follow = true;
+    if (hasAircraft) {
+      centerWgs.lat = aircraftWgs.lat;
+      centerWgs.lon = aircraftWgs.lon;
+    }
+  }
+
+  function start(): void {
+    if (running) return;
+    running = true;
+    resize();
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => resize());
+      observer.observe(canvas);
+    } else {
+      window.addEventListener('resize', resize);
+    }
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('dblclick', onDblClick);
+    raf = requestAnimationFrame(drawFrame);
+  }
+
+  function stop(): void {
+    running = false;
+    if (raf !== 0) cancelAnimationFrame(raf);
+    raf = 0;
+    if (observer !== null) {
+      observer.disconnect();
+      observer = null;
+    } else {
+      window.removeEventListener('resize', resize);
+    }
+    canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointerup', onPointerUp);
+    canvas.removeEventListener('pointercancel', onPointerUp);
+    canvas.removeEventListener('wheel', onWheel);
+    canvas.removeEventListener('dblclick', onDblClick);
+    cache.dispose();
+  }
+
+  return {
+    start,
+    stop,
+    resize,
+    get fps() {
+      return fps;
+    },
+    get zoom() {
+      return zoom;
+    },
+    get follow() {
+      return follow;
+    },
+    get provider() {
+      return provider;
+    },
+    setProvider(p: Provider) {
+      provider = p;
+    },
+    recenter,
+    setWaypoints(pts: Float32Array, count: number) {
+      const n = Math.min(count, MAX_WAYPOINTS);
+      waypoints.set(pts.subarray(0, n * 2));
+      waypointCount = n;
+      wpDirty = true;
+    },
+    pushWaypoint(lat: number, lon: number) {
+      if (waypointCount >= MAX_WAYPOINTS) return;
+      waypoints[waypointCount * 2] = lat;
+      waypoints[waypointCount * 2 + 1] = lon;
+      waypointCount++;
+      wpDirty = true;
+    },
+    readStats(out: MapStats) {
+      out.fps = stats.fps;
+      out.zoom = stats.zoom;
+      out.tileZ = stats.tileZ;
+      out.follow = stats.follow;
+      out.waypoints = stats.waypoints;
+      out.trackPoints = stats.trackPoints;
+      out.drawnTiles = stats.drawnTiles;
+      out.visibleWaypoints = stats.visibleWaypoints;
+      out.tiles.ready = stats.tiles.ready;
+      out.tiles.pending = stats.tiles.pending;
+      out.tiles.failed = stats.tiles.failed;
+      out.tiles.cached = stats.tiles.cached;
+      out.tiles.requests = stats.tiles.requests;
+    },
+    setTrackVisible(v: boolean) {
+      trackVisible = v;
+    }
+  };
+}
+
+/** 比例尺取整到 1/2/5 × 10^n */
+function niceScale(m: number): number {
+  if (m <= 0) return 1;
+  const exp = Math.floor(Math.log10(m));
+  const base = 10 ** exp;
+  const f = m / base;
+  const nice = f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10;
+  return nice * base;
+}
