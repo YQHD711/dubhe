@@ -666,3 +666,84 @@ bit2 Inclusion/Exclusion Circles+Polygon
 > 我在 fence.json 里写的 help 文本是对的，但位标签来自 pdef，所以两个并存看起来矛盾。
 > **没有修**：pdef 是外部数据，改成手写会失去"以官方文档为准"的意义。
 > 记在这里，等换一份匹配的 pdef 再对齐。
+---
+
+## 19. pdef 换源与面板级修复（2026-12-07，第 20–30 轮汇总）
+
+### 最大的一个问题：Copter 段几乎是空的
+
+| | 之前 | 现在 |
+|---|---|---|
+| `name="ArduCopter:*"` 数量 | **93** | **4691** |
+| SERIAL 类 | 0 | 14 |
+| SR 类 | 0 | 43 |
+| EK3 类 | 0 | 87 |
+
+之前一直说的「6092 个参数」是**所有机型**（Plane/Rover/Sub）的总和。
+Copter 那一段是空的，所以很多面板显示「（无元数据）」不是那几个参数特殊，
+是整段都没有。
+
+数据来自 Mission Planner 的 `ParameterMetaData.xml`（18586 个，Copter 段 4691 个），
+用 `scripts/convert-mp-metadata.mjs` 转成本项目的格式。
+
+### 转换时踩的两个坑
+
+**① `&` 没编码**：XML 解析直接失败
+```
+entity or character reference not closed: `;` not found before end of input
+```
+`escAttr` 只转了引号和尖括号，忘了先转 `&`。
+
+**② Values/Bitmask 格式不对**：所有枚举变成空
+MP 是 `<Values>1:MAVlink1, 2:MAVLink2</Values>`，
+后端要的是 `<values><value code="1">MAVLink1</value></values>`。
+原样照抄的结果是**所有**枚举/位掩码的 values/bitmask 都是空数组。
+
+### 面板级 bug
+
+| 问题 | 症状 | 根因 |
+|---|---|---|
+| `battery.json` 的 id 是 `battery-monitoring` | 电池面板显示的是空速计 | PanelEditor 匹配失败退回 `ALL_DEFS[0]`（字母序 = airspeed） |
+| `getParamMeta` 返回 `null` | 状态判定永远走 `ok` 分支 | 写了 `!== undefined`，而实际是 `null` |
+| `idle` 被当成 `loading` | 没飞控时说「元数据加载中…」，永远等不到 | 只判了 `stage !== 'done'` |
+
+### 「（无元数据）」拆成五态
+
+这条提示三轮里对应过三种不同根因，已拆开：
+
+```
+ok       有元数据
+nofc     未连接飞控
+loading  元数据加载中…
+absent   该固件无此参数
+bare     有值但无文档（裸参数）
+```
+
+**`bare` 是真实存在的**：飞控有 `ARSPD_TYPE`，但 ArduCopter 的 pdef 里没有它的文档。
+
+### 新增的 DSL 定义（5 份，总数 14）
+
+| 定义 | 内容 |
+|---|---|
+| `serial` | SERIAL0..6 的协议与波特率 |
+| `stream-rates` | SR0/SR1 各类消息频率 |
+| `logging` | LOG_BACKEND_TYPE / LOG_BITMASK / 缓冲 |
+| `ekf` | EK3 的 20 个关键项（87 个里挑的） |
+| `fence` | FENCE_* + 按位 requires |
+
+### 顺带
+
+- `CondDef` 加了 `bit` / `bitIs`（按位判断），`requires` 终于有了真实场景
+- `ItemDef` 加了 `bits`（覆盖 pdef 的位标签）与 `notes`（面板级说明）
+
+---
+
+## 20. 明确**没有**验证的（第 20–30 轮新增）
+
+| 项 | 状态 |
+|---|---|
+| 多边形围栏 | **SITL 拒绝 FENCE_POINT**，`Invalid FENCE_TOTAL`，判据未知（需 ArduPilot 源码） |
+| 遥控通道有数据时的渲染 | 只验证过空状态（SITL 无 RC） |
+| 校准完整回路 | 只验证了触发命令（会改变 SITL 传感器状态） |
+| 相机/云台动作 | 命令发了但飞控不回执（SITL 无硬件） |
+| 位标签与固件是否一致 | 用面板 `bits` 覆盖了，但**没有一份匹配 4.x 的 pdef 做交叉验证** |

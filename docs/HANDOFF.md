@@ -53,6 +53,10 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 | 任务 | `crates/mission` | seq=0 是 home，飞控会静默丢弃（A7） |
 | 日志解析 | `crates/logparse` | DataFlash 的 type 号会随固件变（A8） |
 | 面板 | `web/src/studio/panels/defs/*.json` | **加面板只写 JSON**，不写组件（PANEL_DSL） |
+| 参数元数据 | `data/apm.pdef.xml` | **不要手改**，用 `scripts/convert-mp-metadata.mjs` 从 MP 生成 |
+| 位标签与 pdef 不符 | 面板定义的 `bits` 字段 | pdef 是外部数据，别改它；在定义里覆盖并标注来源 |
+| 面板分组 | `web/src/studio/registry.ts` 的 `group` | 分组是**设计决定**，不要从名字推导 |
+| 面板里读参数 | 先 `acquireParams()` | 否则 `getParamValue` 恒为 null（踩过两次） |
 | 地图 | `web/src/render/map.ts` | GCJ-02 是「先偏移再投影」（PROVIDERS §0） |
 | 原生壳 | `desktop/` | 桌面 spawn sidecar；移动端内嵌 `gcsd::run` |
 
@@ -66,6 +70,10 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
    需要新字段类型时**先论证**（PANEL_DSL §1 解释过为什么）。
 3. **测出来的才算数**：任何「应该没问题」的判断都要落到一条命令或一个数字上。
    `docs/ACCEPTANCE.md` 里每条结论都配了复现命令。
+4. **看到「没有数据」先确认是不是读错了源**。这条是踩出来的：
+   「（无元数据）」这个提示曾经分别对应过三种完全不同的根因
+   （面板读错定义 / pdef 缺整段 / 解析格式错）。现在这个提示已经拆成五态，
+   但遇到任何"什么都没有"的界面，第一件事仍然是确认**它读的是不是它该读的东西**。
 
 ---
 
@@ -79,7 +87,12 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 | iPad / 真机局域网 | 🟡 服务端+鉴权已验证 | 真设备（防火墙那层只能提示） |
 | Jetson Orin 串口 | 🟡 用户态已验证（qemu） | 硬件（电平/流控/dialout） |
 | Android APK | 🔴 Rust 侧编译通过 | Gradle 依赖下载（网络） |
-| 前端 CPU 真实值 | 🟡 相对值可用 | 真实浏览器（headless 噪声 ±8 点） |
+| 前端 CPU 真实值 | ✅ **飞行预设 14.9%**，噪声 0.4 点 | 已用 CDP TaskDuration 测准（ACCEPTANCE §15） |
+| 多边形围栏 | 🔴 **SITL 拒绝了 FENCE_POINT** | ArduPilot 源码（判据未知，见 ACCEPTANCE §19） |
+| 遥控通道渲染 | 🔴 只验证过空状态 | RC 接收机 |
+| 校准完整回路 | 🔴 只验证了触发 | 会改变 SITL 传感器状态 |
+| 相机/云台动作 | 🔴 命令不回执 | 硬件（SITL 无相机/云台） |
+| pdef 位定义准确性 | 🟡 用面板 `bits` 覆盖 | 匹配 ArduCopter 4.x 的 pdef（两份外部数据都是 3.x） |
 
 补法：有 MP 就跑 `compare-mp-params.mjs`；有硬件就插上跑 `serial:`；有网络就 `tauri android build`。
 **都不需要改代码**。
@@ -100,10 +113,13 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 
 ## 6. 下一步建议（按性价比排序）
 
-1. **拿到 MP 导出文件** → 跑 `compare-mp-params.mjs`，关掉最大的一个未知项（半天）
-2. **map 面板性能**：真实浏览器量一次，若 >20% 再优化（离屏缓存那条路已试过，更慢）
-3. **Android APK**：换一台能连 Google Maven 的机器打包（代码侧已就绪）
-4. 阶段 2 剩余：面板 DSL 的 generator 支持更多实例写法（现有 compass 一个实例）
+1. **拿到 MP 导出文件** → 跑 `compare-mp-params.mjs`（脚本与元数据都已就绪，只差这个文件）
+2. **Android APK**：换一台能连 Google Maven 的机器打包（代码侧已就绪）
+3. **多边形围栏**：需要 ArduPilot 源码定位 `Invalid FENCE_TOTAL` 的判据（探针已留在 `crates/gcsd/examples/fence_probe.rs`）
+4. **继续补 DSL 定义**：现在 14 份，`NTF_*`（通知）/ `BATT_*` 完整组 / `ATC_ANG_*`（姿态控制）还没写
+
+> 已经做完的：真实 CPU 测量（§15）、PID 写入往返（§16）、Ctrl+F 高级参数（§17）、
+> requires 按位判断（§18）、pdef 换源到 4691 个参数（§19）。
 
 ---
 
