@@ -118,3 +118,19 @@ TASKS T0-001 写 7 个（漏了 `logparse`），PLAN §4 目录结构有 8 个�
 
 **边界**：pdef.xml 能给的（范围/步进/枚举/位掩码）自动生成；不能给的（分组、联动、动作、危险提示）
 必须显式写，**不许猜**。
+---
+
+## D-011 工作台：自己做，不接 Foxglove Studio
+
+**背景**：最初把"用上 Foxglove"理解成"把数据推给 Foxglove Studio"。**需求其实是反向的**：
+地面站自身要具备 Foxglove Studio 的能力（布局化多面板 + 数据源切换 + 时间轴回放）。
+
+**决定**
+- **主线改为 `docs/STUDIO.md`**：把固定页面改造成可组合的面板工作台
+- **不引入 Electron**：浏览器 + iPad 直连已是更强的形态（PLAN §2.3）
+- `docs/FOXGLOVE.md` 降级为"MCAP 归档格式与对外互通"的参考，**不再是主线**
+- 已实现的 `crates/recorder`（MCAP 写）保留——它是回放闭环的一半
+
+**关键架构选择：回放放在后端**
+`gcsd --source mcap:x.mcap` 让后端按 `log_time` 回放，**前端一行不改**，因为帧格式与 live 完全相同。
+这样 `--record` 与 `--source mcap:` 形成"录 → 回放"闭环，正是 Foxglove 的核心工作流。
