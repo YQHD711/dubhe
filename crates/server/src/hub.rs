@@ -52,6 +52,9 @@ pub struct Hub {
     write_tx: std::sync::Mutex<Option<crate::param_write::WriteTx>>,
     /// 任务命令队列（阶段 3）
     mission_tx: std::sync::Mutex<Option<crate::mission_cmd::MissionTx>>,
+    /// 通用命令队列（proto/command.md）
+    command_tx: std::sync::Mutex<Option<crate::command_cmd::CommandTx>>,
+    command_seq: AtomicU64,
     /// 写入请求号分配器
     write_seq: AtomicU64,
     pub seq: AtomicU32,
@@ -77,6 +80,8 @@ impl Hub {
             replay: std::sync::Mutex::new(None),
             write_tx: std::sync::Mutex::new(None),
             mission_tx: std::sync::Mutex::new(None),
+            command_tx: std::sync::Mutex::new(None),
+            command_seq: AtomicU64::new(1),
             write_seq: AtomicU64::new(1),
             seq: AtomicU32::new(0),
             started: Instant::now(),
@@ -155,6 +160,28 @@ impl Hub {
         tx.try_send(cmd).map_err(|e| match e {
             tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
             tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_writable".to_string(),
+        })?;
+        Ok(id)
+    }
+
+    pub fn set_command(&self, tx: crate::command_cmd::CommandTx) {
+        *self.command_tx.lock().expect("command_tx lock") = Some(tx);
+    }
+
+    pub fn submit_command(&self, command: u16, params: [f32; 7]) -> Result<u64, String> {
+        let tx = self.command_tx.lock().expect("command_tx lock").clone();
+        let Some(tx) = tx else {
+            return Err("not_supported".into());
+        };
+        let id = self.command_seq.fetch_add(1, Ordering::Relaxed);
+        tx.try_send(crate::command_cmd::CommandCmd {
+            id,
+            command,
+            params,
+        })
+        .map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
         })?;
         Ok(id)
     }

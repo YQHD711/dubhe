@@ -4,6 +4,7 @@
 //! **必须**提供 token（由 CLI 保证），否则任何同网段设备都能读遥测、后续还能
 //! 写参数。
 
+pub mod command_cmd;
 pub mod hub;
 pub mod log_ws;
 pub mod mission_cmd;
@@ -344,6 +345,25 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                                      "rate": applied});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
+                            }
+                            // ---- 通用命令（阶段 3，proto/command.md）----
+                            "command.send" => {
+                                if !authed { continue }
+                                let reply = match crate::command_cmd::parse(&v) {
+                                    Ok((command, params)) => match st.hub.submit_command(command, params) {
+                                        Ok(id) => json!({"type":"command.queued","id":id,"command":command}),
+                                        Err(code) => {
+                                            let msg = match code.as_str() {
+                                                "busy" => "上一条命令还没回执",
+                                                "not_supported" => "当前数据源不支持控制动作（回放/合成源）",
+                                                _ => "无法执行",
+                                            };
+                                            json!({"type":"command.error","code":code,"message":msg})
+                                        }
+                                    },
+                                    Err(e) => json!({"type":"command.error","code":"forbidden","message":e}),
+                                };
+                                if send_text(&mut socket, &reply.to_string()).await.is_err() { break }
                             }
                             // ---- 日志分析（阶段 4，proto/log.md）----
                             "log.list" => {

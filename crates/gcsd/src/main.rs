@@ -6,6 +6,7 @@
 //! 3. 把消息喂给 `telemetry` 聚合，再交给 `server` 推给浏览器
 //! 4. 断线重连
 
+mod command_link;
 mod mission_link;
 mod param_write;
 mod params_link;
@@ -442,6 +443,13 @@ async fn pump(
         .as_ref()
         .map(|h| params::ParamService::new(h.snapshot_meta()));
 
+    // ---- 通用命令（proto/command.md）----
+    let (ctx, crx) = tokio::sync::mpsc::channel::<server::command_cmd::CommandCmd>(4);
+    hub.set_command(ctx);
+    let commander = command_link::CommandSender::new(session.sender(), hub.clone());
+    let mut command_rx: Option<tokio::sync::mpsc::Receiver<server::command_cmd::CommandCmd>> =
+        Some(crx);
+
     // ---- 任务下载（阶段 3）----
     // 命令来自 server（mission.download / mission.current），状态机在 mission crate。
     let (mtx, mrx) = tokio::sync::mpsc::channel::<server::mission_cmd::MissionCmd>(4);
@@ -487,6 +495,10 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
+                        // ---- 命令回执（proto/command.md）----
+                        if let mav_core::MavMessage::COMMAND_ACK(d) = &f.msg {
+                            commander.on_ack(d.command as u16, d.result as u8).await;
+                        }
                         // ---- 任务消息（阶段 3）：上传优先，因为只有上传时飞控才会 Request ----
                         if let (Some(u), Some(m)) =
                             (uploader.as_mut(), mission_link::from_mavlink(&f.msg))
@@ -532,6 +544,7 @@ async fn pump(
                         // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
                         if let (Some(w), MavMessage::HEARTBEAT(_)) = (writer.as_ref(), &f.msg) {
                             w.set_sysid(f.header.system_id as u8);
+                            commander.set_sysid(f.header.system_id as u8);
                         }
                         // 参数：喂状态机 + 更新给 server 的快照
                         if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
@@ -552,6 +565,11 @@ async fn pump(
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
+            }
+            // ---- 通用命令（proto/command.md）----
+            cmd = async { command_rx.as_mut().expect("checked").recv().await }, if command_rx.is_some() => {
+                let Some(cmd) = cmd else { continue };
+                commander.submit(cmd.id, cmd.command, cmd.params).await;
             }
             // ---- 任务命令（阶段 3）----
             cmd = async { mission_rx.as_mut().expect("checked").recv().await }, if mission_rx.is_some() => {
@@ -604,6 +622,8 @@ async fn pump(
             _ = param_tick.tick(), if param_svc.is_some() => {
                 let (Some(svc), Some(handle)) = (param_svc.as_mut(), params_handle.as_ref())
                 else { continue };
+                // 命令超时（5s 无 ACK 判失败）
+                commander.tick().await;
                 // 写入超时重传（3s × 3 次后判失败）
                 if let Some(w) = writer.as_ref() {
                     w.tick().await;
