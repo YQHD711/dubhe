@@ -24,21 +24,48 @@ use crate::{Duplex, TransportError};
 /// 入站空闲多久后允许换一个对端（例如 QGC 重连换了源端口）。
 const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// 关闭信号：client 被 drop 时通知桥接任务退出。
+///
+/// **为什么必须有**：读任务阻塞在 `recv_from()` 上，duplex 关了它也不知道。
+/// 没有这个信号时，切换数据源会把旧 socket 泄漏——下次 bind 同一个端口就报
+/// `os error 10048`（实测：切到 udpin:0.0.0.0:14550 后无限重试，永远连不上）。
+/// 关闭信号：client 被 drop 时通知桥接任务退出。
+///
+/// **为什么必须有**：读任务阻塞在 `recv_from()` 上，duplex 关了它也不知道，
+/// 于是 `Arc<UdpSocket>` 一直被持有、端口不释放。实测症状：切换数据源到
+/// `udpin:0.0.0.0:14550` 后无限重试 `os error 10048`（端口已被自己占着），永远连不上。
+struct CloseOnDrop {
+    notify: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.notify.notify_waiters();
+    }
+}
+
 pub async fn open_listen(bind: SocketAddr) -> Result<Box<dyn Duplex>, TransportError> {
     let sock = Arc::new(UdpSocket::bind(bind).await?);
     let (client, bridge) = tokio::io::duplex(256 * 1024);
     // split 返回 (读端, 写端)：桥接的两端不要搞反。
     let (mut bridge_rd, mut bridge_wr) = tokio::io::split(bridge);
     let peer: Arc<Mutex<Option<(SocketAddr, std::time::Instant)>>> = Arc::new(Mutex::new(None));
+    let closer = std::sync::Arc::new(tokio::sync::Notify::new());
 
     // socket -> duplex
     {
         let sock = sock.clone();
         let peer = peer.clone();
+        let closer = closer.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 4096];
             loop {
-                match sock.recv_from(&mut buf).await {
+                let recv = tokio::select! {
+                    r = sock.recv_from(&mut buf) => r,
+                    // client 已经 drop：立刻退出，把 socket 引用交还，端口才能释放
+                    _ = closer.notified() => return,
+                };
+                match recv {
                     Ok((n, from)) => {
                         let mut p = peer.lock().await;
                         let replace = match *p {
@@ -89,7 +116,48 @@ pub async fn open_listen(bind: SocketAddr) -> Result<Box<dyn Duplex>, TransportE
         });
     }
 
-    Ok(Box::new(client))
+    Ok(Box::new(UdpClientWithCloser {
+        io: client,
+        _closer: CloseOnDrop { notify: closer },
+    }))
+}
+
+/// 把 duplex 与关闭信号绑在一起：drop 时同时关闭桥接任务。
+struct UdpClientWithCloser {
+    io: tokio::io::DuplexStream,
+    _closer: CloseOnDrop,
+}
+
+impl tokio::io::AsyncRead for UdpClientWithCloser {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for UdpClientWithCloser {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
 }
 
 pub async fn open_connect(remote: SocketAddr) -> Result<Box<dyn Duplex>, TransportError> {
