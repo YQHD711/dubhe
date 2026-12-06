@@ -62,6 +62,15 @@ impl Aggregator {
         }
     }
 
+    /// 把所有**曾经有效**的字段标脏，让下一次推送变成一帧全量。
+    ///
+    /// 什么时候需要：**时间轴 seek 之后**。正常推送只发变化的字段，因为前端手里有旧值；
+    /// 但跳到另一个时刻时，前端手里的"旧值"来自完全不同的时间点，
+    /// 未变化的字段不会被重新确认，画面就停在原地（实测：seek 后只推 11 个字段）。
+    pub fn mark_all_dirty(&mut self) {
+        self.dirty |= self.valid;
+    }
+
     pub fn take_dirty(&mut self) -> u64 {
         let d = self.dirty;
         self.dirty = 0;

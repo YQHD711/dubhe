@@ -136,6 +136,10 @@ pub async fn run(clip: Clip, hub: Arc<Hub>, ctl: Arc<ReplayCtl>) {
 
         if let Some(t) = ctl.take_seek().await {
             emitted = clip.frames.partition_point(|(o, _)| *o < t);
+            // seek 之后必须重发一帧**全量**：正常推送只发变化的字段，
+            // 而跳到另一个时刻时前端手里的值是旧时刻的，未变化的字段不会被重新确认
+            // （实测：不这么做时 seek 后只推 11 个字段，画面会停在原地）。
+            hub.set_fields(|st| st.mark_all_dirty()).await;
         }
 
         let pos = ctl.advance(dt).await;
