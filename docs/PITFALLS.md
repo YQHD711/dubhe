@@ -303,6 +303,26 @@ Start-Process -FilePath ".\ArduCopter.exe" -ArgumentList @(
 - 若必须，用自签证书或 mkcert
 - 但**不要**为此引入复杂的证书体系，先确认真的需要
 
+### F5. Svelte 5：**子组件的 onMount 早于父组件**（本项目已踩三次）
+
+这不是理论问题，是同一个坑在三个不同面板上重复出现：
+
+| 面板 | 症状 | 根因 |
+|---|---|---|
+| 参数表 | 永远停在 `0/0`，无报错 | 面板 onMount 时 `setParamsSource` 还没跑，`requestList()` 发给 null |
+| DSL 参数面板 | 所有值为空、cond 全判 false | 同上（只读不拉，且 source 未就绪） |
+| 日志面板 | 永远显示"没有可用的连接" | 面板 onMount 时 log transport 还是 null |
+
+**共同点**：失败**静默**——没有异常、没有日志，只是"什么都不发生"。
+
+**修法（三个面板最终都用了同一套）**：
+1. 面板侧：请求先记成 `pendingXxx`，不要假设 transport/source 已就绪
+2. 装配侧：`setXxxTransport()` 与"连接建立"两个时机都要**补发**一次 pending
+3. 用引用计数（`acquire/release`）保证多面板共存时不互相拆台
+
+**判断方法**：如果某个面板"看起来在等数据但一直没数据"，先查 onMount 顺序，
+不要去查解析或协议。
+
 ---
 
 ## G. Agent 自身的行为陷阱
