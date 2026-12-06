@@ -19,6 +19,12 @@ export interface PanelProps {
   config: Record<string, unknown>;
   editing: boolean;
   panelId: string;
+  /**
+   * 把配置补丁写回布局（会持久化）。不需要保存状态的面板可以忽略。
+   * 注意：只有**低频**的用户设置该走这里（选了哪些曲线、窗口秒数），
+   * 高频数据一律不进布局。
+   */
+  updateConfig?: (patch: Record<string, unknown>) => void;
 }
 
 export interface PanelSpec {
@@ -54,11 +60,19 @@ export const PANELS: readonly PanelSpec[] = [
   {
     type: 'plot',
     title: '曲线',
-    defaultConfig: { series: ['roll', 'pitch'], window_s: 30 },
+    // 默认就是验收用的那四条：roll/pitch/yaw 走左轴，alt_msl 走右轴
+    defaultConfig: {
+      series: [
+        { id: 1, axis: 'left', color: '#35d07f', visible: true },
+        { id: 2, axis: 'left', color: '#4aa3ff', visible: true },
+        { id: 3, axis: 'left', color: '#ffb020', visible: true },
+        { id: 9, axis: 'right', color: '#ff6b6b', visible: true }
+      ],
+      window_s: 30
+    },
     component: PlotPanel,
     highFrequency: true,
-    placeholder: true,
-    description: '时序曲线（S2 实现）'
+    description: '时序曲线：双 Y 轴、抽稀不丢尖峰、光标读数'
   },
   {
     type: 'raw',

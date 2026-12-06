@@ -36,7 +36,14 @@ export const PRESETS: readonly Preset[] = [
       // 左：HUD 上 / 地图下；右：曲线。现场飞行时一眼能看到姿态 + 位置 + 趋势
       root: split('row', [
         split('column', [panel('hud'), panel('map', { provider: 'amap-road' })]),
-        panel('plot', { series: ['roll', 'pitch', 'alt_rel'], window_s: 30 })
+        panel('plot', {
+          series: [
+            { id: 1, axis: 'left', color: '#35d07f', visible: true },
+            { id: 2, axis: 'left', color: '#4aa3ff', visible: true },
+            { id: 10, axis: 'right', color: '#ffb020', visible: true }
+          ],
+          window_s: 30
+        })
       ])
     })
   },
@@ -60,7 +67,17 @@ export const PRESETS: readonly Preset[] = [
       version: 1,
       name: '分析',
       // 上：大图曲线；下：数值表
-      root: split('column', [panel('plot', { series: ['roll', 'pitch', 'yaw'], window_s: 60 }), panel('table')])
+      root: split('column', [
+        panel('plot', {
+          series: [
+            { id: 1, axis: 'left', color: '#35d07f', visible: true },
+            { id: 2, axis: 'left', color: '#4aa3ff', visible: true },
+            { id: 3, axis: 'left', color: '#ffb020', visible: true }
+          ],
+          window_s: 60
+        }),
+        panel('table')
+      ])
     })
   }
 ];

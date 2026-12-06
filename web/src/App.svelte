@@ -192,7 +192,9 @@
     if (useMock) {
       ui.link = 'mock';
       ui.server = 'mock';
-      mock = startMockSource(30);
+      // ?hz=50 可把合成源提到 50 Hz（真机流率量级），用于"60 秒 × 50 Hz = 3000 点"的容量验收
+      const hz = Number(params.get('hz'));
+      mock = startMockSource(Number.isFinite(hz) && hz > 0 ? Math.min(120, hz) : 30);
     } else {
       link = createLink({
         onState(state) {

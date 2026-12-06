@@ -47,7 +47,10 @@ export function startMockSource(hz = 30): MockHandle {
     { id: 21, value: 0 }, // battery_voltage
     { id: 23, value: 0 }, // battery_remaining
     { id: 28, value: 0 }, // gps_sats
-    { id: 36, value: 0 } //  armed
+    { id: 36, value: 0 }, //  armed
+    // 追加在末尾，不打乱上面的下标：曲线面板的默认验收组合是 roll/pitch/yaw + alt_msl，
+    // 而 alt_msl(9) 原来不在 mock 里，右轴会永远空着。
+    { id: 9, value: 0 }
   ];
 
   const timer = setInterval(() => {
@@ -86,6 +89,8 @@ export function startMockSource(hz = 30): MockHandle {
     entries[15]!.value = 78 - ((t * 0.5) % 40); // 23 battery_remaining
     entries[16]!.value = 14; // 28 gps_sats
     entries[17]!.value = 1; // 36 armed
+    // 海拔（m）：比 alt_rel 高 300 m，这样双轴图上两条曲线不会贴在一起
+    entries[18]!.value = 300 + altRel * 0.4; // 9 alt_msl
 
     const buf = encodeTelemetryFrame(seq++, t, entries);
     ingestBinary(new Uint8Array(buf));

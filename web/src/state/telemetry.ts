@@ -61,6 +61,27 @@ let fpsWindowFrames = 0;
 let lastSeenScanAt = 0;
 
 /**
+ * 帧观察者：数据帧解码成功后立刻回调一次（在 markClean 之前，dirty 里还是"本帧改动"）。
+ *
+ * 为什么需要这个钩子：曲线面板要按"**该字段真正更新的时刻**"打点，
+ * 而数据帧是脏字段增量（proto/frames.md §1 规则 1）——不同字段的更新时刻不一样，
+ * 不能拿一个统一的采样定时器把所有字段都记一遍（那样会画出一堆平台段）。
+ *
+ * 约定：回调里**只读**，不许改 values / dirty；不许 await；不许分配大对象（20–50 Hz）。
+ */
+export type FrameObserver = (values: Float32Array, dirty: Uint8Array, t: number, seq: number) => void;
+
+const frameObservers: FrameObserver[] = [];
+
+export function addFrameObserver(fn: FrameObserver): () => void {
+  frameObservers.push(fn);
+  return () => {
+    const i = frameObservers.indexOf(fn);
+    if (i >= 0) frameObservers.splice(i, 1);
+  };
+}
+
+/**
  * 喂入一帧原始字节。WebSocket 路径与 ?mock=1 合成路径**共用这一个入口**，
  * 保证离线验收走的是和线上完全相同的解码逻辑。
  */
@@ -99,6 +120,9 @@ export function ingestBinary(src: Uint8Array): void {
     fpsWindowStart = now;
     fpsWindowFrames = 0;
   }
+
+  // 通知观察者（曲线采样等）。放在 seenCount 统计之前，让观察者拿到的是本帧的 dirty。
+  for (let i = 0; i < frameObservers.length; i++) frameObservers[i]!(values, dirty, h.t, h.seq);
 
   // seenCount 变化不频繁，但每次全扫 256 个 u8 也就 256 次加法，集中在 1 Hz 做
   if (now - lastSeenScanAt >= 1000) {

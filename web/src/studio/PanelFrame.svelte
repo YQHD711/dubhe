@@ -89,7 +89,12 @@
       <div class="unknown">未知面板类型：{node.type}</div>
     {:else}
       {@const Comp = spec.component}
-      <Comp config={node.config} {editing} panelId={node.id} />
+      <Comp
+        config={node.config}
+        {editing}
+        panelId={node.id}
+        updateConfig={(patch) => actions.changeConfig(node.id, patch)}
+      />
     {/if}
   </div>
 </section>
