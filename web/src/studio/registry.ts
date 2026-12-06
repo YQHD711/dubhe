@@ -1,0 +1,100 @@
+/**
+ * 面板注册表（docs/STUDIO.md §4.2）。
+ *
+ * highFrequency 是**契约字段**，不是元数据装饰（PITFALLS F2）：
+ * 声明为 true 的面板必须在 requestAnimationFrame 里直接读 state/telemetry 的
+ * Float32Array 绘制，**不许**把 20–50 Hz 的数据写进 Svelte 的 $state。
+ * 面板外壳只负责挂载/尺寸/标题，数据通路完全绕过框架。
+ */
+
+import type { Component } from 'svelte';
+import HudPanel from './panels/HudPanel.svelte';
+import MapPanel from './panels/MapPanel.svelte';
+import PlotPanel from './panels/PlotPanel.svelte';
+import RawPanel from './panels/RawPanel.svelte';
+import TablePanel from './panels/TablePanel.svelte';
+
+/** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
+export interface PanelProps {
+  config: Record<string, unknown>;
+  editing: boolean;
+  panelId: string;
+}
+
+export interface PanelSpec {
+  /** 稳定 id，写进布局 JSON。**永不复用、永不改语义**（参考 proto/frames.md §5 的字段纪律） */
+  type: string;
+  title: string;
+  defaultConfig: Record<string, unknown>;
+  component: Component<PanelProps>;
+  /** true = 高频绘制，走 rAF + Float32Array，不进响应式状态 */
+  highFrequency: boolean;
+  /** 还没实现的占位面板用这个标记，UI 上显示"未实现"而不是空白 */
+  placeholder?: boolean;
+  description?: string;
+}
+
+export const PANELS: readonly PanelSpec[] = [
+  {
+    type: 'hud',
+    title: 'HUD',
+    defaultConfig: {},
+    component: HudPanel,
+    highFrequency: true,
+    description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'map',
+    title: '地图',
+    defaultConfig: { provider: 'amap-road' },
+    component: MapPanel,
+    highFrequency: true,
+    description: '瓦片地图 + 飞机 + 轨迹 + 航点；坐标系按 provider 表处理'
+  },
+  {
+    type: 'plot',
+    title: '曲线',
+    defaultConfig: { series: ['roll', 'pitch'], window_s: 30 },
+    component: PlotPanel,
+    highFrequency: true,
+    placeholder: true,
+    description: '时序曲线（S2 实现）'
+  },
+  {
+    type: 'raw',
+    title: '原始消息',
+    defaultConfig: { paused: false, filter: '' },
+    component: RawPanel,
+    highFrequency: false,
+    placeholder: true,
+    description: '原始帧流（S3 实现）'
+  },
+  {
+    type: 'table',
+    title: '数值表',
+    defaultConfig: {},
+    // TablePanel 不消费任何 props（它就是现成的 TelemetryPanel），
+    // 所以它的组件类型是 Component<{}>，与 Component<PanelProps> 不兼容。
+    // 这里断言一次：Svelte 运行时会忽略外壳多传的 config/panelId，
+    // 比"为了通过类型检查硬加一个没用的 $props()"更诚实。
+    component: TablePanel as unknown as Component<PanelProps>,
+    // 5 Hz 的纯文本面板，允许走响应式（与 PITFALLS F2 不冲突：低频）
+    highFrequency: false,
+    description: '字段表（5 Hz）'
+  }
+];
+
+const BY_TYPE = new Map<string, PanelSpec>(PANELS.map((p) => [p.type, p]));
+
+export function getPanel(type: string): PanelSpec | undefined {
+  return BY_TYPE.get(type);
+}
+
+export function panelTitle(type: string): string {
+  return BY_TYPE.get(type)?.title ?? type;
+}
+
+/** 未知类型降级成第一个面板，避免导入一个别人写的布局后整页白屏 */
+export function fallbackType(type: string): string {
+  return BY_TYPE.has(type) ? type : PANELS[0].type;
+}

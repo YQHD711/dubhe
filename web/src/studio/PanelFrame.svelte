@@ -1,0 +1,181 @@
+<script lang="ts">
+  /**
+   * 面板外壳：标题栏 + 主体。
+   *
+   * 严格分工：外壳只处理"布局相关"的东西（标题、fps 读数、编辑按钮），
+   * **不碰任何遥测数据**。面板本体自己决定要不要读 Float32Array、要不要走 rAF。
+   */
+  import { onMount } from 'svelte';
+  import type { PanelNode } from './types';
+  import { getPanel, PANELS } from './registry';
+  import { readPanelFps } from './fpsBus';
+
+  export interface PanelActions {
+    split(id: string, direction: 'row' | 'column'): void;
+    close(id: string): void;
+    changeType(id: string, type: string): void;
+    changeConfig(id: string, patch: Record<string, unknown>): void;
+    /** 布局被就地改过（目前只有拖分隔条）：通知外壳落盘 */
+    changed(): void;
+  }
+
+  let { node, editing, actions }: { node: PanelNode; editing: boolean; actions: PanelActions } = $props();
+
+  const spec = $derived(getPanel(node.type));
+  const title = $derived(spec?.title ?? node.type);
+
+  // 5 Hz 读一次 fps：这是低频读数字，不是把高频数据塞进响应式
+  let fps = $state<number | null>(null);
+  onMount(() => {
+    const timer = window.setInterval(() => {
+      fps = spec?.highFrequency === true ? Math.round(readPanelFps(node.id) ?? 0) : null;
+    }, 200);
+    return () => window.clearInterval(timer);
+  });
+
+  const providerChoices = [
+    { id: 'amap-road', label: '高德路网 (GCJ-02)' },
+    { id: 'amap-sat', label: '高德卫星 (GCJ-02)' },
+    { id: 'osm-de', label: 'OSM (WGS84)' },
+    { id: 'osm-fr-hot', label: 'OSM HOT (WGS84)' },
+    { id: 'esri-world-imagery', label: 'Esri 影像 (WGS84)' }
+  ];
+</script>
+
+<section class="frame">
+  <header class="head">
+    <span class="title">{title}</span>
+    {#if spec?.placeholder}
+      <span class="tag">未实现</span>
+    {/if}
+    {#if spec?.highFrequency}
+      <span class="fps">{fps === null ? '—' : fps} fps</span>
+    {/if}
+
+    <span class="grow"></span>
+
+    {#if node.type === 'map'}
+      <select
+        class="mini"
+        title="图源 / 坐标系"
+        value={typeof node.config.provider === 'string' ? node.config.provider : 'amap-road'}
+        onchange={(e) => actions.changeConfig(node.id, { provider: (e.currentTarget as HTMLSelectElement).value })}
+      >
+        {#each providerChoices as c (c.id)}
+          <option value={c.id}>{c.label}</option>
+        {/each}
+      </select>
+    {/if}
+
+    {#if editing}
+      <select
+        class="mini"
+        title="换面板类型"
+        value={node.type}
+        onchange={(e) => actions.changeType(node.id, (e.currentTarget as HTMLSelectElement).value)}
+      >
+        {#each PANELS as p (p.type)}
+          <option value={p.type}>{p.title}</option>
+        {/each}
+      </select>
+      <button class="ic" title="左右拆分" onclick={() => actions.split(node.id, 'row')}>◫</button>
+      <button class="ic" title="上下拆分" onclick={() => actions.split(node.id, 'column')}>⊟</button>
+      <button class="ic danger" title="关闭面板" onclick={() => actions.close(node.id)}>×</button>
+    {/if}
+  </header>
+
+  <div class="body">
+    {#if spec === undefined}
+      <div class="unknown">未知面板类型：{node.type}</div>
+    {:else}
+      {@const Comp = spec.component}
+      <Comp config={node.config} {editing} panelId={node.id} />
+    {/if}
+  </div>
+</section>
+
+<style>
+  .frame {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    background: #0a1017;
+    border: 1px solid #16232e;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 6px;
+    background: #0d1720;
+    border-bottom: 1px solid #16232e;
+    font-size: 11px;
+    color: #8ea4b5;
+    flex: 0 0 auto;
+    min-height: 22px;
+  }
+  .title {
+    font-weight: 600;
+    color: #c9d7e2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tag {
+    color: #ffb020;
+    border: 1px solid #4a3a12;
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+  .fps {
+    color: #35d07f;
+    font-variant-numeric: tabular-nums;
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .mini {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 0 2px;
+    max-width: 120px;
+  }
+  .ic {
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 5px;
+    cursor: pointer;
+  }
+  .ic:hover {
+    color: #35d07f;
+    border-color: #35d07f;
+  }
+  .ic.danger:hover {
+    color: #ff6b6b;
+    border-color: #ff6b6b;
+  }
+  .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+  }
+  .unknown {
+    padding: 12px;
+    color: #ff6b6b;
+    font-size: 12px;
+  }
+</style>
