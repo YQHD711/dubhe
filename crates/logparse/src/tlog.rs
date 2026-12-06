@@ -19,8 +19,8 @@
 use std::path::Path;
 
 use mav_core::MavMessage;
-use mav_core::mavlink::MavlinkReader;
 use mav_core::mavlink::Message as _;
+use mav_core::{MavlinkVersion, mavlink::MavHeader};
 
 use crate::error::LogError;
 
@@ -95,26 +95,41 @@ pub fn parse_bytes(buf: &[u8]) -> Tlog {
     while pos + 8 <= buf.len() {
         let time_us = u64::from_be_bytes(buf[pos..pos + 8].try_into().expect("8 bytes"));
         pos += 8;
+        if pos >= buf.len() {
+            out.trailing_bytes = 0;
+            break;
+        }
 
-        // 用 mavlink 的增量 reader 从当前位置读一帧。
-        // 它内部会处理 v1/v2 差异与 payload 尾部零截断（PITFALLS A5/A6）。
-        let mut reader = MavlinkReader::new(&buf[pos..]);
-        match reader.read_any_message::<MavMessage>() {
-            Ok((_hdr, msg)) => {
-                // reader 读完会把内部缓冲的偏移前移；用剩余长度反推消耗了多少字节
-                let consumed = buf[pos..].len() - reader.get_ref().len();
-                pos += consumed;
+        // **不能用 MavlinkReader 来推进位置**：它内部有 read-ahead 缓冲，
+        // get_ref().len() 反映的是"还没被吞进缓冲的字节"，不是"这一帧消费了多少"。
+        // 用它算 consumed 会让 pos 一次跳过几十条记录（实测：95 KB 的 tlog 只解析出 6 条）。
+        //
+        // 所以这里按帧头自己算长度——与 transport 的 replay_tlog 同一套算法。
+        // header 目前用不到（tlog 的 sysid/compid 不影响解析），
+        // 但 frame_layout 返回它是为了将来做"按来源过滤"，所以先算出来。
+        let Some((frame_len, version, _header, msgid, payload_range)) = frame_layout(&buf[pos..])
+        else {
+            out.trailing_bytes = buf.len() - pos;
+            break;
+        };
+        if pos + frame_len > buf.len() {
+            out.trailing_bytes = buf.len() - pos;
+            break;
+        }
 
+        let payload = &buf[pos + payload_range.0..pos + payload_range.1];
+        match MavMessage::parse(version, msgid, payload) {
+            Ok(msg) => {
                 out.entries.push(TlogEntry {
                     time_us,
                     name: msg.message_name().to_string(),
                     fields: message_fields(&msg),
                 });
+                pos += frame_len;
             }
             Err(_) => {
-                // 读不动了：剩下的字节是截断残留
-                out.trailing_bytes = buf.len().saturating_sub(pos);
-                break;
+                // 帧长度对得上但 payload 解不出（未知 msgid）：跳过这一帧继续
+                pos += frame_len;
             }
         }
     }
@@ -122,6 +137,61 @@ pub fn parse_bytes(buf: &[u8]) -> Tlog {
         out.trailing_bytes = 0;
     }
     out
+}
+
+/// 一个 MAVLink 帧的布局：`(帧总长, 版本, header, msgid, payload 相对本帧起点的 (start, end))`。
+type FrameLayout = (usize, MavlinkVersion, MavHeader, u32, (usize, usize));
+
+/// 按帧头解析出一个 MAVLink 帧的布局。
+fn frame_layout(buf: &[u8]) -> Option<FrameLayout> {
+    let stx = *buf.first()?;
+    match stx {
+        // v1: stx len seq sysid compid msgid [payload] crc16
+        0xFE => {
+            if buf.len() < 6 {
+                return None;
+            }
+            let len = usize::from(buf[1]);
+            let total = 1 + 5 + len + 2;
+            if buf.len() < total {
+                return None;
+            }
+            let header = MavHeader {
+                system_id: u32::from(buf[3]),
+                component_id: buf[4],
+                sequence: buf[2],
+            };
+            Some((
+                total,
+                MavlinkVersion::V1,
+                header,
+                u32::from(buf[5]),
+                (6, 6 + len),
+            ))
+        }
+        // v2: stx len incompat compat seq sysid compid msgid(3) [payload] crc16 [sig 13]
+        0xFD => {
+            if buf.len() < 10 {
+                return None;
+            }
+            let len = usize::from(buf[1]);
+            let incompat = buf[2];
+            let signed = incompat & 0x01 != 0;
+            let sig = if signed { 13 } else { 0 };
+            let total = 1 + 9 + len + 2 + sig;
+            if buf.len() < total {
+                return None;
+            }
+            let header = MavHeader {
+                system_id: u32::from(buf[5]),
+                component_id: buf[6],
+                sequence: buf[4],
+            };
+            let msgid = u32::from_le_bytes([buf[7], buf[8], buf[9], 0]);
+            Some((total, MavlinkVersion::V2, header, msgid, (10, 10 + len)))
+        }
+        _ => None,
+    }
 }
 
 /// 把消息摊平成 `(字段名, 值字符串)`。

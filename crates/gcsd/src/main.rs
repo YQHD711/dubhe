@@ -12,6 +12,7 @@ mod param_write;
 mod params_link;
 mod replay;
 mod synth;
+mod tlog_rec;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -60,6 +61,10 @@ struct Args {
     /// 日志分析目录（DataFlash .bin / tlog）
     #[arg(long)]
     log_dir: Option<std::path::PathBuf>,
+
+    /// 录制 .tlog（地面站视角的原始 MAVLink 帧，QGC/MAVProxy 兼容）
+    #[arg(long)]
+    record_tlog: Option<std::path::PathBuf>,
 
     /// MCAP 录制输出路径（.mcap）。给了就录：10 Hz 落一帧遥测全量快照 + 链路状态。
     #[arg(long, value_name = "PATH")]
@@ -132,6 +137,21 @@ async fn main() -> anyhow::Result<()> {
     // 录制方要能收到第一条 "connecting"。
     let recorder = start_recorder(&args, hub.clone()).await?;
 
+    // ---- tlog 录制（地面站视角的原始帧，给 logparse::tlog 一个真实样本来源）----
+    let tlog: Option<Arc<tlog_rec::TlogRecorder>> = match &args.record_tlog {
+        Some(p) => match tlog_rec::TlogRecorder::create(p).await {
+            Ok(r) => {
+                info!(path = %p.display(), "tlog 录制已开启");
+                Some(Arc::new(r))
+            }
+            Err(e) => {
+                warn!(error = %e, "tlog 录制打不开，跳过");
+                None
+            }
+        },
+        None => None,
+    };
+
     // ---- 链路任务 ----
     if args.synth {
         let hub = hub.clone();
@@ -181,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
                                 .to_string(),
                         );
                         // 会话停止时 rx 会关闭，循环自然退出
-                        if let Err(e) = pump(io, hub.clone(), params.clone()).await {
+                        if let Err(e) = pump(io, hub.clone(), params.clone(), tlog.clone()).await {
                             warn!(error = %e, "链路中断");
                         }
                         hub.broadcast_control(
@@ -427,6 +447,7 @@ async fn pump(
     io: Box<dyn transport::Duplex>,
     hub: Arc<Hub>,
     params_handle: Option<params::ParamsHandle>,
+    tlog: Option<Arc<tlog_rec::TlogRecorder>>,
 ) -> anyhow::Result<()> {
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
@@ -495,6 +516,10 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
+                        // tlog：记录**收到的**每一帧（地面站视角）
+                        if let Some(t) = tlog.as_ref() {
+                            let _ = t.write(f.version, &f.header, &f.msg).await;
+                        }
                         // ---- 命令回执（proto/command.md）----
                         if let mav_core::MavMessage::COMMAND_ACK(d) = &f.msg {
                             commander.on_ack(d.command as u16, d.result as u8).await;
@@ -684,6 +709,14 @@ async fn pump(
                 }
             }
         }
+    }
+    // 链路结束：把 tlog 缓冲刷到磁盘（tokio::fs::File 有内部缓冲）
+    if let Some(t) = tlog.as_ref() {
+        t.flush().await;
+        info!(
+            records = t.written.load(std::sync::atomic::Ordering::Relaxed),
+            "tlog 已收尾"
+        );
     }
     Ok(())
 }
