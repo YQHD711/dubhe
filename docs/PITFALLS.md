@@ -393,6 +393,37 @@ INFO 本轮已在拉参数，跳过自动拉取 stage=Listing      <- 其实一�
 
 ---
 
+### F9. `null` 与 `undefined` 必须用 `!= null` 一起判（同一个坑踩了三次）
+
+`paramsFeed` 的两个取值函数在没有数据时返回 **`null`**，不是 `undefined`：
+
+```ts
+getParamMeta(name): ParamMetaItem | null      // 没元数据 -> null
+getParamValue(name): number | null            // 没值     -> null
+```
+
+写成 `!== undefined` 判断会让 `null` 通过，
+于是"没有"被当成"有"，判断永远走错分支。
+
+**三次实例**：
+
+| 时间 | 位置 | 症状 |
+|---|---|---|
+| 第 29 轮 | `metaState()` | 状态永远判成 `ok`，显示"该参数没有枚举定义" |
+| 第 46 轮 | 本次 | `withValue` 永远 > 0，"还没读到值"的提示永不出现 |
+| — | 其余同类 | 只要涉及这两个函数的返回值 |
+
+**做法**：
+- 判断"有没有"一律用 `x != null`（同时排除 null 与 undefined）
+- 判断"具体等于什么"（如 `r.value === null`）才用严格等于
+- 反例：`FencePanel` 的 `rows.every(r => r.value === null)` 是对的——
+  那里明确在问"是不是 null"，不是问"有没有"
+
+**根因**：两个 API 的返回约定不一致（一个 `| null` 一个可能 `| undefined`）。
+理想做法是统一成 `| null` 或都用 `undefined`，但改动面大；在那之前只能每次都记得。
+
+---
+
 ## G. Agent 自身的行为陷阱
 
 | 陷阱 | 应对 |

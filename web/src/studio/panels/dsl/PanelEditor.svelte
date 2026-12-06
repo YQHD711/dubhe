@@ -22,6 +22,9 @@
     type WriteState
   } from '../../paramsFeed';
 
+  /** 这几种 type 的 `param` 才真的是参数名（与 scripts/check-dsl-types.mjs 保持一致） */
+  const PARAM_TYPES = new Set(['number', 'enum', 'bool', 'bitmask']);
+
   const defModules = import.meta.glob('../defs/*.json', { eager: true }) as Record<string, { default: PanelDef }>;
 
   const ALL_DEFS: PanelDef[] = Object.values(defModules)
@@ -364,6 +367,34 @@
     }
   }
 
+  /**
+   * 有元数据但**一个值都没读到**。
+   *
+   * 这跟「无元数据」是两种完全不同的情况：
+   *   无元数据 -> 连输入框该长什么样都不知道
+   *   有元数据无值 -> 界面完整，但每个数字都是 `—`（或滑块在默认位置）
+   * 后者更容易误导：用户看到控件会以为那是飞控里的当前值。
+   */
+  function valueMissing(): boolean {
+    let total = 0;
+    let withValue = 0;
+    for (const g of def?.groups ?? []) {
+      for (const it of g.items ?? []) {
+        if (!PARAM_TYPES.has(it.type)) continue;
+        if (metas[it.param] == null) continue;
+        total++;
+        // **必须用 != null**：refresh() 里写的是 `nextValues[p] = getParamValue(p)`，
+        // 没有值时那个值是 **null 不是 undefined**。只判 undefined 会把 null 当成"有值"，
+        // 于是 withValue 永远 > 0，这条提示永远不显示。
+        //
+        // 同一个坑的第三次：getParamMeta 也是返回 null（第 29 轮踩过）。
+        // 这两个 API 的约定应该统一，但在那之前只能每次都记得用 != null。
+        if (values[it.param] != null) withValue++;
+      }
+    }
+    return total > 0 && withValue === 0;
+  }
+
   function displayValue(it: ItemDef): string {
     const v = values[it.param];
     if (v === null || v === undefined) return '—';
@@ -409,6 +440,11 @@
 
     <!-- §6：每个面板都必须有危险提示 -->
     <div class="danger">⚠ {def.danger}</div>
+    {#if valueMissing()}
+      <div class="pnote warn">
+        参数定义已就绪，但**还没从飞控读到值**（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
+      </div>
+    {/if}
     {#if def.note !== undefined}
       <div class="pnote">{def.note}</div>
     {/if}
@@ -663,6 +699,11 @@
     color: #8aa4bb;
     font-size: 10px;
     line-height: 1.5;
+  }
+  .pnote.warn {
+    background: #2a2113;
+    border-bottom-color: #4a3a1d;
+    color: #d9a441;
   }
   .body {
     flex: 1 1 auto;
