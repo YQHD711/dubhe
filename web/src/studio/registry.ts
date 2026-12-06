@@ -77,11 +77,12 @@ export const PANELS: readonly PanelSpec[] = [
   {
     type: 'raw',
     title: '原始消息',
-    defaultConfig: { paused: false, filter: '' },
-    component: RawPanel,
+    defaultConfig: {},
+    // RawPanel 不消费 props（订阅状态在 studio/rawFeed 单例里），同 TablePanel 一样断言
+    component: RawPanel as unknown as Component<PanelProps>,
+    // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
-    placeholder: true,
-    description: '原始帧流（S3 实现）'
+    description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
   },
   {
     type: 'table',

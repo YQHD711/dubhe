@@ -207,6 +207,38 @@ export interface PongFrame {
 }
 
 /**
+ * proto/raw.md §3：一条原始 MAVLink 消息。
+ *
+ * fields 保持**方言原名 + 原始单位**（GLOBAL_POSITION_INT.alt 是毫米），
+ * 前端一个字都不许改 —— 这正是 raw 面板相对遥测通道的价值。
+ * 所以这里刻意用 unknown 存值：它可能是 number / string / 嵌套对象 / 数组。
+ */
+export interface RawFrame {
+  type: 'raw';
+  msg: string;
+  sysid: number;
+  compid: number;
+  seq: number;
+  /** 服务器收到该帧的 Unix 秒（f64），不是 time_boot_ms */
+  t: number;
+  fields: Record<string, unknown>;
+}
+
+/** proto/raw.md §3：限流统计（1 Hz，仅在有丢弃时发） */
+export interface RawDroppedFrame {
+  type: 'raw.dropped';
+  dropped: number;
+  window_s: number;
+}
+
+/** proto/raw.md §3：raw 通道错误 */
+export interface RawErrorFrame {
+  type: 'raw.error';
+  code: string;
+  message: string;
+}
+
+/**
  * 未识别的控制帧。
  *
  * 为什么不复用 type 字段装原始字符串：那样 type 的类型就是 string，
@@ -219,7 +251,16 @@ export interface UnknownFrame {
   unknownType: string;
 }
 
-export type ControlFrame = HelloFrame | StatusFrame | StatsFrame | ErrorFrame | PongFrame | UnknownFrame;
+export type ControlFrame =
+  | HelloFrame
+  | StatusFrame
+  | StatsFrame
+  | ErrorFrame
+  | PongFrame
+  | RawFrame
+  | RawDroppedFrame
+  | RawErrorFrame
+  | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
   const v = o[k];
@@ -289,6 +330,24 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'pong':
       return { type: 'pong', t: num(o, 't', 0), server_t: num(o, 'server_t', 0) };
+    case 'raw': {
+      const f = o.fields;
+      // fields 必须是对象；坏数据降级成空对象，不要让它把整个面板打挂
+      const fields = f !== null && typeof f === 'object' && !Array.isArray(f) ? (f as Record<string, unknown>) : {};
+      return {
+        type: 'raw',
+        msg: str(o, 'msg', ''),
+        sysid: num(o, 'sysid', 0),
+        compid: num(o, 'compid', 0),
+        seq: num(o, 'seq', 0),
+        t: num(o, 't', 0),
+        fields
+      };
+    }
+    case 'raw.dropped':
+      return { type: 'raw.dropped', dropped: num(o, 'dropped', 0), window_s: num(o, 'window_s', 1) };
+    case 'raw.error':
+      return { type: 'raw.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
       return { type: 'unknown', unknownType: type };
@@ -306,4 +365,17 @@ export function encodeSnapshotRequest(): string {
 
 export function encodeAuth(token: string): string {
   return JSON.stringify({ type: 'auth', token });
+}
+
+/**
+ * proto/raw.md §2：订阅原始消息。
+ * names 为空数组 = 全部消息（调试常用），此时 max_hz 要配小一点。
+ * max_hz 由服务端限流，超出的直接丢弃并计数，不排队。
+ */
+export function encodeRawSubscribe(names: string[], maxHz: number): string {
+  return JSON.stringify({ type: 'raw.subscribe', names, max_hz: maxHz });
+}
+
+export function encodeRawUnsubscribe(): string {
+  return JSON.stringify({ type: 'raw.unsubscribe' });
 }

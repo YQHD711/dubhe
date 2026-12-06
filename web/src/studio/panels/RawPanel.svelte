@@ -1,35 +1,436 @@
 <script lang="ts">
-  /** Raw Messages 占位（S3 实现）。 */
-  import type { PanelProps } from '../registry';
-  let { config }: PanelProps = $props();
-  const paused = $derived(config.paused === true);
+  /**
+   * Raw Messages 面板（S3，契约 proto/raw.md）。
+   *
+   * 与 hud/map/plot 的区别：**这是低频面板**（服务端限流 ≤50 Hz，默认这里用 20），
+   * 所以允许走 Svelte 响应式（PITFALLS F2 约束的是 20–50 Hz 定长二进制通路）。
+   * 但两条护栏必须有：
+   *   1. 缓冲上限 2000 条（studio/rawFeed.ts）；
+   *   2. 列表虚拟化 —— 只渲染可见的那十几行，DOM 节点数不随数据增长。
+   *
+   * 刷新策略：数据 20 Hz 进来，UI **10 Hz** 刷新一次。每来一条就 setState 会让
+   * 20 Hz × 整表重建把主线程占满，掉到 40 fps 以下。
+   */
+  import { onMount } from 'svelte';
+  import {
+    acquireRaw,
+    clearRaw,
+    getSubscription,
+    rawAt,
+    rawStats,
+    relativeSeconds,
+    requestSubscription,
+    type RawEntry
+  } from '../rawFeed';
+  import { mockRawNames } from '../mockRaw';
+  import JsonTree from './JsonTree.svelte';
+
+  /** 行高（px）。虚拟化靠它算,必须与 CSS 里的 .row 高度一致 */
+  const ROW_H = 20;
+  /** 视口外多渲染几行，滚动时不会露白 */
+  const OVERSCAN = 6;
+
+  // 这个面板不读 config/panelId，所以不声明 $props()（外壳多传的 props 会被忽略）。
+  // 与 TablePanel 同一处理，注册表里对组件类型做了一次断言。
+  let listEl: HTMLDivElement | undefined = $state();
+
+  // ---- 筛选条件（低频，用户操作才变）----
+  let names = $state<string[]>(getSubscription().names);
+  let maxHz = $state(getSubscription().maxHz);
+  let filterText = $state('');
+
+  // ---- 列表状态 ----
+  let rows = $state<RawEntry[]>([]);
+  let paused = $state(false);
+  let follow = $state(true);
+  let selected = $state<RawEntry | null>(null);
+  let scrollTop = $state(0);
+  let viewportH = $state(320);
+
+  // ---- 统计（10 Hz 刷新）----
+  let stat = $state({ received: 0, dropped: 0, buffered: 0, pausedNew: 0 });
+  let pausedBase = 0;
+  let lastRefreshReceived = -1;
+
+  const availableNames = mockRawNames();
+
+  function snapshot(): RawEntry[] {
+    const kw = filterText.trim().toLowerCase();
+    const out: RawEntry[] = [];
+    const n = rawStats.buffered;
+    for (let i = 0; i < n; i++) {
+      const e = rawAt(i);
+      if (e === null) continue;
+      if (kw !== '' && !e.search.includes(kw)) continue;
+      out.push(e);
+    }
+    return out;
+  }
+
+  function refresh(): void {
+    if (paused) {
+      // 暂停：列表冻结，但缓冲继续写；这里只更新"已缓存 N 条"
+      const delta = Math.max(0, rawStats.received - pausedBase);
+      stat = { received: rawStats.received, dropped: rawStats.dropped, buffered: rawStats.buffered, pausedNew: delta };
+      return;
+    }
+    // 没有新数据就不重建数组（10 Hz × 2000 条的过滤虽然不贵，但白做也没意义）
+    if (rawStats.received !== lastRefreshReceived || rows.length === 0) {
+      lastRefreshReceived = rawStats.received;
+      rows = snapshot();
+    }
+    stat = { received: rawStats.received, dropped: rawStats.dropped, buffered: rawStats.buffered, pausedNew: 0 };
+  }
+
+  /**
+   * 跟随到底部。
+   * 为什么放 $effect 而不是在 refresh() 里直接赋值：refresh 跑的时候新行还没进 DOM，
+   * scrollHeight 还是旧值；滚下去之后 scroll 事件会用旧值算出"不在底部"，
+   * follow 被永久置 false（界面一直显示"已脱离跟随"）。$effect 在 DOM 更新后运行，这时才对。
+   */
+  $effect(() => {
+    const n = rows.length; // 建立依赖：行数变化才需要滚动
+    if (!follow || paused || n === 0) return;
+    if (listEl !== undefined) listEl.scrollTop = listEl.scrollHeight;
+  });
+
+  onMount(() => {
+    const release = acquireRaw();
+    requestSubscription(names, maxHz);
+
+    const timer = window.setInterval(refresh, 100);
+    refresh();
+
+    let ro: ResizeObserver | null = null;
+    if (listEl !== undefined && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        viewportH = listEl?.clientHeight ?? 320;
+      });
+      ro.observe(listEl);
+      viewportH = listEl.clientHeight;
+    }
+
+    return () => {
+      window.clearInterval(timer);
+      ro?.disconnect();
+      release();
+    };
+  });
+
+  function applySubscription(): void {
+    requestSubscription(names, maxHz);
+    rows = snapshot();
+  }
+
+  function toggleName(n: string): void {
+    names = names.includes(n) ? names.filter((x) => x !== n) : [...names, n];
+    applySubscription();
+  }
+
+  function setMaxHz(hz: number): void {
+    maxHz = hz;
+    applySubscription();
+  }
+
+  function setAllNames(): void {
+    // 空数组 = 全部消息（proto/raw.md §2）
+    names = [];
+    applySubscription();
+  }
+
+  function setPaused(v: boolean): void {
+    paused = v;
+    if (v) {
+      pausedBase = rawStats.received;
+    } else {
+      // 恢复：一次性补上暂停期间攒下的全部条目
+      lastRefreshReceived = -1;
+      refresh();
+    }
+  }
+
+  function onScroll(): void {
+    if (listEl === undefined) return;
+    scrollTop = listEl.scrollTop;
+    viewportH = listEl.clientHeight;
+    // 贴到底部 = 继续跟随；用户往上滚就停住不动
+    follow = scrollTop + viewportH >= listEl.scrollHeight - 4;
+  }
+
+  function onFilterInput(v: string): void {
+    filterText = v;
+    rows = snapshot();
+  }
+
+  // ---- 虚拟化（固定行高）----
+  const startIndex = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
+  const endIndex = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN));
+  const visible = $derived(rows.slice(startIndex, endIndex));
+
+  function relTime(e: RawEntry): string {
+    const r = relativeSeconds(e.t);
+    return Number.isFinite(r) ? r.toFixed(3) : '—';
+  }
+
+  function fieldCount(e: RawEntry): number {
+    return Object.keys(e.fields).length;
+  }
 </script>
 
-<div class="placeholder">
-  <strong>未实现</strong>
-  <span>原始消息流面板（docs/STUDIO.md §6 的 S3）</span>
-  <span class="dim">状态：{paused ? '暂停' : '跟随'} · 低频面板，允许走响应式</span>
+<div class="raw">
+  <div class="tools">
+    <span class="lbl">消息</span>
+    {#each availableNames as n (n)}
+      <button class="chip" class:on={names.includes(n)} onclick={() => toggleName(n)}>{n}</button>
+    {/each}
+    <button class="chip" class:on={names.length === 0} onclick={setAllNames}>全部</button>
+
+    <span class="lbl">限流</span>
+    <!-- 限流用按钮组而不是 <select>：
+         实测在 Svelte 5 里 select 的选中态（value 属性 / option.selected / bind:value）
+         都没能正确反映，select.value 读回空串、界面永远显示第一项，用户会以为限流是 5 Hz。
+         四个按钮既没有这个问题，iPad 上也更好点。 -->
+    {#each [5, 10, 20, 50] as hz (hz)}
+      <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>{hz} Hz</button>
+    {/each}
+
+    <input
+      class="kw"
+      type="search"
+      placeholder="字段名过滤，如 vz"
+      value={filterText}
+      oninput={(e) => onFilterInput((e.currentTarget as HTMLInputElement).value)}
+    />
+
+    <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>{paused ? '继续' : '暂停'}</button>
+    <button
+      class="tb"
+      onclick={() => {
+        clearRaw();
+        rows = [];
+        selected = null;
+        lastRefreshReceived = -1;
+      }}
+    >
+      清空
+    </button>
+  </div>
+
+  <div class="stats">
+    <span>收到 <b>{stat.received}</b></span>
+    <span class:danger={stat.dropped > 0}>限流丢弃 <b>{stat.dropped}</b></span>
+    <span>缓冲 <b>{stat.buffered}</b>/2000</span>
+    <span>显示 <b>{rows.length}</b> 条</span>
+    {#if paused}
+      <span class="paused">已暂停 · 缓存 {stat.pausedNew} 条</span>
+    {/if}
+    {#if !follow && !paused}
+      <span class="warn">已脱离跟随（滚到底部恢复）</span>
+    {/if}
+  </div>
+
+  <div class="list" bind:this={listEl} onscroll={onScroll}>
+    {#if rows.length === 0}
+      <div class="empty">还没有消息。检查订阅是否打开，以及后端是否在推 raw 帧。</div>
+    {:else}
+      <div style="height:{startIndex * ROW_H}px"></div>
+      {#each visible as e (e.id)}
+        <button class="row" class:sel={selected?.id === e.id} style="height:{ROW_H}px" onclick={() => (selected = e)}>
+          <span class="t">{relTime(e)}</span>
+          <span class="m">{e.msg}</span>
+          <span class="id">{e.sysid}/{e.compid}</span>
+          <span class="n">{fieldCount(e)} 字段</span>
+        </button>
+      {/each}
+      <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
+    {/if}
+  </div>
+
+  {#if selected !== null}
+    <div class="detail">
+      <div class="dhead">
+        <b>{selected.msg}</b>
+        <span>t={selected.t.toFixed(3)}</span>
+        <span>seq={selected.seq}</span>
+        <span>sysid={selected.sysid} compid={selected.compid}</span>
+        <span class="grow"></span>
+        <button class="tb" onclick={() => (selected = null)}>关闭</button>
+      </div>
+      <div class="json">
+        <JsonTree value={selected.fields} keyName="" />
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
-  .placeholder {
-    height: 100%;
+  .raw {
     display: flex;
     flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: 11px;
+  }
+  .tools {
+    display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 6px;
+    gap: 4px;
+    flex-wrap: wrap;
+    padding: 3px 5px;
+    border-bottom: 1px solid #101a24;
+    flex: 0 0 auto;
+  }
+  .lbl {
+    color: #4d6373;
+  }
+  .chip {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 9px;
+    padding: 1px 7px;
+    cursor: pointer;
+  }
+  .chip.on {
+    color: #06090d;
+    background: #35d07f;
+    border-color: #35d07f;
+  }
+  .sel {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 1px 3px;
+  }
+  .kw {
+    font: inherit;
+    font-size: 10px;
+    color: #c9d7e2;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 1px 5px;
+    width: 130px;
+  }
+  .tb {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 7px;
+    cursor: pointer;
+    flex: 0 0 auto;
+  }
+  .tb.on {
+    color: #06090d;
+    background: #ffb020;
+    border-color: #ffb020;
+  }
+  .stats {
+    display: flex;
+    gap: 12px;
+    padding: 2px 6px;
     color: #5d7486;
-    font-size: 12px;
-    text-align: center;
-    padding: 12px;
+    font-size: 10px;
+    border-bottom: 1px solid #101a24;
+    flex: 0 0 auto;
+    overflow-x: auto;
+    white-space: nowrap;
   }
-  strong {
+  .stats b {
+    color: #c9d7e2;
+  }
+  .stats .danger b {
+    color: #ff6b6b;
+  }
+  .stats .paused {
     color: #ffb020;
-    font-size: 15px;
-    letter-spacing: 0.08em;
   }
-  .dim {
-    color: #3f5567;
+  .stats .warn {
+    color: #ffb020;
+  }
+  .list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    contain: strict;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 68px 1fr 52px 62px;
+    gap: 6px;
+    align-items: center;
+    width: 100%;
+    font: inherit;
+    font-size: 11px;
+    text-align: left;
+    color: #8ea4b5;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #0d161e;
+    padding: 0 6px;
+    cursor: pointer;
+  }
+  .row:hover {
+    background: #0d1822;
+  }
+  .row.sel {
+    background: #10202c;
+    color: #c9d7e2;
+  }
+  .row .t {
+    color: #4d6373;
+    font-variant-numeric: tabular-nums;
+  }
+  .row .m {
+    color: #79c0ff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row .id,
+  .row .n {
+    color: #4d6373;
+    text-align: right;
+  }
+  .empty {
+    padding: 12px;
+    color: #4d6373;
+  }
+  .detail {
+    flex: 0 0 40%;
+    min-height: 80px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid #1b2a36;
+    background: #070d13;
+  }
+  .dhead {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 2px 6px;
+    color: #5d7486;
+    font-size: 10px;
+    border-bottom: 1px solid #101a24;
+  }
+  .dhead b {
+    color: #79c0ff;
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .json {
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 3px 6px;
   }
 </style>

@@ -19,7 +19,14 @@
  * 解码本身走 decode.ts 的 scratch，零分配。
  */
 
-import { parseControlFrame, encodePing, encodeSnapshotRequest, type ControlFrame } from './decode';
+import {
+  parseControlFrame,
+  encodePing,
+  encodeSnapshotRequest,
+  encodeRawSubscribe,
+  encodeRawUnsubscribe,
+  type ControlFrame
+} from './decode';
 import { ingestBinary } from '../state/telemetry';
 
 /** UI 侧展示用的链路状态 */
@@ -41,6 +48,10 @@ export interface LinkHandle {
   stop(): void;
   /** 主动要一次完整快照（§2.2） */
   requestSnapshot(): void;
+  /** 订阅原始消息（proto/raw.md §2）。names 为空 = 全部消息 */
+  rawSubscribe(names: string[], maxHz: number): void;
+  /** 关闭 raw 推送（proto/raw.md §2） */
+  rawUnsubscribe(): void;
   /** 当前状态 */
   readonly state: LinkUiState;
 }
@@ -299,6 +310,14 @@ export function createLink(options: LinkOptions = {}): LinkHandle {
     requestSnapshot() {
       const sock = ws;
       if (sock && sock.readyState === WebSocket.OPEN) sock.send(encodeSnapshotRequest());
+    },
+    rawSubscribe(rawNames: string[], rawMaxHz: number) {
+      const sock = ws;
+      if (sock && sock.readyState === WebSocket.OPEN) sock.send(encodeRawSubscribe(rawNames, rawMaxHz));
+    },
+    rawUnsubscribe() {
+      const sock = ws;
+      if (sock && sock.readyState === WebSocket.OPEN) sock.send(encodeRawUnsubscribe());
     },
     get state() {
       return state;

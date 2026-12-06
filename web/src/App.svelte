@@ -18,6 +18,8 @@
   import { clearStorage, loadFromStorage, loadFromUrl, saveToStorage, shareUrl } from './studio/storage';
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { startMockSource, type MockHandle } from './lib/mock';
+  import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
+  import { createMockRawSource } from './studio/mockRaw';
   import { stats } from './state/telemetry';
   import type { ControlFrame } from './lib/decode';
 
@@ -188,6 +190,7 @@
     const useMock = params.get('mock') === '1';
     let link: LinkHandle | null = null;
     let mock: MockHandle | null = null;
+    let rawSource: RawSource | null = null;
 
     if (useMock) {
       ui.link = 'mock';
@@ -195,20 +198,44 @@
       // ?hz=50 可把合成源提到 50 Hz（真机流率量级），用于"60 秒 × 50 Hz = 3000 点"的容量验收
       const hz = Number(params.get('hz'));
       mock = startMockSource(Number.isFinite(hz) && hz > 0 ? Math.min(120, hz) : 30);
+      // raw 通道的合成源：字段名与原始单位对齐 proto/frames.md 的 source 列
+      rawSource = createMockRawSource(ingestRaw, ingestDropped);
     } else {
       link = createLink({
         onState(state) {
           ui.link = state;
+          // 断线重连后要重新订阅 raw：服务端不保留连接状态（proto/frames.md §4）
+          if (state === 'connected' && rawSource !== null) {
+            const sub = getSubscription();
+            rawSource.configure(sub.names, sub.maxHz);
+          }
         },
         onControl(frame: ControlFrame) {
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
+          } else if (frame.type === 'raw') {
+            ingestRaw(frame);
+          } else if (frame.type === 'raw.dropped') {
+            ingestDropped(frame.dropped);
+          } else if (frame.type === 'raw.error') {
+            console.warn('[raw] ' + frame.code + ': ' + frame.message);
           }
         }
       });
       link.start();
+      rawSource = {
+        configure(rawNames: string[], rawMaxHz: number) {
+          if (rawMaxHz <= 0) link?.rawUnsubscribe();
+          else link?.rawSubscribe(rawNames, rawMaxHz);
+        },
+        stop() {
+          link?.rawUnsubscribe();
+        }
+      };
     }
+
+    if (rawSource !== null) setRawSource(rawSource);
 
     // 5 Hz 轮询裸统计对象：不把 20 Hz 遥测塞进响应式
     const poll = window.setInterval(() => {
@@ -225,6 +252,8 @@
     return () => {
       window.clearInterval(poll);
       window.clearInterval(clearHint);
+      rawSource?.stop();
+      setRawSource(null);
       link?.stop();
       mock?.stop();
     };
