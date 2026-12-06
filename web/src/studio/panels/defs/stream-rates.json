@@ -1,0 +1,52 @@
+{
+  "id": "stream-rates",
+  "title": "消息流速率",
+  "vehicle": "ArduCopter",
+  "danger": "把流速率调太高会打满数传带宽，导致姿态数据延迟——看起来像飞控卡顿，实际是链路堵了。调完在地面看一遍 MAVLink 检查器的实际频率。",
+  "note": "SRx_* 里的 x 是**串口编号**，不是通道号。SR0 对应 SERIAL0（USB），SR1 对应 SERIAL1（通常是数传）。单位是 Hz，0 = 不发。",
+  "groups": [
+    {
+      "title": "数传（SR1）主通道",
+      "items": [
+        { "param": "SR1_POSITION", "type": "number", "unit": "Hz", "min": 0, "max": 50, "help": "位置相关消息组" },
+        {
+          "param": "SR1_EXTRA1",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "姿态/航向（曲线面板最常用）"
+        },
+        { "param": "SR1_EXTRA2", "type": "number", "unit": "Hz", "min": 0, "max": 50, "help": "VFR_HUD/电池等" },
+        { "param": "SR1_EXTRA3", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        {
+          "param": "SR1_RC_CHAN",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "遥控通道（遥控面板需要）"
+        },
+        { "param": "SR1_PARAMS", "type": "number", "unit": "Hz", "min": 0, "max": 50, "help": "参数变化通知" }
+      ]
+    },
+    {
+      "title": "数传（SR1）其余",
+      "items": [
+        { "param": "SR1_RAW_SENS", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        { "param": "SR1_RAW_CTRL", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        { "param": "SR1_EXT_STAT", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        { "param": "SR1_ADSB", "type": "number", "unit": "Hz", "min": 0, "max": 50 }
+      ]
+    },
+    {
+      "title": "USB（SR0）",
+      "items": [
+        { "param": "SR0_POSITION", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        { "param": "SR0_EXTRA1", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        { "param": "SR0_EXTRA2", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        { "param": "SR0_RC_CHAN", "type": "number", "unit": "Hz", "min": 0, "max": 50 }
+      ]
+    }
+  ]
+}

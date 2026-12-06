@@ -94,13 +94,40 @@ for (const p of params) {
   if (p.units) fields.push('        <field name="Units">' + escAttr(p.units) + '</field>');
   if (p.range) fields.push('        <field name="Range">' + escAttr(p.range) + '</field>');
   if (p.increment) fields.push('        <field name="Increment">' + escAttr(p.increment) + '</field>');
-  if (p.values) fields.push('        <field name="Values">' + escAttr(p.values) + '</field>');
-  if (p.bitmask) fields.push('        <field name="Bitmask">' + escAttr(p.bitmask) + '</field>');
-  if (fields.length === 0) {
+  // Values/Bitmask 不走 <field>，走下面的 expand() 展开成子元素。
+  // **Values/Bitmask 要展开成子元素**，不能留成 "1:a,2:b" 一行。
+  // 后端解析的是 ArduPilot 官方 pdef 格式：
+  //   <values><value code="1">MAVLink1</value>...</values>
+  //   <bitmask><bit code="0">Fast Attitude</bit>...</bitmask>
+  // 第一版原样写成了 <field name="Values">，后端解析出来是空数组，
+  // 于是界面上所有枚举都显示"无元数据（无法选择）"。
+  const expand = (raw, tag, itemTag) => {
+    if (!raw) return [];
+    const out = ['        <' + tag + '>'];
+    // MP 的分隔符是 ","，但值里可能带空格（"1:MAVlink1, 2:MAVLink2"）
+    for (const seg of raw.split(',')) {
+      const s = seg.trim();
+      if (s === '') continue;
+      const i = s.indexOf(':');
+      if (i <= 0) continue;
+      const code = s.slice(0, i).trim();
+      const text = s.slice(i + 1).trim();
+      if (code === '' || text === '') continue;
+      out.push('          <' + itemTag + ' code="' + escAttr(code) + '">' + escAttr(text) + '</' + itemTag + '>');
+    }
+    out.push('        </' + tag + '>');
+    return out.length > 2 ? out : [];
+  };
+  const valBlock = expand(p.values, 'values', 'value');
+  const bitBlock = expand(p.bitmask, 'bitmask', 'bit');
+
+  if (fields.length === 0 && valBlock.length === 0 && bitBlock.length === 0) {
     lines.push('      <param ' + attrs + '/>');
   } else {
     lines.push('      <param ' + attrs + '>');
     lines.push(...fields);
+    lines.push(...valBlock);
+    lines.push(...bitBlock);
     lines.push('      </param>');
   }
 }

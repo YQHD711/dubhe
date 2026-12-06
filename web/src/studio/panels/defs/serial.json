@@ -1,0 +1,38 @@
+{
+  "id": "serial",
+  "title": "串口与协议",
+  "vehicle": "ArduCopter",
+  "danger": "改 SERIALx_PROTOCOL 会改变该口上跑什么协议。把 MAVLink 口改成别的，地面站立刻断连，只能接 USB 才能救回来。改完先确认哪个口连的是数传。",
+  "groups": [
+    {
+      "title": "USB（SERIAL0）",
+      "items": [
+        { "param": "SERIAL0_PROTOCOL", "type": "enum", "help": "通常固定为 2（MAVLink2），一般不改" },
+        { "param": "SERIAL0_BAUD", "type": "enum", "help": "USB 口波特率对实际速率影响很小" }
+      ]
+    },
+    {
+      "title": "数传（SERIAL1）",
+      "items": [
+        { "param": "SERIAL1_PROTOCOL", "type": "enum", "help": "1=MAVLink1 2=MAVLink2；改成别的会导致地面站断连" },
+        { "param": "SERIAL1_BAUD", "type": "enum", "help": "必须与数传模块自身波特率一致，否则完全没数据" }
+      ]
+    },
+    {
+      "title": "GPS（SERIAL3）",
+      "items": [
+        { "param": "SERIAL3_PROTOCOL", "type": "enum", "help": "5=GPS" },
+        { "param": "SERIAL3_BAUD", "type": "enum", "help": "常见 38（=57600）或 115" }
+      ]
+    },
+    {
+      "title": "其余端口（SERIAL2 / 4 / 5 / 6）",
+      "items": [
+        { "param": "SERIAL2_PROTOCOL", "type": "enum" },
+        { "param": "SERIAL4_PROTOCOL", "type": "enum" },
+        { "param": "SERIAL5_PROTOCOL", "type": "enum" },
+        { "param": "SERIAL6_PROTOCOL", "type": "enum" }
+      ]
+    }
+  ]
+}

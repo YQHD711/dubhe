@@ -306,6 +306,33 @@ export const PANELS: readonly PanelSpec[] = [
     description: '声明式面板：motor-test（defs/motor-test.json）'
   },
   {
+    type: 'def-serial',
+    title: '串口与协议',
+    defaultConfig: { def: 'serial' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'SERIAL0..6 的协议与波特率（改协议会断连，面板里有警告）'
+  },
+  {
+    type: 'def-stream-rates',
+    title: '消息流速率',
+    defaultConfig: { def: 'stream-rates' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'SR0/SR1 的各类消息频率（Hz），调太高会堵链路'
+  },
+  {
+    type: 'def-logging',
+    title: '日志记录',
+    defaultConfig: { def: 'logging' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'LOG_* 后端/位掩码/缓冲'
+  },
+  {
     type: 'panel',
     title: '面板（可选定义）',
     // 保留这个通用入口：放了所有定义的下拉，方便临时切换

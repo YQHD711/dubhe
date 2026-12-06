@@ -1,0 +1,39 @@
+{
+  "id": "logging",
+  "title": "日志记录",
+  "vehicle": "ArduCopter",
+  "danger": "关掉日志会导致事故后无法复盘。LOG_BITMASK 全关时飞控仍在飞，但事后什么都没有。改完做一次短飞，确认能下载日志。",
+  "groups": [
+    {
+      "title": "总开关",
+      "items": [
+        { "param": "LOG_BACKEND_TYPE", "type": "enum", "help": "0=文件系统 1=MAVLink 2=两者 3=块存储" },
+        { "param": "LOG_BITMASK", "type": "bitmask", "help": "决定记哪些数据。65535 = 全开（推荐）" },
+        { "param": "LOG_DISARMED", "type": "bool", "help": "未解锁也记录，排查地面问题时有用，但会更快写满" },
+        { "param": "LOG_REPLAY", "type": "bool", "help": "记录回放数据，体积大，只在开发时开" }
+      ]
+    },
+    {
+      "title": "文件缓冲",
+      "items": [
+        {
+          "param": "LOG_FILE_BUFSIZE",
+          "type": "number",
+          "unit": "KB",
+          "min": 0,
+          "max": 200,
+          "help": "太小会丢日志，0 表示默认"
+        },
+        { "param": "LOG_FILE_DSRMROT", "type": "bool", "help": "解锁时新建文件，一次飞行一个日志" },
+        {
+          "param": "LOG_MAV_BUFSIZE",
+          "type": "number",
+          "unit": "KB",
+          "min": 0,
+          "max": 64,
+          "help": "MAVLink 日志流的缓冲"
+        }
+      ]
+    }
+  ]
+}
