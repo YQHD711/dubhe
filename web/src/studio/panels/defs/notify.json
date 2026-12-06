@@ -1,0 +1,31 @@
+{
+  "id": "notify",
+  "title": "通知（LED / 蜂鸣器）",
+  "vehicle": "ArduCopter",
+  "danger": "改错 LED_TYPES 或 BUZZ_TYPES 只会让灯不亮/喇叭不响，不影响飞行。但 NTF_LED_OVERRIDE 打开后会接管灯效，排查故障时就看不到状态色了。",
+  "note": "很多机型没有蜂鸣器或可编程 LED，那些项显示「该固件无此参数」是正常的。",
+  "groups": [
+    {
+      "title": "LED",
+      "items": [
+        { "param": "NTF_LED_TYPES", "type": "bitmask", "help": "接了哪些 LED 驱动。默认通常是 0（无）" },
+        { "param": "NTF_LED_BRIGHT", "type": "enum", "help": "0=关 1=暗 2=中 3=亮" },
+        { "param": "NTF_LED_LEN", "type": "number", "min": 1, "max": 32, "help": "灯带上的灯珠数量" },
+        { "param": "NTF_LED_OVERRIDE", "type": "bool", "help": "强制指定灯效，会盖住状态指示，排查时别开" }
+      ]
+    },
+    {
+      "title": "蜂鸣器",
+      "items": [
+        { "param": "NTF_BUZZ_TYPES", "type": "bitmask", "help": "蜂鸣器类型，0=无" },
+        { "param": "NTF_BUZZ_ENABLE", "type": "bool" },
+        { "param": "NTF_BUZZ_VOLUME", "type": "number", "unit": "%", "min": 0, "max": 100 },
+        { "param": "NTF_BUZZ_PIN", "type": "number", "min": -1, "max": 127, "help": "-1 = 用默认引脚" }
+      ]
+    },
+    {
+      "title": "其他",
+      "items": [{ "param": "NTF_DISPLAY_TYPE", "type": "enum", "help": "OLED 显示屏驱动类型" }]
+    }
+  ]
+}

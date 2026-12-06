@@ -342,6 +342,24 @@ export const PANELS: readonly PanelSpec[] = [
     description: 'EK3 核心开关 / 数据源 / GPS 置信 / 误差门限 / 航向（常用 23 项，完整 87 项去参数面板搜）'
   },
   {
+    type: 'def-notify',
+    title: '通知（LED/蜂鸣器）',
+    defaultConfig: { def: 'notify' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'NTF_* LED 与蜂鸣器配置；多数机型没有这些硬件'
+  },
+  {
+    type: 'def-attitude',
+    title: '姿态控制',
+    defaultConfig: { def: 'attitude' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'ATC_ANG_* 角度环增益；内环速率环在「PID 调参」面板'
+  },
+  {
     type: 'panel',
     title: '面板（可选定义）',
     // 保留这个通用入口：放了所有定义的下拉，方便临时切换
