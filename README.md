@@ -67,9 +67,24 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 
 ## 验证
 
+验证分三层，彼此独立：
+
+| 层 | 命令 | 前提 | 回答 |
+|---|---|---|---|
+| 门禁 | `scripts/pre-commit.ps1` | 无 | 代码能过 CI 吗（6 项） |
+| **自检** | `node scripts/probe-check.mjs` | **无外部依赖** | 验证工具本身还能跑吗（5 项） |
+| 回归 | `node scripts/regression.mjs` | SITL + gcsd | 业务功能正常吗（12 项） |
+
+> 中间那层是补出来的：round 49 发现 `ui-smoke` 加进回归后**从未成功运行过**，
+> 因为它一碰就崩，而那 15 轮里我只跑过子集。验证工具坏了比代码坏了更糟——
+> 它的失败模式是给你一个**假通过**。
+
 ```powershell
 # 提交前门禁：与 CI 完全对齐的 6 项
 powershell -File scripts/pre-commit.ps1
+
+# 探针自检：不需要 SITL，随时可跑
+node scripts/probe-check.mjs
 
 # 端到端回归 12 项（需要 SITL + gcsd 在跑）
 node scripts/regression.mjs
