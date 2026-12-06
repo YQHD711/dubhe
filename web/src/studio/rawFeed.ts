@@ -54,6 +54,71 @@ export const rawStats = {
   lastT: Number.NaN
 };
 
+/**
+ * 按消息名的累计统计。**基于全部收到的帧**，不是缓冲里的——
+ * 否则环形缓冲一滚动，老消息的频率就会掉下来，看起来像飞控少发了。
+ */
+export interface MsgStat {
+  msg: string;
+  /** 累计条数 */
+  count: number;
+  /** 窗口内条数（最近 WINDOW_MS） */
+  recent: number;
+  /** 估算频率：用首次到最近的跨度算，跨度太小则用窗口 */
+  hz: number;
+  /** 最近一条的时间 */
+  lastT: number;
+}
+
+const STAT_WINDOW_MS = 5000;
+
+interface MsgStatRaw {
+  count: number;
+  firstT: number;
+  lastT: number;
+  /** 最近窗口内的时间戳环形缓冲（只留 64 个足够算频率） */
+  recent: number[];
+}
+
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const perMsg = new Map<string, MsgStatRaw>();
+
+function bumpStat(msg: string, tMs: number): void {
+  let s = perMsg.get(msg);
+  if (s === undefined) {
+    s = { count: 0, firstT: tMs, lastT: tMs, recent: [] };
+    perMsg.set(msg, s);
+  }
+  s.count++;
+  s.lastT = tMs;
+  s.recent.push(tMs);
+  if (s.recent.length > 64) s.recent.shift();
+}
+
+/** 当前各消息的统计，按频率降序 */
+export function msgStats(nowMs: number): MsgStat[] {
+  const out: MsgStat[] = [];
+  for (const [msg, s] of perMsg) {
+    // 窗口内条数
+    let recent = 0;
+    for (let i = s.recent.length - 1; i >= 0; i--) {
+      if (nowMs - s.recent[i]! > STAT_WINDOW_MS) break;
+      recent++;
+    }
+    // 频率优先用"最近窗口"，窗口内不足 2 条时退回全程平均
+    let hz = 0;
+    if (recent >= 2) {
+      const span = s.recent[s.recent.length - 1]! - s.recent[s.recent.length - recent]!;
+      if (span > 0) hz = ((recent - 1) * 1000) / span;
+    } else if (s.count >= 2 && s.lastT > s.firstT) {
+      hz = ((s.count - 1) * 1000) / (s.lastT - s.firstT);
+    }
+    out.push({ msg, count: s.count, recent, hz, lastT: s.lastT });
+  }
+  out.sort((a, b) => b.hz - a.hz || b.count - a.count);
+  return out;
+}
+
 function buildSearch(msg: string, fields: Record<string, unknown>): string {
   // 键名 + msg 名即可：用户过滤的是"含 vz 的字段"这种，不需要进值
   let s = msg.toLowerCase();
@@ -74,6 +139,8 @@ export function ingestRaw(frame: RawFrame): void {
     search: buildSearch(frame.msg, frame.fields)
   };
   if (Number.isNaN(firstT)) firstT = frame.t;
+  // 统计用本地时钟：服务器时间戳在回放时会跳，用它会算出负频率
+  bumpStat(frame.msg, performance.now());
   ring[head] = entry;
   head = (head + 1) % RAW_CAPACITY;
   if (count < RAW_CAPACITY) count++;
@@ -103,6 +170,7 @@ export function clearRaw(): void {
   head = 0;
   count = 0;
   firstT = Number.NaN;
+  perMsg.clear();
   rawStats.received = 0;
   rawStats.dropped = 0;
   rawStats.buffered = 0;

@@ -17,8 +17,10 @@
     clearRaw,
     getSubscription,
     rawAt,
+    msgStats,
     rawStats,
     relativeSeconds,
+    type MsgStat,
     requestSubscription,
     type RawEntry
   } from '../rawFeed';
@@ -37,6 +39,25 @@
   // ---- 筛选条件（低频，用户操作才变）----
   let names = $state<string[]>(getSubscription().names);
   let maxHz = $state(getSubscription().maxHz);
+  /** 'stream' = 原始帧流；'stats' = 按消息名的频率表（MP 的 MAVLink 检查器） */
+  let view = $state<'stream' | 'stats'>('stream');
+  let stats = $state<MsgStat[]>([]);
+
+  /**
+   * 切换视图时**同时改订阅**：
+   *   - 帧流：按用户选的消息名 + 用户选的限流（默认只订 ATTITUDE，省带宽）
+   *   - 统计：订阅**全部**消息 + 拉满 50 Hz —— 统计的目的就是"看谁在发"，
+   *           只订一种消息的话这张表永远只有一行。
+   */
+  function switchView(next: 'stream' | 'stats'): void {
+    view = next;
+    if (next === 'stats') {
+      requestSubscription([], 50);
+      stats = msgStats(performance.now());
+    } else {
+      requestSubscription(names, maxHz);
+    }
+  }
   let filterText = $state('');
 
   // ---- 列表状态 ----
@@ -79,6 +100,9 @@
       lastRefreshReceived = rawStats.received;
       rows = snapshot();
     }
+    // 统计只在统计视图下算：遍历 perMsg 是 O(消息种类)，约 40 个，代价可忽略，
+    // 但没必要在流视图下做。
+    if (view === 'stats') stats = msgStats(performance.now());
     stat = { received: rawStats.received, dropped: rawStats.dropped, buffered: rawStats.buffered, pausedNew: 0 };
   }
 
@@ -179,35 +203,42 @@
 
 <div class="raw">
   <div class="tools">
-    <span class="lbl">消息</span>
-    {#each availableNames as n (n)}
-      <button class="chip" class:on={names.includes(n)} onclick={() => toggleName(n)}>{n}</button>
-    {/each}
-    <button class="chip" class:on={names.length === 0} onclick={setAllNames}>全部</button>
+    <!-- 视图切换：流 = 逐帧；统计 = 按消息名的频率表（MP 的 MAVLink 检查器） -->
+    <button class="tb" class:on={view === 'stream'} onclick={() => switchView('stream')}>帧流</button>
+    <button class="tb" class:on={view === 'stats'} onclick={() => switchView('stats')}>频率统计</button>
+    <span class="sep"></span>
+    {#if view === 'stream'}
+      <span class="lbl">消息</span>
+      {#each availableNames as n (n)}
+        <button class="chip" class:on={names.includes(n)} onclick={() => toggleName(n)}>{n}</button>
+      {/each}
+      <button class="chip" class:on={names.length === 0} onclick={setAllNames}>全部</button>
 
-    <span class="lbl">限流</span>
-    <!-- 限流用按钮组而不是 <select>：
+      <span class="lbl">限流</span>
+      <!-- 限流用按钮组而不是 <select>：
          实测在 Svelte 5 里 select 的选中态（value 属性 / option.selected / bind:value）
          都没能正确反映，select.value 读回空串、界面永远显示第一项，用户会以为限流是 5 Hz。
          四个按钮既没有这个问题，iPad 上也更好点。 -->
-    {#each [5, 10, 20, 50] as hz (hz)}
-      <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>{hz} Hz</button>
-    {/each}
+      {#each [5, 10, 20, 50] as hz (hz)}
+        <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>{hz} Hz</button>
+      {/each}
 
-    <input
-      class="kw"
-      type="search"
-      placeholder="字段名过滤，如 vz"
-      value={filterText}
-      oninput={(e) => onFilterInput((e.currentTarget as HTMLInputElement).value)}
-    />
+      <input
+        class="kw"
+        type="search"
+        placeholder="字段名过滤，如 vz"
+        value={filterText}
+        oninput={(e) => onFilterInput((e.currentTarget as HTMLInputElement).value)}
+      />
 
-    <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>{paused ? '继续' : '暂停'}</button>
+      <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>{paused ? '继续' : '暂停'}</button>
+    {/if}
     <button
       class="tb"
       onclick={() => {
         clearRaw();
         rows = [];
+        stats = [];
         selected = null;
         lastRefreshReceived = -1;
       }}
@@ -229,24 +260,54 @@
     {/if}
   </div>
 
-  <div class="list" bind:this={listEl} onscroll={onScroll}>
-    {#if rows.length === 0}
-      <div class="empty">还没有消息。检查订阅是否打开，以及后端是否在推 raw 帧。</div>
-    {:else}
-      <div style="height:{startIndex * ROW_H}px"></div>
-      {#each visible as e (e.id)}
-        <button class="row" class:sel={selected?.id === e.id} style="height:{ROW_H}px" onclick={() => (selected = e)}>
-          <span class="t">{relTime(e)}</span>
-          <span class="m">{e.msg}</span>
-          <span class="id">{e.sysid}/{e.compid}</span>
-          <span class="n">{fieldCount(e)} 字段</span>
-        </button>
-      {/each}
-      <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
-    {/if}
-  </div>
+  {#if view === 'stats'}
+    <!-- 频率统计：MP 的 MAVLink 检查器核心视图 —— 看谁在狂发、谁没发 -->
+    <div class="shint">
+      统计视图订阅全部消息、限流拉满 50 Hz。频率是**采样后**的频率，不是飞控的真实发送率——
+      要看真实值请用「帧流」并放宽限流。
+    </div>
+    <div class="slist">
+      <div class="shead">
+        <span class="sm">消息</span>
+        <span class="shz">频率</span>
+        <span class="sn">累计</span>
+        <span class="sn">5s 内</span>
+      </div>
+      {#if stats.length === 0}
+        <div class="empty">还没有数据（先让链路跑一会儿）</div>
+      {:else}
+        {#each stats as s (s.msg)}
+          <div class="srow" title="累计 {s.count} 条">
+            <span class="sm">{s.msg}</span>
+            <span class="shz" class:hot={s.hz > 50} class:cold={s.hz < 1}>
+              {s.hz >= 0.05 ? s.hz.toFixed(1) : '—'} Hz
+            </span>
+            <span class="sn">{s.count}</span>
+            <span class="sn">{s.recent}</span>
+          </div>
+        {/each}
+      {/if}
+    </div>
+  {:else}
+    <div class="list" bind:this={listEl} onscroll={onScroll}>
+      {#if rows.length === 0}
+        <div class="empty">还没有消息。检查订阅是否打开，以及后端是否在推 raw 帧。</div>
+      {:else}
+        <div style="height:{startIndex * ROW_H}px"></div>
+        {#each visible as e (e.id)}
+          <button class="row" class:sel={selected?.id === e.id} style="height:{ROW_H}px" onclick={() => (selected = e)}>
+            <span class="t">{relTime(e)}</span>
+            <span class="m">{e.msg}</span>
+            <span class="id">{e.sysid}/{e.compid}</span>
+            <span class="n">{fieldCount(e)} 字段</span>
+          </button>
+        {/each}
+        <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
+      {/if}
+    </div>
+  {/if}
 
-  {#if selected !== null}
+  {#if selected !== null && view === 'stream'}
     <div class="detail">
       <div class="dhead">
         <b>{selected.msg}</b>
@@ -333,6 +394,68 @@
     background: #ffb020;
     border-color: #ffb020;
   }
+  /* ---- 频率统计视图 ---- */
+  .sep {
+    width: 1px;
+    height: 16px;
+    background: #1b2733;
+    margin: 0 2px;
+  }
+  .shint {
+    padding: 3px 8px;
+    font-size: 10px;
+    color: #6c8399;
+    background: #0d151d;
+    border-bottom: 1px solid #16222d;
+  }
+  .slist {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    font-size: 11px;
+  }
+  .shead,
+  .srow {
+    display: grid;
+    grid-template-columns: 1fr 5.5rem 4.5rem 4rem;
+    gap: 6px;
+    padding: 2px 8px;
+    align-items: center;
+  }
+  .shead {
+    color: #5d7486;
+    border-bottom: 1px solid #16222d;
+    position: sticky;
+    top: 0;
+    background: #0a1017;
+  }
+  .srow {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #c9d7e2;
+  }
+  .srow:nth-child(even) {
+    background: #0d151d;
+  }
+  .sm {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .shz {
+    text-align: right;
+    color: #35d07f;
+  }
+  .shz.hot {
+    color: #ffb020;
+  }
+  .shz.cold {
+    color: #5d7486;
+  }
+  .sn {
+    text-align: right;
+    color: #8aa4bb;
+  }
+
   .stats {
     display: flex;
     gap: 12px;
