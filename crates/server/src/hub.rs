@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 use bytes::Bytes;
+use mav_core::mavlink::Message as _;
 use telemetry::Aggregator;
 use tokio::sync::{Mutex, broadcast};
 use tracing::warn;
@@ -24,10 +25,27 @@ pub struct FieldMeta {
     pub unit: &'static str,
 }
 
+/// 一条原始 MAVLink 消息（Raw Messages 面板用，见 `proto/raw.md`）。
+///
+/// `json` 是**已经组装好的整帧文本**：多个客户端共享同一份，
+/// 所以序列化只做一次（每个连接各序列化一次是 CPU 灾难）。
+#[derive(Clone, Debug)]
+pub struct RawMsg {
+    pub name: String,
+    pub sysid: u8,
+    pub compid: u8,
+    pub t: f64,
+    pub json: Arc<String>,
+}
+
 pub struct Hub {
     state: Mutex<Aggregator>,
     frames: broadcast::Sender<Arc<Bytes>>,
     control: broadcast::Sender<Arc<String>>,
+    /// 原始消息广播（容量小：只在有人订阅时才有内容）
+    raw: broadcast::Sender<RawMsg>,
+    /// 序列化次数（用于统计：确认"没有订阅者时不序列化"）
+    pub raw_serialized: AtomicU64,
     pub seq: AtomicU32,
     started: Instant,
     pub rx_frames: AtomicU64,
@@ -41,10 +59,13 @@ impl Hub {
     pub fn new(capacity: usize) -> Arc<Self> {
         let (frames, _) = broadcast::channel(capacity);
         let (control, _) = broadcast::channel(64);
+        let (raw, _) = broadcast::channel(512);
         Arc::new(Self {
             state: Mutex::new(Aggregator::new()),
             frames,
             control,
+            raw,
+            raw_serialized: AtomicU64::new(0),
             seq: AtomicU32::new(0),
             started: Instant::now(),
             rx_frames: AtomicU64::new(0),
@@ -87,6 +108,53 @@ impl Hub {
 
     pub fn subscribe_control(&self) -> broadcast::Receiver<Arc<String>> {
         self.control.subscribe()
+    }
+
+    pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {
+        self.raw.subscribe()
+    }
+
+    /// 发布一条原始消息。**没有订阅者时直接返回，不序列化**——
+    /// 这是 `proto/raw.md` §4 的规则 1，也是不给正常使用付代价的关键。
+    pub fn publish_raw(&self, header: &mav_core::mavlink::MavHeader, msg: &mav_core::MavMessage) {
+        if self.raw.receiver_count() == 0 {
+            return;
+        }
+        let Ok(value) = serde_json::to_value(msg) else {
+            return;
+        };
+        let mut obj = match value.as_object() {
+            Some(o) => o.clone(),
+            None => return,
+        };
+        // mavlink 的 serde 形状是扁平的，消息名放在 "type" 键里（见 mav-core/tests/json_shape.rs）。
+        // 但我们的控制帧也用 "type"，所以这里取出来改名成 "msg"。
+        let name = obj
+            .remove("type")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| msg.message_name().to_string());
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let sysid = header.system_id.min(255) as u8;
+        let payload = serde_json::json!({
+            "type": "raw",
+            "msg": name,
+            "sysid": sysid,
+            "compid": header.component_id,
+            "seq": header.sequence,
+            "t": t,
+            "fields": obj,
+        });
+        self.raw_serialized.fetch_add(1, Ordering::Relaxed);
+        let _ = self.raw.send(RawMsg {
+            name,
+            sysid,
+            compid: header.component_id,
+            t,
+            json: Arc::new(payload.to_string()),
+        });
     }
 
     /// 广播一条控制帧（JSON），例如队列里 `status` 变化。

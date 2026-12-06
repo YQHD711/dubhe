@@ -14,9 +14,13 @@ mavlink = { workspace = true, default-features = false, features = [
   "tokio",
   "dialect-ardupilotmega",
   "dialect-common",
+  # serde：Raw Messages 面板要把整条消息序列化成 JSON（proto/raw.md）。
+  # 只影响编译体积，不影响线缆上的 MAVLink 帧格式。
+  "serde",
 ] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+serde_json = { workspace = true }

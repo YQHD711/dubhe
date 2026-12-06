@@ -100,6 +100,9 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
     st.hub.clients.fetch_add(1, Ordering::Relaxed);
     let mut frames = st.hub.subscribe_frames();
     let mut control = st.hub.subscribe_control();
+    let mut raw_rx = st.hub.subscribe_raw();
+    // None = 未订阅原始消息，一个字节都不推
+    let mut raw_gate: Option<RawGate> = None;
     let mut authed = st.token.is_none();
     // 只有主动发过 params.list / params.search 的客户端才收 1 Hz 参数进度，
     // 避免给不关心参数的页面平白加压。
@@ -222,6 +225,31 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 let pong = json!({"type":"pong","t":t,"server_t":st.hub.uptime_s()});
                                 if send_text(&mut socket, &pong.to_string()).await.is_err() { break }
                             }
+                            "raw.subscribe" => {
+                                if !authed { continue }
+                                let names: Option<std::collections::HashSet<String>> = v
+                                    .get("names")
+                                    .and_then(|x| x.as_array())
+                                    .map(|arr| {
+                                        arr.iter()
+                                            .filter_map(|n| n.as_str().map(str::to_owned))
+                                            .collect()
+                                    })
+                                    .filter(|s: &std::collections::HashSet<String>| !s.is_empty());
+                                let max_hz = v
+                                    .get("max_hz")
+                                    .and_then(|x| x.as_u64())
+                                    .unwrap_or(10)
+                                    .clamp(1, 50) as u32;
+                                raw_gate = Some(RawGate::new(names, max_hz));
+                                let ack = json!({"type":"raw.subscribed","max_hz":max_hz});
+                                if send_text(&mut socket, &ack.to_string()).await.is_err() { break }
+                            }
+                            "raw.unsubscribe" => {
+                                raw_gate = None;
+                                let ack = json!({"type":"raw.unsubscribed"});
+                                if send_text(&mut socket, &ack.to_string()).await.is_err() { break }
+                            }
                             "snapshot" => {
                                 if !authed { continue }
                                 let snap = st.hub.snapshot().await;
@@ -251,6 +279,20 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                 }
             }
 
+            // ---- 原始消息（只有订阅了才 poll）----
+            r = raw_rx.recv(), if raw_gate.is_some() => {
+                match r {
+                    Ok(m) => {
+                        let accept = raw_gate.as_mut().map(|g| g.accept(&m)).unwrap_or(false);
+                        if accept && send_text(&mut socket, &m.json).await.is_err() { break }
+                    }
+                    Err(RecvError::Lagged(_)) => {
+                        // 限流在客户端闸门里做；广播这层攒下的延迟直接丢
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+
             // ---- 控制帧广播（status 等）----
             c = control.recv() => {
                 match c {
@@ -266,6 +308,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
             // ---- 1 Hz stats ----
             _ = ticker.tick() => {
                 if !authed { continue }
+                // 原始消息限流统计（proto/raw.md §3 raw.dropped）：有丢弃才发
+                if let Some(g) = raw_gate.as_mut() {
+                    if g.dropped > 0 {
+                        let dropped = std::mem::take(&mut g.dropped);
+                        let msg = json!({"type":"raw.dropped","dropped":dropped,"window_s":1});
+                        if send_text(&mut socket, &msg.to_string()).await.is_err() { break }
+                    }
+                }
                 let stats = json!({
                     "type": "stats",
                     "rx_msgs": st.hub.rx_frames.load(Ordering::Relaxed),
@@ -286,6 +336,49 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
 
     st.hub.clients.fetch_sub(1, Ordering::Relaxed);
     debug!("ws 客户端断开");
+}
+
+/// 单个客户端的原始消息闸门（`proto/raw.md` §2）。
+///
+/// 两条约束都在这里：按消息名过滤 + 每秒条数上限。
+/// 超限**直接丢弃并计数**，不排队——调试面板不需要完整性，需要的是不拖垮实时链路。
+struct RawGate {
+    names: Option<std::collections::HashSet<String>>,
+    max_hz: u32,
+    window_start: std::time::Instant,
+    count: u32,
+    dropped: u64,
+}
+
+impl RawGate {
+    fn new(names: Option<std::collections::HashSet<String>>, max_hz: u32) -> Self {
+        Self {
+            names,
+            max_hz,
+            window_start: std::time::Instant::now(),
+            count: 0,
+            dropped: 0,
+        }
+    }
+
+    fn accept(&mut self, m: &hub::RawMsg) -> bool {
+        if let Some(names) = &self.names {
+            if !names.contains(&m.name) {
+                return false;
+            }
+        }
+        let now = std::time::Instant::now();
+        if now.duration_since(self.window_start) >= Duration::from_secs(1) {
+            self.window_start = now;
+            self.count = 0;
+        }
+        if self.count >= self.max_hz {
+            self.dropped += 1;
+            return false;
+        }
+        self.count += 1;
+        true
+    }
 }
 
 async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {

@@ -352,6 +352,9 @@ async fn pump(
                 match frame {
                     Ok(f) => {
                         hub.update(&f.msg).await;
+                        // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
+                        // 不序列化、不付代价。
+                        hub.publish_raw(&f.header, &f.msg);
                         // 参数：喂状态机 + 更新给 server 的快照
                         if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
                             (param_svc.as_mut(), params_handle.as_ref(), &f.msg)
