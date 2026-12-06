@@ -56,6 +56,10 @@ struct Args {
     #[arg(long, default_value_t = 3.0)]
     reconnect_delay: f64,
 
+    /// 日志分析目录（DataFlash .bin / tlog）
+    #[arg(long)]
+    log_dir: Option<std::path::PathBuf>,
+
     /// MCAP 录制输出路径（.mcap）。给了就录：10 Hz 落一帧遥测全量快照 + 链路状态。
     #[arg(long, value_name = "PATH")]
     record: Option<PathBuf>,
@@ -199,6 +203,8 @@ async fn main() -> anyhow::Result<()> {
         token: args.token.clone(),
         web_dir: Some(args.web.clone()),
         push_hz: args.push_hz,
+        // 日志分析目录：默认 data/logs（相对 cwd）。可用 --log-dir 覆盖。
+        log_dir: args.log_dir.clone(),
         params: params.clone(),
     };
     if let Some(t) = &args.token {

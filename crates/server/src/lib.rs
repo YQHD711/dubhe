@@ -5,6 +5,7 @@
 //! 写参数。
 
 pub mod hub;
+pub mod log_ws;
 pub mod mission_cmd;
 pub mod param_write;
 pub mod params_ws;
@@ -52,6 +53,8 @@ pub struct ServerConfig {
     pub push_hz: f32,
     /// 参数通道句柄；`None` = 不启用（`gcsd --no-params`）。
     pub params: Option<ParamsHandle>,
+    /// 日志分析目录（proto/log.md）；`None` = 默认 `data/logs`。
+    pub log_dir: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -59,14 +62,26 @@ struct AppState {
     hub: Arc<Hub>,
     token: Option<String>,
     params: Option<ParamsHandle>,
+    /// 日志分析状态（proto/log.md）。目录固定为 `data/logs`（相对进程 cwd）。
+    log: Arc<crate::log_ws::LogState>,
 }
 
 pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> {
     hub.spawn_pusher(cfg.push_hz);
+    let log_dir = cfg
+        .log_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("data/logs"));
+    if log_dir.is_dir() {
+        info!(dir = %log_dir.display(), "日志分析目录");
+    } else {
+        warn!(dir = %log_dir.display(), "日志分析目录不存在，log.list 会返回空");
+    }
     let state = AppState {
         hub: hub.clone(),
         token: cfg.token.clone(),
         params: cfg.params.clone(),
+        log: Arc::new(crate::log_ws::LogState::new(log_dir)),
     };
 
     let mut app = Router::new()
@@ -329,6 +344,46 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                                      "rate": applied});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
+                            }
+                            // ---- 日志分析（阶段 4，proto/log.md）----
+                            "log.list" => {
+                                if !authed { continue }
+                                let out = crate::log_ws::list_files(&st.log);
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "log.open" => {
+                                if !authed { continue }
+                                let path = v.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let log = st.log.clone();
+                                // 解析放阻塞线程：4MB/40ms 放在 async 任务里会卡住整个 WS
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::open(&log, &path)
+                                }).await {
+                                    Ok(v) => v,
+                                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "log.series" => {
+                                if !authed { continue }
+                                let msg = v.get("msg").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let fields: Vec<String> = v.get("fields").and_then(|x| x.as_array())
+                                    .map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect())
+                                    .unwrap_or_default();
+                                let max_points = v.get("max_points").and_then(|x| x.as_u64()).unwrap_or(2000) as usize;
+                                let log = st.log.clone();
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::series(&log, &msg, &fields, max_points)
+                                }).await {
+                                    Ok(v) => v,
+                                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "log.close" => {
+                                if !authed { continue }
+                                let out = crate::log_ws::close(&st.log);
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 任务（阶段 3）----
                             "mission.download" | "mission.current" | "mission.upload" => {

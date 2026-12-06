@@ -20,5 +20,6 @@ thiserror = { workspace = true }
 telemetry = { workspace = true }
 mav-core = { workspace = true }
 mission = { workspace = true }
+logparse = { workspace = true }
 # 参数通道（proto/params.md）：元数据索引与 PARAM_VALUE 快照都在这个 crate 里
 params = { workspace = true }
