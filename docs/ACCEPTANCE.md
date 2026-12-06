@@ -92,8 +92,27 @@ node scripts/regression.mjs
 | DataFlash .bin | 3 份真实日志：93,772 / 119,204 / 74,736 记录 | `cargo run -p logparse --example report -- <file.bin>` |
 | .tlog | **2088 条 / 10 种消息 / 25.6 ms** | `cargo run -p logparse --example tlog_report -- <file.tlog>` |
 | 日志通道 WS | list→open→series 三段全通，93772 记录 / 38 ms | `node scripts/log-probe.mjs ws://127.0.0.1:8080/ws sample.bin` |
+| **大日志（45 MB / 119 万条）** | 解析 **463 ms**（427 MB/s），WS 往返 656 ms；取 3 条曲线 75 ms | 见下 |
 | 曲线绘制 | 3930 点 **0.17–0.23 ms/帧**，60 fps | 日志面板选 ATT 三字段 |
 | 回放通道 | play/pause/seek/rate **6/6** | `node scripts/replay-full-probe.mjs`（需 mcap 模式） |
+
+
+大日志的复现：
+```powershell
+# 把一份真实日志拼接 10 份 -> 45.5 MB / 1,192,040 条记录
+$b = [IO.File]::ReadAllBytes('数据源.bin')
+$fs = [IO.File]::Create('data/logs/big-test.bin')
+for ($i=0; $i -lt 10; $i++) { $fs.Write($b,0,$b.Length) }; $fs.Close()
+
+cargo run -p logparse --release --example report -- data/logs/big-test.bin
+# 解析 106 ms / 427.5 MB/s / 11.20 M 条记录/s
+
+# 走 WS 打开（gcsd --log-dir data/logs）
+# log.open -> 1,192,040 条 / 463 ms；log.series(ATT 三字段, max 2000) -> 75 ms
+```
+
+> 拼接会让文件带 10 份 FMT 定义，解析器正确识别成 1871 条 FMT 而不是报错——
+> 顺带验证了「同一文件里重复定义」的容错路径。
 
 ---
 
