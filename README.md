@@ -65,8 +65,17 @@ node scripts/foxglove-probe.mjs ws://127.0.0.1:8765
 
 ## 验证
 
+**一条命令跑完端到端回归**（需要 SITL + gcsd 在跑）：
+
 ```powershell
-cargo test --workspace          # mav-core 6 / telemetry 7 / server 2 / transport 4
+node scripts/regression.mjs              # 10 项通道全跑，约 40 秒
+node scripts/regression.mjs --only mission,command   # 只跑子集
+```
+
+单元/集成测试：
+
+```powershell
+cargo test --workspace          # mav-core / telemetry / server / transport / params / mission / logparse / recorder
 node scripts/verify-e2e.mjs     # 端到端：连上 gcsd，校验帧格式与频率
 cd web; pnpm check; pnpm build  # 前端类型检查与构建
 cd web; pnpm lint; pnpm format:check
