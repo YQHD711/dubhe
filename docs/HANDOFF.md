@@ -114,13 +114,30 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 
 ## 6. 下一步建议（按性价比排序）
 
-1. **拿到 MP 导出文件** → 跑 `compare-mp-params.mjs`（脚本与元数据都已就绪，只差这个文件）
-2. **Android APK**：换一台能连 Google Maven 的机器打包（代码侧已就绪）
-3. **多边形围栏**：需要 ArduPilot 源码定位 `Invalid FENCE_TOTAL` 的判据（探针已留在 `crates/gcsd/examples/fence_probe.rs`）
-4. **继续补 DSL 定义**：现在 14 份，`NTF_*`（通知）/ `BATT_*` 完整组 / `ATC_ANG_*`（姿态控制）还没写
+**当前状态见 [SUMMARY.md](SUMMARY.md)**（一页看完能干什么、凭什么这么说）。
 
-> 已经做完的：真实 CPU 测量（§15）、PID 写入往返（§16）、Ctrl+F 高级参数（§17）、
-> requires 按位判断（§18）、pdef 换源到 4691 个参数（§19）。
+### 需要外部条件才能推进的（写代码解决不了）
+
+| 项 | 缺什么 |
+|---|---|
+| **多边形围栏** | ArduPilot 源码，用来定位 `Invalid FENCE_TOTAL` 的判据。探针已留在 `crates/gcsd/examples/fence_probe.rs` |
+| 遥控通道有数据时的渲染 | RC 接收机（SITL 无） |
+| 校准完整回路 | 会改变 SITL 传感器状态，需要一台可以随便折腾的 SITL |
+| 电机真的转动 / 相机云台动作 | 硬件 |
+| 位标签交叉验证 | 一份匹配 ArduCopter 4.x 的 pdef（手上两份外部数据都是 3.x） |
+| 与 MP 参数零差异 | MP 的 ConfigRawParams 导出文件（脚本已就绪） |
+| Android APK | 能连 Google Maven 的网络 |
+
+### 还能写代码做的（优先级递减）
+
+1. 继续补 DSL 定义：`MOT_*`（电机/桨）、`LAND_*`（降落）、`CIRCLE_*`（绕圈）
+2. 面板联动（点 PID 的某项跳到参数树对应位置）
+3. 更长时长的稳定性测试（现在只测到 10 分钟）
+
+> **已经做完的**（都有可复现证据，见 ACCEPTANCE）：真实 CPU 14.9%（§15）、
+> PID 写入往返 + eeprom 持久化（§16）、Ctrl+F 高级参数（§17）、按位 requires（§18）、
+> pdef 换源到 4691 个参数（§19）、完整飞行闭环（§14）、装机六项判断（§21）、
+> 600 秒浸泡九次采样恒定（§24）、8 套预设全量走查（§21）、三层验证全绿（§28）。
 
 ---
 
