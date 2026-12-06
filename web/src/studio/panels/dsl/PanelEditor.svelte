@@ -16,6 +16,7 @@
     clearWriteState,
     getParamMeta,
     getParamValue,
+    paramsState,
     submitWrite,
     writeStateOf,
     type WriteState
@@ -321,6 +322,48 @@
     return { bits: metas[it.param]?.bitmask ?? [], fromDef: false };
   }
 
+  /**
+   * 「没有元数据」有三种完全不同的原因，界面上必须分开说 ——
+   * 否则用户/维护者只能猜，而这条提示已经误导过三次：
+   *   1. 面板读错了定义     （现在有自检，不会再出现）
+   *   2. pdef 里没有整段参数（换元数据源后已解决）
+   *   3. 元数据有但解析失败  （Values 格式那次）
+   *
+   * 剩下两种真实情况：
+   *   loading   —— 参数还在拉，稍等就有
+   *   absent    —— 拉完了，这个固件确实没有这个参数
+   *   bare      —— 有值但 pdef 没写文档（裸参数，少见）
+   */
+  type MetaState = 'ok' | 'nofc' | 'loading' | 'absent' | 'bare';
+
+  function metaState(it: ItemDef): MetaState {
+    // **必须用 != null**：getParamMeta 没有元数据时返回 null（不是 undefined），
+    // 只判 undefined 会把 null 当成"有元数据"，于是状态永远是 ok，
+    // 界面上就落到了 else 分支的"该参数没有枚举定义"——绕了一大圈。
+    if (metas[it.param] != null) return 'ok';
+    // **idle 不等于"加载中"**：没有飞控时 stage 一直是 idle，
+    // 这时候说"加载中"会让人以为在等，其实永远等不到。
+    if (paramsState.stage === 'idle') return 'nofc';
+    if (paramsState.stage !== 'done') return 'loading';
+    // 拉完了还没有 meta：如果连值都没有，就是固件里不存在；有值则是裸参数
+    return values[it.param] === undefined ? 'absent' : 'bare';
+  }
+
+  function metaHint(it: ItemDef): string {
+    switch (metaState(it)) {
+      case 'nofc':
+        return '未连接飞控';
+      case 'loading':
+        return '元数据加载中…';
+      case 'absent':
+        return '该固件没有此参数';
+      case 'bare':
+        return '有值但无文档（裸参数）';
+      default:
+        return '';
+    }
+  }
+
   function displayValue(it: ItemDef): string {
     const v = values[it.param];
     if (v === null || v === undefined) return '—';
@@ -380,7 +423,9 @@
             <div class="item" class:off>
               <div class="left">
                 <span class="pname">{it.param}</span>
-                <span class="human">{metas[it.param]?.human_name ?? it.label ?? '（无元数据）'}</span>
+                <span class="human" class:dim={metaState(it) !== 'ok'}>
+                  {metas[it.param]?.human_name ?? it.label ?? metaHint(it)}
+                </span>
                 {#if it.help}<span class="help">{it.help}</span>{/if}
                 {#if off}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
               </div>
@@ -434,8 +479,21 @@
                   </div>
                 {:else if it.type === 'enum'}
                   {#if (metas[it.param]?.values ?? []).length === 0}
-                    <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分 -->
-                    <span class="ro" title="pdef 里没有这个参数的枚举定义">无元数据（无法选择）</span>
+                    <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分。
+                         而且"没有枚举值"有三种原因（加载中/固件没有/裸参数），要分开说。 -->
+                    <span class="ro" title={metaHint(it)}>
+                      {#if metaState(it) === 'nofc'}
+                        未连接飞控
+                      {:else if metaState(it) === 'loading'}
+                        枚举加载中…
+                      {:else if metaState(it) === 'absent'}
+                        该固件无此参数
+                      {:else if metaState(it) === 'bare'}
+                        有值但无枚举文档
+                      {:else}
+                        该参数没有枚举定义
+                      {/if}
+                    </span>
                   {:else}
                     <select
                       class="inp"

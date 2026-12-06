@@ -422,7 +422,9 @@
                 </button>
               {/if}
               <span class="c-unit">{e.meta?.units ?? ''}</span>
-              <span class="c-human">{e.meta?.human_name ?? '（无元数据）'}</span>
+              <span class="c-human">
+                {e.meta?.human_name ?? (stat.stage === 'done' ? '该固件无此参数' : '元数据加载中…')}
+              </span>
             </div>
           {/each}
           <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
