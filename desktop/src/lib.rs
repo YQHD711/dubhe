@@ -6,7 +6,9 @@
 
 use std::sync::Mutex;
 
-use tauri::{Manager, RunEvent};
+#[cfg(desktop)]
+use tauri::RunEvent;
+use tauri::Manager;
 
 #[cfg(desktop)]
 use std::io::{Read, Write};
@@ -18,6 +20,10 @@ use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
 /// 后端子进程句柄（仅桌面）。
+///
+/// 移动端后端同进程运行，这两个字段用不上——但结构体本身还要 manage 进 Tauri 状态，
+/// 所以保留并用 allow(dead_code) 说明原因。
+#[cfg_attr(mobile, allow(dead_code))]
 pub struct Backend(Mutex<Option<BackendChild>>, u16);
 
 #[cfg(desktop)]
@@ -101,10 +107,72 @@ pub fn run() {
             }
             #[cfg(mobile)]
             {
-                // TODO(N3.1): 移动端不能 exec 二进制，必须把 gcsd 编成库同进程运行。
-                // 现在先让外壳能编译、能装、能显示 UI，数据层留空并明确提示。
-                let _ = app;
-                eprintln!("[mobile] 后端尚未集成（N3.1）：界面可显示，但没有数据源");
+                // 移动端不能 exec 二进制，后端**同进程**跑。
+                // 用独立线程 + 自己的 runtime：gcsd::run 是长驻的，会一直 await serve，
+                // 不能占用 Tauri 主线程。
+                let data_dir = app
+                    .path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                let _ = std::fs::create_dir_all(&data_dir);
+                let cfg = gcsd::RunConfig {
+                    source: std::env::var("RGCS_SOURCE")
+                        .unwrap_or_else(|_| "udpin:0.0.0.0:14550".to_string()),
+                    synth: std::env::var("RGCS_SYNTH").is_ok(),
+                    listen: format!("127.0.0.1:{port}").parse()?,
+                    web: data_dir.join("web"),
+                    token: None,
+                    push_hz: 20.0,
+                    reconnect_delay: 3.0,
+                    log_dir: Some(data_dir.join("logs")),
+                    record_tlog: None,
+                    record: None,
+                    foxglove_listen: None,
+                    // pdef 在移动端需要有地方放；先允许缺失（遥测不受影响）
+                    no_params: std::env::var("RGCS_NO_PARAMS").is_ok(),
+                    pdef: data_dir.join("apm.pdef.xml"),
+                };
+                let nav = format!("http://127.0.0.1:{port}");
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let rt = match tokio::runtime::Builder::new_multi_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(rt) => rt,
+                        Err(e) => {
+                            eprintln!("[mobile] 无法创建 tokio runtime: {e}");
+                            return;
+                        }
+                    };
+                    // 等端口起来再导航（gcsd::run 不返回，所以另起一个线程探测）
+                    let nav_handle = handle.clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..100 {
+                            if std::net::TcpStream::connect_timeout(
+                                &format!("127.0.0.1:{port}").parse().expect("addr"),
+                                std::time::Duration::from_millis(100),
+                            )
+                            .is_ok()
+                            {
+                                if let Some(win) = nav_handle.get_webview_window("main")
+                                    && win
+                                        .eval(&format!("window.location.replace('{nav}')"))
+                                        .is_ok()
+                                {
+                                    return;
+                                }
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        }
+                        eprintln!("[mobile] 后端 10 秒内没起来");
+                    });
+                    if let Err(e) = rt.block_on(gcsd::run(cfg)) {
+                        eprintln!("[mobile] 后端退出：{e}");
+                    }
+                });
+                let _ = handle;
             }
             Ok(())
         })

@@ -24,6 +24,12 @@ tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+
 [features]
 # Tauri 2 的默认 custom-protocol 特性用于生产构建
 custom-protocol = ["tauri/custom-protocol"]
+# 内嵌后端：**只在移动端**需要（Android 不允许 exec 随包二进制）。
+# 桌面端走 sidecar 进程，不需要这条依赖——用 target 条件避免"unused dependency"。
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+gcsd = { path = "../crates/gcsd" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
