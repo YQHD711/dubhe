@@ -65,6 +65,42 @@ fn main() {
     // 理想速度（按中位间隔）跑完全表需要多久
     let ideal_ms = (pct(0.5) as f64 * n as f64) / 1000.0;
     println!("若按中位间隔跑完需要: {ideal_ms:.1} ms（实际 {total_ms:.1} ms）");
+    // 定位最大的几次停顿：位置 + 该时刻前后有哪些消息
+    let mut idx: Vec<usize> = (0..n).collect();
+    idx.sort_by_key(|&i| std::cmp::Reverse(gaps_us[i]));
+    println!("--- 最大的 5 次间隔 ---");
+    for &i in idx.iter().take(5) {
+        let at_ms = (stamps[i + 1] - stamps[0]) as f64 / 1000.0;
+        // 这个间隔窗口里还有哪些消息（说明飞控/链路在忙什么）
+        let lo = stamps[i];
+        let hi = stamps[i + 1];
+        let mut others: Vec<(&str, usize)> = Vec::new();
+        for e in &t.entries {
+            if e.time_us > lo && e.time_us < hi && e.name != "PARAM_VALUE" {
+                match others.iter_mut().find(|(nm, _)| *nm == e.name.as_str()) {
+                    Some((_, c)) => *c += 1,
+                    None => others.push((e.name.as_str(), 1)),
+                }
+            }
+        }
+        others.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
+        let summary: Vec<String> = others
+            .iter()
+            .take(4)
+            .map(|(nm, c)| format!("{nm}x{c}"))
+            .collect();
+        println!(
+            "  #{:<5} at {:>7.1} ms  gap {:>7.1} ms  同期其他消息: {}",
+            i + 1,
+            at_ms,
+            gaps_us[i] as f64 / 1000.0,
+            if summary.is_empty() {
+                "（无）".to_string()
+            } else {
+                summary.join(" ")
+            }
+        );
+    }
     println!("---");
     if stall_ratio > 20.0 {
         println!(
