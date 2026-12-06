@@ -45,13 +45,15 @@ pub struct ParamsProgress {
 }
 
 impl ParamsProgress {
-    /// 协议里的 stage 字符串（`proto/params.md` §2：fetching | retrying | done）。
+    /// 协议里的 stage 字符串（`proto/params.md` §2：idle | fetching | retrying | done）。
     ///
-    /// TODO(unknown-spec)：契约没有 `idle` 取值，未开始拉取（[`ParamStage::Idle`]）时
-    /// 这里映射成 `fetching` + 0/n，前端只会看到进度条停在 0。
+    /// **Idle 必须单独映射成 "idle"**，不能并进 fetching：
+    /// 契约第 44 行专门写了「别把 idle 映射成 fetching」——
+    /// 否则从未拉取时前端会显示「正在拉取 0/0」，看起来在动其实什么都没发生。
     pub fn stage_str(&self) -> &'static str {
         match self.stage {
-            ParamStage::Idle | ParamStage::Listing => "fetching",
+            ParamStage::Idle => "idle",
+            ParamStage::Listing => "fetching",
             ParamStage::Retrying => "retrying",
             ParamStage::Done => "done",
         }
