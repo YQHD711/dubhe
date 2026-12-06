@@ -28,6 +28,7 @@
     onLinkReady,
     type ParamsSource
   } from './studio/paramsFeed';
+  import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
@@ -63,6 +64,10 @@
   let hint = $state('');
 
   let ui = $state({
+    missionLocal: 0,
+    missionRemote: 0,
+    missionTouched: false,
+    missionAvailable: false,
     link: 'disconnected' as LinkUiState,
     rxFps: 0,
     seq: -1,
@@ -243,11 +248,15 @@
           if (state === 'connected') requestInfo();
           // 面板 onMount 早于 WS OPEN 时那次 params.list 会被丢掉，这里补一次
           if (state === 'connected') onLinkReady();
+          // 任务通道只在真有飞控时可用；replay/mock 下服务端回 not_supported，
+          // 所以直接按连接状态禁用编辑与上传（UI 要说明原因，而不是点了才报错）。
+          setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
         },
         onControl(frame: ControlFrame) {
           // replay.* / params.* 各有自己的状态机，先让它们吃掉
           if (ingestReplayFrame(frame)) return;
           if (ingestParamsFrame(frame)) return;
+          if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
@@ -291,6 +300,7 @@
     if (paramsSource !== null) setParamsSource(paramsSource);
     // 写入通道：真链路直接发；mock 模式下走本地模拟（queued→pending→done），
     // 这样 DSL 的 cond 联动 / bitmask 合成 / 写入状态机在离线环境也能被完整验证。
+    setMissionTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setParamsTransport(
       link !== null
         ? (text: string) => link.sendControl(text)
@@ -325,6 +335,11 @@
       // replay 的状态是普通对象（高频外推不经过响应式），这里 5 Hz 镜像一次给 UI
       ui.datasource = replay.mode;
       ui.endpoint = replay.endpoint !== '' ? replay.endpoint : ui.endpoint;
+      // 任务状态同样是普通对象，5 Hz 镜像（不是高频遥测，不用走 Float32Array）
+      ui.missionLocal = missionState.local.length;
+      ui.missionRemote = missionState.remote.length;
+      ui.missionTouched = missionState.touched;
+      ui.missionAvailable = missionState.available;
     }, 200);
 
     const clearHint = window.setInterval(() => {
@@ -350,6 +365,13 @@
     <span class="kv"><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
     <span class="kv" class:warn={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
     <span class="kv"><b>字段</b> {ui.seen}</span>
+    {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
+      <span class="kv mission" class:dirty={ui.missionTouched}>
+        <b>任务</b>
+        本地 {ui.missionLocal} / 飞控 {ui.missionRemote}
+        {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
+      </span>
+    {/if}
     <span class="kv src" class:replay={ui.datasource === 'replay'}>
       <b>数据源</b>
       {ui.datasource === 'replay' ? 'replay' : ui.datasource === 'live' ? 'live' : '—'}
@@ -473,6 +495,9 @@
   }
   .kv.dim {
     color: #4d6373;
+  }
+  .kv.mission.dirty {
+    color: #ffb020;
   }
   .kv.src.replay {
     color: #4aa3ff;

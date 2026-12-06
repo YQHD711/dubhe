@@ -37,6 +37,12 @@ const MAX_WAYPOINTS = 4096;
 
 const COLOR_BG = '#0a1017';
 /** 瓦片还没下载完时的占位色（比背景亮一点，能看出"这里有东西在路上"） */
+const MAX_MISSION = 256;
+const COLOR_MISSION = '#4aa3ff';
+const COLOR_MISSION_SEL = '#ffffff';
+const COLOR_HOME = '#ffb020';
+const COLOR_MISSION_LINK = 'rgba(74,163,255,0.75)';
+
 const COLOR_TILE_PENDING = '#121d28';
 const COLOR_TRACK = '#35d07f';
 const COLOR_WAYPOINT = '#ffb020';
@@ -75,6 +81,27 @@ export interface MapHandle {
   /** 读统计（写进调用方给的对象，零分配） */
   readStats(out: MapStats): void;
   setTrackVisible(v: boolean): void;
+  /**
+   * 任务航点。**必须用 Float64Array**：经纬度 47.3977419 用 float32 只剩 7 位有效数字，
+   * 转成 int32（×1e7）后与飞控比对就对不上了（proto/mission.md §5 要求精确相等）。
+   * count 是真实航点数（不含 home），seq 从 1 开始。
+   */
+  setMission(
+    lat: Float64Array,
+    lon: Float64Array,
+    alt: Float32Array,
+    count: number,
+    homeLat: number,
+    homeLon: number,
+    hasHome: boolean
+  ): void;
+  setSelected(seq: number): void;
+  setEditEnabled(v: boolean): void;
+  /** 双击空白处添加航点（编辑开启时） */
+  onAddWaypoint?: (lat: number, lon: number) => void;
+  onMoveWaypoint?: (seq: number, lat: number, lon: number) => void;
+  onSelectWaypoint?: (seq: number) => void;
+  onDeleteWaypoint?: (seq: number) => void;
 }
 
 export interface MapOptions {
@@ -129,7 +156,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       setWaypoints() {},
       pushWaypoint() {},
       readStats() {},
-      setTrackVisible() {}
+      setTrackVisible() {},
+      setMission() {},
+      setSelected() {},
+      setEditEnabled() {}
     };
   }
   const ctx: CanvasRenderingContext2D = got;
@@ -138,6 +168,21 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   const track = new TrackRing();
   const waypoints = new Float32Array(MAX_WAYPOINTS * 2);
   let waypointCount = 0;
+
+  // ---- 任务航点（proto/mission.md §6）----
+  const missionLat = new Float64Array(MAX_MISSION);
+  const missionLon = new Float64Array(MAX_MISSION);
+  const missionAlt = new Float32Array(MAX_MISSION);
+  let missionCount = 0;
+  let missionHomeLat = Number.NaN;
+  let missionHomeLon = Number.NaN;
+  let hasMissionHome = false;
+  let selectedSeq = 0;
+  let editEnabled = false;
+  /** 正在拖动的航点 seq（0 = 没在拖） */
+  let dragSeq = 0;
+  /** 上一帧的屏幕坐标缓存（命中测试用，pointerdown 时读它） */
+  const missionScr = new Float32Array(MAX_MISSION * 2);
 
   let provider = options.provider;
   let zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(options.initialZoom ?? 16)));
@@ -163,6 +208,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let raf = 0;
   let running = false;
   let observer: ResizeObserver | null = null;
+  /** 回调里要用到返回出去的 handle（onAddWaypoint 等是使用者挂上来的） */
+  let handle: MapHandle | null = null;
 
   // fps
   let fps = 0;
@@ -253,6 +300,123 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       trackWorldX[i] = w.x;
       trackWorldY[i] = w.y;
     }
+  }
+
+  const wpScr = { x: 0, y: 0 };
+  const homeScr = { x: 0, y: 0, ok: false };
+
+  /**
+   * 画任务航点。
+   * home 单独画成 H 图标、**不参与编号**（PITFALLS A7：seq=0 是 home，用户不该把它当成第一条航点）。
+   * 真实航点从 1 开始编号，与飞控 seq 一致。
+   */
+  function drawMission(tileZ: number): void {
+    if (missionCount === 0 && !hasMissionHome) return;
+
+    // 先投影一次（命中测试也用这份缓存）
+    for (let i = 0; i < missionCount; i++) {
+      projectWorld(missionLat[i]!, missionLon[i]!, tileZ, wpScr);
+      missionScr[i * 2] = wpScr.x;
+      missionScr[i * 2 + 1] = wpScr.y;
+    }
+    homeScr.ok = false;
+    if (hasMissionHome && Number.isFinite(missionHomeLat)) {
+      projectWorld(missionHomeLat, missionHomeLon, tileZ, wpScr);
+      homeScr.x = wpScr.x;
+      homeScr.y = wpScr.y;
+      homeScr.ok = true;
+    }
+
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = COLOR_MISSION_LINK;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i < missionCount; i++) {
+      const x = missionScr[i * 2]!;
+      const y = missionScr[i * 2 + 1]!;
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+
+    // home → 第一个航点：虚线（提示"从这里出发"）
+    if (homeScr.ok && missionCount > 0) {
+      ctx.strokeStyle = 'rgba(255,176,32,0.55)';
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(homeScr.x, homeScr.y);
+      ctx.lineTo(missionScr[0]!, missionScr[1]!);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // home 图标
+    if (homeScr.ok) {
+      ctx.fillStyle = COLOR_HOME;
+      ctx.strokeStyle = '#1a1205';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(homeScr.x, homeScr.y - 7);
+      ctx.lineTo(homeScr.x + 7, homeScr.y);
+      ctx.lineTo(homeScr.x, homeScr.y + 7);
+      ctx.lineTo(homeScr.x - 7, homeScr.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1a1205';
+      ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('H', homeScr.x, homeScr.y + 0.5);
+    }
+
+    // 航点 + 编号（从 1 开始）
+    for (let i = 0; i < missionCount; i++) {
+      const x = missionScr[i * 2]!;
+      const y = missionScr[i * 2 + 1]!;
+      const seq = i + 1;
+      const sel = seq === selectedSeq;
+      ctx.beginPath();
+      ctx.arc(x, y, sel ? 7 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = sel ? COLOR_MISSION_SEL : COLOR_MISSION;
+      ctx.fill();
+      ctx.strokeStyle = '#0a1219';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = sel ? '#0a1219' : '#dce8f2';
+      ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(seq), x, y + 0.5);
+      // 高度标签（只在缩放较大时画，避免糊成一片）
+      if (zoom >= 14) {
+        ctx.fillStyle = 'rgba(201,215,226,0.8)';
+        ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(missionAlt[i]!.toFixed(0) + 'm', x + 8, y - 6);
+      }
+    }
+  }
+
+  /** 命中测试：返回 seq（1 起），0 = 没命中。读上一帧的屏幕缓存。 */
+  function hitMission(sx: number, sy: number): number {
+    let best = 0;
+    let bestD = 16 * 16;
+    for (let i = 0; i < missionCount; i++) {
+      const dx = missionScr[i * 2]! - sx;
+      const dy = missionScr[i * 2 + 1]! - sy;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) {
+        bestD = d;
+        best = i + 1;
+      }
+    }
+    return best;
   }
 
   function drawFrame(now: number): void {
@@ -453,6 +617,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''), 10, cssH - 8);
 
+    drawMission(tileZ);
+
     // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
     // 不提示的话用户只会看到白茫茫一片，以为是渲染坏了。
     if (provider.crs !== 'WGS84' && outOfChina(centerWgs.lat, centerWgs.lon)) {
@@ -529,10 +695,33 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     return gcj02ToWgs84(lat, lon);
   }
 
+  /** 屏幕 → WGS84。拖动/双击用，属于低频交互，允许一次小对象分配 */
+  function screenToWgs(sx: number, sy: number): { lat: number; lon: number } {
+    const tileZ = zoom + extraZ;
+    const w = screenToWorld(sx, sy, tileZ);
+    const ll = worldPxToLonLat(w.x, w.y, tileZ);
+    return providerToWgs84Local(ll.lat, ll.lon);
+  }
+
   function onPointerDown(ev: PointerEvent): void {
     canvas.setPointerCapture(ev.pointerId);
     const rect = canvas.getBoundingClientRect();
-    pointers.set(ev.pointerId, { x: ev.clientX - rect.left, y: ev.clientY - rect.top });
+    const localX = ev.clientX - rect.left;
+    const localY = ev.clientY - rect.top;
+    pointers.set(ev.pointerId, { x: localX, y: localY });
+
+    // 编辑开启时先做航点命中：命中就进"拖航点"，不能再让地图跟着平移
+    if (editEnabled && pointers.size === 1) {
+      const hit = hitMission(localX, localY);
+      if (hit > 0) {
+        dragSeq = hit;
+        selectedSeq = hit;
+        handle?.onSelectWaypoint?.(hit);
+        dragging = false;
+        return;
+      }
+    }
+
     if (pointers.size === 1) {
       dragging = true;
       follow = false; // 用户开始操作就退出跟随，双击或按钮复位
@@ -552,6 +741,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const rect = canvas.getBoundingClientRect();
     const nx = ev.clientX - rect.left;
     const ny = ev.clientY - rect.top;
+
+    if (dragSeq > 0 && pointers.size === 1) {
+      // 拖动航点：屏幕坐标反投影回经纬度，交给面板更新数据
+      const w = screenToWgs(nx, ny);
+      handle?.onMoveWaypoint?.(dragSeq, w.lat, w.lon);
+      prev.x = nx;
+      prev.y = ny;
+      return;
+    }
 
     if (pointers.size === 1 && dragging) {
       const dx = nx - prev.x;
@@ -582,6 +780,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   function onPointerUp(ev: PointerEvent): void {
     pointers.delete(ev.pointerId);
+    if (dragSeq > 0 && pointers.size === 0) dragSeq = 0;
     if (pointers.size === 0) dragging = false;
     if (pointers.size === 1) {
       dragging = true;
@@ -614,8 +813,27 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     setCenterFromWorld(cwX, cwY, tileZ);
   }
 
-  function onDblClick(): void {
+  function onDblClick(ev: MouseEvent): void {
+    if (editEnabled) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      // 双击已有航点不新增（避免"想选中结果多出一条"）
+      if (hitMission(x, y) > 0) return;
+      const w = screenToWgs(x, y);
+      handle?.onAddWaypoint?.(w.lat, w.lon);
+      return;
+    }
     recenter();
+  }
+
+  function onContextMenu(ev: MouseEvent): void {
+    if (!editEnabled) return;
+    const rect = canvas.getBoundingClientRect();
+    const hit = hitMission(ev.clientX - rect.left, ev.clientY - rect.top);
+    if (hit <= 0) return;
+    ev.preventDefault();
+    handle?.onDeleteWaypoint?.(hit);
   }
 
   function recenter(): void {
@@ -642,6 +860,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     canvas.addEventListener('pointercancel', onPointerUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('dblclick', onDblClick);
+    canvas.addEventListener('contextmenu', onContextMenu);
     raf = requestAnimationFrame(drawFrame);
   }
 
@@ -661,10 +880,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     canvas.removeEventListener('pointercancel', onPointerUp);
     canvas.removeEventListener('wheel', onWheel);
     canvas.removeEventListener('dblclick', onDblClick);
+    canvas.removeEventListener('contextmenu', onContextMenu);
     cache.dispose();
   }
 
-  return {
+  handle = {
     start,
     stop,
     resize,
@@ -714,8 +934,35 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     },
     setTrackVisible(v: boolean) {
       trackVisible = v;
+    },
+    setMission(
+      lat: Float64Array,
+      lon: Float64Array,
+      alt: Float32Array,
+      count: number,
+      homeLat: number,
+      homeLon: number,
+      hasHome: boolean
+    ) {
+      const n = Math.min(count, MAX_MISSION);
+      missionLat.set(lat.subarray(0, n));
+      missionLon.set(lon.subarray(0, n));
+      missionAlt.set(alt.subarray(0, n));
+      missionCount = n;
+      missionHomeLat = homeLat;
+      missionHomeLon = homeLon;
+      hasMissionHome = hasHome;
+      if (selectedSeq > n) selectedSeq = 0;
+    },
+    setSelected(seq: number) {
+      selectedSeq = seq;
+    },
+    setEditEnabled(v: boolean) {
+      editEnabled = v;
+      if (!v) dragSeq = 0;
     }
   };
+  return handle;
 }
 
 /** 比例尺取整到 1/2/5 × 10^n */

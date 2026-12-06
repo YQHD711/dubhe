@@ -325,6 +325,46 @@ export interface ParamsAckFrame {
   error?: string;
 }
 
+// ---------------------------------------------------------------------------
+// proto/mission.md §6：任务通道
+// ---------------------------------------------------------------------------
+
+export interface MissionProgressFrame {
+  type: 'mission.progress';
+  dir: 'download' | 'upload';
+  received: number;
+  total: number;
+  stage: 'idle' | 'running' | 'done' | 'failed';
+  error?: string;
+}
+
+export interface MissionItemRaw {
+  seq: number;
+  command: number;
+  frame: number;
+  lat: number;
+  lon: number;
+  alt: number;
+  param1: number;
+  param2: number;
+  param3: number;
+  param4: number;
+  current: boolean;
+  autocontinue: boolean;
+}
+
+export interface MissionItemsFrame {
+  type: 'mission.items';
+  items: MissionItemRaw[];
+  home?: { lat: number; lon: number; alt: number };
+}
+
+export interface MissionErrorFrame {
+  type: 'mission.error';
+  code: string;
+  message: string;
+}
+
 /** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
 export interface ReplayProgressFrame {
   type: 'replay.progress';
@@ -364,6 +404,9 @@ export type ControlFrame =
   | ParamsValuesFrame
   | ParamsErrorFrame
   | ParamsAckFrame
+  | MissionProgressFrame
+  | MissionItemsFrame
+  | MissionErrorFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -539,6 +582,57 @@ export function parseControlFrame(text: string): ControlFrame | null {
     }
     case 'params.error':
       return { type: 'params.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'mission.progress': {
+      const st = str(o, 'stage', 'idle');
+      const okSt: MissionProgressFrame['stage'][] = ['idle', 'running', 'done', 'failed'];
+      const frame: MissionProgressFrame = {
+        type: 'mission.progress',
+        dir: str(o, 'dir', 'download') === 'upload' ? 'upload' : 'download',
+        received: num(o, 'received', 0),
+        total: num(o, 'total', 0),
+        stage: okSt.includes(st as MissionProgressFrame['stage']) ? (st as MissionProgressFrame['stage']) : 'idle'
+      };
+      if (typeof o.error === 'string') frame.error = o.error;
+      return frame;
+    }
+    case 'mission.items': {
+      const raw = Array.isArray(o.items) ? o.items : [];
+      const items: MissionItemRaw[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const lat = num(r, 'lat', Number.NaN);
+        const lon = num(r, 'lon', Number.NaN);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        items.push({
+          seq: num(r, 'seq', 0),
+          command: num(r, 'command', 16),
+          frame: num(r, 'frame', 6),
+          lat,
+          lon,
+          alt: num(r, 'alt', 0),
+          param1: num(r, 'param1', 0),
+          param2: num(r, 'param2', 0),
+          param3: num(r, 'param3', 0),
+          param4: num(r, 'param4', 0),
+          current: r.current === true,
+          autocontinue: r.autocontinue !== false
+        });
+      }
+      const frame: MissionItemsFrame = { type: 'mission.items', items };
+      const h = o.home;
+      if (h !== null && typeof h === 'object') {
+        const hr = h as Record<string, unknown>;
+        const hlat = num(hr, 'lat', Number.NaN);
+        const hlon = num(hr, 'lon', Number.NaN);
+        if (Number.isFinite(hlat) && Number.isFinite(hlon)) {
+          frame.home = { lat: hlat, lon: hlon, alt: num(hr, 'alt', 0) };
+        }
+      }
+      return frame;
+    }
+    case 'mission.error':
+      return { type: 'mission.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'params.ack': {
       const st = str(o, 'status', 'failed');
       const ok: ParamAckStatus[] = ['queued', 'pending', 'done', 'failed'];

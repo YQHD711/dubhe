@@ -1,0 +1,345 @@
+/**
+ * 任务（航点）通道（proto/mission.md §6）。
+ *
+ * 三条必须记住的事实：
+ *   1. **seq=0 是 home**（PITFALLS A7）：飞控会静默丢弃对它的写入但照回 ACCEPTED，
+ *      所以后端上传时会自动在 seq=0 插一条 home 占位，真实航点从 seq=1 开始。
+ *      下载回来的 items[0] 也是 home —— UI 上要画成 home 图标、**编号从 1 开始**，
+ *      否则用户会以为多了一条莫名其妙的航点。
+ *   2. **上传前必须先下载**（§7 规则 2）：服务端不强制，但 UI 要挡住，
+ *      否则会把别人刚编辑的任务直接覆盖掉。
+ *   3. **上传是整体替换**（§7 规则 3），不是增量。
+ *
+ * 坐标：协议里的 lat/lon 是**浮点度**，int32 换算在服务端做（§6），
+ * 前端绝对不能自己 ×1e7——两处换算必然有一处错。
+ */
+
+export interface MissionItem {
+  seq: number;
+  command: number;
+  frame: number;
+  lat: number;
+  lon: number;
+  alt: number;
+  param1: number;
+  param2: number;
+  param3: number;
+  param4: number;
+  current: boolean;
+  autocontinue: boolean;
+}
+
+export interface MissionHome {
+  lat: number;
+  lon: number;
+  alt: number;
+}
+
+export const missionState = {
+  /** 飞控上的真实航点（已剔除 home，seq 从 1 开始） */
+  remote: [] as MissionItem[],
+  /** 飞控上的 home（items[0]，可能为空） */
+  remoteHome: null as MissionHome | null,
+  /** 本地编辑中的航点（seq 从 1 开始，**不含 home**——后端上传时自己插） */
+  local: [] as MissionItem[],
+  /** 传输状态 */
+  dir: '' as '' | 'download' | 'upload',
+  stage: 'idle' as 'idle' | 'running' | 'done' | 'failed',
+  received: 0,
+  total: 0,
+  error: '',
+  /** 是否已经成功下载过一次（上传的前置条件） */
+  downloadedOnce: false,
+  lastDownloadAt: 0,
+  lastUploadAt: 0,
+  /** 已经有本地编辑（用于"未上传改动"判断） */
+  touched: false,
+  /** 任务通道是否可用（回放/离线时为 false：没有飞控可写） */
+  available: false,
+  /** 当前选中的航点 seq（0 = 未选中） */
+  selected: 0
+};
+
+export function setMissionAvailable(v: boolean): void {
+  missionState.available = v;
+  if (!v) {
+    missionState.downloadedOnce = false;
+  }
+}
+
+export const CMD_NAMES: Record<number, string> = {
+  16: '航点',
+  17: '盘旋(无限)',
+  18: '盘旋(N 圈)',
+  19: '盘旋(N 秒)',
+  20: '返航',
+  21: '降落',
+  22: '起飞',
+  82: '样条航点',
+  177: '跳转'
+};
+
+export const FRAME_NAMES: Record<number, string> = {
+  3: '相对 home(米)',
+  5: '绝对高度',
+  6: '相对高度(int)'
+};
+
+let transport: ((text: string) => boolean) | null = null;
+
+export function setMissionTransport(fn: ((text: string) => boolean) | null): void {
+  transport = fn;
+}
+
+function send(obj: unknown): boolean {
+  if (transport === null) return false;
+  return transport(JSON.stringify(obj));
+}
+
+export function requestDownload(): boolean {
+  missionState.dir = 'download';
+  missionState.stage = 'running';
+  missionState.received = 0;
+  missionState.total = 0;
+  missionState.error = '';
+  const ok = send({ type: 'mission.download' });
+  if (!ok) {
+    missionState.stage = 'failed';
+    missionState.error = '没有可用的连接（回放/离线模式下任务通道不可用）';
+  }
+  return ok;
+}
+
+export function requestCurrent(): void {
+  send({ type: 'mission.current' });
+}
+
+export function canUpload(): { ok: boolean; reason: string } {
+  if (missionState.local.length === 0) return { ok: false, reason: '本地没有航点' };
+  if (!missionState.downloadedOnce) {
+    return { ok: false, reason: '上传前必须先下载一次飞控上的任务（避免覆盖别人的编辑）' };
+  }
+  if (missionState.dir !== '' && missionState.stage === 'running') {
+    return { ok: false, reason: '上一次任务传输还没结束（同一时刻只允许一个传输）' };
+  }
+  return { ok: true, reason: '' };
+}
+
+export function submitUpload(): boolean {
+  const gate = canUpload();
+  if (!gate.ok) {
+    missionState.error = gate.reason;
+    return false;
+  }
+  missionState.dir = 'upload';
+  missionState.stage = 'running';
+  missionState.received = 0;
+  missionState.total = missionState.local.length;
+  missionState.error = '';
+  // 上传**不带 home**：后端会在 seq=0 插占位（PITFALLS A7）
+  const items = missionState.local.map((it, i) => ({ ...it, seq: i + 1 }));
+  const ok = send({ type: 'mission.upload', items });
+  if (!ok) {
+    missionState.stage = 'failed';
+    missionState.error = '控制帧发送失败';
+  }
+  return ok;
+}
+
+// ---------------------------------------------------------------------------
+// 服务端帧
+// ---------------------------------------------------------------------------
+
+function num(o: Record<string, unknown>, k: string, d = 0): number {
+  const v = o[k];
+  return typeof v === 'number' && Number.isFinite(v) ? v : d;
+}
+
+function parseItem(o: Record<string, unknown>): MissionItem | null {
+  const lat = num(o, 'lat', Number.NaN);
+  const lon = num(o, 'lon', Number.NaN);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return {
+    seq: num(o, 'seq', 0),
+    command: num(o, 'command', 16),
+    frame: num(o, 'frame', 6),
+    lat,
+    lon,
+    alt: num(o, 'alt', 0),
+    param1: num(o, 'param1', 0),
+    param2: num(o, 'param2', 0),
+    param3: num(o, 'param3', 0),
+    param4: num(o, 'param4', 0),
+    current: o.current === true,
+    autocontinue: o.autocontinue !== false
+  };
+}
+
+/** 下载完成：items[0] 若是 home 就单独拿出来，其余重新编号 1..N */
+function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
+  let items = raw;
+  let h = home;
+  if (items.length > 0 && items[0]!.seq === 0) {
+    const first = items[0]!;
+    // items[0] 就是 home（PITFALLS A7）——不能把它当成一条航点画出来
+    if (h === null) h = { lat: first.lat, lon: first.lon, alt: first.alt };
+    items = items.slice(1);
+  }
+  missionState.remoteHome = h;
+  missionState.remote = items.map((it, i) => ({ ...it, seq: i + 1 }));
+  // 下载成功就把本地也重置成飞控的内容（避免"下载了但本地还是旧的"）
+  missionState.local = missionState.remote.map((it) => ({ ...it }));
+  missionState.downloadedOnce = true;
+  missionState.lastDownloadAt = performance.now();
+  missionState.touched = false;
+}
+
+export function ingestMissionFrame(frame: { type: string } & Record<string, unknown>): boolean {
+  switch (frame.type) {
+    case 'mission.progress': {
+      const st = String(frame.stage ?? 'idle');
+      missionState.dir = (frame.dir === 'upload' ? 'upload' : 'download') as 'download' | 'upload';
+      missionState.stage = (['idle', 'running', 'done', 'failed'].includes(st) ? st : 'idle') as
+        'idle' | 'running' | 'done' | 'failed';
+      missionState.received = num(frame, 'received', 0);
+      missionState.total = num(frame, 'total', 0);
+      if (typeof frame.error === 'string') missionState.error = frame.error;
+      if (missionState.dir === 'upload' && missionState.stage === 'done') {
+        missionState.lastUploadAt = performance.now();
+        missionState.touched = false;
+        // 上传完成后自动再下载一次核对（§6 要求）
+        window.setTimeout(() => requestDownload(), 150);
+      }
+      return true;
+    }
+    case 'mission.items': {
+      const raw = Array.isArray(frame.items) ? frame.items : [];
+      const items: MissionItem[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const parsed = parseItem(it as Record<string, unknown>);
+        if (parsed !== null) items.push(parsed);
+      }
+      let home: MissionHome | null = null;
+      const h = frame.home;
+      if (h !== null && typeof h === 'object') {
+        const hr = h as Record<string, unknown>;
+        const lat = num(hr, 'lat', Number.NaN);
+        const lon = num(hr, 'lon', Number.NaN);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) home = { lat, lon, alt: num(hr, 'alt', 0) };
+      }
+      adoptDownloaded(items, home);
+      return true;
+    }
+    case 'mission.error':
+      missionState.error = String(frame.message ?? frame.code ?? '任务通道错误');
+      missionState.stage = 'failed';
+      return true;
+    default:
+      return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 本地编辑
+// ---------------------------------------------------------------------------
+
+export function defaultAlt(): number {
+  return 50;
+}
+
+export function makeItem(lat: number, lon: number, alt = defaultAlt()): MissionItem {
+  return {
+    seq: 0,
+    command: 16,
+    // 相对 home 的高度（MAV_FRAME_GLOBAL_RELATIVE_ALT_INT）：换别的 frame 会让飞控飞错高度
+    frame: 6,
+    lat,
+    lon,
+    alt,
+    param1: 0,
+    param2: 0,
+    param3: 0,
+    param4: 0,
+    current: false,
+    autocontinue: true
+  };
+}
+
+function renumber(): void {
+  for (let i = 0; i < missionState.local.length; i++) missionState.local[i]!.seq = i + 1;
+}
+
+export function addWaypoint(lat: number, lon: number, afterSeq = 0): void {
+  const item = makeItem(lat, lon);
+  if (afterSeq > 0) {
+    const idx = missionState.local.findIndex((x) => x.seq === afterSeq);
+    missionState.local.splice(idx >= 0 ? idx + 1 : missionState.local.length, 0, item);
+  } else {
+    missionState.local.push(item);
+  }
+  renumber();
+  missionState.touched = true;
+}
+
+export function moveWaypoint(seq: number, lat: number, lon: number): void {
+  const it = missionState.local.find((x) => x.seq === seq);
+  if (it === undefined) return;
+  it.lat = lat;
+  it.lon = lon;
+  missionState.touched = true;
+}
+
+export function removeWaypoint(seq: number): void {
+  const idx = missionState.local.findIndex((x) => x.seq === seq);
+  if (idx < 0) return;
+  missionState.local.splice(idx, 1);
+  renumber();
+  missionState.touched = true;
+}
+
+export function patchWaypoint(seq: number, patch: Partial<MissionItem>): void {
+  const it = missionState.local.find((x) => x.seq === seq);
+  if (it === undefined) return;
+  Object.assign(it, patch);
+  missionState.touched = true;
+}
+
+export function clearLocal(): void {
+  missionState.local = [];
+  missionState.touched = true;
+}
+
+// ---------------------------------------------------------------------------
+// diff（上传前比对）
+// ---------------------------------------------------------------------------
+
+export interface MissionDiff {
+  added: number;
+  removed: number;
+  moved: number;
+  total: number;
+  same: boolean;
+}
+
+/** 坐标按 int32 精度比较（§1：1e-7 度），float 直接 !== 会把"没动的点"算成移动 */
+function sameCoord(a: MissionItem, b: MissionItem): boolean {
+  return Math.round(a.lat * 1e7) === Math.round(b.lat * 1e7) && Math.round(a.lon * 1e7) === Math.round(b.lon * 1e7);
+}
+
+export function diffWithRemote(): MissionDiff {
+  const local = missionState.local;
+  const remote = missionState.remote;
+  let moved = 0;
+  const n = Math.min(local.length, remote.length);
+  for (let i = 0; i < n; i++) {
+    if (!sameCoord(local[i]!, remote[i]!) || Math.abs(local[i]!.alt - remote[i]!.alt) > 0.05) moved++;
+  }
+  return {
+    added: Math.max(0, local.length - remote.length),
+    removed: Math.max(0, remote.length - local.length),
+    moved,
+    total: local.length,
+    same: local.length === remote.length && local.every((it, i) => sameCoord(it, remote[i]!))
+  };
+}
