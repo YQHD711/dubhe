@@ -452,3 +452,34 @@ HTTP/WS 已启动 addr=127.0.0.1:18081
 
 > `T0-V3` 的结论更新：**x86_64 Linux 验证完成**；`aarch64`（Jetson Orin）
 > 仍只有交叉编译产物与 ELF 头验证，上机跑串口这条还缺硬件。
+
+## aarch64 运行时验证（2026-12-06，Docker + qemu 用户态模拟）
+
+上一轮说 aarch64"只有交叉编译产物与 ELF 头验证"。这轮补了**真的跑起来**：
+
+```text
+$ docker run --platform linux/arm64 -v G:\RGCS\rgcs:/work debian:bookworm-slim ...
+$ ./gcsd --version
+gcsd 0.1.0
+
+$ ./gcsd --synth --listen 127.0.0.1:18084 --pdef /work/data/apm.pdef.xml --web /work/web/dist
+$ GET /healthz
+HTTP/1.0 200 OK                       ← axum 在 aarch64 上正常工作
+参数通道已就绪 meta=5855              ← pdef 解析在 aarch64 上正常
+gcsd HTTP/WS 已启动 addr=127.0.0.1:18084
+```
+
+**顺带发现一个自己造成的坑**：第一次跑时报 `unexpected argument '--pdef' found` ——
+因为 `target/aarch64-.../gcsd` 是**加 --pdef 之前**编译的旧产物。
+**交叉编译产物同样会过期**，改了 CLI 之后必须重编所有目标，否则测的是旧二进制。
+
+## T0-V3 结论（分三层，不要混）
+
+| 层次 | 状态 | 证明了什么 |
+|---|---|---|
+| 交叉编译产出 | ✅ | `cargo zigbuild` 能出 aarch64 单二进制 |
+| **用户态运行** | ✅ **本轮完成** | 二进制能启动、axum 能服务、pdef 能解析、合成源能跑 |
+| 硬件相关 | 🔴 缺 Orin | 串口（`/dev/ttyTHS1` / `ttyACM0`）、USB 枚举、`dialout` 权限、供电 |
+
+qemu 用户态模拟能验证**用户态代码**，但**验证不了任何硬件相关的东西**——
+它没有真实串口。所以"ARM 部署"这条仍然只有前两层。
