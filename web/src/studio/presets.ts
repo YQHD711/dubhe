@@ -6,6 +6,8 @@
  *   传感器调校 —— 装完机第一次上电：状态、遥控、电机、罗盘、空速计。
  *   规划      —— 画航线、上传、核对（地图占大头）。
  *   日志分析  —— 落地复盘，主角是日志面板与曲线。
+ *   参数调校  —— 改参数时的专用台：PID/调参/EKF/串口，左侧参数树对照。
+ *   安全设置  —— 围栏/失效保护/飞行模式，起飞前逐项核对用。
  *
  * 每套只放这个场景真的会看的面板。加面板的成本很低（面板栏点一下），
  * 所以默认布局要克制——塞满了反而找不到重点。
@@ -73,7 +75,11 @@ export const PRESETS: readonly Preset[] = [
         [0.5, 0.5],
         [
           splitAt('column', [0.6, 1], [panel('raw'), panel('plot', plotSeries(60))]),
-          splitAt('column', [0.6, 1], [panel('params'), panel('table')])
+          splitAt(
+            'column',
+            [0.6, 1],
+            [panel('params'), splitAt('row', [1, 1], [panel('table'), panel('def-stream-rates')])]
+          )
         ]
       )
     })
@@ -90,7 +96,7 @@ export const PRESETS: readonly Preset[] = [
         [0.32, 0.34, 0.34],
         [
           panel('status'),
-          splitAt('column', [1, 1], [panel('rc'), panel('motortest')]),
+          splitAt('column', [1, 1, 1], [panel('rc'), panel('motortest'), panel('calib')]),
           splitAt('column', [1, 1, 1], [panel('def-compass'), panel('def-airspeed'), panel('def-battery')])
         ]
       )
@@ -108,7 +114,7 @@ export const PRESETS: readonly Preset[] = [
         [0.72, 0.28],
         [
           panel('map', { provider: 'esri-hybrid' }),
-          splitAt('column', [1, 1], [panel('status'), panel('def-flight-modes')])
+          splitAt('column', [1, 1, 1], [panel('status'), panel('def-flight-modes'), panel('def-fence')])
         ]
       )
     })
@@ -124,9 +130,47 @@ export const PRESETS: readonly Preset[] = [
         'column',
         [1, 0.55],
         [
-          splitAt('row', [0.7, 0.3], [panel('log'), panel('map', { provider: 'esri-hybrid' })]),
+          splitAt(
+            'row',
+            [0.7, 0.15, 0.15],
+            [panel('log'), panel('map', { provider: 'esri-hybrid' }), panel('def-logging')]
+          ),
           panel('plot', plotSeries(120))
         ]
+      )
+    })
+  },
+  {
+    id: 'tuning',
+    name: '参数调校',
+    build: () => ({
+      version: 1,
+      name: '参数调校',
+      // 改参数时的专用台：左边参数树搜索定位，右边 PID/EKF/调参/串口四个常用组。
+      // 不放地图和 HUD —— 调参时飞机在地上，看不看姿态没意义。
+      root: splitAt(
+        'row',
+        [0.4, 0.3, 0.3],
+        [
+          panel('params'),
+          splitAt('column', [1, 1], [panel('pid'), panel('def-ekf')]),
+          splitAt('column', [1, 1], [panel('def-tuning'), panel('def-serial')])
+        ]
+      )
+    })
+  },
+  {
+    id: 'safety',
+    name: '安全设置',
+    build: () => ({
+      version: 1,
+      name: '安全设置',
+      // 起飞前逐项核对：围栏 / 失效保护 / 飞行模式 / 健康度。
+      // 四块缺一项就不该起飞，所以放一屏里。
+      root: splitAt(
+        'row',
+        [0.25, 0.25, 0.25, 0.25],
+        [panel('def-fence'), panel('def-failsafe'), panel('def-flight-modes'), panel('status')]
       )
     })
   }
