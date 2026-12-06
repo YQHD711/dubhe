@@ -20,7 +20,12 @@ $triple = 'x86_64-pc-windows-msvc'
 if (-not $SkipBackend) {
   Write-Host '[1/3] 构建 gcsd (release)'
   Push-Location $root
-  cargo build -p gcsd --release 2>&1 | Select-String -Pattern 'Finished|^error' | ForEach-Object { $_.Line }
+  # cargo 把进度写到 stderr，PowerShell 会当成 ErrorRecord 并因 Stop 策略中断。
+  # 这一段临时放宽策略。
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  cargo build -p gcsd --release 2>&1 | Where-Object { $_ -match 'Finished|^error' } | ForEach-Object { $_.ToString() }
+  $ErrorActionPreference = $prev
   Pop-Location
 }
 
@@ -35,7 +40,11 @@ Write-Host "      $dst  ($([math]::Round((Get-Item $dst).Length / 1MB, 1)) MB)"
 
 Write-Host '[3/3] tauri build'
 Push-Location (Join-Path $root 'desktop')
-npx --yes @tauri-apps/cli@^2 build --bundles $Targets 2>&1 | Select-Object -Last 25 | ForEach-Object { $_ }
+# 同理：npx/tauri 把进度写到 stderr
+$prev = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+npx --yes @tauri-apps/cli@^2 build --bundles $Targets 2>&1 | Select-Object -Last 12 | ForEach-Object { $_.ToString() }
+$ErrorActionPreference = $prev
 Pop-Location
 
 Write-Host '--- 产物 ---'
