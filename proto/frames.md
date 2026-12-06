@@ -86,10 +86,20 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
   "clients": 2, "uptime_s": 42.5 }
 ```
 
-#### `error`
+#### `error` —— 连接级错误
 ```json
-{ "type": "error", "code": "bad_frame", "message": "..." }
+{ "type": "error", "code": "auth_failed", "message": "需要先发送 auth 帧" }
 ```
+
+目前只会因为**未鉴权就先发别的帧**而出现（`crates/server/src/lib.rs` 里几处前置检查都回这个）。
+
+| `code` | 何时 |
+|---|---|
+| `auth_failed` | 服务端要求 token，而客户端在 `auth` 之前发了业务帧 |
+
+> 这份文档之前写的是 `code: "bad_frame"`，但代码里 grep 不到这个字符串——
+> 那是早期设计稿里的名字，实现时改成了 `auth_failed` 没同步过来。已改。
+> 帧级的解析失败走的是各业务自己的 `xxx.error`（如 `params.error`），不是这个。
 
 ### 2.2 client → server
 

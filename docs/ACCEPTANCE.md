@@ -1097,3 +1097,54 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 
 这条不只适用于这里：`ACCEPTANCE.md` 里每条结论都配了复现命令，
 正是因为「读起来对」和「跑起来对」是两件事。
+---
+
+## 27. 帧类型与错误码：文档 vs 代码（2026-12-07）
+
+`scripts/check-proto-types.mjs` 双向比对 `proto/*.md` 与 `crates/`：
+
+### 第一轮：帧类型
+
+| 方向 | 数量 | 具体 |
+|---|---|---|
+| 文档有、代码没有 | 1 | **`raw.error`**（幽灵帧，见下） |
+| 代码有、文档没有 | 4 | `link.connect` / `link.switching` / `command.queued` / `raw.unsubscribed` / `log.closed` |
+
+### 第二轮：错误码
+
+| 方向 | 数量 | 具体 |
+|---|---|---|
+| 文档有、代码没有 | 1 | **`bad_frame`**（实际是 `auth_failed`） |
+
+### 两个真问题
+
+**① `raw.error` 是不存在的帧**
+
+`raw.md` 写着 `{ "type": "raw.error", "code": "bad_request", "message": "max_hz 超过 50" }`，
+但 `crates/` 里 grep 零匹配。而且 `max_hz` 越界的实际行为是 `unwrap_or(10).clamp(1, 50)` ——
+**静默 clamp，根本不报错**。文档同时描述了一个不存在的帧和一个不存在的错误行为。
+
+**② `error` 帧的 code 写错了**
+
+`frames.md` 写的是 `code: "bad_frame"`，但代码里只用 `auth_failed`。
+`bad_frame` 是早期设计稿的名字，实现时改了没同步。
+
+### 脚本自己错了三次（同上一轮同一个毛病）
+
+1. 正则要求 `xxx.yyy` 带点号 → `hello`/`status`/`ping`/`pong` 全判成缺失（8 处假错误）
+2. 只认代码块里的 `{ "type": "x" }` → 表格里反引号包裹的帧名不算（4 处假错误）
+3. 把 `number`（JSON Schema 类型）/ `frames.md`（文件名）/ `mavlink_version`（字段名）当成帧
+
+### 现状
+
+```
+文档里声称的帧类型：51 种      文档里引用的错误码：4 个
+OK: 每个都有对应字符串          OK: 每个都有对应字符串
+```
+
+已接进门禁第 8 项。
+
+> 这两轮（数字 + 帧名 + 错误码）**没有写一行功能代码**，修的是"文档说了但代码没有"的地方。
+> 这类问题的危害不是报错，而是**让后面按文档写代码的人做错决策**——
+> 比如前端按 `raw.error` 写了个错误处理分支，那个分支永远不会触发，
+> 真正的失败（clamp 到 50）反而没人处理。

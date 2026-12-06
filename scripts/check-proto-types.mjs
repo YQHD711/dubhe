@@ -93,3 +93,32 @@ if (unknown.length > 0) {
   console.log('代码里出现但文档没写的（需人工确认是否该补文档）：');
   for (const t of unknown.slice(0, 12)) console.log('  ' + t);
 }
+// ---- 4) 错误码：文档里的 `"code": "xxx"` 是否真的会发 ----
+//
+// 这是帧类型检查的延伸。上一轮查出 raw.error 是幽灵帧，
+// 那这个影子帧里引用的 code 自然也是假的。要单独核一遍。
+const docCodes = new Map();
+for (const f of readdirSync(protoDir).filter((x) => x.endsWith('.md'))) {
+  const text = readFileSync(join(protoDir, f), 'utf8').split('\n');
+  text.forEach((line, i) => {
+    // 只取形如 `"code": "snake_case"` 的（错误码通常是下划线命名）
+    const re = /"code"\s*:\s*"([a-z][a-z0-9_]+)"/g;
+    let m;
+    while ((m = re.exec(line)) !== null) {
+      const c = m[1];
+      if (!docCodes.has(c)) docCodes.set(c, []);
+      docCodes.get(c).push(f + ':' + (i + 1));
+    }
+  });
+}
+
+const missingCodes = [...docCodes.keys()].filter((c) => !codeText.includes('"' + c + '"'));
+console.log('');
+console.log('文档里引用的错误码：' + docCodes.size + ' 个');
+if (missingCodes.length === 0) {
+  console.log('OK: 每个错误码代码里都有对应字符串');
+} else {
+  console.log('文档引用了但代码里找不到的错误码：');
+  for (const c of missingCodes) console.log('  ' + c.padEnd(24) + docCodes.get(c).join(', '));
+  process.exitCode = 1;
+}
