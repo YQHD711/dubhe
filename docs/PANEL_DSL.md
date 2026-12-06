@@ -70,6 +70,35 @@
 支持的操作符：`eq` / `neq` / `in` / `gt` / `lt`。**只有这五个**，不做表达式引擎
 （表达式引擎是又一个"手写面板"级别的深渊）。
 
+### 3.1 `action` —— 第 7 种类型（阶段 3 加，因为有了命令通道）
+
+前面的 6 种都是"读写参数"。但**电机测试、校准**这类面板没有参数可写：
+它们是**发命令并等 ACK**。所以补一种类型，而不是给这些面板写一次性界面
+（那正是 §1 要防的事）。
+
+```jsonc
+{ "type": "action",
+  "label": "启动电机测试",
+  "danger": "拆桨！确认无人靠近桨叶",
+  "confirm": "真的启动电机测试吗？油门 5% 持续 3 秒",
+  "command": 209,                         // MAV_CMD_DO_MOTOR_TEST
+  "inputs": [                             // 参数表单，提交时按 key 拼进 paramN
+    { "key": "param1", "label": "电机编号", "type": "number", "min": 1, "max": 8, "default": 1 },
+    { "key": "param2", "label": "油门 %",   "type": "number", "min": 0, "max": 100, "default": 5 },
+    { "key": "param7", "label": "时长 s",   "type": "number", "min": 0, "max": 10, "default": 3 }
+  ] }
+```
+
+渲染器对它做三件事：
+1. 渲染 inputs 表单（复用 number 的校验）
+2. 点击按钮 → **弹 confirm 原文**（不允许省略）
+3. 发 `command.send`（proto/command.md）→ 按 `command.ack` 显示结果
+
+**`IN_PROGRESS` 要显示成"进行中"而不是完成**（校准类命令会先回 5）。
+
+**白名单不在面板里**：面板只声明 command id，服务端 `command_cmd::ALLOWED` 才是权威。
+面板写了一个不在白名单里的 id，服务端会回 `forbidden` —— 这是预期行为，不是 bug。
+
 ## 6. 写入路径（阶段 2 的核心风险）
 
 ```
