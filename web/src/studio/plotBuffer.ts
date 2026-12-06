@@ -126,6 +126,34 @@ export function getSeries(id: number): SeriesBuffer | undefined {
 }
 
 /** 环形缓冲第 i 个元素（0 = 最旧）在数组里的下标 */
+/**
+ * 把一个字段的环形缓冲导成 CSV。
+ *
+ * 环形缓冲的物理顺序不等于时间顺序（头在中间），所以要按 count 从最旧读到最新。
+ * 列名用 `t`（相对秒）与字段名，方便直接丢进表格软件画图。
+ */
+export function seriesToCsv(id: number, name: string, t0: number): { t: number[]; v: number[] } | null {
+  const b = buffers.get(id);
+  if (b === undefined || b.count === 0) return null;
+  const ts: number[] = [];
+  const vs: number[] = [];
+  for (let i = 0; i < b.count; i++) {
+    const k = (b.head - b.count + i + PLOT_CAPACITY) % PLOT_CAPACITY;
+    ts.push(b.t[k]! - t0);
+    vs.push(b.v[k]!);
+  }
+  void name;
+  return { t: ts, v: vs };
+}
+
+/** 缓冲里最旧一条的时间戳（用来算相对秒）；空缓冲返回 NaN */
+export function oldestTime(id: number): number {
+  const b = buffers.get(id);
+  if (b === undefined || b.count === 0) return Number.NaN;
+  const k = (b.head - b.count + PLOT_CAPACITY) % PLOT_CAPACITY;
+  return b.t[k]!;
+}
+
 export function indexAt(s: SeriesBuffer, i: number): number {
   return (s.head - s.count + i + PLOT_CAPACITY) % PLOT_CAPACITY;
 }

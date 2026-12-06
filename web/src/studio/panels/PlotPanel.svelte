@@ -9,7 +9,7 @@
    */
   import { onMount, untrack } from 'svelte';
   import { createPlot, type PlotHandle, type PlotSeriesConfig } from '../../render/plot';
-  import { installPlotSampler, subscribeField, unsubscribeField } from '../plotBuffer';
+  import { installPlotSampler, oldestTime, seriesToCsv, subscribeField, unsubscribeField } from '../plotBuffer';
   import { FIELDS, fieldName, fieldUnit } from '../../lib/fields';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
@@ -70,6 +70,55 @@
   // 变化时不需要触发重渲染——真正的重绘由 rAF 循环负责。
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const subscribed = new Set<number>();
+
+  /** 导出提示（低频用户反馈） */
+  let exportNote = $state('');
+
+  /**
+   * 导出当前可见曲线为 CSV。
+   *
+   * 用**相对秒**而不是绝对时间戳：曲线缓冲里的 t 是服务器单调时钟，
+   * 直接写出去是一串没有意义的数字（而且回放时会跳）。
+   * 各序列的时间轴可能不完全对齐（采样时刻不同），所以按"最旧时间"对齐后再分别输出——
+   * 列数不同的 CSV 不好用，所以取所有序列里最短的长度，保证每行完整。
+   */
+  function exportCsv(): void {
+    const visible = series.filter((s) => s.visible);
+    if (visible.length === 0) {
+      exportNote = '没有可见曲线';
+      return;
+    }
+    const cols = visible.map((s) => {
+      const name = fieldName(s.id);
+      const t0 = oldestTime(s.id);
+      const data = Number.isFinite(t0) ? seriesToCsv(s.id, name, t0) : null;
+      return { name: name + '(' + fieldUnit(s.id) + ')', data };
+    });
+    const usable = cols.filter((c): c is { name: string; data: { t: number[]; v: number[] } } => c.data !== null);
+    if (usable.length === 0) {
+      exportNote = '缓冲里还没有数据';
+      return;
+    }
+    // 取最短长度，保证每行都完整（各序列采样时刻不同，长度通常差几条）
+    const n = Math.min(...usable.map((c) => c.data.t.length));
+    const lines: string[] = [];
+    lines.push(['t_s', ...usable.map((c) => c.name)].join(','));
+    for (let i = 0; i < n; i++) {
+      const row = [usable[0]!.data.t[i]!.toFixed(3)];
+      for (const c of usable) row.push(String(c.data.v[i]));
+      lines.push(row.join(','));
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const name = 'rgcs-plot-' + stamp + '.csv';
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+    exportNote = '已导出 ' + n + ' 行 × ' + usable.length + ' 列';
+  }
 
   function pushConfig(): void {
     updateConfig?.({ series: series.map((s) => ({ ...s })), window_s: windowS });
@@ -204,6 +253,8 @@
       <option value="60">60s</option>
       <option value="120">120s</option>
     </select>
+    <button class="tb" title="把当前可见曲线导成 CSV（相对秒）" onclick={exportCsv}>导出 CSV</button>
+    {#if exportNote !== ''}<span class="note">{exportNote}</span>{/if}
     <span class="stat">{fps} fps · {drawMs} ms · {points} pts</span>
   </div>
 
@@ -266,6 +317,10 @@
     color: #06090d;
     background: #35d07f;
     border-color: #35d07f;
+  }
+  .note {
+    font-size: 10px;
+    color: #35d07f;
   }
   .stat {
     font-size: 10px;
