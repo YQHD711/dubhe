@@ -57,6 +57,7 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 | 位标签与 pdef 不符 | 面板定义的 `bits` 字段 | pdef 是外部数据，别改它；在定义里覆盖并标注来源 |
 | 面板分组 | `web/src/studio/registry.ts` 的 `group` | 分组是**设计决定**，不要从名字推导 |
 | 面板里读参数 | 先 `acquireParams()` | 否则 `getParamValue` 恒为 null（踩过两次） |
+| 写空状态 / 错误态文案 | 先查 `docs/UI-STATES.md` | 有一半的分支是死分支，别描述不会发生的事 |
 | 地图 | `web/src/render/map.ts` | GCJ-02 是「先偏移再投影」（PROVIDERS §0） |
 | 原生壳 | `desktop/` | 桌面 spawn sidecar；移动端内嵌 `gcsd::run` |
 
