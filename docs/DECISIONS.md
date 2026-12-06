@@ -113,7 +113,7 @@ TASKS T0-001 写 7 个（漏了 `logparse`），PLAN §4 目录结构有 8 个�
 **背景**：MP 的 61 个配置面板全部手写 WinForms，是它体积失控的根因（PITFALLS H）。
 
 **决定**：见 `docs/PANEL_DSL.md`。一个面板 = 一份 JSON；前端一个渲染器、后端一个校验器。
-**字段类型只有 6 种**（number/enum/bitmask/bool/string/readonly），
+**字段类型最初 6 种**（number/enum/bitmask/bool/string/readonly），阶段 3 因为有命令通道补了第 7 种 `action`（见 PANEL_DSL §3.1）。
 **联动只支持 5 个操作符**（eq/neq/in/gt/lt），**不做表达式引擎**。
 
 **边界**：pdef.xml 能给的（范围/步进/枚举/位掩码）自动生成；不能给的（分组、联动、动作、危险提示）

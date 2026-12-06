@@ -731,10 +731,14 @@ D-004：绑定非回环必须给 `--token`，未认证连接只收到 `auth_requ
 | 项 | 状态 | 预估 |
 |---|---|---|
 | `crates/recorder` | ✅ 完成（含 roundtrip 测试） | — |
-| `Hub::with_aggregator`（T0-020） | 待做 | 0.5 h |
-| gcsd 接线（T0-019） | 待做 | 0.5–1 天 |
-| Studio 实测探针（T0-018） | 待做 | 0.5 天 |
-| 离线导出（T4-005/006） | 待做，依赖 T4-001/002 | 1–2 天 |
+| `Hub::with_aggregator`（T0-020） | ✅ 已实现（`crates/server/src/hub.rs`） | — |
+| gcsd 接线（T0-019） | ✅ 已实现（`--record` / `--foxglove-listen`） | — |
+| Studio 实测探针（T0-018） | ✅ `scripts/foxglove-probe.mjs` | — |
+| 离线导出（T4-005/006） | 🟡 未做（不影响主线：自研工作台已是主力，见 D-011） | 1–2 天 |
+
+> 2026-12-06 更新：上表中三项「待做」实际早已完成，此处曾长期未同步。
+> 现在 `gcsd --record x.mcap` 与 `--foxglove-listen 127.0.0.1:8765` 都可用，
+> MCAP 能被 Foxglove Studio 打开（人工验证过 3.6.1）。
 
 ---
 
@@ -752,5 +756,5 @@ D-004：绑定非回环必须给 `--token`，未认证连接只收到 `auth_requ
 | 字段映射 | 方案 X（已定）：两个 channel，一帧全量；用 `record_aggregator` 而非脏字段增量 |
 | 采样率 | **≤10 Hz**（`record_aggregator` 的遍历成本），与 `/ws` 的 20–50 Hz 解耦 |
 | 阶段 4 砍什么 | 砍 uPlot 与地图回放的**渲染**；**保留解析器** |
-| 当前真正的缺口 | gcsd 没接线；`Hub` 无 `with_aggregator`；`mode_name`(43) 未实现 |
-| 最该先做 | Studio 实测探针（`spec-4`/`spec-6`）+ gcsd 接线 |
+| 当前真正的缺口 | 离线导出（T4-005/006）；`mode_name`(43) 仍恒为 0 |
+| 最该先做 | 无。Foxglove 互操作已闭环，主线在自研工作台（D-011） |
