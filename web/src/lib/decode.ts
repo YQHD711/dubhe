@@ -365,6 +365,58 @@ export interface MissionErrorFrame {
   message: string;
 }
 
+// ---------------------------------------------------------------------------
+// proto/log.md：日志分析通道
+// ---------------------------------------------------------------------------
+
+export interface LogFileInfo {
+  name: string;
+  size: number;
+  mtime: number;
+}
+
+export interface LogMessageInfo {
+  name: string;
+  count: number;
+  fields: string[];
+}
+
+export interface LogFilesFrame {
+  type: 'log.files';
+  files: LogFileInfo[];
+}
+
+export interface LogOpenedFrame {
+  type: 'log.opened';
+  path: string;
+  records: number;
+  formats: number;
+  kinds: number;
+  parse_ms: number;
+  messages: LogMessageInfo[];
+  /** 末尾掉电截断是正常现象，不是错误（PITFALLS A8） */
+  truncated_tail: boolean;
+}
+
+/** 一条曲线：points 是 [time_us, value] 对 */
+export interface LogSeriesItem {
+  field: string;
+  points: [number, number][];
+}
+
+export interface LogSeriesFrame {
+  type: 'log.series.data';
+  msg: string;
+  series: LogSeriesItem[];
+  downsampled: boolean;
+}
+
+export interface LogErrorFrame {
+  type: 'log.error';
+  code: string;
+  message: string;
+}
+
 /** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
 export interface ReplayProgressFrame {
   type: 'replay.progress';
@@ -407,6 +459,10 @@ export type ControlFrame =
   | MissionProgressFrame
   | MissionItemsFrame
   | MissionErrorFrame
+  | LogFilesFrame
+  | LogOpenedFrame
+  | LogSeriesFrame
+  | LogErrorFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -582,6 +638,61 @@ export function parseControlFrame(text: string): ControlFrame | null {
     }
     case 'params.error':
       return { type: 'params.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'log.files': {
+      const raw = Array.isArray(o.files) ? o.files : [];
+      const files: LogFileInfo[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const name = str(r, 'name', '');
+        if (name === '') continue;
+        files.push({ name, size: num(r, 'size', 0), mtime: num(r, 'mtime', 0) });
+      }
+      return { type: 'log.files', files };
+    }
+    case 'log.opened': {
+      const raw = Array.isArray(o.messages) ? o.messages : [];
+      const messages: LogMessageInfo[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const name = str(r, 'name', '');
+        if (name === '') continue;
+        const flds = Array.isArray(r.fields) ? r.fields.filter((x): x is string => typeof x === 'string') : [];
+        messages.push({ name, count: num(r, 'count', 0), fields: flds });
+      }
+      return {
+        type: 'log.opened',
+        path: str(o, 'path', ''),
+        records: num(o, 'records', 0),
+        formats: num(o, 'formats', 0),
+        kinds: num(o, 'kinds', 0),
+        parse_ms: num(o, 'parse_ms', 0),
+        messages,
+        truncated_tail: o.truncated_tail === true
+      };
+    }
+    case 'log.series.data': {
+      const raw = Array.isArray(o.series) ? o.series : [];
+      const series: LogSeriesItem[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const field = str(r, 'field', '');
+        const pts = Array.isArray(r.points) ? r.points : [];
+        const points: [number, number][] = [];
+        for (const p of pts) {
+          if (!Array.isArray(p) || p.length < 2) continue;
+          const t = Number(p[0]);
+          const v = Number(p[1]);
+          if (Number.isFinite(t) && Number.isFinite(v)) points.push([t, v]);
+        }
+        if (field !== '') series.push({ field, points });
+      }
+      return { type: 'log.series.data', msg: str(o, 'msg', ''), series, downsampled: o.downsampled === true };
+    }
+    case 'log.error':
+      return { type: 'log.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'mission.progress': {
       const st = str(o, 'stage', 'idle');
       const okSt: MissionProgressFrame['stage'][] = ['idle', 'running', 'done', 'failed'];
@@ -728,6 +839,22 @@ export function encodeParamsSearch(q: string, limit = 200): string {
  * 写参数（阶段 2）。**id 由服务端分配**（见 param_write.rs 的 ack），
  * 所以前端不在请求里塞 id，而是从回来的 queued 帧里取。
  */
+export function encodeLogList(): string {
+  return JSON.stringify({ type: 'log.list' });
+}
+
+export function encodeLogOpen(path: string): string {
+  return JSON.stringify({ type: 'log.open', path });
+}
+
+export function encodeLogSeries(msg: string, fields: string[], maxPoints = 2000): string {
+  return JSON.stringify({ type: 'log.series', msg, fields, max_points: maxPoints });
+}
+
+export function encodeLogClose(): string {
+  return JSON.stringify({ type: 'log.close' });
+}
+
 export function encodeParamsSet(name: string, value: number): string {
   return JSON.stringify({ type: 'params.set', name, value });
 }

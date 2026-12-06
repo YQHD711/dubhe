@@ -16,6 +16,7 @@ import TablePanel from './panels/TablePanel.svelte';
 import ParamsPanel from './panels/ParamsPanel.svelte';
 import Scene3DPanel from './panels/Scene3DPanel.svelte';
 import PanelEditor from './panels/dsl/PanelEditor.svelte';
+import LogPanel from './panels/LogPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -86,6 +87,15 @@ export const PANELS: readonly PanelSpec[] = [
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
     description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
+  },
+  {
+    type: 'log',
+    title: '日志分析',
+    defaultConfig: {},
+    component: LogPanel as unknown as Component<PanelProps>,
+    // 打开一次 3.7 MB 日志只解析 38 ms，之后是静态数据，低频
+    highFrequency: false,
+    description: 'DataFlash 日志：文件列表 / 消息类型 / 字段曲线（缩放平移）'
   },
   {
     type: 'panel',

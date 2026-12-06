@@ -29,6 +29,7 @@
     type ParamsSource
   } from './studio/paramsFeed';
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
+  import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
@@ -251,12 +252,15 @@
           // 任务通道只在真有飞控时可用；replay/mock 下服务端回 not_supported，
           // 所以直接按连接状态禁用编辑与上传（UI 要说明原因，而不是点了才报错）。
           setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
+          setLogAvailable(state === 'connected');
+          if (state === 'connected') onLogLinkReady();
         },
         onControl(frame: ControlFrame) {
           // replay.* / params.* 各有自己的状态机，先让它们吃掉
           if (ingestReplayFrame(frame)) return;
           if (ingestParamsFrame(frame)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestLogFrame(frame)) return;
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
@@ -301,6 +305,8 @@
     // 写入通道：真链路直接发；mock 模式下走本地模拟（queued→pending→done），
     // 这样 DSL 的 cond 联动 / bitmask 合成 / 写入状态机在离线环境也能被完整验证。
     setMissionTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    // 日志通道不依赖飞控：只要有连接就能用（--synth / 回放模式同样可以）
+    setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setParamsTransport(
       link !== null
         ? (text: string) => link.sendControl(text)
