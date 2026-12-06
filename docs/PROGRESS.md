@@ -425,3 +425,30 @@ PLAN §2.3 的杀手特性是"**一个后端，多个前端同时访问**"，这
 > 顺带修正一个测试自身的坑：**关闭连接时 Node 会补发一个 `error` 事件**，
 > 第一版把它计入失败导致 3/3 全红。判定改成只看帧率与是否收到过数据，
 > errors 作为参考输出。这类"把正常收尾当故障"的判定会让整套测试失去意义。
+
+## Linux 运行时验证（2026-12-06，WSL2 Ubuntu 22.04）
+
+此前"Linux 能跑"只有两条弱证据：CI 里编译通过、产物 ELF 头对。这轮补了**真正启动起来**的验证：
+
+```text
+$ ./gcsd --version
+gcsd 0.1.0                       ← 交叉编译产物真的能执行（无缺失依赖）
+
+$ ./gcsd --synth --listen 127.0.0.1:18081 \
+    --web /mnt/g/RGCS/rgcs/web/dist \
+    --pdef /mnt/g/RGCS/rgcs/data/apm.pdef.xml \
+    --log-dir /mnt/g/RGCS/rgcs/data/logs
+$ curl http://127.0.0.1:18081/healthz
+ok
+参数通道已就绪 meta=5855        ← 参数索引在 Linux 上正常加载
+日志分析目录 dir=/mnt/g/...     ← 日志通道就绪
+HTTP/WS 已启动 addr=127.0.0.1:18081
+```
+
+**顺带发现一个部署脆弱性**：默认路径 `data/apm.pdef.xml` 是**相对 cwd** 的。
+在 `~/rgcs` 里启动时参数通道会静默关闭（只有一条 WARN）。已把 WARN 改成
+明确指引"用 `--pdef` 指定路径（或 cd 到项目根）"——部署时不在项目根目录是很常见的，
+不该让人猜。
+
+> `T0-V3` 的结论更新：**x86_64 Linux 验证完成**；`aarch64`（Jetson Orin）
+> 仍只有交叉编译产物与 ELF 头验证，上机跑串口这条还缺硬件。

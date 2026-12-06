@@ -122,10 +122,13 @@ async fn main() -> anyhow::Result<()> {
                 Some(handle)
             }
             Err(e) => {
+                // 默认路径是相对的（data/apm.pdef.xml），依赖进程 cwd。
+                // 部署时常常不在项目根目录启动，所以要直接告诉用户怎么修，
+                // 而不是只丢一条 "No such file or directory"。
                 warn!(
                     error = %e,
                     pdef = %args.pdef.display(),
-                    "参数元数据加载失败，参数通道关闭（遥测不受影响）"
+                    "参数元数据加载失败，参数通道关闭（遥测不受影响）。                     若不在项目根目录启动，请用 --pdef 指定路径（或 cd 到项目根）"
                 );
                 None
             }
