@@ -1,0 +1,588 @@
+/**
+ * HUD 绘制（Canvas2D，自绘，无图表库）。
+ *
+ * 为什么是 Canvas2D 而不是框架模板（PITFALLS F2）：
+ * 地平仪 @30–50 Hz，如果做成 DOM/SVG 节点由框架 diff，每帧都在生成虚拟树和样式重算，
+ * iPad 上会直接掉到 15 Hz 以下。这里整块画面只有一个 <canvas>，每帧只读
+ * 预分配的 Float32Array，**绘制路径上不创建数组/对象**。
+ *
+ * 降级策略（PITFALLS F3）：当前实现就是 Canvas2D 兜底路径，移动端 100% 可用。
+ * TODO(webgl2): 以后加 WebGL2 后端时，必须先探测 gl2 + 必要扩展
+ *   （EXT_color_buffer_float 在部分 iPad 上受限），探测失败要**静默回退到本文件**，
+ *   绝不能出现「WebGL 初始化失败 → 白屏」。接口约定：
+ *     createHud(canvas, { backend: 'auto' }) -> { start(), stop(), fps }
+ *   两个后端读同一份 Float32Array，切换不影响状态层。
+ *
+ * 布局（从上到下）：
+ *   ┌────────────── 航向带 ──────────────┐
+ *   │ 速度带 │      地平仪       │ 高度带 │
+ *   └────────────── 状态行 ──────────────┘
+ */
+
+import { get, commit, markClean, hasSeen, stats } from '../state/telemetry';
+
+/** 字段 id 用常量，禁止用显示名做逻辑判断（PITFALLS C3） */
+const F_ROLL = 1;
+const F_PITCH = 2;
+const F_YAW = 3;
+const F_ALT_REL = 10;
+const F_GROUNDSPEED = 15;
+const F_VZ = 18;
+
+const RAD2DEG = 180 / Math.PI;
+const TAU = Math.PI * 2;
+
+const COLOR_BG = '#06090d';
+const COLOR_FRAME = '#1b2a36';
+const COLOR_LINE = '#2f4553';
+const COLOR_TEXT = '#c9d7e2';
+const COLOR_DIM = '#5d7486';
+const COLOR_SKY = '#0f3b6b';
+const COLOR_GROUND = '#5a3a1a';
+const COLOR_ACCENT = '#35d07f';
+const COLOR_WARN = '#ffb020';
+
+export interface HudHandle {
+  start(): void;
+  stop(): void;
+  /** 最近一次统计的 HUD 帧率（Hz）——页面顶部和画布内都要显示（T0-V2 iPad 验收） */
+  readonly fps: number;
+  /** 立即重排（尺寸变化时自动调用，也可手动） */
+  resize(): void;
+}
+
+export interface HudOptions {
+  /** devicePixelRatio 上限。iPad dpr=2，超过 2 的收益极小但填充率翻倍 */
+  maxDpr?: number;
+}
+
+export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): HudHandle {
+  const got = canvas.getContext('2d', { alpha: false });
+  if (got === null) {
+    // 极端情况：Canvas2D 都拿不到（内存耗尽 / 被策略禁用）。
+    // 不抛异常，返回一个空壳，页面继续显示「disconnected」和文字面板。
+    return { start() {}, stop() {}, get fps() { return 0; }, resize() {} };
+  }
+  // 单独再取一次：draw 是函数声明（会被提升），TS 不会把上面的 null 检查
+  // 传播进它的闭包，直接写 ctx 会报 «可能为 null»。
+  const ctx: CanvasRenderingContext2D = got;
+
+  const maxDpr = options.maxDpr ?? 2;
+  let raf = 0;
+  let running = false;
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+
+  // fps 统计
+  let fps = 0;
+  let fpsFrames = 0;
+  let fpsStart = 0;
+  let lastTs = 0;
+
+  function resize(): void {
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(1, Math.round(rect.width));
+    const cssH = Math.max(1, Math.round(rect.height));
+    const nextDpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+    if (cssW === width && cssH === height && nextDpr === dpr) return;
+    width = cssW;
+    height = cssH;
+    dpr = nextDpr;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+
+  function draw(now: number): void {
+    raf = requestAnimationFrame(draw);
+
+    // 后台标签页恢复时 rAF 的 dt 可能是几十秒，直接丢弃这一窗统计。
+    // 阈值取 1s 而不是 250ms：慢设备单帧 300–500ms 很常见，
+    // 用 250ms 会每帧都重置窗口，fps 永远显示 0（实测无头浏览器就暴露过这个 bug）。
+    if (lastTs !== 0) {
+      const dt = now - lastTs;
+      if (dt > 1000) {
+        fpsStart = now;
+        fpsFrames = 0;
+      }
+    }
+    lastTs = now;
+
+    fpsFrames++;
+    if (fpsStart === 0) fpsStart = now;
+    const win = now - fpsStart;
+    if (win >= 500) {
+      fps = (fpsFrames * 1000) / win;
+      fpsStart = now;
+      fpsFrames = 0;
+    }
+
+    // 1) 把脏槽同步到读取端（正比于变化字段数，不是 256 次全拷）
+    commit();
+    // 2) 读端：整个绘制过程只读这一个数组
+    const v = get();
+    render(ctx, v, width, height, fps, now);
+    // 3) 消费完清脏
+    markClean();
+  }
+
+  function start(): void {
+    if (running) return;
+    running = true;
+    resize();
+    // 尺寸自适应：ResizeObserver 覆盖旋转屏幕 / 分屏 / 软键盘顶起
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => resize());
+      ro.observe(canvas);
+      observer = ro;
+    } else {
+      window.addEventListener('resize', resize);
+    }
+    raf = requestAnimationFrame(draw);
+  }
+
+  let observer: ResizeObserver | null = null;
+
+  function stop(): void {
+    running = false;
+    if (raf !== 0) cancelAnimationFrame(raf);
+    raf = 0;
+    if (observer !== null) {
+      observer.disconnect();
+      observer = null;
+    } else {
+      window.removeEventListener('resize', resize);
+    }
+  }
+
+  return {
+    start,
+    stop,
+    resize,
+    get fps() {
+      return fps;
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 绘制
+// ---------------------------------------------------------------------------
+
+function render(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  w: number,
+  h: number,
+  fps: number,
+  now: number
+): void {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const scale = w > 0 ? ctx.canvas.width / w : 1;
+  // 用 CSS 像素坐标系绘制，线宽/字号跟设备无关；dpr 由这个 transform 承担
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+  ctx.fillStyle = COLOR_BG;
+  ctx.fillRect(0, 0, w, h);
+
+  const tapeW = clamp(w * 0.15, 52, 96);
+  const headH = clamp(h * 0.11, 28, 46);
+  const attCx = w / 2;
+  const bodyTop = headH;
+  const bodyH = h - headH;
+  const attCy = bodyTop + bodyH / 2;
+  const attR = Math.max(10, Math.min((w - 2 * tapeW) / 2 - 10, bodyH / 2 - 10));
+
+  drawHeadingTape(ctx, v, 0, 0, w, headH);
+  drawSpeedTape(ctx, v, 0, bodyTop, tapeW, bodyH);
+  drawAltTape(ctx, v, w - tapeW, bodyTop, tapeW, bodyH);
+  drawAttitude(ctx, v, attCx, attCy, attR);
+  // 底部状态文字左移一个速度带的宽度：否则会和速度带底部的垂直速度读数叠字
+  drawBottomLine(ctx, v, w, h, fps, tapeW + 8);
+
+  // 外框：让画面边界清晰（iPad 强光下尤其重要）
+  ctx.strokeStyle = COLOR_FRAME;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+}
+
+function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number, cy: number, r: number): void {
+  const roll = hasSeen(F_ROLL) ? v[F_ROLL]! : 0;
+  const pitch = hasSeen(F_PITCH) ? v[F_PITCH]! : 0;
+  // 每度多少像素：把 ±30° 铺满半径
+  const ppd = r / 30;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.clip();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  // roll 为负：地平线反向旋转（飞机右倾，地平线左倾）
+  ctx.rotate(-roll);
+  ctx.translate(0, pitch * ppd);
+
+  const span = r * 4;
+  ctx.fillStyle = COLOR_SKY;
+  ctx.fillRect(-span, -span, span * 2, span);
+  ctx.fillStyle = COLOR_GROUND;
+  ctx.fillRect(-span, 0, span * 2, span);
+
+  ctx.strokeStyle = '#e6eef5';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-span, 0);
+  ctx.lineTo(span, 0);
+  ctx.stroke();
+
+  // 俯仰梯：每 10° 一条线，每 20° 带数字
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(230,238,245,0.75)';
+  ctx.fillStyle = 'rgba(230,238,245,0.85)';
+  ctx.font = `${Math.round(r * 0.10)}px ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let deg = -30; deg <= 30; deg += 10) {
+    if (deg === 0) continue;
+    const y = -deg * ppd;
+    const half = deg % 20 === 0 ? r * 0.30 : r * 0.16;
+    ctx.beginPath();
+    ctx.moveTo(-half, y);
+    ctx.lineTo(half, y);
+    ctx.stroke();
+    if (deg % 20 === 0) {
+      ctx.fillText(String(Math.abs(deg)), half + r * 0.15, y);
+    }
+  }
+  ctx.restore();
+
+  // 固定的飞机符号（不随 roll 转）
+  ctx.strokeStyle = COLOR_WARN;
+  ctx.fillStyle = COLOR_WARN;
+  ctx.lineWidth = 2.5;
+  const wing = r * 0.52;
+  const gap = r * 0.12;
+  ctx.beginPath();
+  ctx.moveTo(cx - wing, cy);
+  ctx.lineTo(cx - gap, cy);
+  ctx.moveTo(cx + gap, cy);
+  ctx.lineTo(cx + wing, cy);
+  ctx.moveTo(cx - gap * 0.6, cy);
+  ctx.lineTo(cx, cy + gap * 0.9);
+  ctx.lineTo(cx + gap * 0.6, cy);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // 外圈 + roll 刻度（每 10° 一格，±60° 范围给足参考）
+  ctx.strokeStyle = COLOR_LINE;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.stroke();
+
+  ctx.strokeStyle = COLOR_DIM;
+  ctx.lineWidth = 1;
+  for (let deg = -60; deg <= 60; deg += 10) {
+    const a = -Math.PI / 2 + (deg * Math.PI) / 180;
+    const long = deg % 30 === 0;
+    const r0 = r + (long ? 6 : 3);
+    const r1 = r + 11;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+
+  // roll 指针
+  const ra = -Math.PI / 2 - roll;
+  ctx.strokeStyle = COLOR_ACCENT;
+  ctx.lineWidth = 2;
+  const px = cx + Math.cos(ra) * (r + 10);
+  const py = cy + Math.sin(ra) * (r + 10);
+  ctx.beginPath();
+  ctx.moveTo(px + Math.cos(ra) * 7, py + Math.sin(ra) * 7);
+  ctx.lineTo(cx + Math.cos(ra + 0.15) * (r - 2), cy + Math.sin(ra + 0.15) * (r - 2));
+  ctx.lineTo(cx + Math.cos(ra - 0.15) * (r - 2), cy + Math.sin(ra - 0.15) * (r - 2));
+  ctx.closePath();
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.fill();
+
+  // 数字读数：地平仪正下方
+  ctx.font = `${Math.round(clamp(r * 0.13, 10, 18))}px ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.fillText(
+    hasSeen(F_ROLL) ? format((roll * RAD2DEG), 1) + '°' : '—',
+    cx - r * 0.62,
+    cy + r + r * 0.22
+  );
+  ctx.fillText(
+    hasSeen(F_PITCH) ? format((pitch * RAD2DEG), 1) + '°' : '—',
+    cx + r * 0.62,
+    cy + r + r * 0.22
+  );
+}
+
+function drawHeadingTape(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const cx = x + w / 2;
+  // yaw 是 ATTITUDE.yaw（rad）；没收到过就不画针，只画带子
+  const haveYaw = hasSeen(F_YAW);
+  const hdg = haveYaw ? norm360(v[F_YAW]! * RAD2DEG) : 0;
+  const pxPerDeg = clamp(w / 90, 3, 8); // 视野约 90°
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(x, y, w, h);
+
+  ctx.font = `${Math.round(clamp(h * 0.42, 10, 15))}px ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = COLOR_LINE;
+  ctx.lineWidth = 1;
+
+  const halfCount = Math.ceil(w / 2 / (pxPerDeg * 10)) + 1;
+  const base = Math.floor(hdg / 10) * 10;
+  for (let i = -halfCount; i <= halfCount; i++) {
+    const tickDeg = base + i * 10;
+    const sx = cx + (tickDeg - hdg) * pxPerDeg;
+    if (sx < x - 30 || sx > x + w + 30) continue;
+    const major = tickDeg % 30 === 0;
+    ctx.beginPath();
+    ctx.moveTo(sx, y + h - (major ? 12 : 7));
+    ctx.lineTo(sx, y + h - 1);
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = COLOR_DIM;
+      ctx.fillText(headingLabel(tickDeg), sx, y + h * 0.36);
+    }
+  }
+
+  // 中心指针 + 当前值
+  ctx.strokeStyle = COLOR_ACCENT;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx, y + h - 2);
+  ctx.lineTo(cx, y + 4);
+  ctx.stroke();
+
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(cx - 26, y + 2, 52, h * 0.5);
+  ctx.strokeStyle = COLOR_ACCENT;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(cx - 26, y + 2, 52, h * 0.5);
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.font = `bold ${Math.round(clamp(h * 0.44, 10, 16))}px ui-monospace, monospace`;
+  ctx.fillText(haveYaw ? pad3(Math.round(hdg)) + '°' : '—', cx, y + h * 0.29);
+
+  ctx.restore();
+  ctx.strokeStyle = COLOR_FRAME;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+
+function drawSpeedTape(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const have = hasSeen(F_GROUNDSPEED);
+  const val = have ? v[F_GROUNDSPEED]! : 0; // m/s（SI，不再换算）
+  const pxPerUnit = clamp(h / 40, 3, 12); // 视野约 40 m/s
+  const step = 5;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(x, y, w, h);
+
+  const cy = y + h / 2;
+  ctx.font = `${Math.round(clamp(w * 0.20, 9, 13))}px ui-monospace, monospace`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = COLOR_LINE;
+  ctx.lineWidth = 1;
+
+  const halfCount = Math.ceil(h / 2 / (pxPerUnit * step)) + 1;
+  const base = Math.floor(val / step) * step;
+  for (let i = -halfCount; i <= halfCount; i++) {
+    const tick = base + i * step;
+    const sy = cy - (tick - val) * pxPerUnit;
+    if (sy < y - 20 || sy > y + h + 20) continue;
+    const major = tick % 10 === 0;
+    ctx.beginPath();
+    ctx.moveTo(x + w - (major ? 12 : 7), sy);
+    ctx.lineTo(x + w - 1, sy);
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = COLOR_DIM;
+      ctx.fillText(String(tick), x + w - 15, sy);
+    }
+  }
+
+  // 当前值窗
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(x + 2, cy - 12, w - 4, 24);
+  ctx.strokeStyle = COLOR_ACCENT;
+  ctx.strokeRect(x + 2, cy - 12, w - 4, 24);
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.font = `bold ${Math.round(clamp(w * 0.26, 11, 17))}px ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.fillText(have ? format(val, 1) : '—', x + w / 2, cy);
+
+  // 单位标签（带底衬，否则会和滚动上来的刻度数字叠在一起）
+  chip(ctx, 'GS m/s', x + w / 2, y + 14, w - 6);
+
+  // 垂直速度（VFR_HUD.climb 语义，单位 m/s）
+  if (hasSeen(F_VZ)) {
+    const vz = v[F_VZ]!;
+    ctx.fillStyle = vz > 0.05 ? COLOR_ACCENT : vz < -0.05 ? COLOR_WARN : COLOR_DIM;
+    ctx.fillText((vz >= 0 ? '▲' : '▼') + format(Math.abs(vz), 1), x + w / 2, y + h - 14);
+  }
+
+  ctx.restore();
+  ctx.strokeStyle = COLOR_FRAME;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+
+function drawAltTape(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const have = hasSeen(F_ALT_REL);
+  const val = have ? v[F_ALT_REL]! : 0; // m
+  const pxPerUnit = clamp(h / 120, 2, 8); // 视野约 120 m
+  const step = 10;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(x, y, w, h);
+
+  const cy = y + h / 2;
+  ctx.font = `${Math.round(clamp(w * 0.18, 9, 13))}px ui-monospace, monospace`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = COLOR_LINE;
+  ctx.lineWidth = 1;
+
+  const halfCount = Math.ceil(h / 2 / (pxPerUnit * step)) + 1;
+  const base = Math.floor(val / step) * step;
+  for (let i = -halfCount; i <= halfCount; i++) {
+    const tick = base + i * step;
+    const sy = cy - (tick - val) * pxPerUnit;
+    if (sy < y - 20 || sy > y + h + 20) continue;
+    const major = tick % 50 === 0;
+    ctx.beginPath();
+    ctx.moveTo(x + 1, sy);
+    ctx.lineTo(x + (major ? 12 : 7), sy);
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = COLOR_DIM;
+      ctx.fillText(String(tick), x + 15, sy);
+    }
+  }
+
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(x + 2, cy - 12, w - 4, 24);
+  ctx.strokeStyle = COLOR_ACCENT;
+  ctx.strokeRect(x + 2, cy - 12, w - 4, 24);
+  ctx.fillStyle = COLOR_ACCENT;
+  ctx.font = `bold ${Math.round(clamp(w * 0.24, 11, 17))}px ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.fillText(have ? format(val, 1) : '—', x + w / 2, cy);
+
+  chip(ctx, 'ALT m', x + w / 2, y + 14, w - 6);
+
+  ctx.restore();
+  ctx.strokeStyle = COLOR_FRAME;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+
+function drawBottomLine(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  w: number,
+  h: number,
+  fps: number,
+  leftPad: number
+): void {
+  const text = `seq ${stats.seq < 0 ? '—' : stats.seq}  hud ${fps.toFixed(0)}Hz  rx ${stats.fps.toFixed(0)}Hz  drop ${stats.dropFrames}`;
+  ctx.font = `${Math.round(clamp(h * 0.028, 9, 12))}px ui-monospace, monospace`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = COLOR_DIM;
+  ctx.fillText(text, leftPad, h - 6);
+
+  // 电池电压（hPa 等未使用字段不在这里画，避免臆造展示语义）
+  ctx.textAlign = 'right';
+  if (hasSeen(21)) {
+    ctx.fillStyle = COLOR_TEXT;
+    ctx.fillText(`BAT ${format(v[21]!, 2)} V`, w - 8, h - 6);
+  }
+}
+
+/** 居中文字 + 不透明底衬，用在会压在滚动态刻度上的标签 */
+function chip(ctx: CanvasRenderingContext2D, label: string, cx: number, cy: number, maxW: number): void {
+  const fs = Math.round(clamp(maxW * 0.13, 8, 12));
+  ctx.font = `${fs}px ui-monospace, monospace`;
+  const tw = Math.min(maxW, ctx.measureText(label).width + 8);
+  ctx.fillStyle = '#0a1219';
+  ctx.fillRect(cx - tw / 2, cy - fs * 0.85, tw, fs * 1.7);
+  ctx.fillStyle = COLOR_DIM;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, cy);
+}
+
+function clamp(x: number, lo: number, hi: number): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+function norm360(deg: number): number {
+  const d = deg % 360;
+  return d < 0 ? d + 360 : d;
+}
+
+function format(x: number, digits: number): string {
+  if (!Number.isFinite(x)) return '—';
+  return x.toFixed(digits);
+}
+
+function pad3(n: number): string {
+  const s = String(n);
+  return s.length >= 3 ? s : ('00' + s).slice(-3);
+}
+
+function headingLabel(deg: number): string {
+  const d = ((deg % 360) + 360) % 360;
+  if (d === 0) return 'N';
+  if (d === 90) return 'E';
+  if (d === 180) return 'S';
+  if (d === 270) return 'W';
+  return pad3(d);
+}

@@ -1,0 +1,309 @@
+/**
+ * 帧协议 v1 —— 数据帧（二进制）编解码 + 控制帧（JSON）解析
+ *
+ * 契约来源：proto/frames.md（只有 Lead 能改）。布局任何改动必须同步
+ * crates/server/src/protocol.rs 与 docs/DECISIONS.md D-002。
+ *
+ * 为什么这样写：
+ * 1) 热路径零分配。遥测 30–50 Hz（PITFALLS F2），字段最多 60 个，
+ *    每帧都 new DataView / new Uint8Array 会产生持续垃圾。所以：
+ *    - 模块级 scratch 缓冲 + 复用的 DataView，只有缓冲区变大时才重建；
+ *    - 返回的 header 是**模块级单例**，每帧被覆写，调用方必须当场消费，
+ *      绝不能把这个对象存起来或跨帧比较（那样会读到别的帧的数）。
+ * 2) 契约里的 decodeTelemetry(buf, out, dirty) 原签名保留，给 smoke 测试和
+ *    外部复用；它多一次 new Uint8Array 包装（一次性，不是每帧循环内），
+ *    线上路径走 decodeTelemetryInto()。
+ * 3) 坏帧一律返回 null，绝不抛异常——一帧脏数据不能把页面打挂。
+ */
+
+/** 帧头魔数 'N' */
+export const MAGIC = 0x4e;
+/** 帧种类：1 = TELEMETRY（proto v1 目前只有这一种数据帧） */
+export const KIND_TELEMETRY = 0x01;
+/** 帧头长度：magic(1) + kind(1) + count(2) + seq(4) + t(4) */
+export const HEADER_LEN = 12;
+/** 每个 entry：field_id(2) + value(4) */
+export const ENTRY_LEN = 6;
+/** 客户端字段槽位数。§3 只定义了 1..60，留到 256 是为了向前兼容（新字段不换代码） */
+export const FIELD_SLOTS = 256;
+
+export interface TelemetryHeader {
+  /** 服务器递增帧序号（u32） */
+  seq: number;
+  /** 服务器单调时钟秒（f32） */
+  t: number;
+  /** 本帧 entry 个数（脏字段数，首帧/快照帧为 N） */
+  count: number;
+}
+
+/** 单例：每帧被就地覆写，见文件头注释 1) */
+const header: TelemetryHeader = { seq: 0, t: 0, count: 0 };
+
+let scratch = new Uint8Array(1024);
+let scratchView = new DataView(scratch.buffer);
+
+function ensureScratch(n: number): void {
+  if (n <= scratch.length) return;
+  let cap = scratch.length;
+  while (cap < n) cap *= 2;
+  scratch = new Uint8Array(cap);
+  scratchView = new DataView(scratch.buffer);
+}
+
+/**
+ * 线上路径：从 Uint8Array 解一帧到 out。零分配（scratch 之外不 new）。
+ *
+ * @param src   WebSocket 收到的字节
+ * @param out   写入目标（Float32Array，长度 FIELD_SLOTS）
+ * @param dirty 脏标记，长度同 out；被本帧改动过的 id 置 1（可为 null）
+ * @param seen  可选：被本帧**出现过**的 id 置 1，用于 UI 区分「值为 0」和「没收到过」；
+ *              与 dirty 不同，值没变也会标（可为 null）
+ * @returns 帧头单例，坏帧返回 null
+ */
+export function decodeTelemetryInto(
+  src: Uint8Array,
+  out: Float32Array,
+  dirty: Uint8Array | null,
+  seen: Uint8Array | null = null
+): TelemetryHeader | null {
+  const len = src.length;
+  if (len < HEADER_LEN) return null;
+
+  // 拷进 scratch 再解：这样 DataView 永远是「整块 buffer、偏移 0」，
+  // 不必为每个进来的 ArrayBuffer 新建 DataView（那才是每帧一次的分配）。
+  ensureScratch(len);
+  scratch.set(src.subarray(0, len));
+  const v = scratchView;
+
+  if (v.getUint8(0) !== MAGIC || v.getUint8(1) !== KIND_TELEMETRY) return null;
+
+  const count = v.getUint16(2, true);
+  // 长度自洽性校验：宁可丢这一帧，也不能读越界（协议 §1 帧总长 = 12 + 6*count）
+  if (HEADER_LEN + ENTRY_LEN * count > len) return null;
+
+  const seq = v.getUint32(4, true);
+  const t = v.getFloat32(8, true);
+
+  const n = out.length;
+  let o = HEADER_LEN;
+  for (let i = 0; i < count; i++, o += ENTRY_LEN) {
+    const id = v.getUint16(o, true);
+    const val = v.getFloat32(o + 2, true);
+    // §1 规则 4：未知 field_id 直接忽略（向前兼容）
+    if (id >= n) continue;
+    if (seen !== null) seen[id] = 1;
+    // 只有值真的变了才置脏：渲染器据此决定要不要重画某一段，
+    // 不比较的话 50 Hz 全是脏标记，脏标记就失去意义了。
+    if (out[id] !== val) {
+      out[id] = val;
+      if (dirty !== null) dirty[id] = 1;
+    }
+  }
+
+  header.seq = seq;
+  header.t = t;
+  header.count = count;
+  return header;
+}
+
+/**
+ * 契约签名（frames.md §1 示例代码的等价扩展）。
+ * 注意返回值是单例，别跨帧持有。
+ */
+export function decodeTelemetry(
+  buf: ArrayBuffer,
+  out: Float32Array,
+  dirty: Uint8Array | null,
+  seen: Uint8Array | null = null
+): TelemetryHeader | null {
+  return decodeTelemetryInto(new Uint8Array(buf), out, dirty, seen);
+}
+
+/** 一条待编码字段。 */
+export interface FieldEntry {
+  id: number;
+  value: number;
+}
+
+/**
+ * 反向编码：造一帧数据帧。主要给 ?mock=1 的合成数据源和 smoke 测试用，
+ * 30 Hz 下每帧一个 ArrayBuffer，这点分配无所谓（离线路径）。
+ * 合成数据必须走和真实帧**完全一样**的解码路径，否则离线验收没有意义。
+ */
+export function encodeTelemetryFrame(seq: number, t: number, entries: readonly FieldEntry[]): ArrayBuffer {
+  const count = entries.length;
+  const buf = new ArrayBuffer(HEADER_LEN + ENTRY_LEN * count);
+  const v = new DataView(buf);
+  v.setUint8(0, MAGIC);
+  v.setUint8(1, KIND_TELEMETRY);
+  v.setUint16(2, count, true);
+  v.setUint32(4, seq >>> 0, true);
+  v.setFloat32(8, t, true);
+  let o = HEADER_LEN;
+  for (let i = 0; i < count; i++) {
+    const e = entries[i]!;
+    v.setUint16(o, e.id & 0xffff, true);
+    v.setFloat32(o + 2, e.value, true);
+    o += ENTRY_LEN;
+  }
+  return buf;
+}
+
+// ---------------------------------------------------------------------------
+// 控制帧（JSON 文本，proto/frames.md §2）
+// ---------------------------------------------------------------------------
+
+/** 字段字典条目，来自 hello.fields（§2.1 / §3） */
+export interface FieldDef {
+  id: number;
+  name: string;
+  unit: string;
+}
+
+export type LinkState = 'connected' | 'disconnected' | 'reconnecting';
+
+/** §2.1 hello：连接后立即发一次 */
+export interface HelloFrame {
+  type: 'hello';
+  proto: number;
+  server: string;
+  fields: FieldDef[];
+}
+
+/** §2.1 status：链路状态变化时。mode 见 §3 字段 43 的说明（字符串走控制帧） */
+export interface StatusFrame {
+  type: 'status';
+  link: LinkState;
+  endpoint: string;
+  mavlink_version: number;
+  sysid: number;
+  compid: number;
+  /** §3 field 43 mode_name 的字符串落点；契约里是可选，缺失就不显示 */
+  mode?: string;
+}
+
+/** §2.1 stats：1 Hz */
+export interface StatsFrame {
+  type: 'stats';
+  rx_msgs: number;
+  rx_bytes: number;
+  drop_frames: number;
+  clients: number;
+  uptime_s: number;
+}
+
+/** §2.1 error */
+export interface ErrorFrame {
+  type: 'error';
+  code: string;
+  message: string;
+}
+
+/** §2.2 pong */
+export interface PongFrame {
+  type: 'pong';
+  t: number;
+  server_t: number;
+}
+
+/**
+ * 未识别的控制帧。
+ *
+ * 为什么不复用 type 字段装原始字符串：那样 type 的类型就是 string，
+ * 和 hello/status/... 组成的联合类型做 !== 比较时**永远收窄不掉**这一支
+ * （TS 认为 string 也可能是 'hello'），调用方写 switch 会报属性不存在。
+ * 所以固定 type: 'unknown'，原始字符串另放 unknownType，调试信息不丢。
+ */
+export interface UnknownFrame {
+  type: 'unknown';
+  unknownType: string;
+}
+
+export type ControlFrame = HelloFrame | StatusFrame | StatsFrame | ErrorFrame | PongFrame | UnknownFrame;
+
+function num(o: Record<string, unknown>, k: string, dflt: number): number {
+  const v = o[k];
+  return typeof v === 'number' && Number.isFinite(v) ? v : dflt;
+}
+
+function str(o: Record<string, unknown>, k: string, dflt: string): string {
+  const v = o[k];
+  return typeof v === 'string' ? v : dflt;
+}
+
+const LINK_STATES = new Set<string>(['connected', 'disconnected', 'reconnecting']);
+
+/**
+ * 解析一条控制帧。
+ * 防御式：JSON 坏、type 缺失、字段类型不对都不抛，降级成 UnknownFrame 或 null。
+ * （PITFALLS D1 的精神：用户可见/外部来源的字符串一律校验后再用。）
+ */
+export function parseControlFrame(text: string): ControlFrame | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const o = obj as Record<string, unknown>;
+  const type = typeof o.type === 'string' ? o.type : '';
+  if (type === '') return null;
+
+  switch (type) {
+    case 'hello': {
+      const raw = Array.isArray(o.fields) ? o.fields : [];
+      const fields: FieldDef[] = [];
+      for (const f of raw) {
+        if (f === null || typeof f !== 'object') continue;
+        const r = f as Record<string, unknown>;
+        const id = num(r, 'id', -1);
+        if (id < 0) continue;
+        fields.push({ id, name: str(r, 'name', ''), unit: str(r, 'unit', '') });
+      }
+      return { type: 'hello', proto: num(o, 'proto', 0), server: str(o, 'server', ''), fields };
+    }
+    case 'status': {
+      const link = str(o, 'link', 'disconnected');
+      const frame: StatusFrame = {
+        type: 'status',
+        link: LINK_STATES.has(link) ? (link as LinkState) : 'disconnected',
+        endpoint: str(o, 'endpoint', ''),
+        mavlink_version: num(o, 'mavlink_version', 0),
+        sysid: num(o, 'sysid', 0),
+        compid: num(o, 'compid', 0)
+      };
+      if (typeof o.mode === 'string') frame.mode = o.mode;
+      return frame;
+    }
+    case 'stats':
+      return {
+        type: 'stats',
+        rx_msgs: num(o, 'rx_msgs', 0),
+        rx_bytes: num(o, 'rx_bytes', 0),
+        drop_frames: num(o, 'drop_frames', 0),
+        clients: num(o, 'clients', 0),
+        uptime_s: num(o, 'uptime_s', 0)
+      };
+    case 'error':
+      return { type: 'error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'pong':
+      return { type: 'pong', t: num(o, 't', 0), server_t: num(o, 'server_t', 0) };
+    default:
+      // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
+      return { type: 'unknown', unknownType: type };
+  }
+}
+
+/** 客户端控制帧：只发这几种（§2.2）。集中在这里，避免各处手拼 JSON。 */
+export function encodePing(t: number): string {
+  return JSON.stringify({ type: 'ping', t });
+}
+
+export function encodeSnapshotRequest(): string {
+  return JSON.stringify({ type: 'snapshot' });
+}
+
+export function encodeAuth(token: string): string {
+  return JSON.stringify({ type: 'auth', token });
+}

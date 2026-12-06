@@ -1,0 +1,88 @@
+# 进度：阶段 0 第一轮
+
+> 时间：2026-12-06
+> 对应 TASKS：T0-001 / 002 / 003(部分) / 005 / 006 / 007 / 008 / 013
+> 另加 REVIEW 提出的 T0-014 / T0-015 的部分落地（见末尾）
+
+## 1. 已完成并实测通过的
+
+| 任务 | 交付 | 验证方式 | 结果 |
+|---|---|---|---|
+| **T0-001** workspace | 8 个 crate + `rust-toolchain.toml` + 统一 `[workspace.dependencies]` | `cargo build` | ✅ |
+| **T0-002** MAVLink 核心 | 方言接入、v1/v2 逐帧识别、心跳、消息广播 | `cargo test -p mav-core` → 4 个集成测试（v1 帧、v2 帧、粘包混合、心跳周期） | ✅ |
+| **T0-003** 传输 UDP/TCP | `Transport`/`Duplex` 抽象 + tcp / udpin / udpout / serial / file 回放 | 端点解析单测 4 个；UDP 桥接方向修正后手动验证 | ✅ |
+| **T0-005** 遥测聚合 | 60 个字段（id 1..60），单位全部注释来源消息 | `cargo test -p telemetry` → 7 个（弧度原样、脏标记、deg×1e7、毫伏/毫安/千分比、armed 位） | ✅ |
+| **T0-006** WS 服务 + 帧协议 | `/ws`、hello/snapshot/stats/ping、定长二进制数据帧、慢客户端丢帧 | `cargo test -p server` + 真的跑起来连 | ✅ 20.3 fps、0 malformed |
+| **T0-007** 前端骨架 | Vite+Svelte+TS strict、WS 自动重连、visibilitychange、decode | `pnpm build`（120 modules / 60.6 kB gz 23 kB）+ headless Edge 实测 | ✅ |
+| **T0-008** HUD | Canvas2D 地平仪 + 航向带 + 速度/高度带，直接读 `Float32Array` | 页面 fps 统计 | ✅ |
+| **T0-013** 合成源 | `gcsd --synth` | 端到端冒烟脚本 | ✅ |
+
+## 2. 端到端实测记录
+
+```text
+$ target/debug/gcsd.exe --synth --listen 127.0.0.1:8080 --web web/dist
+$ node scripts/verify-e2e.mjs ws://127.0.0.1:8080/ws 3
+
+[ok] connected ws://127.0.0.1:8080/ws
+[ok] hello proto=1 fields=60 server=gcsd/0.1.0
+frames=61 in 3s => 20.3 fps, bytes=4674, malformed=0
+seq range 72..132
+field ids seen: 1..39（39 个）
+  1 (roll) = -0.3666 rad
+ 10 (alt_rel) = 39.6830 m
+ 21 (battery_voltage) = 16.7760 V
+ 36 (armed) = 0.0000
+RESULT: PASS
+```
+
+## 3. 未做 / 下轮要做
+
+| 任务 | 状态 | 说明 |
+|---|---|---|
+| T0-004 串口 | 🟡 代码已写未测 | `transport::serial` 已实现（含 `\\.\COM10` 规范化），但没有真机可测 |
+| T0-009 地图 | 🔴 未做 | 依赖坐标系实测表（T0-015） |
+| T0-010 SITL 脚本 | ✅ 脚本已写 | 本机没装 mavproxy，未实测 |
+| T0-011 交叉编译 | 🟡 脚本已写 | 三目标（win-x64 / linux-x64 / linux-arm64）；本机没装 cargo-zigbuild / zig，linux 目标未实测 |
+| T0-012 CI | ✅ 配置已写 | win/linux 双矩阵 + linux-arm64 交叉编译；无 macOS（D-003）。未在 GitHub 上跑过 |
+| T0-V1 推流性能 | 🔴 未验证 | 需要真 SITL 的 68 msg/s |
+| T0-V2 移动端渲染 | 🔴 未验证 | 需要 iPad |
+| T0-V3 ARM 部署 | 🔴 未验证 | 需要 Orin |
+
+## 4. 已知偏差（诚实记录）
+
+1. **HUD 用 Canvas2D 而不是 WebGL2**。PLAN/TASKS 要求 WebGL2 主渲染。当前实现先保证"能显示、30 Hz、零对象分配"这条底线，WebGL2 路径留了 `TODO`。在没验证 T0-V2 之前，先做 WebGL2 是过早优化。
+2. **地图未做**。C1/C2 的坐标系问题必须先有实测表（provider → WGS84/GCJ-02/BD-09、XYZ/TMS），否则写出来就是错的。
+3. **字段 43/47/48/57/58/59/60 是占位**，未接线（`TODO(unknown-spec)`）。前端已按契约容忍它们恒为 0。
+4. **`link_quality` 的期望帧率用的是估算值 68 msg/s**（REVIEW 2.5），真机需要用 `SET_MESSAGE_INTERVAL` 之后的实际计数校准。
+
+---
+
+# 追加：前端（由 web-frontend 子代理完成，Lead 已复核）
+
+## 交付
+`web/` 下 12 个源文件 + `scripts/smoke.mjs` + `dist/`。
+`pnpm check` 0 errors 0 warnings；`pnpm build` 通过。
+
+## 前端自证（子代理实测，非口头）
+| 项 | 结果 |
+|---|---|
+| decode 单测 | `web/scripts/smoke.mjs` 12/12，断言是**手拼字节**而非走自己的编码器（可信） |
+| `?mock=1` | pill=mock，RX 30 fps，HUD 60 fps，rAF 60.6 Hz，无 pageerror |
+| 后端不可达 | pill=disconnected + overlay，不白屏不抛异常 |
+| 自建假后端 | 经 vite /ws 代理，hello/status/snapshot/30 Hz 脏帧全部解出，丢帧 0 |
+| iPad 视口（834×1112 dpr2） | canvas css 834×512 / bitmap 1668×1024，60 fps |
+
+## Lead 复核（真实 gcsd，不是假后端）
+```text
+gcsd --synth --listen 127.0.0.1:8080 --web web/dist
+→ HTTP 200 / /healthz ok
+→ node scripts/verify-e2e.mjs：60 帧/3s = 20.0 fps，malformed=0，字段 1..42 全部到位
+→ headless Edge 截图：HUD 地平仪/航向带/速度高度带/40 字段表全部渲染，链接状态 connected
+```
+截图：`docs/shot-live.png`
+
+> 截图里的 `RX 2 fps / HUD 0 fps` 是 headless + `--virtual-time-budget` 造成的：虚拟时间会冻结 rAF 与计时器。真实浏览器下为 RX≈20–30 fps、HUD 60 fps（见上表子代理实测）。
+
+## 遗留
+* HUD 仍是 Canvas2D（WebGL2 只留接口注释）——见 `docs/REVIEW.md` 与本文件 §4.1
+* 地图未做（等 T0-015 实测表）

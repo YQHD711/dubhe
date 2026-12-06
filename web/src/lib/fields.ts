@@ -1,0 +1,97 @@
+/**
+ * frames.md §3 字段字典，原样抄录（id / name / unit）。
+ *
+ * 铁律：内部一律 SI —— 角度 rad、距离 m、速度 m/s、电压 V、电流 A。
+ * 原始消息单位只在注释里保留，转换发生在 telemetry crate，前端**不要再转**。
+ *
+ * 注意 PITFALLS B2/B4：同样的物理量在不同 MAVLink 消息里单位不同
+ * （高度 mm / m，角度 rad / deg / cdeg），这里只记录**归一后**的单位。
+ */
+
+export interface FieldInfo {
+  readonly id: number;
+  readonly name: string;
+  readonly unit: string;
+}
+
+/** 1..60，顺序与 frames.md §3 表格一致 */
+export const FIELDS: readonly FieldInfo[] = [
+  { id: 1, name: 'roll', unit: 'rad' }, //                     ATTITUDE.roll (rad)
+  { id: 2, name: 'pitch', unit: 'rad' }, //                    ATTITUDE.pitch (rad)
+  { id: 3, name: 'yaw', unit: 'rad' }, //                      ATTITUDE.yaw (rad)
+  { id: 4, name: 'rollspeed', unit: 'rad/s' }, //               ATTITUDE.rollspeed
+  { id: 5, name: 'pitchspeed', unit: 'rad/s' }, //              ATTITUDE.pitchspeed
+  { id: 6, name: 'yawspeed', unit: 'rad/s' }, //                ATTITUDE.yawspeed
+  { id: 7, name: 'lat', unit: 'deg' }, //                      GLOBAL_POSITION_INT.lat (deg x 1e7)
+  { id: 8, name: 'lon', unit: 'deg' }, //                      GLOBAL_POSITION_INT.lon (deg x 1e7)
+  { id: 9, name: 'alt_msl', unit: 'm' }, //                    GLOBAL_POSITION_INT.alt (毫米)
+  { id: 10, name: 'alt_rel', unit: 'm' }, //                   GLOBAL_POSITION_INT.relative_alt (毫米)
+  { id: 11, name: 'vx', unit: 'm/s' }, //                      GLOBAL_POSITION_INT.vx (厘米/秒)
+  { id: 12, name: 'vy', unit: 'm/s' }, //                      GLOBAL_POSITION_INT.vy (厘米/秒)
+  { id: 13, name: 'vz', unit: 'm/s' }, //                      GLOBAL_POSITION_INT.vz (厘米/秒)
+  { id: 14, name: 'hdg', unit: 'deg' }, //                     GLOBAL_POSITION_INT.hdg (厘度)
+  { id: 15, name: 'groundspeed', unit: 'm/s' }, //             VFR_HUD.groundspeed (m/s)
+  { id: 16, name: 'airspeed', unit: 'm/s' }, //                VFR_HUD.airspeed (m/s)
+  { id: 17, name: 'throttle', unit: '%' }, //                  VFR_HUD.throttle (0-100)
+  { id: 18, name: 'climb', unit: 'm/s' }, //                   VFR_HUD.climb (m/s)
+  { id: 19, name: 'heading', unit: 'deg' }, //                 VFR_HUD.heading (deg)
+  { id: 20, name: 'alt_vfr', unit: 'm' }, //                   VFR_HUD.alt (m)
+  { id: 21, name: 'battery_voltage', unit: 'V' }, //           SYS_STATUS.voltage_battery (毫伏)
+  { id: 22, name: 'battery_current', unit: 'A' }, //           SYS_STATUS.current_battery (厘安, -1 = 未知)
+  { id: 23, name: 'battery_remaining', unit: '%' }, //         SYS_STATUS.battery_remaining (-1 = 未知)
+  { id: 24, name: 'load', unit: '%' }, //                      SYS_STATUS.load (d%)
+  { id: 25, name: 'voltage_2', unit: 'V' }, //                 SYS_STATUS.voltage_battery_2 (mV) (ext)
+  { id: 26, name: 'current_2', unit: 'A' }, //                 SYS_STATUS.current_battery_2 (cA)
+  { id: 27, name: 'gps_fix', unit: '-' }, //                   GPS_RAW_INT.fix_type (enum)
+  { id: 28, name: 'gps_sats', unit: '-' }, //                  GPS_RAW_INT.satellites_visible
+  { id: 29, name: 'gps_eph', unit: 'm' }, //                   GPS_RAW_INT.eph (厘米)
+  { id: 30, name: 'gps_epv', unit: 'm' }, //                   GPS_RAW_INT.epv (厘米)
+  { id: 31, name: 'gps_lat', unit: 'deg' }, //                 GPS_RAW_INT.lat (deg x 1e7)
+  { id: 32, name: 'gps_lon', unit: 'deg' }, //                 GPS_RAW_INT.lon (deg x 1e7)
+  { id: 33, name: 'gps_alt', unit: 'm' }, //                   GPS_RAW_INT.alt (毫米)
+  { id: 34, name: 'gps_vel', unit: 'm/s' }, //                 GPS_RAW_INT.vel (厘米/秒)
+  { id: 35, name: 'gps_cog', unit: 'deg' }, //                 GPS_RAW_INT.cog (厘度)
+  { id: 36, name: 'armed', unit: '0/1' }, //                   HEARTBEAT.base_mode & 0x80
+  { id: 37, name: 'custom_mode', unit: '-' }, //               HEARTBEAT.custom_mode
+  { id: 38, name: 'system_status', unit: '-' }, //             HEARTBEAT.system_status (enum)
+  { id: 39, name: 'autopilot', unit: '-' }, //                 HEARTBEAT.autopilot (enum)
+  { id: 40, name: 'heartbeat_age', unit: 's' }, //             本地计算
+  { id: 41, name: 'link_quality', unit: '%' }, //              本地计算
+  { id: 42, name: 'attitude_age', unit: 's' }, //              本地计算
+  // 保留：字符串无法进 f32 帧，走控制帧 status.mode
+  { id: 43, name: 'mode_name', unit: '-' }, //                 TODO(unknown-spec) 占位，恒为 0
+  { id: 44, name: 'press_abs', unit: 'hPa' }, //               SCALED_PRESSURE.press_abs
+  { id: 45, name: 'press_alt', unit: 'm' }, //                 barometric formula 反算
+  { id: 46, name: 'temp', unit: '°C' }, //                     SCALED_PRESSURE.temperature (厘摄氏度)
+  { id: 47, name: 'ekf_vel_ratio', unit: '-' }, //             TODO(unknown-spec) 占位，恒为 0
+  { id: 48, name: 'ekf_pos_horiz', unit: 'm' }, //             TODO(unknown-spec) 占位，恒为 0
+  { id: 49, name: 'vibe_x', unit: 'm/s²' }, //                  VIBRATION.vibration_x
+  { id: 50, name: 'vibe_y', unit: 'm/s²' }, //                  VIBRATION.vibration_y
+  { id: 51, name: 'vibe_z', unit: 'm/s²' }, //                  VIBRATION.vibration_z
+  { id: 52, name: 'rc_rssi', unit: '%' }, //                   RC_CHANNELS.rssi
+  { id: 53, name: 'home_dist', unit: 'm' }, //                 本地计算
+  { id: 54, name: 'home_alt', unit: 'm' }, //                  HOME_POSITION.altitude (毫米)
+  { id: 55, name: 'wp_dist', unit: 'm' }, //                   NAV_CONTROLLER_OUTPUT.wp_dist
+  { id: 56, name: 'wp_index', unit: '-' }, //                  MISSION_CURRENT.seq
+  { id: 57, name: 'sats_visible', unit: '-' }, //              同 28（历史别名，保留占位）
+  { id: 58, name: 'ekf_flags', unit: 'bitmask' }, //           EKF_STATUS_REPORT.flags
+  { id: 59, name: 'power_status', unit: 'bitmask' }, //        POWER_STATUS.flags
+  { id: 60, name: 'clocksync_offset', unit: 's' } //           TODO(unknown-spec) 占位，恒为 0
+];
+
+/** 明确的不确定项（frames.md §3 末尾点名）——UI 上必须能容忍它们恒为 0 */
+export const UNKNOWN_SPEC_IDS: ReadonlySet<number> = new Set([43, 47, 48, 60]);
+
+const BY_ID: Map<number, FieldInfo> = new Map(FIELDS.map((f) => [f.id, f]));
+
+export function fieldInfo(id: number): FieldInfo | undefined {
+  return BY_ID.get(id);
+}
+
+export function fieldName(id: number): string {
+  return BY_ID.get(id)?.name ?? 'field_' + id;
+}
+
+export function fieldUnit(id: number): string {
+  return BY_ID.get(id)?.unit ?? '';
+}

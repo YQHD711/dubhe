@@ -1,0 +1,7 @@
+# pnpm 11 不再读 package.json 的 "pnpm" 字段，这些开关只能放这里。
+# allowBuilds 由 `pnpm approve-builds --all` 写入：esbuild 的 postinstall 必须放行，
+# 否则不生成原生二进制，vite build 直接起不来。
+allowBuilds:
+  esbuild: true
+onlyBuiltDependencies:
+  - esbuild
