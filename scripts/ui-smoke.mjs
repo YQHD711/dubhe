@@ -16,6 +16,8 @@ import { join } from 'node:path';
 
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 // 默认用 8080：regression 里那个 gcsd 本来就提供 web/dist，不必另起服务。
+// 允许 `node ui-smoke.mjs -- http://127.0.0.1:PORT` 覆盖（regression 就是这么调的）。
+const BASE = process.argv[3] || 'http://127.0.0.1:8080';
 const OUT = 'G:\\RGCS\\.tmp\\ui-smoke';
 mkdirSync(OUT, { recursive: true });
 
