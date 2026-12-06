@@ -42,9 +42,14 @@ function pdefInfo(name) {
   };
 }
 
+/** 这几种 type 的 `param` 字段才真的是参数名 */
+const PARAM_TYPES = new Set(['number', 'enum', 'bool', 'bitmask']);
+
 const problems = [];
 /** 不算错但值得看一眼的项 */
 const hints = [];
+/** pdef 里找不到的项：有 note 说明的算提示，其余算错误 */
+const missing = [];
 const files = readdirSync(defsDir).filter((f) => f.endsWith('.json'));
 let checked = 0;
 
@@ -53,10 +58,21 @@ for (const f of files) {
   for (const g of def.groups || []) {
     for (const it of g.items || []) {
       if (!it.param || !it.type) continue;
+      // 只检查**真正读参数**的类型。
+      //   action   的 `param` 是动作标识符（如 "do-motor-test"），不是参数名
+      //   readonly 的 `param` 是纯文本提示的 key（如 "warn-props"）
+      // 第一版没跳过这两类，报了 5 处假错误。
+      if (!PARAM_TYPES.has(it.type)) continue;
       checked++;
       const info = pdefInfo(it.param);
       if (!info.exists) {
-        // 参数不在 pdef 里——airspeed 这类是预期内的，只记不报错
+        // 参数不在 pdef 里。**不能静默跳过**——之前 `FS_LONG_TIMEOUT` 就是这么混过去的：
+        // 面板上显示「（无元数据）」，看起来像正常现象，实际是定义引用了不存在的参数。
+        //
+        // 但要区分两种情况（靠 def.note 判断）：
+        //   有 note 说明"该机型可能没有"  -> 提示（airspeed 这类）
+        //   没有任何说明                 -> 错误
+        missing.push({ file: f, param: it.param, hasNote: typeof def.note === 'string' });
         continue;
       }
       if (it.type === 'enum' && info.values === 0 && !it.values) {
@@ -94,4 +110,18 @@ if (problems.length === 0) {
 if (hints.length > 0) {
   console.log('提示（不判错，连续量常出现）：' + hints.length + ' 处');
   for (const h of hints) console.log('  ' + h.file + ' · ' + h.param);
+}
+
+// pdef 里找不到的：有 note 说明的降级为提示
+const missingNoNote = missing.filter((m) => !m.hasNote);
+const missingWithNote = missing.filter((m) => m.hasNote);
+if (missingWithNote.length > 0) {
+  console.log('提示（该机型可能没有，面板已有 note 说明）：' + missingWithNote.length + ' 处');
+  for (const m of missingWithNote.slice(0, 6)) console.log('  ' + m.file + ' · ' + m.param);
+  if (missingWithNote.length > 6) console.log('  ... 还有 ' + (missingWithNote.length - 6) + ' 处');
+}
+if (missingNoNote.length > 0) {
+  console.log('错误（pdef 里没有这个参数，且面板没说明）：' + missingNoNote.length + ' 处');
+  for (const m of missingNoNote) console.log('  ' + m.file + ' · ' + m.param);
+  process.exitCode = 1;
 }
