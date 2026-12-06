@@ -153,11 +153,12 @@ pub async fn run(clip: Clip, hub: Arc<Hub>, ctl: Arc<ReplayCtl>) {
         }
 
         // 播到末尾就自动停住（否则位置会一直顶在 duration 上空转）
-        if emitted >= clip.frames.len() && ctl.position().await >= clip.duration.as_nanos() as u64 {
-            if ctl.is_playing().await {
-                ctl.pause().await;
-                info!("回放结束");
-            }
+        if emitted >= clip.frames.len()
+            && ctl.position().await >= clip.duration.as_nanos() as u64
+            && ctl.is_playing().await
+        {
+            ctl.pause().await;
+            info!("回放结束");
         }
     }
 }
