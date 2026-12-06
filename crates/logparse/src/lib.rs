@@ -48,6 +48,7 @@
 mod error;
 mod format;
 mod parser;
+pub mod tlog;
 
 pub use error::{LogError, Result};
 pub use format::{
