@@ -8,51 +8,41 @@
 # 三次的共同点：**本地门禁比 CI 少做了一步**。所以把它写成一个脚本，
 # 提交前跑这一条命令，就没有'本地绿 CI 红'的空间了。
 #
+# 注意：cargo / pnpm 把进度写到 stderr，PowerShell 会当成 ErrorRecord。
+# 所以每次调用都临时放宽策略，只认退出码。
+#
 # 用法：powershell -File scripts/pre-commit.ps1
 
-$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-Push-Location $root
-try {
-  $fail = @()
+$fail = @()
 
-  Write-Host '[1/6] cargo fmt --check'
-  cargo fmt --all -- --check
-  if ($LASTEXITCODE -ne 0) { $fail += 'cargo fmt' }
-
-  Write-Host '[2/6] cargo clippy -D warnings'
-  # 必须带 -D warnings：CI 的 RUSTFLAGS 会把 warning 升成 error
-  cargo clippy --workspace --all-targets -- -D warnings
-  if ($LASTEXITCODE -ne 0) { $fail += 'clippy' }
-
-  Write-Host '[3/6] cargo test'
-  cargo test --workspace 2>&1 | Select-Object -Last 3 | ForEach-Object { $_.ToString() }
-  if ($LASTEXITCODE -ne 0) { $fail += 'cargo test' }
-
-  Push-Location (Join-Path $root 'web')
-  Write-Host '[4/6] pnpm format:check'
-  pnpm format:check 2>&1 | Select-Object -Last 2 | ForEach-Object { $_.ToString() }
-  if ($LASTEXITCODE -ne 0) { $fail += 'format:check' }
-
-  Write-Host '[5/6] pnpm lint'
-  pnpm lint 2>&1 | Select-Object -Last 2 | ForEach-Object { $_.ToString() }
-  if ($LASTEXITCODE -ne 0) { $fail += 'lint' }
-
-  Write-Host '[6/6] pnpm check + build'
-  pnpm check 2>&1 | Select-Object -Last 2 | ForEach-Object { $_.ToString() }
-  if ($LASTEXITCODE -ne 0) { $fail += 'check' }
-  pnpm build 2>&1 | Select-Object -Last 2 | ForEach-Object { $_.ToString() }
-  if ($LASTEXITCODE -ne 0) { $fail += 'build' }
+function Step([string]$name, [string]$workdir, [scriptblock]$run, [int]$tail = 3) {
+  Write-Host "[$name]" -NoNewline
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  Push-Location $workdir
+  & $run 2>&1 | Select-Object -Last $tail | ForEach-Object { $_.ToString() }
+  $code = $LASTEXITCODE
   Pop-Location
-
-  Write-Host ''
-  if ($fail.Count -eq 0) {
-    Write-Host 'RESULT: 全部通过，可以提交' -ForegroundColor Green
-    exit 0
-  } else {
-    Write-Host ('RESULT: 失败 - ' + ($fail -join ', ')) -ForegroundColor Red
-    exit 1
-  }
-} finally {
-  Pop-Location
+  $ErrorActionPreference = $prev
+  if ($code -eq 0) { Write-Host '  ok' -ForegroundColor Green }
+  else { Write-Host "  FAILED (exit $code)" -ForegroundColor Red; $script:fail += $name }
 }
+
+Step '1/6 cargo fmt --check' $root { cargo fmt --all -- --check } 2
+# 必须带 -D warnings：CI 的 RUSTFLAGS 会把 warning 升成 error
+Step '2/6 cargo clippy -D warnings' $root { cargo clippy --workspace --all-targets -- -D warnings } 2
+Step '3/6 cargo test' $root { cargo test --workspace } 3
+
+$web = Join-Path $root 'web'
+Step '4/6 pnpm format:check' $web { pnpm format:check } 2
+Step '5/6 pnpm lint' $web { pnpm lint } 2
+Step '6/6 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm build } } 2
+
+Write-Host ''
+if ($fail.Count -eq 0) {
+  Write-Host 'RESULT: 全部通过，可以提交' -ForegroundColor Green
+  exit 0
+}
+Write-Host ('RESULT: 失败 - ' + ($fail -join ', ')) -ForegroundColor Red
+exit 1
