@@ -23,6 +23,7 @@ import StatusPanel from './panels/StatusPanel.svelte';
 import RcPanel from './panels/RcPanel.svelte';
 import MotorTestPanel from './panels/MotorTestPanel.svelte';
 import PidPanel from './panels/PidPanel.svelte';
+import CalibPanel from './panels/CalibPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -58,6 +59,14 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'calib',
+    title: '传感器校准',
+    defaultConfig: {},
+    component: CalibPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    description: '加速度计/罗盘/水平：显示是否已校准 + 触发；物理步骤必须人做'
   },
   {
     type: 'pid',
