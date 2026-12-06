@@ -1,0 +1,147 @@
+# 验收清单（每一条都能用一条命令复现）
+
+> 这份文件的目的：**不让人靠记忆或相信叙述来判断某个结论还成立不成立**。
+> 每一行都是「结论 + 数字 + 复现命令」。命令跑不出同样的数字，就当它不成立。
+>
+> 实测日期：2026-12-06 · 环境：Windows / ArduCopter SITL 4.x / Node 26 / Rust 1.100
+
+---
+
+## 0. 前置
+
+```powershell
+# 起 SITL（注意两个坑：HOME 必须设；--defaults 的路径不能加引号，见 PITFALLS E5）
+$env:HOME = "$env:USERPROFILE\Documents\Mission Planner\sitl\copter"
+cd "$env:USERPROFILE\Documents\Mission Planner\sitl"
+.\ArduCopter.exe --model "+" --home "47.3977419,8.5455939,488,270" `
+    --defaults "$env:USERPROFILE\Documents\Mission Planner\sitl\default_params\copter.parm" `
+    --serial0 tcp:0
+
+# 起地面站
+gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
+# 成功标志：参数拉取结束 received=1351 total=1351
+```
+
+**跑全量回归**（11 项）：
+```powershell
+node scripts/regression.mjs
+```
+
+---
+
+## 1. 阶段 0 · 只读监控器
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| 遥测帧格式与频率正确 | 20 Hz 推送，字段与 proto/frames.md 一致 | `node scripts/verify-e2e.mjs ws://127.0.0.1:8080/ws 3` |
+| Raw 通道限流与原始单位 | 4 s 内 ATTITUDE ≤ 10 Hz，单位是弧度/毫秒（未归一化） | `node scripts/raw-probe.mjs ws://127.0.0.1:8080/ws 4000` |
+| Raw 前后端契约 | 4 条断言全过 | `node scripts/check-raw-contract.mjs ws://127.0.0.1:8080/ws` |
+| 服务端吞吐 | **78 msg/s**（`SET_MESSAGE_INTERVAL` 生效后） | SITL 日志 + gcsd 的 `rx_msgs` |
+| 地图 GCJ-02 偏移 | 北京 z=15 偏移 **+145.5 px**，随 z 线性放大 | `node scripts/geo/probe.mjs` → docs/PROVIDERS.md |
+| 地图 provider 坐标系 | 实测 5 个端点**全部 xyz**，其中高德为 GCJ-02 | docs/PROVIDERS.md §0 |
+| 多客户端不互相拖慢 | 5 客户端 × 45 s，每个都是 **20.0 fps**，内存 17.1→17.3 MB | `node scripts/soak.mjs 45 5` |
+
+---
+
+## 2. 阶段 1 · 参数只读
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| pdef 解析 | **5855 条**，**24.8 ms** | gcsd 启动日志 `参数通道已就绪 meta=5855` |
+| 全量拉取 | **1351–1370 条**，**≈800 ms** | gcsd 日志 `参数拉取结束 received=N total=N` |
+| 参数表渲染 | 5855 行虚拟滚动 **61 Hz** | 浏览器 Performance 面板 |
+| 服务端搜索 | **< 1 ms** | 参数面板输入关键字 |
+
+> 与 MP 逐项零差异：**脚本就绪，缺 MP 导出样本**。
+> `node scripts/compare-mp-params.mjs data/mp-params-export.txt`
+
+---
+
+## 3. 阶段 2 · 参数写入 + 10 个面板
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| 单参数写入 | 4/4 成功，飞控回帧值一致 | `node scripts/param-write-probe.mjs ws://127.0.0.1:8080/ws ATC_RAT_RLL_P 0.2` |
+| DSL 四类参数写入 | 4/4（number/enum/bitmask/bool） | `node scripts/dsl-write-e2e.mjs ws://127.0.0.1:8080/ws` |
+| 串行写入不丢 | 连续 5 条，**163 ms**，done 5 / failed 0 | 参数备份面板导入 |
+| 备份导出 | **1352 条 / 34.1 KB** | 参数备份面板「导出」 |
+| 电机测试命令 | result=**0 (ACCEPTED)**，32/170/172 ms | 电机测试面板 → 确认 |
+| 面板定义 | **10 个**，7 种类型全覆盖，JSON 驱动 | `web/src/studio/panels/defs/*.json` |
+
+---
+
+## 4. 阶段 3 · 任务规划 + 控制动作
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| 任务下载 | 逐条拉齐，含 seq=0 的 home | `node scripts/mission-probe.mjs ws://127.0.0.1:8080/ws` |
+| 上传→下载闭环 | **int32 精确相等** | `node scripts/mission-upload-e2e.mjs ws://127.0.0.1:8080/ws` |
+| 地图编辑后上传生效 | 拖动航点往返 **60 ms**，坐标一致 | 地图面板拖动 → 上传 |
+| 命令白名单 | 9 条放行，185 被拒 | `node scripts/command-probe.mjs ws://127.0.0.1:8080/ws` |
+| 上传前必须先下载 | 未下载时**不发任何帧** | 地图面板直接点上传 |
+
+**关键背景**：ArduPilot 的 mission index 0 是 home，飞控**会静默丢弃**对它的写入
+（`AP_Mission.cpp:529-533`），所以上传时 schema 从 seq=1 开始（PITFALLS A7）。
+
+---
+
+## 5. 阶段 4 · 日志分析
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| DataFlash .bin | 3 份真实日志：93,772 / 119,204 / 74,736 记录 | `cargo run -p logparse --example report -- <file.bin>` |
+| .tlog | **2088 条 / 10 种消息 / 25.6 ms** | `cargo run -p logparse --example tlog_report -- <file.tlog>` |
+| 日志通道 WS | list→open→series 三段全通，93772 记录 / 38 ms | `node scripts/log-probe.mjs ws://127.0.0.1:8080/ws sample.bin` |
+| 曲线绘制 | 3930 点 **0.17–0.23 ms/帧**，60 fps | 日志面板选 ATT 三字段 |
+| 回放通道 | play/pause/seek/rate **6/6** | `node scripts/replay-full-probe.mjs`（需 mcap 模式） |
+
+---
+
+## 6. 横向：传输层 / 姿态 / 安全 / CI
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| tcp | SITL 全程使用 | 全量回归 |
+| udpin / udpout | 400 条 / 双向通 | `node scripts/transport-e2e.mjs` |
+| serial（pty） | **3/3 通过** | `bash scripts/vserial-test.sh`（Linux/WSL） |
+| serial（Windows COM） | COM11 能打开（修复前报「指定的路径无效」） | `gcsd --source serial:COM11:9600` |
+| **姿态对照** | 最大差异 **0.008°**，1073 对齐样本 | `cargo run -p logparse --example verify_attitude -- a.tlog b.BIN` |
+| 安全边界 | **8/8**（路径穿越/坐标越界/危险命令） | `node scripts/security-probe.mjs` |
+| CI | 4 个 job 全绿（linux/win/arm64/web） | GitHub Actions |
+| Linux 运行时 | x86_64 与 aarch64 都真的启动过、HTTP 200 | WSL / Docker --platform linux/arm64 |
+
+---
+
+## 7. 明确**没有**验证的（不要当成通过）
+
+| 项 | 缺什么 | 影响 |
+|---|---|---|
+| 与 Mission Planner 参数零差异 | MP 的 ConfigRawParams 导出文件 | 只能保证「我们与飞控一致」，不能保证「与 MP 一致」 |
+| 与 MP 互传航线 | MP 客户端操作 | 我们自测闭环通过，但没和 MP 对过 |
+| Jetson Orin 真串口 | 硬件 | 用户态已验证（qemu），硬件层（电平/流控/dialout/供电）未验证 |
+| iPad Safari 真机 | 设备 | headless Chrome 的 60 fps 不等于 Safari |
+| 固件刷写 / bootloader | — | **不在范围内**（刻意不做） |
+
+---
+
+## 8. 复现这套东西的最小成本
+
+```powershell
+# 1. 全量回归（需要 SITL + gcsd 在跑）
+node scripts/regression.mjs
+
+# 2. 传输层（自己起临时 gcsd，不占 8080）
+node scripts/transport-e2e.mjs
+
+# 3. 安全边界
+node scripts/security-probe.mjs
+
+# 4. 多客户端浸泡
+node scripts/soak.mjs 60 3
+
+# 5. Rust 侧
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+整套跑完约 **3 分钟**。任何一项偏离上表的数字，都应视为回归。
