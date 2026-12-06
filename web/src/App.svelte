@@ -20,7 +20,13 @@
   import { startMockSource, type MockHandle } from './lib/mock';
   import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
   import { createMockRawSource } from './studio/mockRaw';
-  import { ingestParamsFrame, ingestParamsJson, setParamsSource, onLinkReady, type ParamsSource } from './studio/paramsFeed';
+  import {
+    ingestParamsFrame,
+    ingestParamsJson,
+    setParamsSource,
+    onLinkReady,
+    type ParamsSource
+  } from './studio/paramsFeed';
   import { createMockParamsSource } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';

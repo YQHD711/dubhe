@@ -14,6 +14,7 @@ import PlotPanel from './panels/PlotPanel.svelte';
 import RawPanel from './panels/RawPanel.svelte';
 import TablePanel from './panels/TablePanel.svelte';
 import ParamsPanel from './panels/ParamsPanel.svelte';
+import Scene3DPanel from './panels/Scene3DPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -84,6 +85,14 @@ export const PANELS: readonly PanelSpec[] = [
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
     description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
+  },
+  {
+    type: 'scene3d',
+    title: '3D 场景',
+    defaultConfig: {},
+    component: Scene3DPanel as unknown as Component<PanelProps>,
+    highFrequency: true,
+    description: 'ENU 三维视图：飞机姿态/轨迹/航点/地面网格'
   },
   {
     type: 'params',
