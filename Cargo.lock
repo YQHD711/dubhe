@@ -715,6 +715,7 @@ dependencies = [
  "clap",
  "mav-core",
  "mcap",
+ "mission",
  "params",
  "recorder",
  "serde_json",
