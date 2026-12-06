@@ -10,7 +10,16 @@
 
 const URL = process.argv[2] || 'ws://127.0.0.1:8080/ws';
 const N = Number(process.argv[3] || 50);
-// 在途窗口：1 = 完全串行（前端现在的做法）；3 = 流水线（后端队列容量 4）
+// 在途窗口：**只有 1 有意义**。
+//
+// 后端 param_write.rs 的判据是「`inner` 里有没有 Pending」，也就是
+// **同时只允许一条参数写入在途**。不是队列容量 4，是 1。
+//
+// 原因（PITFALLS A9 / proto/params.md §6）：`PARAM_VALUE` 没有请求序号，
+// 飞控回的确认分不清是哪一条的。所以**任何并发都会串号**——不只是同名。
+//
+// 因此 `WINDOW > 1` **必然得到大量 failed**，这是设计约束不是 bug。
+// 保留这个参数只为能把这件事演示出来；想看「预期失败」就传 3。
 const WINDOW = Number(process.argv[4] || 1);
 
 const ws = new WebSocket(URL);
@@ -54,11 +63,27 @@ ws.onmessage = (ev) => {
   }
 };
 
+// 一批**互不相同**的参数名，用于在途窗口 > 1 的场景。
+//
+// 为什么需要：同名参数**不能并发**（PITFALLS A9 —— PARAM_VALUE 没有请求序号，
+// 同名并发会互相覆盖）。所以窗口 > 1 时如果用同一个名字，
+// 后端拒绝是**正确行为**，但测试会报 FAIL，看起来像实现坏了。
+const NAMES = [
+  'ATC_RAT_RLL_P', 'ATC_RAT_RLL_I', 'ATC_RAT_RLL_D',
+  'ATC_RAT_PIT_P', 'ATC_RAT_PIT_I', 'ATC_RAT_PIT_D',
+  'ATC_RAT_YAW_P', 'ATC_RAT_YAW_I', 'ATC_RAT_YAW_D',
+  'ATC_ANG_RLL_P', 'ATC_ANG_PIT_P', 'ATC_ANG_YAW_P'
+];
+
 function sendNext() {
   // 维持 WINDOW 条在途：inFlight = sent - results.length
   while (sent < N && sent - results.length < WINDOW) {
     const i = sent++;
-    ws.send(JSON.stringify({ type: 'params.set', name: 'ATC_RAT_RLL_P', value: 0.135 + i * 0.0001 }));
+    // 窗口 1：固定用同一个参数（最贴近"恢复备份里的连续写入"）
+    // 窗口 >1：轮换名字，否则同名并发会被后端正确拒绝
+    const name = WINDOW === 1 ? 'ATC_RAT_RLL_P' : NAMES[i % NAMES.length];
+    const value = WINDOW === 1 ? 0.135 + i * 0.0001 : 0.05 + (i % 20) * 0.005;
+    ws.send(JSON.stringify({ type: 'params.set', name, value }));
   }
 }
 
@@ -74,6 +99,16 @@ function finish() {
   console.log(`发起 ${sent} 条，收到 ${results.length} 条终态`);
   console.log(`done=${done}  failed=${failed}  busy/拒绝=${rejected}`);
   console.log(`总耗时 ${ms} ms（${(ms / Math.max(1, done)).toFixed(0)} ms/条，在途窗口 ${WINDOW}）`);
+  if (WINDOW > 1) {
+    // 窗口 > 1 时**预期**大量失败：后端同时只允许一条在途。
+    // 这里不报 FAIL，而是验证"确实被拒了"——那才是正确行为。
+    const allRejected = done <= WINDOW + 2 && failed > 0;
+    console.log('');
+    console.log('注意：在途窗口 ' + WINDOW + ' 必然大量失败 —— 后端同时只允许一条参数写入在途');
+    console.log('      （PARAM_VALUE 没有请求序号，任何并发都会串号，见 PITFALLS A9）');
+    console.log(allRejected ? 'RESULT: PASS（正确拒绝，符合设计约束）' : 'RESULT: FAIL（本该被拒却成功了，有问题）');
+    return;
+  }
   const ok = done === N && failed === 0;
   console.log(ok ? 'RESULT: ALL PASS' : 'RESULT: FAIL');
   try { ws.close(); } catch {}
