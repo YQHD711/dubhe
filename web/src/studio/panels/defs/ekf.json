@@ -1,0 +1,54 @@
+{
+  "id": "ekf",
+  "title": "EKF3 状态估计",
+  "vehicle": "ArduCopter",
+  "danger": "EKF 决定飞控「以为自己在哪」。改错会导致解锁被拒、定点漂移，或在 GPS 好的时候也飞不稳。改完必须做一次地面解锁测试（拆桨），确认 EKF 没有报红。",
+  "note": "只列了常用的 20 多个。完整 87 个参数在参数面板里按 EK3 前缀搜索。**多数情况不该动这里**——默认值是调过的。",
+  "groups": [
+    {
+      "title": "核心开关",
+      "items": [
+        { "param": "EK3_ENABLE", "type": "bool", "help": "EKF3 总开关。关掉基本等于放弃定点" },
+        { "param": "EK3_PRIMARY", "type": "enum", "help": "主 EKF 实例（0=第一个 1=第二个 2=第三个）" },
+        { "param": "EK3_IMU_MASK", "type": "bitmask", "help": "用哪几个 IMU 跑 EKF，通常全开" },
+        { "param": "EK3_AFFINITY", "type": "bitmask", "help": "把 EKF 实例绑到指定 CPU 核（高级，一般不改）" }
+      ]
+    },
+    {
+      "title": "数据源（SRC1/2/3）",
+      "items": [
+        { "param": "EK3_SRC1_POSXY", "type": "enum", "help": "位置源：3=GPS 4=Beacon 6=ExternalNav" },
+        { "param": "EK3_SRC1_VELXY", "type": "enum", "help": "速度源：3=GPS" },
+        { "param": "EK3_SRC1_POSZ", "type": "enum", "help": "高度源：1=气压 2=测距仪 3=GPS" },
+        { "param": "EK3_SRC1_YAW", "type": "enum", "help": "航向源：1=罗盘 2=GPS 3=GPS+罗盘" }
+      ]
+    },
+    {
+      "title": "GPS 置信",
+      "items": [
+        { "param": "EK3_GPS_CHECK", "type": "bitmask", "help": "解锁前的 GPS 检查项，全开最严格" },
+        { "param": "EK3_GPS_TYPE", "type": "enum", "help": "0=3D 速度 1=3D 2=2D 3=不用 GPS" },
+        { "param": "EK3_GPS_VACC_MAX", "type": "number", "unit": "m", "min": 0, "max": 10, "help": "速度精度门限" },
+        { "param": "EK3_POSNE_M_NSE", "type": "number", "min": 0.1, "max": 5, "help": "水平位置噪声，调大更信任 GPS" }
+      ]
+    },
+    {
+      "title": "误差门限",
+      "items": [
+        { "param": "EK3_ERR_THRESH", "type": "number", "min": 0.1, "max": 5, "help": "创新误差超这个值就切降级模式" },
+        { "param": "EK3_VELNE_M_NSE", "type": "number", "min": 0.1, "max": 5 },
+        { "param": "EK3_VELD_M_NSE", "type": "number", "min": 0.1, "max": 5 },
+        { "param": "EK3_ALT_M_NSE", "type": "number", "min": 0.1, "max": 50 },
+        { "param": "EK3_MAG_M_NSE", "type": "number", "min": 0.01, "max": 1 }
+      ]
+    },
+    {
+      "title": "航向",
+      "items": [
+        { "param": "EK3_YAW_M_NSE", "type": "number", "min": 0.01, "max": 1, "help": "航向噪声，罗盘受扰时调大" },
+        { "param": "EK3_MAG_CAL", "type": "enum", "help": "罗盘校准模式，3=改航向后有时需要重置" },
+        { "param": "EK3_MAG_MASK", "type": "bitmask", "help": "用哪几个罗盘" }
+      ]
+    }
+  ]
+}

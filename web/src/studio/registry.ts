@@ -333,6 +333,15 @@ export const PANELS: readonly PanelSpec[] = [
     description: 'LOG_* 后端/位掩码/缓冲'
   },
   {
+    type: 'def-ekf',
+    title: 'EKF3 状态估计',
+    defaultConfig: { def: 'ekf' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'EK3 核心开关 / 数据源 / GPS 置信 / 误差门限 / 航向（常用 23 项，完整 87 项去参数面板搜）'
+  },
+  {
     type: 'panel',
     title: '面板（可选定义）',
     // 保留这个通用入口：放了所有定义的下拉，方便临时切换
