@@ -219,6 +219,11 @@
     if (cond.eq !== undefined) return v === Number(cond.eq);
     if (cond.neq !== undefined) return v !== Number(cond.neq);
     if (cond.in !== undefined) return cond.in.some((x) => v === Number(x));
+    if (cond.bit !== undefined) {
+      const want = cond.bitIs ?? 1;
+      const got = ((Math.trunc(v) >> cond.bit) & 1) === 1 ? 1 : 0;
+      return got === want;
+    }
     if (cond.gt !== undefined) return v > cond.gt;
     if (cond.lt !== undefined) return v < cond.lt;
     return true;

@@ -36,6 +36,17 @@ export interface CondDef {
   in?: (number | string)[];
   gt?: number;
   lt?: number;
+  /**
+   * **按位判断**：检查 param 的第 bit 位。
+   *
+   * 为什么需要这个操作符：位掩码类参数（FENCE_TYPE / BATT_MONITOR / FS_OPTIONS）
+   * 的依赖关系本质是"某一位开没开"，用 eq/neq 表达只能穷举所有组合。
+   * 例：围栏半径只在 "FENCE_TYPE 的 bit0（圆形围栏）开着" 时才有意义，
+   * 而 FENCE_TYPE 可能是 1 / 3 / 5 / 7 …（任意组合），没法用 neq 0 表达。
+   */
+  bit?: number;
+  /** bit 位的期望值，默认 1（开着） */
+  bitIs?: 0 | 1;
 }
 
 /**

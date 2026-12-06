@@ -609,7 +609,7 @@ conflicts?: RequireDef[];  // 满足则拒绝（互斥）
 | 类型定义 | ✅ |
 | 四个写入路径的 guard | ✅ |
 | 拒绝时的原文提示 | ✅ |
-| **真实场景触发** | ❌ **一次都没有** |
+| **真实场景触发** | ✅ **已触发（见下）** |
 
 > 机制写好了但没用上，和"做了但没验证"是同一类问题。
 > 按纪律记在这里，不写进"已完成功能"。
@@ -623,3 +623,46 @@ conflicts?: RequireDef[];  // 满足则拒绝（互斥）
 
 > `FS_THR_ENABLE` / `FS_THR_VALUE` / `FS_GCS_ENABLE` / `FS_OPTIONS` 都在，
 > 只有 `FS_LONG_TIMEOUT` 不在。所以不是 pdef 缺整类，是这一个参数被改名/删除了。
+### 补充：加上按位判断后，requires 真的用上了（2026-12-07）
+
+`CondDef` 新增两个字段：
+
+```ts
+bit?: number;      // 检查第几位
+bitIs?: 0 | 1;     // 期望值，默认 1
+```
+
+**为什么必须有**：位掩码类参数的依赖本质是"某一位开没开"。
+围栏半径只在 `FENCE_TYPE` 的 bit0（圆形围栏）开着时才有意义，
+而 `FENCE_TYPE` 可能是 1/3/5/7（任意组合），`neq 0` 表达不了。
+
+然后新建了 `defs/fence.json`，把围栏参数搬进 DSL 并用上它。
+
+### 实测拦截
+
+把 `FENCE_TYPE` 从 7 改成 6（关掉 bit0）后，尝试写 `FENCE_RADIUS=123`：
+
+```
+FENCE_RADIUS · Circular Fence Radius · m · 应用 ·
+  校验：FENCE_TYPE 没有打开「圆形围栏」（bit0）。
+        半径写下去不会生效——先去上面把圆形围栏勾上。
+```
+
+**写入被拒，且给出了可操作的下一步。** 测完已把两个参数恢复（7 / 150）。
+
+### 顺带发现一个元数据问题
+
+`FENCE_TYPE` 的位标签渲染出来是 pdef 的版本：
+
+```
+bit0 Max altitude
+bit1 Circle Centered on Home
+bit2 Inclusion/Exclusion Circles+Polygon
+```
+
+而 ArduPilot 4.x 实际的位定义是 **bit0 圆形 / bit1 多边形 / bit2 高度 / bit5 自动启用**。
+
+> 也就是说 `data/apm.pdef.xml` 里这一条**与固件不符**（大概率是旧版 pdef）。
+> 我在 fence.json 里写的 help 文本是对的，但位标签来自 pdef，所以两个并存看起来矛盾。
+> **没有修**：pdef 是外部数据，改成手写会失去"以官方文档为准"的意义。
+> 记在这里，等换一份匹配的 pdef 再对齐。

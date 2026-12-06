@@ -267,6 +267,15 @@ export const PANELS: readonly PanelSpec[] = [
     description: '声明式面板：compass（defs/compass.json）'
   },
   {
+    type: 'def-fence',
+    title: '围栏（参数）',
+    defaultConfig: { def: 'fence' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'FENCE_* 参数 + 按位依赖校验（半径需要 bit0、高度需要 bit2）'
+  },
+  {
     type: 'def-airspeed',
     title: '空速计',
     defaultConfig: { def: 'airspeed' },

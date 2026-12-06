@@ -1,0 +1,88 @@
+{
+  "id": "fence",
+  "title": "围栏（参数）",
+  "vehicle": "ArduCopter",
+  "danger": "围栏默认是**关闭**的（FENCE_ENABLE=0）。填了半径/高度也不会生效。改完务必在地图上确认围栏圈的位置，再做一次越界测试（拆桨）。",
+  "groups": [
+    {
+      "title": "总开关",
+      "items": [
+        { "param": "FENCE_ENABLE", "type": "bool", "help": "必须打开，否则下面全部不生效" },
+        {
+          "param": "FENCE_TYPE",
+          "type": "bitmask",
+          "help": "bit0 圆形 / bit1 多边形 / bit2 高度 / bit5 自动启用"
+        },
+        { "param": "FENCE_ACTION", "type": "enum" }
+      ]
+    },
+    {
+      "title": "圆形围栏",
+      "items": [
+        {
+          "param": "FENCE_RADIUS",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 10000,
+          "requires": [
+            {
+              "param": "FENCE_TYPE",
+              "bit": 0,
+              "reason": "FENCE_TYPE 没有打开「圆形围栏」（bit0）。半径写下去不会生效——先去上面把圆形围栏勾上。",
+              "cond": { "param": "FENCE_ENABLE", "neq": 0 }
+            }
+          ]
+        },
+        {
+          "param": "FENCE_MARGIN",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 100,
+          "requires": [
+            {
+              "param": "FENCE_TYPE",
+              "bit": 0,
+              "reason": "同上：只有圆形围栏启用时容差才有意义。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "高度围栏",
+      "items": [
+        {
+          "param": "FENCE_ALT_MAX",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 10000,
+          "requires": [
+            {
+              "param": "FENCE_TYPE",
+              "bit": 2,
+              "reason": "FENCE_TYPE 没有打开「高度围栏」（bit2）。高度上限写下去不会生效。",
+              "cond": { "param": "FENCE_ENABLE", "neq": 0 }
+            }
+          ]
+        },
+        {
+          "param": "FENCE_ALT_MIN",
+          "type": "number",
+          "unit": "m",
+          "min": -100,
+          "max": 10000,
+          "requires": [
+            {
+              "param": "FENCE_TYPE",
+              "bit": 2,
+              "reason": "同上：只有高度围栏启用时下限才有意义。"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
