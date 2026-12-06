@@ -226,7 +226,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             .and_then(|x| x.as_str())
                             .is_some_and(|t| t.starts_with("params."))
                         {
+                            // 不在这里静默 continue：未鉴权的情况由下面统一的前置检查
+                            // 回 auth_failed（否则前端只看到"发了没反应"）。
                             if !authed {
+                                let out = json!({"type":"error","code":"auth_failed",
+                                    "message":"需要先发送 auth 帧"});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() {
+                                    break;
+                                }
                                 continue;
                             }
                             let Some(handle) = st.params.clone() else {
@@ -308,6 +315,24 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 }
                             }
                             continue;
+                        }
+
+                        // 未鉴权的请求一律明确回 auth_failed，而不是静默忽略。
+                        // 静默忽略会让前端"发了没反应"，用户分不清是缺 token、版本不匹配、
+                        // 还是服务端卡住了 —— 这与前面几处"看起来正常其实没做事"是同一类问题。
+                        {
+                            let ty = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                            if !authed && ty != "auth" && ty != "ping" {
+                                let out = json!({
+                                    "type": "error",
+                                    "code": "auth_failed",
+                                    "message": "需要先发送 auth 帧（{\"type\":\"auth\",\"token\":\"...\"}）"
+                                });
+                                if send_text(&mut socket, &out.to_string()).await.is_err() {
+                                    break;
+                                }
+                                continue;
+                            }
                         }
 
                         match v.get("type").and_then(|x| x.as_str()).unwrap_or("") {
