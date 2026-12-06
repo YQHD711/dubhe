@@ -12,6 +12,7 @@ web/.vite/
 /dist/
 desktop/target/
 desktop/gen/
+desktop/binaries/
 
 # 录制产物
 *.mcap
