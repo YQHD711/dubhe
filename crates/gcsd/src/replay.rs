@@ -111,7 +111,12 @@ pub fn load(path: &Path) -> Result<Clip> {
 
 /// 按原始时间轴回放。倍速 1.0，播完即停。
 pub async fn run(clip: Clip, hub: Arc<Hub>) {
-    info!(frames = clip.frames.len(), "开始回放");
+    info!(
+        frames = clip.frames.len(),
+        duration_s = clip.duration.as_secs_f32(),
+        topics = ?clip.topics,
+        "开始回放"
+    );
     let started = Instant::now();
     for (offset_ns, fields) in clip.frames {
         let target = Duration::from_nanos(offset_ns);
