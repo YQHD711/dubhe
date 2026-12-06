@@ -204,6 +204,35 @@ gcsd 从发 REQUEST_LIST 到收齐:  808 ms
 
 ---
 
+## 6.8 契约与实现的一致性（2026-12-06 全量核对）
+
+逐份契约提取 JSON 字段名，再 grep 实现里的同名帧，比对集合差。
+
+| 契约 | 结果 |
+|---|---|
+| `frames.md` | ✅ 布局 / MAGIC / KIND / `12+6*count` / 4 条规则逐条一致 |
+| `command.md` | ✅ queued(id,command) / ack(id,command,result) / error(code,message) |
+| `mission.md` | ✅ 修正 2 处（见下） |
+| `params.md` | ✅ 修正 1 处（idle） |
+| `replay.md` | ✅ 修正 2 处（`t` 而非 `position_s`；补 `replay.state`） |
+| `log.md` | ✅ 一致 |
+
+**修正的五处**（代码都没错，全是文档写错）：
+
+| 契约 | 原来写的 | 实际 |
+|---|---|---|
+| `replay.md` | `replay.seek {position_s}` | `{t}` |
+| `replay.md` | 没定义 `replay.state` | seek/rate 的即时回执就是它 |
+| `mission.md` | `mission.items` 带 `home` | 不带，前端从 `items[0]` 取 |
+| `mission.md` | `mission.error` code 少 `bad_request` | 坐标越界时返回它 |
+| `params.md` | stage 无 `idle` | 有，且**不能**映射成 fetching |
+
+> 这类问题的危险在于：**照着契约写探针会得到假通过**。
+> `replay.seek` 那个就是——用 `position_s` 发请求，实现读 `t` 得到 0，
+> 于是所有 seek 都落回起点，而我当时以为"负数被正确夹紧"。
+
+---
+
 ## 7. 明确**没有**验证的（不要当成通过）
 
 | 项 | 缺什么 | 影响 |
