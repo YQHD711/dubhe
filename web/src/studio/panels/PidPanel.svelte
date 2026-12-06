@@ -47,6 +47,11 @@
 
   let axes = $state<Axis[]>([]);
   let loaded = $state(false);
+  /**
+   * 有元数据但一个值都没读到 —— 实际会发生（没连飞控 / 参数还没推完）。
+   * 这时滑块会渲染在默认位置，看起来像"飞控里的值是 0.2"，其实不是。
+   */
+  let valueMissing = $state(false);
 
   /** 从 pdef 取范围；取不到就给一个保守区间并标出来 */
   function rangeOf(param: string): { min: number; max: number; step: number; fromPdef: boolean } {
@@ -88,6 +93,9 @@
     }
     axes = out;
     loaded = out.some((a) => a.rows.length > 0);
+    // 全部行的 value 都是 null -> 有定义但没值
+    const allRows = out.flatMap((a) => a.rows);
+    valueMissing = loaded && allRows.length > 0 && allRows.every((r) => r.value === null);
   }
 
   function onSlide(row: Row, v: number): void {
@@ -118,6 +126,12 @@
   </div>
 
   <div class="warn">每次只改**一个**轴、**一项**，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。</div>
+
+  {#if valueMissing}
+    <div class="warn">
+      参数定义已就绪，但**还没从飞控读到值**（滑块位置不代表当前值）。 检查链路是否连通，或等参数推完再拖。
+    </div>
+  {/if}
 
   {#if !loaded}
     <!-- 与围栏面板同理：loaded 的判断是「pdef 里有 ATC_RAT_* 就算 loaded」，

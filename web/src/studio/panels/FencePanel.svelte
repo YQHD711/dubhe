@@ -94,6 +94,14 @@
     };
   });
 
+  /**
+   * 表单能显示（有 pdef 元数据）但**一个值都没读到**。
+   *
+   * 这是实际会发生的情况：没连飞控、或链路刚起来参数还没推。
+   * 界面上会渲染出完整表单但每项都是 `—`——不说一句用户会以为是读数失败。
+   */
+  const valueMissing = $derived(ready && rows.every((r) => r.value === null));
+
   const enabled = $derived((getParamValue('FENCE_ENABLE') ?? 0) > 0.5);
   const radius = $derived(getParamValue('FENCE_RADIUS') ?? 0);
 </script>
@@ -105,7 +113,13 @@
     {#if enabled && radius > 0}<span class="dim">半径 {radius.toFixed(0)} m</span>{/if}
   </div>
 
-  {#if !enabled}
+  {#if valueMissing}
+    <div class="warn">
+      参数定义已就绪，但**还没从飞控读到值**（下面每项都显示 —）。 检查链路是否连通，或等参数推完。
+    </div>
+  {/if}
+
+  {#if !enabled && !valueMissing}
     <div class="warn">
       围栏**未启用**。设了半径/高度也不会生效——必须把「总开关」改成 1。 很多人以为填完参数就自动生效，实际上
       FENCE_ENABLE=0 时飞控完全不看这些值。
