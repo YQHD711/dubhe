@@ -29,6 +29,15 @@
 { "type": "replay.state", "playing": true, "position_s": 3.21, "rate": 2.0 }
 ```
 
+> **字段名是 `t`，不是 `position_s`**（2026-12-06 修正）。实现读 `t`（秒），前端也发 `t`；
+> 本文档曾误写成 `position_s`，导致按文档写探针的人**所有 seek 都被当成 t=0**。
+
+### `replay.state` —— seek / rate 的即时回执
+
+```json
+{ "type": "replay.state", "playing": false, "position_s": 4.02, "rate": 1.0 }
+```
+
 ### `replay.progress` —— 1 Hz 心跳
 ```json
 { "type": "replay.progress", "position_s": 4.02, "duration_s": 7.8, "playing": true, "rate": 2.0 }
