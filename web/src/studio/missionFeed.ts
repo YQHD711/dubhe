@@ -116,6 +116,32 @@ export function paramLabels(command: number): [string, string, string, string] {
   return PARAM_LABELS[command] ?? ['', '', '', ''];
 }
 
+/**
+ * 这个动作到底读不读经纬度 / 高度。
+ *
+ * 依据 ArduPilot 的 mission 处理逻辑：
+ *   20 RTL        用 home，不读本条坐标
+ *   21 LAND       在原地降落，不读坐标也不读高度
+ *   177 JUMP      只是跳转，不读坐标
+ *   22 TAKEOFF    原地起飞：经纬度不读（用当前位置），但**高度要读**
+ *   其余（16/17/18/19/82）都读坐标
+ *
+ * 为什么要在 UI 上禁掉：不禁的话用户会改经纬度、发现飞机没去，
+ * 然后怀疑是地面站没写进去 —— 实际是飞控根本不看这两个字段。
+ */
+export function coordsUsed(command: number): { lat: boolean; lon: boolean; alt: boolean } {
+  switch (command) {
+    case 20:
+    case 21:
+    case 177:
+      return { lat: false, lon: false, alt: false };
+    case 22:
+      return { lat: false, lon: false, alt: true };
+    default:
+      return { lat: true, lon: true, alt: true };
+  }
+}
+
 let transport: ((text: string) => boolean) | null = null;
 
 export function setMissionTransport(fn: ((text: string) => boolean) | null): void {

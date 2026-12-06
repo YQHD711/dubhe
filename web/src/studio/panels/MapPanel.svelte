@@ -26,6 +26,7 @@
     diffWithRemote,
     missionState,
     moveWaypoint,
+    coordsUsed,
     paramLabels,
     patchWaypoint,
     removeWaypoint,
@@ -98,10 +99,34 @@
     hasHome: false,
     // **必须在这里放一份**：missionState.local 是普通对象，{#each} 遍历它不会响应变化。
     // 症状是标题计数在变、列表却一直是空的（第一版就是这样）。
-    items: [] as { seq: number; command: number; alt: number; lat: number; lon: number }[]
+    items: [] as { seq: number; command: number; alt: number; lat: number; lon: number }[],
+    selectedItem: null as null | {
+      seq: number;
+      command: number;
+      frame: number;
+      lat: number;
+      lon: number;
+      alt: number;
+      param1: number;
+      param2: number;
+      param3: number;
+      param4: number;
+      current: boolean;
+      autocontinue: boolean;
+    }
   });
 
-  const selectedItem = $derived(selected > 0 ? (missionState.local.find((x) => x.seq === selected) ?? null) : null);
+  /**
+   * 当前选中的航点。
+   *
+   * **不能写成 $derived(missionState.local.find(...))**：missionState 是普通对象，
+   * $derived 追踪不到它的变化，改动作/改参数后卡片不会刷新
+   * （实测：动作从 16 切到 20，卡片上的输入框仍然可编辑）。
+   * 所以由 refresh() 显式同步到 snap 里。
+   */
+  const selectedItem = $derived(snap.selectedItem);
+  /** 当前动作是否读经纬度/高度（RTL/LAND/JUMP 不读，TAKEOFF 只读高度） */
+  const coordUse = $derived(coordsUsed(selectedItem?.command ?? 16));
 
   function pushMission(): void {
     if (map === null) return;
@@ -147,7 +172,12 @@
         alt: x.alt,
         lat: x.lat,
         lon: x.lon
-      }))
+      })),
+      // 深拷贝一份：直接引用原对象的话，改属性不会触发 Svelte 更新
+      selectedItem: (() => {
+        const hit = missionState.local.find((x) => x.seq === selected);
+        return hit === undefined ? null : { ...hit };
+      })()
     };
     selected = missionState.selected;
     const it = selectedItem;
@@ -185,6 +215,9 @@
     m.onSelectWaypoint = (seq: number) => {
       missionState.selected = seq;
       selected = seq;
+      // 必须 refresh：snap.selectedItem 是 refresh() 里同步的，
+      // 少了这一步点地图上的航点不会弹出卡片。
+      refresh();
     };
     m.onDeleteWaypoint = (seq: number) => {
       removeWaypoint(seq);
@@ -428,11 +461,15 @@
               ×
             </button>
           </div>
-          <label class="wc-row">
+          {#if !coordUse.lat}
+            <div class="wc-hint">这个动作不用经纬度（用 home 或当前位置），改了不起作用</div>
+          {/if}
+          <label class="wc-row" class:off={!coordUse.lat}>
             <span>纬度</span>
             <input
               type="text"
               inputmode="decimal"
+              disabled={!coordUse.lat}
               value={latDraft}
               oninput={(e) => (latDraft = (e.currentTarget as HTMLInputElement).value)}
               onkeydown={(e) => {
@@ -440,11 +477,12 @@
               }}
             />
           </label>
-          <label class="wc-row">
+          <label class="wc-row" class:off={!coordUse.lon}>
             <span>经度</span>
             <input
               type="text"
               inputmode="decimal"
+              disabled={!coordUse.lon}
               value={lonDraft}
               oninput={(e) => (lonDraft = (e.currentTarget as HTMLInputElement).value)}
               onkeydown={(e) => {
@@ -452,11 +490,12 @@
               }}
             />
           </label>
-          <label class="wc-row">
+          <label class="wc-row" class:off={!coordUse.alt}>
             <span>高度</span>
             <input
               type="text"
               inputmode="decimal"
+              disabled={!coordUse.alt}
               value={altDraft}
               oninput={(e) => (altDraft = (e.currentTarget as HTMLInputElement).value)}
               onkeydown={(e) => {
@@ -819,6 +858,15 @@
   .wc-row > i {
     color: #6c8399;
     font-style: normal;
+  }
+  .wc-hint {
+    font-size: 10px;
+    color: #d9a441;
+    background: #2a2113;
+    border: 1px solid #4a3a1d;
+    border-radius: 3px;
+    padding: 3px 5px;
+    line-height: 1.35;
   }
   .wc-row.off > input,
   .wc-row.off > span,
