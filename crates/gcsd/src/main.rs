@@ -347,6 +347,20 @@ fn send_mission_tx(
     tx: &mission::transfer::MissionTx,
 ) {
     let msg = mission_link::to_mavlink(tx, 1, 0);
+    // 诊断用：把要发的东西打出来，否则"上传成功但坐标变 0"这种问题无从定位
+    match &msg {
+        mav_core::MavMessage::MISSION_ITEM_INT(d) => tracing::info!(
+            seq = d.seq, x = d.x, y = d.y, z = d.z, cmd = ?d.command, frame = ?d.frame,
+            "tx MISSION_ITEM_INT"
+        ),
+        mav_core::MavMessage::MISSION_COUNT(d) => {
+            tracing::info!(count = d.count, "tx MISSION_COUNT")
+        }
+        mav_core::MavMessage::MISSION_REQUEST_INT(d) => {
+            tracing::debug!(seq = d.seq, "tx MISSION_REQUEST_INT")
+        }
+        _ => {}
+    }
     let sender = session.sender();
     let hub = hub.clone();
     let _ = sender.try_send(msg);
@@ -430,6 +444,7 @@ async fn pump(
     let mut mission_rx: Option<tokio::sync::mpsc::Receiver<server::mission_cmd::MissionCmd>> =
         Some(mrx);
     let mut downloader: Option<mission::transfer::Downloader> = None;
+    let mut uploader: Option<mission::transfer::Uploader> = None;
     let mut mission_cached: mission::Mission = mission::Mission::new();
 
     // ---- 参数写入（阶段 2）----
@@ -466,8 +481,28 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
-                        // ---- 任务消息（阶段 3 下载）----
-                        if let (Some(d), Some(m)) =
+                        // ---- 任务消息（阶段 3）：上传优先，因为只有上传时飞控才会 Request ----
+                        if let (Some(u), Some(m)) =
+                            (uploader.as_mut(), mission_link::from_mavlink(&f.msg))
+                        {
+                            match u.on_message(m) {
+                                Ok(Some(tx)) => send_mission_tx(&session, &hub, &tx),
+                                Ok(None) => {
+                                    hub.broadcast_control(
+                                        serde_json::json!({"type":"mission.progress","dir":"upload",
+                                         "received":mission_cached.items.len(),"total":mission_cached.items.len(),
+                                         "stage":"done"}).to_string());
+                                    uploader = None;
+                                }
+                                Err(e) => {
+                                    warn!(error = %e, "任务上传失败");
+                                    hub.broadcast_control(
+                                        serde_json::json!({"type":"mission.error","code":"rejected",
+                                         "message":e}).to_string());
+                                    uploader = None;
+                                }
+                            }
+                        } else if let (Some(d), Some(m)) =
                             (downloader.as_mut(), mission_link::from_mavlink(&f.msg))
                         {
                             match d.on_message(m) {
@@ -516,8 +551,24 @@ async fn pump(
             cmd = async { mission_rx.as_mut().expect("checked").recv().await }, if mission_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
                 match cmd {
+                    server::mission_cmd::MissionCmd::Upload(items) => {
+                        // 下载与上传互斥：同一时刻只允许一个任务传输（proto/mission.md §7）
+                        if downloader.is_some() || uploader.is_some() {
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"mission.error","code":"busy",
+                                 "message":"已有任务传输在进行"}).to_string());
+                        } else {
+                            let mut u = mission::transfer::Uploader::with_items(items);
+                            let tx = u.start();
+                            send_mission_tx(&session, &hub, &tx);
+                            uploader = Some(u);
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"mission.progress","dir":"upload",
+                                 "received":0,"total":0,"stage":"running"}).to_string());
+                        }
+                    }
                     server::mission_cmd::MissionCmd::Download => {
-                        if downloader.is_some() {
+                        if downloader.is_some() || uploader.is_some() {
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.error","code":"busy",
                                  "message":"已有任务传输在进行"}).to_string());

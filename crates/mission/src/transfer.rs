@@ -188,6 +188,21 @@ pub struct Uploader {
 
 impl Uploader {
     pub fn with_items(mut items: Vec<Waypoint>) -> Self {
+        // **ArduPilot 的 mission index 0 是 home，不允许写入**：
+        // AP_Mission::replace_cmd 在 index==0 时直接 return true 而不写存储
+        // （AP_Mission.cpp:529-533，注释原话 "Writing index zero is not allowed, it must be home"）。
+        //
+        // 后果：不补占位的话，用户上传的**第一个航点会被静默丢弃**，而且飞控照回
+        // MAV_MISSION_ACCEPTED —— 界面显示"上传成功"，下载回来却发现第一条坐标变成 0。
+        // 这是实测踩到的（见 PITFALLS A7）。
+        //
+        // 统一补一条 home 占位：seq=0 给飞控忽略，真实航点从 seq=1 开始。
+        if !items.is_empty() {
+            let mut home = items[0].clone();
+            home.command = 16; // NAV_WAYPOINT，内容无所谓（飞控不写）
+            home.current = false;
+            items.insert(0, home);
+        }
         // 序号必须连续，飞控按 seq 要，断了会卡住
         for (i, w) in items.iter_mut().enumerate() {
             w.seq = i as u16;
@@ -199,6 +214,11 @@ impl Uploader {
             retries: 0,
             last_ack: None,
         }
+    }
+
+    /// 实际会写入飞控的航点数（不含 seq=0 的 home 占位）。
+    pub fn effective_len(&self) -> usize {
+        self.items.len().saturating_sub(1)
     }
 
     pub fn start(&mut self) -> MissionTx {
@@ -320,16 +340,24 @@ mod tests {
     }
 
     #[test]
+    fn upload_inserts_home_placeholder_at_seq_zero() {
+        // ArduPilot 会丢弃 index 0 的写入，所以真实航点必须从 1 开始
+        let u = Uploader::with_items(vec![wp(0), wp(1)]);
+        assert_eq!(u.effective_len(), 2);
+    }
+
+    #[test]
     fn upload_waits_for_fc_to_request() {
-        let mut u = Uploader::with_items(vec![wp(5), wp(9)]); // 序号会被重排成 0,1
-        assert_eq!(u.start(), MissionTx::Count { count: 2 });
-        let tx = u.on_message(MissionMsg::Request { seq: 0 }).unwrap();
-        match tx {
-            Some(MissionTx::Item { item }) => assert_eq!(item.seq, 0),
-            other => panic!("期望 Item，得到 {other:?}"),
+        let mut u = Uploader::with_items(vec![wp(5), wp(9)]);
+        // 2 个真实航点 + 1 条 home 占位 = 3
+        assert_eq!(u.start(), MissionTx::Count { count: 3 });
+        for seq in 0..3u16 {
+            let tx = u.on_message(MissionMsg::Request { seq }).unwrap();
+            match tx {
+                Some(MissionTx::Item { item }) => assert_eq!(item.seq, seq),
+                other => panic!("期望 Item，得到 {other:?}"),
+            }
         }
-        let tx = u.on_message(MissionMsg::Request { seq: 1 }).unwrap();
-        assert!(matches!(tx, Some(MissionTx::Item { .. })));
         let tx = u
             .on_message(MissionMsg::Ack { kind: ACK_ACCEPTED })
             .unwrap();
@@ -343,6 +371,7 @@ mod tests {
         let mut u = Uploader::with_items(vec![wp(0)]);
         u.start();
         u.on_message(MissionMsg::Request { seq: 0 }).unwrap();
+        u.on_message(MissionMsg::Request { seq: 1 }).unwrap();
         let err = u.on_message(MissionMsg::Ack { kind: 4 }).unwrap_err(); // MAV_MISSION_INVALID_SEQUENCE
         assert!(err.contains("被拒"), "{err}");
         assert!(u.is_failed());

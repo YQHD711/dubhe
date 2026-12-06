@@ -331,14 +331,20 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 }
                             }
                             // ---- 任务（阶段 3）----
-                            "mission.download" | "mission.current" => {
+                            "mission.download" | "mission.current" | "mission.upload" => {
                                 if !authed { continue }
-                                let cmd = if v.get("type").and_then(|x| x.as_str())
-                                    == Some("mission.download")
-                                {
-                                    crate::mission_cmd::MissionCmd::Download
-                                } else {
-                                    crate::mission_cmd::MissionCmd::Current
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                let cmd = match kind {
+                                    "mission.download" => crate::mission_cmd::MissionCmd::Download,
+                                    "mission.upload" => match crate::mission_cmd::parse_items(&v) {
+                                        Ok(items) => crate::mission_cmd::MissionCmd::Upload(items),
+                                        Err(e) => {
+                                            let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                            continue;
+                                        }
+                                    },
+                                    _ => crate::mission_cmd::MissionCmd::Current,
                                 };
                                 if let Err(code) = st.hub.submit_mission(cmd) {
                                     let msg = match code.as_str() {

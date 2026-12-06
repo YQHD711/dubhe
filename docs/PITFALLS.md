@@ -52,6 +52,29 @@ rx 从 **1 msg/s 变成 78 msg/s**。
 **还有**：ArduPilot 的 `cap_message_interval()` 会夹紧最高频率。请求 50 Hz 实测拿到
 约 28 Hz（`attitude_age` ≈ 0.036 s），属正常，不要以为是 bug。
 
+### A7. **任务 index 0 是 home，飞控会静默丢弃对它的写入**（2026-12-06 实测 + 源码证据）
+
+`AP_Mission::replace_cmd`（`libraries/AP_Mission/AP_Mission.cpp:529-533`）里写着：
+
+```cpp
+// Writing index zero is not allowed, it must be home
+if (index == 0) {
+    // Really should be returning false in this case, but in order to not break things we return true
+    return true;
+}
+```
+
+**它会撒谎说成功。** 后果：
+
+- 上传 `seq=0` 的航点被丢掉，但飞控回 `MAV_MISSION_ACCEPTED`
+- 界面显示“上传成功”，下载回来发现**第一条坐标变成 0**（或者少一条）
+- 实测症状：上传 2 条，下载回 2 条，但 `#0` 是 `(0,0)` 而 `#1` 正确
+
+**正确做法**：上传时在 seq=0 放一个 home 占位（内容随意，飞控不写），
+真实航点从 **seq=1** 开始。下载同理：seq=0 是 home，比对要从 1 起。
+
+**验收脚本必须按这个偏移比对**，否则永远差一条。
+
 ---
 
 ## B. 单位与坐标（最容易错，错了不报错只是数据全偏）
