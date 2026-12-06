@@ -268,6 +268,37 @@ pub async fn start_websocket(&self, host: &str, port: u16) -> Result<u16, Record
 
 **全部抄自 `ws-spec.md` 原文，逐条给行号。** 走 SDK 时这些不是实现任务，而是**验收清单**——抓包或日志对不上就说明接错了。
 
+> ### ⚠ 实测修正（2026-12-06，跑在 SDK 0.32.1 上）
+>
+> 下面这些是**实测数字**，与旧 `ws-spec.md` 不一致的地方以实测为准：
+>
+> | 项 | ws-spec.md 说 | **SDK 0.32.1 实测** |
+> |---|---|---|
+> | 子协议名 | `foxglove.websocket.v1` | **`foxglove.sdk.v1` / `foxglove.sdk.v1.1`**（`src/websocket/handshake.rs:6-7`），客户端发两个时服务端选 `.v1.1` |
+> | 说错子协议 | 未说明 | 服务端回 **`HTTP 400 Missing expected sec-websocket-protocol header`**，不是静默断开 |
+> | `serverInfo.capabilities` | 可选能力数组 | `[]`（空——我们是只读端点，不开 clientPublish/services/parameters） |
+> | advertise 的 `schema` | 字符串 | **空**（WS 端点：`schemaLen=0`、`schemaName=undefined`） |
+> | MCAP 里的 schema | — | **有**：`rgcs.Telemetry` / `rgcs.LinkStatus`，`encoding=jsonschema`（`python scripts/mcap-info.py --json` 实测） |
+> | 数据频率 | 协议不规定 | `/gcs/telemetry` 实测 **10 Hz**（与 `--record` 采样率一致） |
+>
+> 用 `scripts/foxglove-probe.mjs` 可复现：
+> ```text
+> [ok] open, subprotocol = foxglove.sdk.v1.1
+> [ok] serverInfo: {"name":"rgcs","capabilities":[],"sessionId":"1796541420532"}
+> [ok] advertise channel id=2 topic=/gcs/status encoding=json schemaLen=0
+> [ok] advertise channel id=1 topic=/gcs/telemetry encoding=json schemaLen=0
+> messageData received: 40 {"2":40}
+> RESULT: PASS
+> ```
+>
+> **这意味着三件事**：
+> 1. 想手写兼容端，必须用 SDK 的子协议名，不是 spec 里的那个；
+> 2. **两条 sink 的 schema 行为不一致**：MCAP 文件里 schema 齐全（`rgcs.Telemetry` + jsonschema），
+>    但 WS 的 `advertise` 里 schema 是空的。也就是说——**归档能被 Schema 面板看懂，实时流不能**。
+> 3. 要让实时流也带 schema，得改用带 schema 的通道构造方式（`Channel::new` + `Encode` 派生，
+>    或显式给 jsonschema 字符串），而不是 `LazyRawChannel`。
+>    这是当前的真实缺口，不是笔误。
+
 ### 6.1 握手与子协议
 
 | 项 | 原文 | 内容 |

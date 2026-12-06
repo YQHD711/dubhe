@@ -12,7 +12,11 @@
 const url = process.argv[2] || "ws://127.0.0.1:8765";
 const ms = Number(process.argv[3] || 4000);
 
-const ws = new WebSocket(url, ["foxglove.websocket.v1"]);
+// ⚠ 子协议名不是 ws-spec.md 里那个 "foxglove.websocket.v1"。
+// Foxglove SDK 0.32 用的是 "foxglove.sdk.v1" / "foxglove.sdk.v1.1"
+// （见 foxglove-0.32.1/src/websocket/handshake.rs:6-7）。
+// 用错了服务端会直接回 400 "Missing expected sec-websocket-protocol header"。
+const ws = new WebSocket(url, ["foxglove.sdk.v1", "foxglove.sdk.v1.1"]);
 ws.binaryType = "arraybuffer";
 
 const OP = { MESSAGE_DATA: 0x01, TIME: 0x02 };

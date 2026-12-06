@@ -194,15 +194,13 @@ impl MavSession {
             tasks.push(tokio::spawn(heartbeat::run(tx, period)));
         }
 
-        let session = Self {
+        Self {
             tx: out_tx,
             rx: in_tx,
             version,
             counters,
             tasks,
-        };
-
-        session
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Frame> {

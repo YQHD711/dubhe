@@ -33,8 +33,12 @@
 
 | topic | message encoding | schema encoding | schemaName | 用途 |
 |---|---|---|---|---|
-| `/gcs/telemetry` | `json` | `jsonschema` | `rgcs.Telemetry` | 遥测数值字段 |
-| `/gcs/status` | `json` | `jsonschema` | `rgcs.LinkStatus` | 链路状态变化 |
+| `/gcs/telemetry` | `json` | **空（实测）** | **空（实测）** | 遥测数值字段 |
+| `/gcs/status` | `json` | **空（实测）** | **空（实测）** | 链路状态变化 |
+
+> **实测修正**：`LazyRawChannel` 不挂 schema，advertise 里 `schema` 为空字符串、`schemaName` 为 `undefined`
+> （2026-12-06 用 `scripts/foxglove-probe.mjs` 在 SDK 0.32.1 上验证）。
+> 设计意图曾是 `jsonschema`；要落地它必须改用带 schema 的通道构造方式。当前状态：**无 schema**。
 
 常量出处（`crates/recorder/src/lib.rs`）：
 

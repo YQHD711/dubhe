@@ -1,0 +1,24 @@
+[package]
+name = "recorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+telemetry = { workspace = true }
+foxglove = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# 测试要真的把文件读回来：foxglove 内部就是用 mcap crate 写的，
+# 这里直接用它读，保证读回的是"外部读者眼中的文件"，不是 SDK 自说自话。
+mcap = "0.26"
+tempfile = "3"

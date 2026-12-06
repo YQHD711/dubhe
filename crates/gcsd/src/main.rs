@@ -50,6 +50,14 @@ struct Args {
     /// 断线重连间隔（秒）
     #[arg(long, default_value_t = 3.0)]
     reconnect_delay: f64,
+
+    /// MCAP 录制输出路径（.mcap）。给了就录：10 Hz 落一帧遥测全量快照 + 链路状态。
+    #[arg(long, value_name = "PATH")]
+    record: Option<PathBuf>,
+
+    /// 起 Foxglove Studio 的实时数据源（默认关闭）。例：127.0.0.1:8765
+    #[arg(long, value_name = "ADDR")]
+    foxglove_listen: Option<SocketAddr>,
 }
 
 #[tokio::main]
@@ -73,6 +81,11 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let hub = Hub::new(4096);
+
+    // ---- 录制 / Foxglove 实时数据源（可选）----
+    // 必须在链路任务之前建好：链路一起来就会广播 status 控制帧，
+    // 录制方要能收到第一条 "connecting"。
+    let recorder = start_recorder(&args, hub.clone()).await?;
 
     // ---- 链路任务 ----
     if args.synth {
@@ -124,8 +137,137 @@ async fn main() -> anyhow::Result<()> {
     if let Some(t) = &args.token {
         info!("已启用 token 鉴权（长度 {}）", t.len());
     }
+    // Ctrl+C 必须先把录制收尾：McapWriter 的 finish 才会写 footer，
+    // 少了它文件是坏的（Foxglove 打不开）。
+    if let Some(rec) = recorder {
+        tokio::spawn(async move {
+            wait_shutdown_signal().await;
+            {
+                info!("收到中断信号，正在收尾录制文件…");
+                match rec.finish() {
+                    Ok(s) => info!(
+                        written = s.written,
+                        dropped = s.dropped,
+                        bytes = s.file_bytes,
+                        clamped = s.clamped_timestamps,
+                        "录制已收尾"
+                    ),
+                    Err(e) => error!(error = %e, "录制收尾失败"),
+                }
+            }
+            std::process::exit(0);
+        });
+    }
+
     server::serve(cfg, hub).await?;
     Ok(())
+}
+
+/// 等到"要退出了"信号。
+///
+/// Windows 上 `tokio::signal::ctrl_c()` 只监听 CTRL_C_EVENT，
+/// 而终端里 Ctrl+Break（以及不少自动化脚本）发的是 CTRL_BREAK_EVENT，
+/// 只监听前者会让人按了 Ctrl+Break 之后进程被**直接杀掉**、录制文件缺 footer。
+async fn wait_shutdown_signal() {
+    #[cfg(windows)]
+    {
+        match tokio::signal::windows::ctrl_break() {
+            Ok(mut brk) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = brk.recv() => {}
+                }
+            }
+            Err(e) => {
+                warn!(error = %e, "注册 Ctrl+Break 处理器失败，只监听 Ctrl+C");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// 建 recorder，挂上 10 Hz 采样任务与链路状态转发任务。
+///
+/// 采样率 10 Hz 是**调用方的决定**，recorder 本身不内建频率：
+/// * MCAP 是拿来回放/画曲线的，10 Hz 足以还原所有飞行曲线形态；
+/// * 比 server 的 20 Hz 推送低一档，消息数与体积直接减半；
+/// * 想更细就调这里，recorder 的接口（给一条写一条）不用变。
+async fn start_recorder(args: &Args, hub: Arc<Hub>) -> anyhow::Result<Option<recorder::Recorder>> {
+    let want_ws = args.foxglove_listen.is_some();
+    if args.record.is_none() && !want_ws {
+        return Ok(None);
+    }
+
+    let cfg = match &args.record {
+        Some(path) => recorder::RecorderConfig::new(path.clone()),
+        // 只做实时可视化，不落盘
+        None => recorder::RecorderConfig::live_only(),
+    }
+    .with_source(if args.synth {
+        "synth".to_string()
+    } else {
+        args.source.clone()
+    });
+
+    let rec = recorder::Recorder::create(cfg)?;
+    if let Some(path) = rec.path() {
+        info!(path = %path.display(), "MCAP 录制已开启（10 Hz 全量快照）");
+    }
+
+    // Foxglove Studio 实时数据源
+    if let Some(addr) = args.foxglove_listen {
+        let port = rec
+            .start_websocket(&addr.ip().to_string(), addr.port())
+            .await?;
+        info!(
+            "Foxglove 实时数据源: ws://{}:{}/（Studio 里加 Foxglove WebSocket 连接）",
+            addr.ip(),
+            port
+        );
+    }
+
+    // 遥测：10 Hz 全量快照
+    {
+        let handle = rec.handle();
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(100));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                let now = recorder::now_unix_ns();
+                // 编码发生在 hub 锁内，所以采样率必须低（10 Hz × 60 字段 ≈ 微秒级）。
+                // 想提高采样率就改成先在锁内拷出 (id, value)，再在锁外编码。
+                hub.set_fields(|st| {
+                    handle.record_aggregator(now, st);
+                })
+                .await;
+            }
+        });
+    }
+
+    // 链路状态：直接吃 server 的控制帧广播，不改动既有状态机逻辑
+    {
+        let handle = rec.handle();
+        let mut ctl = hub.subscribe_control();
+        tokio::spawn(async move {
+            loop {
+                match ctl.recv().await {
+                    Ok(json) => {
+                        handle.record_control(recorder::now_unix_ns(), &json);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
+    Ok(Some(rec))
 }
 
 /// 把一条链路上的消息泵进 hub，直到链路失效。

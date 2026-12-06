@@ -8,6 +8,7 @@ members = [
     "crates/mission",
     "crates/logparse",
     "crates/server",
+    "crates/recorder",
     "crates/gcsd",
 ]
 
@@ -39,6 +40,11 @@ thiserror = "2.0.21"
 anyhow = "1.0.105"
 bytes = "1.12.2"
 futures = "0.3.34"
+# 录制底座：Foxglove 官方 SDK。一条接线同时解决
+# (1) MCAP 归档  (2) Foxglove Studio 实时可视化（WebSocketServer）。
+# 关掉默认特性、只开 websocket：不引 CDR/Foxglove API client 那一堆，
+# 核心的 mcap 读写与 WebSocketServer 都在默认契约里。
+foxglove = { version = "0.32.1", default-features = false, features = ["websocket"] }
 
 # 内部 crate
 mav-core = { path = "crates/mav-core" }
@@ -48,6 +54,7 @@ params = { path = "crates/params" }
 mission = { path = "crates/mission" }
 logparse = { path = "crates/logparse" }
 server = { path = "crates/server" }
+recorder = { path = "crates/recorder" }
 # cargo 的 unused_workspace_dependency 会在"依赖已声明、但本阶段还没 crate 使用"
 # 时报警（params/mission/logparse 等要到阶段 1/3/4 才用）。这是预期的分阶段状态，
 # 不是缺陷，所以在 workspace 级别关掉；单个 crate 的 unused dependency 仍然会报。
