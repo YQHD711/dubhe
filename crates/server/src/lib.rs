@@ -101,6 +101,28 @@ async fn shutdown_handler(
 }
 
 pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> {
+    // 先 bind 再初始化：端口被占用时不该先加载 pdef、建录制、起链路任务，
+    // 然后才在最后一步失败——那些日志会让用户以为已经启动成功了。
+    let listener = tokio::net::TcpListener::bind(cfg.listen)
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                addr = %cfg.listen,
+                error = %e,
+                "无法监听 {0}：端口可能已被占用。换一个 --listen，或先关掉占用它的进程",
+                cfg.listen
+            );
+            ServerError::Io(e)
+        })?;
+    serve_on(cfg, hub, listener).await
+}
+
+/// 用已经 bind 好的 listener 提供服务（桌面壳/测试可以直接传进来）。
+pub async fn serve_on(
+    cfg: ServerConfig,
+    hub: Arc<Hub>,
+    listener: tokio::net::TcpListener,
+) -> Result<(), ServerError> {
     hub.spawn_pusher(cfg.push_hz);
     let log_dir = cfg
         .log_dir
@@ -135,7 +157,6 @@ pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> 
         }
     }
 
-    let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
     info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");
     if cfg.listen.ip().is_loopback() {
         info!("仅回环监听：局域网设备无法访问（要开放请显式 --listen 0.0.0.0 并给 --token）");

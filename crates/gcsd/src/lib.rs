@@ -68,6 +68,20 @@ pub fn init_tracing() {
 
 /// 启动后端。**不返回**，除非 serve 结束或出错。
 pub async fn run(args: RunConfig) -> anyhow::Result<()> {
+    // **最先 bind**：端口被占用时不要让后面的 pdef 加载 / 录制 / 链路任务白跑，
+    // 更不能先打一堆 INFO 再失败——那会让用户以为已经启动成功了（实测过）。
+    let listener = tokio::net::TcpListener::bind(args.listen)
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                addr = %args.listen,
+                error = %e,
+                "无法监听 {0}：端口可能已被占用。换一个 --listen，或先关掉占用它的进程",
+                args.listen
+            );
+            anyhow::anyhow!("监听 {0} 失败：{e}", args.listen)
+        })?;
+
     let hub = Hub::new(4096);
 
     // ---- 参数通道（阶段 1）----
@@ -230,7 +244,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         });
     }
 
-    server::serve(cfg, hub).await?;
+    server::serve_on(cfg, hub, listener).await?;
     Ok(())
 }
 
