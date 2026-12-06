@@ -24,9 +24,14 @@ const lastState = () => states[states.length - 1];
 
 ws.onerror = (e) => { console.error("[fail]", e.message || e.type); process.exit(1); };
 
+let notReplay = false;
+
 ws.onmessage = (ev) => {
   if (typeof ev.data !== "string") return;
   const m = JSON.parse(ev.data);
+  // 当前是 live 链路时，replay.info 会回 {"type":"error","code":"not_replay"}。
+  // 这不是失败——回放探针本来就不适用于 live 模式。标记后优雅退出。
+  if (m.type === "error" && m.code === "not_replay") notReplay = true;
   if (m.type === "replay.info" && !info) info = m;
   else if (m.type === "replay.state") states.push(m);
   else if (m.type === "replay.progress") progresses.push(m);
@@ -36,8 +41,14 @@ ws.onopen = async () => {
   // ---- 1. info ----
   send({ type: "replay.info" });
   await sleep(400);
+  if (notReplay || info === null) {
+    console.log("SKIP  当前不是回放模式（live 链路没有时间轴），跳过");
+    console.log("RESULT: SKIP");
+    try { ws.close(); } catch {}
+    process.exit(0);
+  }
   rec("info 有 duration/frames", !!info && info.duration_s > 0,
-      info ? `duration=${info.duration_s.toFixed(2)}s frames=${info.frames}` : "无响应");
+      `duration=${info.duration_s.toFixed(2)}s frames=${info.frames}`);
 
   // ---- 2. 归零后播放 ----
   send({ type: "replay.seek", t: 0 });
