@@ -1,7 +1,7 @@
 [package]
 name = "rgcs-desktop"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "rgcs 原生外壳（Tauri 2）：复用同一份 Rust 后端与 Svelte 前端"
 publish = false
 

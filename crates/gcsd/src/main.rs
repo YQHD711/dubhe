@@ -222,6 +222,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // ---- HTTP/WS ----
+    let shutdown_notify = Arc::new(tokio::sync::Notify::new());
     let cfg = ServerConfig {
         listen: args.listen,
         token: args.token.clone(),
@@ -230,6 +231,9 @@ async fn main() -> anyhow::Result<()> {
         // 日志分析目录：默认 data/logs（相对 cwd）。可用 --log-dir 覆盖。
         log_dir: args.log_dir.clone(),
         params: params.clone(),
+        // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
+        // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）
+        shutdown: Some(shutdown_notify.clone()),
     };
     if let Some(t) = &args.token {
         info!("已启用 token 鉴权（长度 {}）", t.len());
@@ -237,8 +241,13 @@ async fn main() -> anyhow::Result<()> {
     // Ctrl+C 必须先把录制收尾：McapWriter 的 finish 才会写 footer，
     // 少了它文件是坏的（Foxglove 打不开）。
     if let Some(rec) = recorder {
+        let notify = shutdown_notify.clone();
         tokio::spawn(async move {
-            wait_shutdown_signal().await;
+            // 三种收尾来源任一即可：Ctrl+C / Ctrl+Break / POST /shutdown
+            tokio::select! {
+                _ = wait_shutdown_signal() => {}
+                _ = notify.notified() => info!("收到 POST /shutdown，开始收尾"),
+            }
             {
                 info!("收到中断信号，正在收尾录制文件…");
                 match rec.finish() {

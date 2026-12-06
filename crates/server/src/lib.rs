@@ -54,8 +54,17 @@ pub struct ServerConfig {
     pub push_hz: f32,
     /// 参数通道句柄；`None` = 不启用（`gcsd --no-params`）。
     pub params: Option<ParamsHandle>,
-    /// 日志分析目录（proto/log.md）；`None` = 默认 `data/logs`。
+    /// 日志分析目录（proto/log.md）；None = 默认 data/logs。
     pub log_dir: Option<PathBuf>,
+    /// 收到 POST /shutdown 时点亮。
+    ///
+    /// **为什么需要**：原生 app 关闭窗口时如果直接 kill 子进程，正在写的
+    /// MCAP / tlog 会留在缓冲里丢掉最后一段。有了这个端点，壳可以先请它
+    /// 自己收尾，超时再兜底 kill。
+    ///
+    /// 只接受**回环来源**的请求：能让任意本机进程关掉地面站可以接受，
+    /// 能从局域网关掉不行。
+    pub shutdown: Option<Arc<tokio::sync::Notify>>,
 }
 
 #[derive(Clone)]
@@ -65,6 +74,30 @@ struct AppState {
     params: Option<ParamsHandle>,
     /// 日志分析状态（proto/log.md）。目录固定为 `data/logs`（相对进程 cwd）。
     log: Arc<crate::log_ws::LogState>,
+    /// 退出通知（POST /shutdown）
+    shutdown: Option<Arc<tokio::sync::Notify>>,
+}
+
+/// POST /shutdown：请进程自己收尾退出。
+///
+/// 只接受回环来源 —— 局域网里能关掉地面站等于拒绝服务。
+async fn shutdown_handler(
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> (axum::http::StatusCode, &'static str) {
+    if !addr.ip().is_loopback() {
+        return (axum::http::StatusCode::FORBIDDEN, "only loopback allowed");
+    }
+    match state.shutdown.as_ref() {
+        Some(n) => {
+            n.notify_one();
+            (axum::http::StatusCode::OK, "shutting down")
+        }
+        None => (
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            "shutdown hook not configured",
+        ),
+    }
 }
 
 pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> {
@@ -83,11 +116,13 @@ pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> 
         token: cfg.token.clone(),
         params: cfg.params.clone(),
         log: Arc::new(crate::log_ws::LogState::new(log_dir)),
+        shutdown: cfg.shutdown.clone(),
     };
 
     let mut app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/healthz", get(|| async { "ok" }))
+        .route("/shutdown", axum::routing::post(shutdown_handler))
         .with_state(state);
 
     if let Some(dir) = &cfg.web_dir {
@@ -107,7 +142,13 @@ pub async fn serve(cfg: ServerConfig, hub: Arc<Hub>) -> Result<(), ServerError> 
     } else if cfg.token.is_none() {
         warn!("已绑定非回环地址但没有 token —— 这是不安全配置");
     }
-    axum::serve(listener, app).await?;
+    // 必须带 connect_info：POST /shutdown 要靠它判断来源是不是回环。
+    // 少了这个，ConnectInfo 提取失败会直接变成 500（实测过）。
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
