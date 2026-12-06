@@ -1,0 +1,42 @@
+{
+  "id": "land",
+  "title": "降落",
+  "vehicle": "ArduCopter",
+  "danger": "LAND_SPEED 决定最后一段的下沉速度。设大了着陆冲击会损伤机架；设小了会耗光电池。**改完必须实际降落一次**（空旷场地）。",
+  "note": "单位是**厘米/秒**（LAND_SPEED）与**厘米**（LAND_ALT_LOW），不是米。面板按原值显示并标单位。",
+  "groups": [
+    {
+      "title": "下降速度",
+      "items": [
+        {
+          "param": "LAND_SPEED",
+          "type": "number",
+          "unit": "cm/s",
+          "min": 20,
+          "max": 200,
+          "help": "最后一段的下沉速度，默认 50"
+        },
+        {
+          "param": "LAND_SPEED_HIGH",
+          "type": "number",
+          "unit": "cm/s",
+          "min": 30,
+          "max": 500,
+          "help": "接近地面前的下降速度"
+        },
+        {
+          "param": "LAND_ALT_LOW",
+          "type": "number",
+          "unit": "cm",
+          "min": 20,
+          "max": 1000,
+          "help": "从 LAND_SPEED_HIGH 切到 LAND_SPEED 的高度"
+        }
+      ]
+    },
+    {
+      "title": "行为",
+      "items": [{ "param": "LAND_REPOSITION", "type": "enum", "help": "降落中允许遥控修正位置吗" }]
+    }
+  ]
+}

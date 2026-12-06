@@ -99,7 +99,26 @@ for (const f of files) {
   }
 }
 
+// JSON 里的中文引号（没转义会让 vite 的 json 插件直接报 invalid JSON）
+// 这个坑踩了两次：attitude.json 的「更"急"地」、motor.json 的「表现是"解锁但..."」
+const badQuote = [];
+for (const f of files) {
+  const raw = readFileSync(join(defsDir, f), 'utf8');
+  const lines = raw.split('\n');
+  lines.forEach((line, i) => {
+    // 找成对出现的英文双引号内夹着未转义的中文引号语境——简单判据：
+    // 一行里英文双引号数为奇数，说明被中文引号截断了
+    const quotes = (line.match(/"/g) || []).length;
+    if (quotes % 2 === 1) badQuote.push(f + ':' + (i + 1));
+  });
+}
+
 console.log('检查了 ' + files.length + ' 份定义 / ' + checked + ' 项');
+if (badQuote.length > 0) {
+  console.log('错误：这些行里的英文双引号是奇数个（多半是中文引号没转义）：');
+  for (const b of badQuote) console.log('  ' + b);
+  process.exitCode = 1;
+}
 if (problems.length === 0) {
   console.log('OK: 类型声明与 pdef 一致');
 } else {

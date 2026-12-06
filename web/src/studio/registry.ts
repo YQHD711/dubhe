@@ -379,6 +379,24 @@ export const PANELS: readonly PanelSpec[] = [
     description: 'RTL_* 高度/路径/速度；单位是厘米不是米'
   },
   {
+    type: 'def-motor',
+    title: '电机与桨',
+    defaultConfig: { def: 'motor' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'MOT_* PWM 行程/转速门限/推力曲线；改前必须拆桨'
+  },
+  {
+    type: 'def-land',
+    title: '降落',
+    defaultConfig: { def: 'land' },
+    component: PanelEditor,
+    highFrequency: false,
+    group: '声明式面板',
+    description: 'LAND_* 下降速度与低空切换高度（单位 cm / cm·s⁻¹）'
+  },
+  {
     type: 'panel',
     title: '面板（可选定义）',
     // 保留这个通用入口：放了所有定义的下拉，方便临时切换

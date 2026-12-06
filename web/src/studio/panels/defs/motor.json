@@ -1,0 +1,114 @@
+{
+  "id": "motor",
+  "title": "电机与桨",
+  "vehicle": "ArduCopter",
+  "danger": "MOT_* 直接决定电机怎么转。**改任何一项前必须拆桨**。MOT_SPIN_MIN 设高了会在解锁瞬间突然加速；MOT_PWM_MIN/MAX 填错会让电调无法完成行程校准，表现是「解锁但推油门没反应」。",
+  "note": "MOT_THST_HOVER 是**学出来的**（MOT_HOVER_LEARN=2 时飞控自己更新），不是手填的。想手动调它要先把 MOT_HOVER_LEARN 设成 0。",
+  "groups": [
+    {
+      "title": "PWM 行程",
+      "items": [
+        {
+          "param": "MOT_PWM_MIN",
+          "type": "number",
+          "unit": "µs",
+          "min": 800,
+          "max": 1200,
+          "help": "电调最低 PWM；必须与电调行程一致"
+        },
+        { "param": "MOT_PWM_MAX", "type": "number", "unit": "µs", "min": 1800, "max": 2200, "help": "电调最高 PWM" },
+        {
+          "param": "MOT_PWM_TYPE",
+          "type": "enum",
+          "help": "0=普通 1=OneShot 2=OneShot125 3=DShot150 4=DShot300 5=DShot600"
+        }
+      ]
+    },
+    {
+      "title": "转速门限",
+      "items": [
+        {
+          "param": "MOT_SPIN_ARM",
+          "type": "number",
+          "min": 0,
+          "max": 0.3,
+          "step": 0.01,
+          "help": "解锁后的怠速（占 PWM 量程的比例）"
+        },
+        {
+          "param": "MOT_SPIN_MIN",
+          "type": "number",
+          "min": 0,
+          "max": 0.3,
+          "step": 0.01,
+          "help": "自转的最低值，低于它会停转"
+        },
+        { "param": "MOT_SPIN_MAX", "type": "number", "min": 0.5, "max": 1, "step": 0.01, "help": "最大输出比例" },
+        {
+          "param": "MOT_IDLE_SEC",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 5,
+          "step": 0.1,
+          "help": "解锁后保持怠速多久"
+        }
+      ]
+    },
+    {
+      "title": "悬停与推力",
+      "items": [
+        {
+          "param": "MOT_THST_HOVER",
+          "type": "number",
+          "min": 0.1,
+          "max": 0.8,
+          "step": 0.01,
+          "help": "悬停油门；MOT_HOVER_LEARN=2 时飞控自己学"
+        },
+        { "param": "MOT_HOVER_LEARN", "type": "enum", "help": "0=不学 1=学但不用 2=学并用" },
+        {
+          "param": "MOT_THST_EXPO",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "推力曲线指数；大桨通常 0.6-0.8"
+        },
+        {
+          "param": "MOT_SPOOL_TIME",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 5,
+          "step": 0.1,
+          "help": "解锁后加速到目标的时间"
+        }
+      ]
+    },
+    {
+      "title": "安全",
+      "items": [
+        {
+          "param": "MOT_SAFE_DISARM",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "上锁时的输出值（0 = 完全停）"
+        },
+        { "param": "MOT_SAFE_TIME", "type": "number", "unit": "s", "min": 0, "max": 5, "step": 0.1 },
+        {
+          "param": "MOT_BAT_VOLT_MAX",
+          "type": "number",
+          "unit": "V",
+          "min": 0,
+          "max": 60,
+          "step": 0.1,
+          "help": "电压补偿的上限；0 = 关闭补偿"
+        },
+        { "param": "MOT_BAT_VOLT_MIN", "type": "number", "unit": "V", "min": 0, "max": 60, "step": 0.1 }
+      ]
+    }
+  ]
+}
