@@ -79,6 +79,9 @@ export const FIELDS: readonly FieldInfo[] = [
   { id: 60, name: 'clocksync_offset', unit: 's' } //           TODO(unknown-spec) 占位，恒为 0
 ];
 
+/** 名字 → 字段定义。**改字段名时这里会自动跟上**，不再靠各处硬编码 id。 */
+export const FIELDS_BY_NAME = new Map(FIELDS.map((f) => [f.name, f]));
+
 /** 明确的不确定项（frames.md §3 末尾点名）——UI 上必须能容忍它们恒为 0 */
 export const UNKNOWN_SPEC_IDS: ReadonlySet<number> = new Set([43, 47, 48, 60]);
 

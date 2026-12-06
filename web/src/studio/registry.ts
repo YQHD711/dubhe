@@ -18,6 +18,7 @@ import Scene3DPanel from './panels/Scene3DPanel.svelte';
 import PanelEditor from './panels/dsl/PanelEditor.svelte';
 import LogPanel from './panels/LogPanel.svelte';
 import ParamBackupPanel from './panels/ParamBackupPanel.svelte';
+import ActionsPanel from './panels/ActionsPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -53,6 +54,16 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'actions',
+    title: '动作',
+    defaultConfig: {},
+    // ActionsPanel 不读 config（状态在 commandFeed + telemetry 单例里），同 TablePanel 一样断言
+    component: ActionsPanel as unknown as Component<PanelProps>,
+    // 按钮 + 5 Hz 状态，低频
+    highFrequency: false,
+    description: '飞行模式切换 / 解锁上锁 / 起飞降落返航 / 开始任务（走服务端白名单）'
   },
   {
     type: 'map',

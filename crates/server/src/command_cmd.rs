@@ -17,14 +17,16 @@ pub type CommandTx = mpsc::Sender<CommandCmd>;
 
 /// 允许从浏览器发起的 `MAV_CMD`。不在表里的一律拒绝，**包括看起来无害的**。
 ///
-/// 选这些的理由：都是"地面调试"动作，且失败时不会让飞机进入危险状态。
-/// 刻意**不包含** `DO_SET_MODE` 之外的模式相关命令、不含任何 `NAV_*` 编队命令。
+/// 选这些的理由：都是地面站日常必需动作，且每一条都有明确的"停止条件"——
+/// 要么失败时飞机保持当前状态（Arm/Land），要么由飞控自身的模式逻辑兜底（SetMode）。
+/// 不包含任何 `NAV_*` 编队/航点命令：那些应该走任务上传，而不是一条条发命令。
 pub const ALLOWED: &[u16] = &[
     209,   // DO_MOTOR_TEST      电机测试（拆桨后）
     241,   // PREFLIGHT_CALIBRATION 校准
     42424, // DO_START_MAG_CAL  ArduPilot 罗盘校准
     246,   // PREFLIGHT_REBOOT_SHUTDOWN（参数受限，见 check_extra）
     400,   // COMPONENT_ARM_DISARM 解锁/上锁
+    176,   // DO_SET_MODE        切换飞行模式（param1=1, param2=custom_mode）
     179,   // DO_SET_HOME
     300,   // MISSION_START
     21,    // NAV_LAND
@@ -34,6 +36,18 @@ pub const ALLOWED: &[u16] = &[
 fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     // 重启/关机：只允许"重启飞控"（param1=1）与"啥也不做"（param1=0），
     // 不允许关机、不允许重启外设（param2..4 != 0 会重启传感器/IO 板）
+    // 切模式：只接受 MAV_MODE_FLAG_CUSTOM_MODE_ENABLED(1)，
+    // 且 custom_mode 必须是我们认识的值 —— ArduCopter 的 0..27。
+    // 允许任意数值等于把"切到未定义模式"放开，飞控对未知 mode 的行为随版本变。
+    if command == 176 {
+        if params[0] != 1.0 {
+            return Err("DO_SET_MODE 只允许 base_mode=1（CUSTOM_MODE_ENABLED）".into());
+        }
+        let m = params[1];
+        if !(0.0..=27.0).contains(&m) || m.fract() != 0.0 {
+            return Err(format!("custom_mode 必须在 0..27 的整数范围内，收到 {m}"));
+        }
+    }
     if command == 246 {
         if params[0] != 0.0 && params[0] != 1.0 {
             return Err("PREFLIGHT_REBOOT_SHUTDOWN 只允许 param1=0 或 1".into());

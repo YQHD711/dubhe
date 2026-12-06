@@ -7,13 +7,19 @@
    *   2. **搜索在服务端**（§3 规则 5）：本地不发全量过滤请求，输入框 debounce 200 ms 后发 params.search；
    *   3. **元数据懒渲染**：documentation 是 2.42 MB 里的大头，只在这一行被选中时才渲染。
    *
-   * 只读：阶段 1 服务端对 params.set 一律回 forbidden（§3 规则 6）。
-   * 所以这里**故意不提供编辑**，也不偷偷发 set 再弹 forbidden —— 用户会以为是 bug。
+   * **可写**（阶段 2）：点值就地编辑，回车提交。写入是串行的（proto/params.md §6）——
+   * 上一条没回执时新请求会被服务端拒绝，所以这里先挡一道并给一句人话。
+   *
+   * 飞控会按 Range/Increment **取整**，所以 ack 回来的是飞控实际接受的值，
+   * 可能和我们写的不同；界面上要显示那个值，不能拿我们的输入当结果。
    */
   import { onMount } from 'svelte';
   import {
     acquireParams,
     currentRows,
+    isWriteBusy,
+    submitWrite,
+    writeStateOf,
     formatValue,
     isSearchActive,
     paramsState,
@@ -168,9 +174,45 @@
   }
 
   /** 阶段 1 只读：不请求写入，只给一句明确的话 */
-  function onValueClick(): void {
-    readOnlyHint = '阶段 1 只读：服务端对 params.set 一律回 forbidden，写通道在阶段 2';
-    window.setTimeout(() => (readOnlyHint = ''), 2600);
+  /** 进入编辑态时自动聚焦（不用 autofocus：Svelte 会报 a11y 警告） */
+  function focusOnMount(node: HTMLInputElement): { destroy(): void } {
+    node.focus();
+    node.select();
+    return { destroy() {} };
+  }
+
+  /** 正在编辑的参数名（null = 没在编辑） */
+  let editing: string | null = $state(null);
+  let editText = $state('');
+
+  /** 点值进入编辑态；回车提交，Esc 取消。 */
+  function beginEdit(e: ParamEntry): void {
+    if (readOnlyHint !== '') readOnlyHint = '';
+    editing = e.name;
+    editText = e.value === null ? '' : String(e.value);
+  }
+
+  function commitEdit(): void {
+    const name = editing;
+    if (name === null) return;
+    const val = Number(editText);
+    if (!Number.isFinite(val)) {
+      readOnlyHint = '不是合法数字';
+      return;
+    }
+    readOnlyHint = '';
+    submitWrite(name, val);
+    editing = null;
+  }
+
+  /** 写入状态的简短文字（只在 related 参数上显示） */
+  function writeHint(name: string): string {
+    const w = writeStateOf(name);
+    if (w === undefined) return '';
+    if (w.phase === 'sending') return '写入中…';
+    if (w.phase === 'failed') return '失败：' + w.error;
+    if (w.phase === 'done') return '已写入 ' + (w.value ?? '') + ' · ' + Math.round(w.elapsedMs) + 'ms';
+    return '';
   }
 
   const startIndex = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
@@ -242,6 +284,12 @@
     </div>
 
     <div class="table">
+      {#if isWriteBusy() || readOnlyHint !== ''}
+        <div class="wline">
+          {#if isWriteBusy()}参数写入是串行的，正在等飞控回执…{/if}
+          {#if readOnlyHint !== ''}<span class="err">{readOnlyHint}</span>{/if}
+        </div>
+      {/if}
       <div class="thead">
         <span class="c-name">参数名</span>
         <span class="c-val">值</span>
@@ -264,8 +312,28 @@
           {#each visible as e (e.name)}
             <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
               <button class="c-name" onclick={() => (selected = e)}>{e.name}</button>
-              <!-- 只读：点了给提示，不发 params.set -->
-              <button class="c-val" onclick={onValueClick}>{formatValue(e)}</button>
+              {#if editing === e.name}
+                <input
+                  class="c-val edit"
+                  bind:value={editText}
+                  use:focusOnMount
+                  onblur={commitEdit}
+                  onkeydown={(ev) => {
+                    if (ev.key === 'Enter') commitEdit();
+                    if (ev.key === 'Escape') editing = null;
+                  }}
+                />
+              {:else}
+                <button
+                  class="c-val"
+                  class:warn={writeStateOf(e.name)?.phase === 'failed'}
+                  class:ok={writeStateOf(e.name)?.phase === 'done'}
+                  title={writeHint(e.name) || '点一下就地编辑，回车提交'}
+                  onclick={() => beginEdit(e)}
+                >
+                  {formatValue(e)}
+                </button>
+              {/if}
               <span class="c-unit">{e.meta?.units ?? ''}</span>
               <span class="c-human">{e.meta?.human_name ?? '（无元数据）'}</span>
             </div>
@@ -481,6 +549,34 @@
   .c-name:hover {
     color: #35d07f;
   }
+  .c-val.warn {
+    color: #ff9b9b;
+  }
+  .c-val.ok {
+    color: #8ee9b0;
+  }
+  .c-val.edit {
+    width: 100%;
+    padding: 0 4px;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #2b3d4f;
+    border-radius: 2px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+  }
+  .wline {
+    padding: 3px 8px;
+    font-size: 11px;
+    color: #ffb020;
+    background: #2a2113;
+    border-bottom: 1px solid #4a3a1d;
+  }
+  .wline .err {
+    color: #ff9b9b;
+    margin-left: 8px;
+  }
+
   .c-val {
     font: inherit;
     font-size: 11px;
