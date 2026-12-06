@@ -76,6 +76,10 @@ export interface MapHandle {
   readonly debug: { editEnabled: boolean; missionCount: number; hasHome: boolean };
   setProvider(p: Provider): void;
   recenter(): void;
+  /** 显式设置跟随（工具栏按钮用；拖动地图会自动置 false） */
+  setFollow(v: boolean): void;
+  /** 把飞机移回中心但**不改变跟随状态**（用户只想回中，不想被锁定视角） */
+  centerOnAircraft(): void;
   /** 覆盖航点（预分配 Float32Array，[lat, lon] 交错） */
   setWaypoints(pts: Float32Array, count: number): void;
   /** 追加单点 */
@@ -167,6 +171,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       provider: options.provider,
       setProvider() {},
       recenter() {},
+      setFollow() {},
+      centerOnAircraft() {},
       setWaypoints() {},
       pushWaypoint() {},
       readStats() {},
@@ -884,6 +890,17 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     }
   }
 
+  /**
+   * 只回中，不改跟随。
+   * 与 recenter 的区别：recenter 被双击地图调用（用户想看飞机，顺手锁定），
+   * 而按钮上的「回中」只是把视野挪过去，用户可能马上要自己拖。
+   */
+  function centerOnAircraft(): void {
+    if (!hasAircraft) return;
+    centerWgs.lat = aircraftWgs.lat;
+    centerWgs.lon = aircraftWgs.lon;
+  }
+
   function start(): void {
     if (running) return;
     running = true;
@@ -944,6 +961,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       provider = p;
     },
     recenter,
+    setFollow(v: boolean) {
+      follow = v;
+    },
+    centerOnAircraft,
     setWaypoints(pts: Float32Array, count: number) {
       const n = Math.min(count, MAX_WAYPOINTS);
       waypoints.set(pts.subarray(0, n * 2));

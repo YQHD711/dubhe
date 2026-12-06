@@ -26,6 +26,7 @@
     diffWithRemote,
     missionState,
     moveWaypoint,
+    paramLabels,
     patchWaypoint,
     removeWaypoint,
     requestDownload,
@@ -43,6 +44,31 @@
   let confirmOpen = $state(false);
   let altDraft = $state('50');
   let latDraft = $state('');
+  /** param1..4 的输入缓冲（4 个字符串，随选中项刷新） */
+  let paramDraft = $state(['', '', '', '']);
+  /** 地图内部状态（跟随/缩放）的只读镜像，供按钮高亮用 */
+  let mapDebug = $state({ editEnabled: false, missionCount: 0, hasHome: false, follow: true });
+
+  function refreshDebug(): void {
+    const d = map?.debug;
+    if (d !== undefined) mapDebug = { ...d, follow: map?.follow ?? true };
+  }
+
+  /** 把 param1..4 写回。空字符串按 0 处理（清空 = 不用这一位）。 */
+  function applyParams(): void {
+    if (selectedItem === null) return;
+    const nums = paramDraft.map((s) => {
+      const n = Number(s);
+      return Number.isFinite(n) ? n : 0;
+    });
+    patchWaypoint(selectedItem.seq, {
+      param1: nums[0]!,
+      param2: nums[1]!,
+      param3: nums[2]!,
+      param4: nums[3]!
+    });
+    refresh();
+  }
   let lonDraft = $state('');
 
   /** 把输入的纬度/经度写回航点。任一非法就整个放弃，不做部分应用。 */
@@ -129,8 +155,10 @@
       altDraft = String(it.alt);
       latDraft = it.lat.toFixed(7);
       lonDraft = it.lon.toFixed(7);
+      paramDraft = [String(it.param1), String(it.param2), String(it.param3), String(it.param4)];
     }
     pushMission();
+    refreshDebug();
     rev++;
   }
 
@@ -283,6 +311,29 @@
       编辑
     </button>
     <button class="tb warn" disabled={!snap.available || !edit} onclick={onUploadClick}>上传</button>
+    <span class="grow"></span>
+    <!-- 飞机居中 / 跟随：飞行时最常用的两个动作，放工具栏右侧固定位置 -->
+    <button
+      class="tb"
+      class:on={mapDebug.follow}
+      title="视角锁定飞机（拖动地图会自动取消）"
+      onclick={() => {
+        map?.setFollow(!mapDebug.follow);
+        refreshDebug();
+      }}
+    >
+      跟随
+    </button>
+    <button
+      class="tb"
+      title="把飞机移回地图中心（不改变跟随状态）"
+      onclick={() => {
+        map?.centerOnAircraft();
+        refreshDebug();
+      }}
+    >
+      回中
+    </button>
     <button
       class="tb"
       disabled={!snap.available || !edit}
@@ -427,8 +478,53 @@
               {/each}
             </select>
           </label>
+          <label class="wc-row">
+            <span>坐标系</span>
+            <select
+              title="高度基准：相对高度 = 相对 home；绝对高度 = 海拔"
+              onchange={(e) => {
+                patchWaypoint(selectedItem.seq, { frame: Number((e.currentTarget as HTMLSelectElement).value) });
+                refresh();
+              }}
+            >
+              {#each Object.entries(FRAME_NAMES) as [k, v] (k)}
+                <option value={k} selected={selectedItem.frame === Number(k)}>{v} ({k})</option>
+              {/each}
+            </select>
+          </label>
+
+          <!-- param1..4：含义**随动作变化**，标签从 PARAM_LABELS 取；不适用的位灰掉 -->
+          {#each paramLabels(selectedItem.command) as label, i (i)}
+            <label class="wc-row" class:off={label === ''}>
+              <span title={label}>{label === '' ? '—' : 'p' + (i + 1)}</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                disabled={label === ''}
+                value={paramDraft[i]}
+                oninput={(e) => (paramDraft[i] = (e.currentTarget as HTMLInputElement).value)}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') applyParams();
+                }}
+              />
+              <i>{label}</i>
+            </label>
+          {/each}
+
+          <label class="wc-row">
+            <span>继续</span>
+            <input
+              type="checkbox"
+              checked={selectedItem.autocontinue}
+              onchange={(e) => {
+                patchWaypoint(selectedItem.seq, { autocontinue: (e.currentTarget as HTMLInputElement).checked });
+                refresh();
+              }}
+            />
+            <i>关 = 到点停住等指令</i>
+          </label>
+
           <div class="wc-f">
-            <span class="wc-frame">{FRAME_NAMES[selectedItem.frame] ?? 'frame ' + selectedItem.frame}</span>
             <span class="grow"></span>
             <button
               class="wc-del"
@@ -724,15 +820,17 @@
     color: #6c8399;
     font-style: normal;
   }
+  .wc-row.off > input,
+  .wc-row.off > span,
+  .wc-row.off > i {
+    opacity: 0.35;
+  }
+
   .wc-f {
     display: flex;
     align-items: center;
     gap: 4px;
     padding-top: 2px;
-  }
-  .wc-frame {
-    color: #5d7486;
-    font-size: 10px;
   }
   .wc-del {
     padding: 2px 8px;

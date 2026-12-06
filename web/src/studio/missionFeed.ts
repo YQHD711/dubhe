@@ -79,11 +79,42 @@ export const CMD_NAMES: Record<number, string> = {
   177: '跳转'
 };
 
+/**
+ * MAV_FRAME。只列我们真的会写入的几个 —— 其它值飞控行为各不相同，
+ * 列出来反而容易选错。
+ *
+ * **默认 6（GLOBAL_RELATIVE_ALT_INT）**：我们发的是 MISSION_ITEM_INT，
+ * 经纬度是 deg×1e7 整数，配 int 系 frame 才对得上；
+ * 选 3（非 int 系）时飞控会按 float 系解释，高度基准虽然同样相对 home，
+ * 但混用 int/float frame 在部分固件版本上会出告警。
+ */
 export const FRAME_NAMES: Record<number, string> = {
-  3: '相对 home(米)',
-  5: '绝对高度',
-  6: '相对高度(int)'
+  6: '相对高度 (int)',
+  5: '绝对高度 (int)',
+  3: '相对 home (米)',
+  2: '相对 home (MISSION 系)'
 };
+
+/**
+ * 每个动作的 param1..param4 含义。**不同 command 完全不同**——
+ * 16 的 param1 是停留秒数，19 的 param1 是盘旋秒数，写错了飞控照收不误。
+ * 空字符串表示该位不适用（灰掉）。
+ */
+export const PARAM_LABELS: Record<number, [string, string, string, string]> = {
+  16: ['停留(秒)', '接受半径(m)', '过点朝向(°)', ''],
+  17: ['盘旋半径(m)', '', '', ''],
+  18: ['圈数', '半径(m)', '', ''],
+  19: ['盘旋(秒)', '半径(m)', '', ''],
+  20: ['', '', '', ''],
+  21: ['', '', '', ''],
+  22: ['最小俯仰(°)', '', '', ''],
+  82: ['停留(秒)', '接受半径(m)', '过点朝向(°)', ''],
+  177: ['跳转目标 seq', '', '', '']
+};
+
+export function paramLabels(command: number): [string, string, string, string] {
+  return PARAM_LABELS[command] ?? ['', '', '', ''];
+}
 
 let transport: ((text: string) => boolean) | null = null;
 
