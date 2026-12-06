@@ -11,7 +11,15 @@
   import { onMount } from 'svelte';
   import { commit, get, hasSeen } from '../../state/telemetry';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
-  import { F_ARMED, F_CUSTOM_MODE, F_SYS_STATUS, copterModeName, modeColor } from '../../lib/vehicleMode';
+  import {
+    F_ARMED,
+    F_CUSTOM_MODE,
+    F_SYS_STATUS,
+    armBlockReason,
+    canArmInMode,
+    copterModeName,
+    modeColor
+  } from '../../lib/vehicleMode';
 
   const REFRESH_MS = 200;
 
@@ -89,7 +97,15 @@
     {#if armed}
       <button class="big warn" disabled={busy || !seen} onclick={() => setArmed(false)}>上锁</button>
     {:else}
-      <button class="big ok" disabled={busy || !seen} onclick={() => setArmed(true)}>解锁</button>
+      <!-- 当前模式不允许解锁时禁用按钮：直接点会得 result=4，不如先说清楚 -->
+      <button
+        class="big ok"
+        disabled={busy || !seen || !canArmInMode(mode)}
+        title={armBlockReason(mode) || '解锁电机'}
+        onclick={() => setArmed(true)}
+      >
+        解锁
+      </button>
     {/if}
     <label class="alt">
       起飞高度
@@ -112,18 +128,24 @@
     <button class="big" disabled={busy || !seen} onclick={() => sendCommand(300, {}, '开始任务')}>开始任务</button>
   </div>
 
+  {#if !seen}
+    <div class="note warn">还没有心跳 —— 没有心跳时所有动作都禁用</div>
+  {:else if !armed}
+    {#if !canArmInMode(mode)}
+      <!-- 上一轮实测：LAND 模式下点解锁会得 result=4，而当时的提示还写着"可以解锁"。
+           这条放最前因为它决定了"现在能不能解锁"，比上一条命令的回执更重要。 -->
+      <div class="note warn">{armBlockReason(mode)}</div>
+    {:else if sysStatus === 3}
+      <div class="note">飞控处于 STANDBY，可以解锁</div>
+    {:else}
+      <div class="note">系统状态 {sysStatus}，解锁可能被拒（LED 闪烁模式可查原因）</div>
+    {/if}
+  {/if}
+
   {#if busy}
     <div class="note run">命令在途…（一次只允许一条）</div>
   {:else if lastText !== ''}
-    <div class="note">{lastText}</div>
-  {/if}
-
-  {#if !seen}
-    <div class="note warn">还没有心跳 —— 没有心跳时所有动作都禁用</div>
-  {/if}
-
-  {#if seen && sysStatus === 3 && !armed}
-    <div class="note">飞控处于 STANDBY，可以解锁</div>
+    <div class="note dim">{lastText}</div>
   {/if}
 </div>
 
@@ -242,6 +264,9 @@
   }
   .note.run {
     color: #ffb020;
+  }
+  .note.dim {
+    color: #5d7486;
   }
   .note.warn {
     color: #d9a441;

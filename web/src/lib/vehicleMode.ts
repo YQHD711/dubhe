@@ -88,3 +88,29 @@ export function sysStatusName(s: number): string {
 export function sysStatusHealthy(s: number): boolean {
   return s === 3 || s === 4;
 }
+
+/**
+ * 哪些模式下**不允许解锁**。
+ *
+ * 依据实测（2026-12-07）：在 LAND(9) 模式下点解锁，飞控回 `result=4`（FAILED）。
+ * 这类模式分两种：
+ *   * 自动类（AUTO / RTL / SMART_RTL / AUTO_RTL）—— 需要任务或 home，未解锁时没有意义
+ *   * LAND —— 飞控要求已解锁才允许进入，反过来在 LAND 里也不允许解锁
+ *
+ * 手动类（STABILIZE / ALT_HOLD / LOITER / POSHOLD / GUIDED / ACRO）都可以直接解锁。
+ *
+ * **这不是飞控文档里的完整规则**（还有 AUTO_OPTIONS 之类会影响），
+ * 但覆盖了实际会遇到的情况；不确定的模式一律按"允许"处理 ——
+ * 宁可让飞控自己拒绝并回 result=4，也不要在 UI 上拦住一个其实能解锁的模式。
+ */
+const NO_ARM_MODES = new Set([3, 6, 9, 21, 27]);
+
+export function canArmInMode(m: number): boolean {
+  return !NO_ARM_MODES.has(m);
+}
+
+/** 给用户的解释；允许解锁时返回空串 */
+export function armBlockReason(m: number): string {
+  if (canArmInMode(m)) return '';
+  return copterModeName(m) + ' 模式不允许解锁，先切到 GUIDED / STABILIZE / LOITER';
+}
