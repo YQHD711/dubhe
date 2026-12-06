@@ -17,6 +17,7 @@ import ParamsPanel from './panels/ParamsPanel.svelte';
 import Scene3DPanel from './panels/Scene3DPanel.svelte';
 import PanelEditor from './panels/dsl/PanelEditor.svelte';
 import LogPanel from './panels/LogPanel.svelte';
+import ParamBackupPanel from './panels/ParamBackupPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -89,6 +90,14 @@ export const PANELS: readonly PanelSpec[] = [
     description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
   },
   {
+    type: 'backup',
+    title: '参数备份',
+    defaultConfig: {},
+    component: ParamBackupPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    description: '导出/导入全量参数：先预览差异，再串行逐条写入'
+  },
+  {
     type: 'log',
     title: '日志分析',
     defaultConfig: {},
@@ -124,7 +133,8 @@ export const PANELS: readonly PanelSpec[] = [
     component: ParamsPanel as unknown as Component<PanelProps>,
     // 5855 行虚拟滚动 + 10 Hz 轮询，低频面板
     highFrequency: false,
-    description: '参数表：虚拟滚动、服务端搜索、分组、阶段 1 只读'
+    // 等于「全部参数」面板：不需要单独的配置面板，全量列表 + 搜索就是它
+    description: '全部参数（等同于参数面板）：虚拟滚动、服务端搜索、分组'
   },
   {
     type: 'table',

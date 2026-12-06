@@ -30,6 +30,7 @@
   } from './studio/paramsFeed';
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
+  import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
@@ -253,6 +254,8 @@
           // 所以直接按连接状态禁用编辑与上传（UI 要说明原因，而不是点了才报错）。
           setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
           setLogAvailable(state === 'connected');
+          // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
+          setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
           if (state === 'connected') onLogLinkReady();
         },
         onControl(frame: ControlFrame) {
@@ -261,6 +264,7 @@
           if (ingestParamsFrame(frame)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
+          if (ingestCommandFrame(frame)) return;
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
@@ -307,6 +311,7 @@
     setMissionTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（--synth / 回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setParamsTransport(
       link !== null
         ? (text: string) => link.sendControl(text)
@@ -346,6 +351,9 @@
       ui.missionRemote = missionState.remote.length;
       ui.missionTouched = missionState.touched;
       ui.missionAvailable = missionState.available;
+      // 命令通道的可用性跟着连接与数据源走：放在轮询里最稳（onState 只有状态变化才触发）
+      setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay');
+      setLogAvailable(ui.link === 'connected');
     }, 200);
 
     const clearHint = window.setInterval(() => {

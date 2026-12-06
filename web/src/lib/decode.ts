@@ -417,6 +417,24 @@ export interface LogErrorFrame {
   message: string;
 }
 
+// ---------------------------------------------------------------------------
+// proto/command.md：命令通道（控制动作）
+// ---------------------------------------------------------------------------
+
+export interface CommandAckFrame {
+  type: 'command.ack';
+  id: number;
+  command: number;
+  /** MAV_RESULT：0=ACCEPTED 1=TEMP_REJECTED 2=DENIED 3=UNSUPPORTED 4=FAILED 5=IN_PROGRESS 6=CANCELLED */
+  result: number;
+}
+
+export interface CommandErrorFrame {
+  type: 'command.error';
+  code: string;
+  message: string;
+}
+
 /** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
 export interface ReplayProgressFrame {
   type: 'replay.progress';
@@ -463,6 +481,8 @@ export type ControlFrame =
   | LogOpenedFrame
   | LogSeriesFrame
   | LogErrorFrame
+  | CommandAckFrame
+  | CommandErrorFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -638,6 +658,10 @@ export function parseControlFrame(text: string): ControlFrame | null {
     }
     case 'params.error':
       return { type: 'params.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'command.ack':
+      return { type: 'command.ack', id: num(o, 'id', 0), command: num(o, 'command', 0), result: num(o, 'result', 0) };
+    case 'command.error':
+      return { type: 'command.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'log.files': {
       const raw = Array.isArray(o.files) ? o.files : [];
       const files: LogFileInfo[] = [];
@@ -839,6 +863,17 @@ export function encodeParamsSearch(q: string, limit = 200): string {
  * 写参数（阶段 2）。**id 由服务端分配**（见 param_write.rs 的 ack），
  * 所以前端不在请求里塞 id，而是从回来的 queued 帧里取。
  */
+export function encodeCommandSend(command: number, params: Record<string, number>): string {
+  const body: Record<string, number | string> = { type: 'command.send', command };
+  // 缺省的 param 一律按 0（proto/command.md §2）
+  for (let i = 1; i <= 7; i++) {
+    const k = 'param' + i;
+    const v = params[k];
+    body[k] = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  }
+  return JSON.stringify(body);
+}
+
 export function encodeLogList(): string {
   return JSON.stringify({ type: 'log.list' });
 }

@@ -8,7 +8,21 @@
  */
 
 /** §3：只有这六种，多一种都要先论证 */
-export type ItemType = 'number' | 'enum' | 'bitmask' | 'bool' | 'string' | 'readonly';
+/** §3.1：第七种是 action —— 它不读写参数，而是发 MAV_CMD 并等 ACK */
+export type ItemType = 'number' | 'enum' | 'bitmask' | 'bool' | 'string' | 'readonly' | 'action';
+
+/** action 的参数表单项：key 直接就是 param1..param7 */
+export interface ActionInputDef {
+  key: string;
+  label: string;
+  type: 'number' | 'enum';
+  min?: number;
+  max?: number;
+  step?: number;
+  default?: number;
+  /** enum 时的选项（例如油门类型 0=百分比 1=PWM） */
+  values?: { value: number; text: string }[];
+}
 
 /**
  * §5：联动条件。**只有这五个操作符，不做表达式引擎**。
@@ -40,6 +54,13 @@ export interface ItemDef {
   /** 补充说明（pdef 的 documentation 之外的一句话） */
   help?: string;
   cond?: CondDef;
+  // ---- §3.1 action 专用 ----
+  /** 二次确认原文，**不允许省略** */
+  danger?: string;
+  confirm?: string;
+  /** MAV_CMD id；白名单在服务端，这里只声明意图 */
+  command?: number;
+  inputs?: ActionInputDef[];
 }
 
 export interface GroupDef {

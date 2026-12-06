@@ -1,0 +1,45 @@
+{
+  "id": "motor-test",
+  "title": "电机测试",
+  "vehicle": "ArduCopter",
+  "danger": "拆桨！测试前必须拆桨并确认无人靠近桨叶；飞控需处于未解锁状态。电机测试会让电机真的转起来。",
+  "groups": [
+    {
+      "title": "动作",
+      "items": [
+        {
+          "param": "do-motor-test",
+          "type": "action",
+          "label": "启动电机测试（DO_MOTOR_TEST）",
+          "danger": "拆桨！确认无人靠近桨叶",
+          "confirm": "真的启动电机测试吗？电机会按下面的参数真的转起来。",
+          "command": 209,
+          "inputs": [
+            { "key": "param1", "label": "电机编号", "type": "number", "min": 1, "max": 8, "default": 1 },
+            {
+              "key": "param2",
+              "label": "油门类型",
+              "type": "enum",
+              "default": 0,
+              "values": [
+                { "value": 0, "text": "百分比" },
+                { "value": 1, "text": "PWM" },
+                { "value": 2, "text": "PWM 范围" }
+              ]
+            },
+            { "key": "param3", "label": "油门值", "type": "number", "min": 0, "max": 100, "default": 5 },
+            { "key": "param4", "label": "时长 (秒)", "type": "number", "min": 0, "max": 30, "default": 3 },
+            { "key": "param5", "label": "电机数量", "type": "number", "min": 1, "max": 8, "default": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "只读警告",
+      "items": [
+        { "param": "warn-props", "type": "readonly", "label": "测试前必须拆桨" },
+        { "param": "warn-disarm", "type": "readonly", "label": "飞控需在未解锁状态" }
+      ]
+    }
+  ]
+}

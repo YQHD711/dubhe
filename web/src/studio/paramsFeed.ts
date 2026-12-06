@@ -20,7 +20,7 @@ import {
   type ParamsMetaFrame,
   type ParamsProgressFrame,
   type ParamsValuesFrame
-} from '../lib/decode';
+} from '../lib/decode.ts';
 
 export interface ParamEntry {
   name: string;
@@ -243,6 +243,11 @@ export function ingestAck(frame: ParamsAckFrame): void {
       const entry = byName.get(name);
       if (entry !== undefined) entry.value = frame.value;
     }
+    // **先清在途表再通知**：串行队列是靠 onWriteSettled 推下一条的，
+    // 如果先通知，订阅者里立刻 submitWrite 会看到 inFlightById 还有这一条，
+    // 被自己的串行检查挡掉（实测 10 条里 4 条"提交失败"）。
+    inFlightById.delete(frame.id);
+    notifyWrite(name, true, '');
   } else {
     writes.set(name, {
       phase: 'failed',
@@ -251,11 +256,40 @@ export function ingestAck(frame: ParamsAckFrame): void {
       elapsedMs: elapsed
     });
   }
-  inFlightById.delete(frame.id);
+  if (frame.status === 'failed') {
+    inFlightById.delete(frame.id);
+    notifyWrite(name, false, frame.error ?? '写入失败');
+  }
+}
+
+/** 每条写入落定（done/failed）时通知订阅者——批量导入要用它做串行排队 */
+type WriteListener = (name: string, ok: boolean, error: string) => void;
+const writeListeners: WriteListener[] = [];
+
+export function onWriteSettled(fn: WriteListener): () => void {
+  writeListeners.push(fn);
+  return () => {
+    const i = writeListeners.indexOf(fn);
+    if (i >= 0) writeListeners.splice(i, 1);
+  };
+}
+
+function notifyWrite(name: string, ok: boolean, error: string): void {
+  for (const fn of writeListeners) fn(name, ok, error);
 }
 
 export function clearWriteState(name: string): void {
   writes.delete(name);
+}
+
+/** 所有已知参数（有值的）——参数备份用 */
+export function allKnownValues(): { name: string; value: number }[] {
+  const out: { name: string; value: number }[] = [];
+  for (const e of byName.values()) {
+    if (e.value !== null) out.push({ name: e.name, value: e.value });
+  }
+  out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return out;
 }
 
 /** 统一的入口：真链路与 mock 都走这里，保证两条路解析的是同一套代码 */

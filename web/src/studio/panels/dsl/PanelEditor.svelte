@@ -9,7 +9,8 @@
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
   import { onMount, untrack } from 'svelte';
-  import type { PanelDef, ItemDef, CondDef, GroupDef } from '../dsl/types';
+  import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
+  import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
   import {
     acquireParams,
     clearWriteState,
@@ -48,6 +49,70 @@
   let invalid = $state<Record<string, string>>({});
   /** bitmask 的勾选状态（param → 合成后的整数） */
   let bitDraft = $state<Record<string, number>>({});
+  // ---- §3.1 action 的状态 ----
+  /** param → { param1: 1, param2: 0, ... } */
+  let actionInputs = $state<Record<string, Record<string, number>>>({});
+  /** 待确认的动作（非 null 时弹二次确认） */
+  let confirmAction = $state<ItemDef | null>(null);
+  let actionNote = $state('');
+  let cmdTick = $state(0);
+  /** commandState.available 的响应式镜像（普通对象的属性改动 Svelte 不会追踪） */
+  let cmdAvailable = $state(false);
+
+  function inputVal(it: ItemDef, inp: ActionInputDef): number {
+    const bag = actionInputs[it.param];
+    const v = bag?.[inp.key];
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    return inp.default ?? 0;
+  }
+
+  function setInputVal(it: ItemDef, inp: ActionInputDef, raw: string): void {
+    const v = Number(raw);
+    if (!Number.isFinite(v)) return;
+    const bag = { ...(actionInputs[it.param] ?? {}) };
+    bag[inp.key] = v;
+    actionInputs = { ...actionInputs, [it.param]: bag };
+  }
+
+  /** 点按钮：先校验 inputs，再弹确认原文（不允许省略） */
+  function askAction(it: ItemDef): void {
+    actionNote = '';
+    for (const inp of it.inputs ?? []) {
+      if (inp.type !== 'number') continue;
+      const v = inputVal(it, inp);
+      if (inp.min !== undefined && v < inp.min) {
+        actionNote = inp.label + ' 小于下限 ' + inp.min;
+        return;
+      }
+      if (inp.max !== undefined && v > inp.max) {
+        actionNote = inp.label + ' 大于上限 ' + inp.max;
+        return;
+      }
+    }
+    confirmAction = it;
+  }
+
+  function runAction(): void {
+    const it = confirmAction;
+    confirmAction = null;
+    if (it === null || it.command === undefined) return;
+    const params: Record<string, number> = {};
+    for (const inp of it.inputs ?? []) params[inp.key] = inputVal(it, inp);
+    sendCommand(it.command, params, it.label ?? '动作');
+    actionNote = '';
+  }
+
+  /** 在途/最近一次命令的显示文本 */
+  function cmdStatus(): { text: string; cls: string } {
+    const run = commandState.inFlight ?? commandState.last;
+    if (run === null) return { text: '', cls: '' };
+    const inFlight = commandState.inFlight !== null;
+    if (run.result === 5) return { text: '进行中（IN_PROGRESS）· 继续等待回执', cls: 'sending' };
+    if (inFlight) return { text: '已发出，等待 ACK…', cls: 'sending' };
+    if (run.error !== '') return { text: run.error + ' · ' + run.elapsedMs + ' ms', cls: 'failed' };
+    return { text: (RESULT_NAMES[run.result] ?? 'result=' + run.result) + ' · ' + run.elapsedMs + ' ms', cls: 'done' };
+  }
+
   /** 当前值/状态的镜像（200 ms 刷新一次） */
   let values = $state<Record<string, number | null>>({});
   let metas = $state<Record<string, ReturnType<typeof getParamMeta>>>({});
@@ -104,6 +169,9 @@
       values = nextValues;
       metas = nextMetas;
       writeStates = nextWrites;
+      // commandState 是普通对象，靠这两个镜像/tick 触发重渲染
+      cmdTick = (cmdTick + 1) % 100000;
+      cmdAvailable = commandState.available;
     };
     refresh();
     const timer = window.setInterval(refresh, 200);
@@ -262,7 +330,53 @@
               </div>
 
               <div class="ctrl">
-                {#if it.type === 'enum'}
+                {#if it.type === 'action'}
+                  {@const st = cmdStatus()}
+                  <div class="act">
+                    {#if it.danger}<div class="actdanger">⚠ {it.danger}</div>{/if}
+                    <div class="actinputs">
+                      {#each it.inputs ?? [] as inp (inp.key)}
+                        <label class="actinput">
+                          <span>{inp.label}</span>
+                          {#if inp.type === 'enum'}
+                            <select
+                              class="inp"
+                              onchange={(e) => setInputVal(it, inp, (e.currentTarget as HTMLSelectElement).value)}
+                            >
+                              {#each inp.values ?? [] as o (o.value)}
+                                <option value={String(o.value)} selected={inputVal(it, inp) === o.value}>
+                                  {o.text} ({o.value})
+                                </option>
+                              {/each}
+                            </select>
+                          {:else}
+                            <input
+                              class="inp num"
+                              type="text"
+                              inputmode="decimal"
+                              value={String(inputVal(it, inp))}
+                              oninput={(e) => setInputVal(it, inp, (e.currentTarget as HTMLInputElement).value)}
+                            />
+                          {/if}
+                        </label>
+                      {/each}
+                    </div>
+                    <button class="apply danger" disabled={!cmdAvailable} onclick={() => askAction(it)}>
+                      {it.label ?? '执行'}{cmdAvailable ? '' : '（未连接）'}
+                    </button>
+                    {#if st.text !== ''}
+                      <span
+                        class="actstatus"
+                        class:sending={st.cls === 'sending'}
+                        class:done={st.cls === 'done'}
+                        class:failed={st.cls === 'failed'}
+                      >
+                        {st.text}
+                      </span>
+                    {/if}
+                    {#if actionNote !== ''}<span class="bad">{actionNote}</span>{/if}
+                  </div>
+                {:else if it.type === 'enum'}
                   {#if (metas[it.param]?.values ?? []).length === 0}
                     <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分 -->
                     <span class="ro" title="pdef 里没有这个参数的枚举定义">无元数据（无法选择）</span>
@@ -330,7 +444,8 @@
                 {:else if it.type === 'string'}
                   <input class="inp" type="text" disabled={off} value={String(values[it.param] ?? '')} />
                 {:else}
-                  <span class="ro">{displayValue(it)}</span>
+                  <!-- readonly：带 label 的直接显示 label（比如"拆桨"这类只读警告），否则显示参数值 -->
+                  <span class="ro">{it.label ?? displayValue(it)}</span>
                 {/if}
               </div>
 
@@ -350,11 +465,27 @@
         </section>
       {/each}
     </div>
+
+    {#if confirmAction !== null}
+      <div class="modal">
+        <div class="box">
+          <h4>⚠ {confirmAction.label ?? '确认执行'}</h4>
+          <!-- 弹的是 confirm 原文，不允许改写或省略 -->
+          <p class="confirm">{confirmAction.confirm}</p>
+          {#if confirmAction.danger}<p class="danger">{confirmAction.danger}</p>{/if}
+          <div class="row">
+            <button class="apply danger" onclick={runAction}>确认执行</button>
+            <button class="apply" onclick={() => (confirmAction = null)}>取消</button>
+          </div>
+        </div>
+      </div>
+    {/if}
   </div>
 {/if}
 
 <style>
   .editor {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -547,5 +678,89 @@
   .empty {
     padding: 12px;
     color: #4d6373;
+  }
+  .act {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+  }
+  .actdanger {
+    color: #ff6b6b;
+    background: #1a0a0a;
+    border: 1px solid #4a1212;
+    border-radius: 3px;
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+  .actinputs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .actinput {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: #8ea4b5;
+  }
+  .apply.danger {
+    background: #ff6b6b;
+    color: #1a0505;
+  }
+  .apply.danger:disabled {
+    background: #3a1414;
+    color: #6b4a4a;
+  }
+  .actstatus {
+    font-size: 10px;
+  }
+  .actstatus.sending {
+    color: #ffb020;
+  }
+  .actstatus.done {
+    color: #35d07f;
+  }
+  .actstatus.failed {
+    color: #ff6b6b;
+  }
+  .modal {
+    position: absolute;
+    inset: 0;
+    background: rgba(4, 7, 10, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+  }
+  .box {
+    max-width: 360px;
+    background: #0d1822;
+    border: 1px solid #4a1212;
+    border-radius: 6px;
+    padding: 12px 14px;
+    font-size: 11px;
+    color: #c9d7e2;
+    line-height: 1.6;
+  }
+  .box h4 {
+    margin: 0 0 6px;
+    color: #ff6b6b;
+    font-size: 12px;
+  }
+  .box .confirm {
+    margin: 4px 0;
+    color: #c9d7e2;
+  }
+  .box .danger {
+    margin: 4px 0;
+    color: #ff9d9d;
+    font-size: 10px;
+  }
+  .box .row {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
   }
 </style>
