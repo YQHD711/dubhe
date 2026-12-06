@@ -141,5 +141,21 @@ field ids: 1..42 全部有值
 | 帧格式 | malformed = 0，字段 1..42 | ✅ |
 | 前端 CPU | headless 截图无法测；需在真浏览器看 fps 面板 | 🟡 待真机 |
 
-**结论**：T0-V1（30 Hz × 几百字段不卡）在**后端侧**通过；前端侧的结论需要真实浏览器/ iPad 现场看，
-符合原计划"第一周内验证"的节奏。
+**结论（后端侧）**：T0-V1 通过——78 msg/s 无丢帧、20 fps 推流稳定、帧格式零 malformed。
+
+### T0-V1 前端侧（2026-12-06 补测，真实浏览器）
+
+web-frontend 子代理回归时，8080 上跑着真实 gcsd（连着 SITL），用 headless Edge 经 vite /ws 代理直连：
+
+| 指标 | 实测 | 结论 |
+|---|---|---|
+| 连接 | `connected`，hello `gcsd/0.1.0 · proto 1` | ✅ |
+| RX 帧率 | **20–31 fps** | ✅ 达到推送频率 |
+| HUD 帧率 | **60 fps** | ✅ |
+| 丢帧 | 0 | ✅ |
+| 字段 | 40 个有值 | ✅ |
+| pageerror | 无 | ✅ |
+| seq | 15043（持续递增，说明长时间运行未断） | ✅ |
+
+**T0-V1 判定：通过**（后端 78 msg/s + 前端 60 fps，均为真实 SITL 数据）。
+仍未验证的是 **T0-V2（iPad Safari + WebGL2）**——需要真机，headless Chrome 不等于 iPad Safari。

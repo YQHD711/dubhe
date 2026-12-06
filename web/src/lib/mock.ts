@@ -72,7 +72,7 @@ export function startMockSource(hz = 30): MockHandle {
     // heading 是度（VFR_HUD 语义），yaw 是弧度，转换只在这里做（前端唯一允许的角度换算）
     entries[11]!.value = ((yaw * 180) / Math.PI + 360) % 360;
     entries[12]!.value = 12.4 + 0.3 * Math.sin(t * 0.2);
-    entries[13]!.value = 78 - (t * 0.5) % 40;
+    entries[13]!.value = 78 - ((t * 0.5) % 40);
     entries[14]!.value = 14;
     entries[15]!.value = 1;
 

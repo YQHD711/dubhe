@@ -10,6 +10,9 @@ web/.vite/
 # 产物
 /dist/
 
+# 录制产物
+*.mcap
+
 # 本地数据与日志
 data/logs/*.tlog
 data/logs/*.bin

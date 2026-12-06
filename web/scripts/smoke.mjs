@@ -119,7 +119,22 @@ check('未知 field_id 被忽略、不越界（id=999）', () => {
 
 check('count 变小（早期字段少）能正常处理', () => {
   const out = new Float32Array(FIELD_SLOTS);
-  assert.ok(decodeTelemetry(manualFrame([[1, 1], [2, 2], [3, 3]], 1, 0), out, null, null));
+  assert.ok(
+    decodeTelemetry(
+      manualFrame(
+        [
+          [1, 1],
+          [2, 2],
+          [3, 3]
+        ],
+        1,
+        0
+      ),
+      out,
+      null,
+      null
+    )
+  );
   const h = decodeTelemetry(manualFrame([[1, 5]], 2, 1), out, null, null);
   assert.ok(h);
   assert.equal(h.count, 1);
@@ -154,7 +169,17 @@ check('encodeTelemetryFrame 与手工布局逐字节一致（round-trip）', () 
     { id: 15, value: 14.25 }
   ];
   const encoded = new Uint8Array(encodeTelemetryFrame(7, 9.5, entries));
-  const manual = new Uint8Array(manualFrame([[1, 0.5], [10, 120.5], [15, 14.25]], 7, 9.5));
+  const manual = new Uint8Array(
+    manualFrame(
+      [
+        [1, 0.5],
+        [10, 120.5],
+        [15, 14.25]
+      ],
+      7,
+      9.5
+    )
+  );
   assert.equal(encoded.length, 12 + 6 * 3);
   assert.deepEqual(Array.from(encoded), Array.from(manual));
 
@@ -195,11 +220,20 @@ check('控制帧 hello 解析出字段字典', () => {
 
 check('控制帧 status / stats / error / pong 解析', () => {
   const s = parseControlFrame(
-    JSON.stringify({ type: 'status', link: 'connected', endpoint: 'tcp:127.0.0.1:5760', mavlink_version: 2, sysid: 1, compid: 1 })
+    JSON.stringify({
+      type: 'status',
+      link: 'connected',
+      endpoint: 'tcp:127.0.0.1:5760',
+      mavlink_version: 2,
+      sysid: 1,
+      compid: 1
+    })
   );
   assert.ok(s && s.type === 'status');
   assert.equal(s.link, 'connected');
-  const st = parseControlFrame(JSON.stringify({ type: 'stats', rx_msgs: 1, rx_bytes: 2, drop_frames: 3, clients: 4, uptime_s: 5 }));
+  const st = parseControlFrame(
+    JSON.stringify({ type: 'stats', rx_msgs: 1, rx_bytes: 2, drop_frames: 3, clients: 4, uptime_s: 5 })
+  );
   assert.ok(st && st.type === 'stats');
   assert.equal(st.drop_frames, 3);
   const e = parseControlFrame(JSON.stringify({ type: 'error', code: 'bad_frame', message: 'x' }));

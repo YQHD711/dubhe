@@ -1,0 +1,5 @@
+# 构建产物与依赖，永远不要格式化
+dist
+node_modules
+# 锁文件由 pnpm 生成，格式化只会制造无意义的 diff
+pnpm-lock.yaml

@@ -61,7 +61,14 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
   if (got === null) {
     // 极端情况：Canvas2D 都拿不到（内存耗尽 / 被策略禁用）。
     // 不抛异常，返回一个空壳，页面继续显示「disconnected」和文字面板。
-    return { start() {}, stop() {}, get fps() { return 0; }, resize() {} };
+    return {
+      start() {},
+      stop() {},
+      get fps() {
+        return 0;
+      },
+      resize() {}
+    };
   }
   // 单独再取一次：draw 是函数声明（会被提升），TS 不会把上面的 null 检查
   // 传播进它的闭包，直接写 ctx 会报 «可能为 null»。
@@ -121,7 +128,7 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
     commit();
     // 2) 读端：整个绘制过程只读这一个数组
     const v = get();
-    render(ctx, v, width, height, fps, now);
+    render(ctx, v, width, height, fps);
     // 3) 消费完清脏
     markClean();
   }
@@ -169,14 +176,7 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
 // 绘制
 // ---------------------------------------------------------------------------
 
-function render(
-  ctx: CanvasRenderingContext2D,
-  v: Float32Array,
-  w: number,
-  h: number,
-  fps: number,
-  now: number
-): void {
+function render(ctx: CanvasRenderingContext2D, v: Float32Array, w: number, h: number, fps: number): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const scale = w > 0 ? ctx.canvas.width / w : 1;
   // 用 CSS 像素坐标系绘制，线宽/字号跟设备无关；dpr 由这个 transform 承担
@@ -240,13 +240,13 @@ function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number
   ctx.lineWidth = 1.2;
   ctx.strokeStyle = 'rgba(230,238,245,0.75)';
   ctx.fillStyle = 'rgba(230,238,245,0.85)';
-  ctx.font = `${Math.round(r * 0.10)}px ui-monospace, monospace`;
+  ctx.font = `${Math.round(r * 0.1)}px ui-monospace, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let deg = -30; deg <= 30; deg += 10) {
     if (deg === 0) continue;
     const y = -deg * ppd;
-    const half = deg % 20 === 0 ? r * 0.30 : r * 0.16;
+    const half = deg % 20 === 0 ? r * 0.3 : r * 0.16;
     ctx.beginPath();
     ctx.moveTo(-half, y);
     ctx.lineTo(half, y);
@@ -314,16 +314,8 @@ function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = COLOR_ACCENT;
-  ctx.fillText(
-    hasSeen(F_ROLL) ? format((roll * RAD2DEG), 1) + '°' : '—',
-    cx - r * 0.62,
-    cy + r + r * 0.22
-  );
-  ctx.fillText(
-    hasSeen(F_PITCH) ? format((pitch * RAD2DEG), 1) + '°' : '—',
-    cx + r * 0.62,
-    cy + r + r * 0.22
-  );
+  ctx.fillText(hasSeen(F_ROLL) ? format(roll * RAD2DEG, 1) + '°' : '—', cx - r * 0.62, cy + r + r * 0.22);
+  ctx.fillText(hasSeen(F_PITCH) ? format(pitch * RAD2DEG, 1) + '°' : '—', cx + r * 0.62, cy + r + r * 0.22);
 }
 
 function drawHeadingTape(
@@ -415,7 +407,7 @@ function drawSpeedTape(
   ctx.fillRect(x, y, w, h);
 
   const cy = y + h / 2;
-  ctx.font = `${Math.round(clamp(w * 0.20, 9, 13))}px ui-monospace, monospace`;
+  ctx.font = `${Math.round(clamp(w * 0.2, 9, 13))}px ui-monospace, monospace`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.strokeStyle = COLOR_LINE;
@@ -463,14 +455,7 @@ function drawSpeedTape(
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
 
-function drawAltTape(
-  ctx: CanvasRenderingContext2D,
-  v: Float32Array,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
+function drawAltTape(ctx: CanvasRenderingContext2D, v: Float32Array, x: number, y: number, w: number, h: number): void {
   const have = hasSeen(F_ALT_REL);
   const val = have ? v[F_ALT_REL]! : 0; // m
   const pxPerUnit = clamp(h / 120, 2, 8); // 视野约 120 m
