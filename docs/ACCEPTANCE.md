@@ -112,6 +112,58 @@ node scripts/regression.mjs
 
 ---
 
+## 6.5 资源占用与性能（PLAN 阶段 0 第 3 条 + 阶段 1 第 1 条）
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| **后端 CPU** | **2.0% 单核**（16 核整机 0.12%），远低于 15% 要求 | `node scripts/soak.mjs 60 3` + 任务管理器 |
+| 后端内存 | 19.7 MB（5 分钟 3 万帧后 17.4 MB，零增长） | `scripts/mem-sample.ps1` |
+| 帧编码（60 字段） | 8.1 μs（debug） | `cargo test -p server --test perf_guard -- --nocapture` |
+| 参数搜索（5855 条） | 1.64 ms（debug）/ <1 ms（release） | 同上 |
+| **前端 CPU** | 🟡 **headless 测不准**，见下 | `scripts/panel-cpu.ps1` |
+| 参数拉取归因 | 808 ms = 227 ms 飞控准备 + 581 ms 传输（其中最后 5 条停顿 400 ms） | `cargo run -p logparse --example param_rate -- <tlog>` |
+
+### 前端 CPU 为什么标黄
+
+同一张地图面板：`--disable-gpu` 51.4%，带 GPU 23.4% —— **差 2.2 倍**。
+更关键的是**同一配置连测两次差 8.6 点**（26.9% vs 18.3%），即这套测法噪声 ±8 点。
+
+所以：
+- 小于 8 点的差异不能下结论
+- PLAN 的「< 20%」需要**真实浏览器**（有硬件合成）才能判定，headless 只能看相对大小
+- 逐面板相对值仍有意义：map > scene3d > hud > plot > log > raw > table > params
+
+**方法论**：测一个指标之前，先测这个指标本身的噪声。
+
+### 参数「首次加载 < 200 ms」的归属
+
+```text
+gcsd 从发 REQUEST_LIST 到收齐:  808 ms
+  tlog 里 PARAM_VALUE 跨度:     581 ms
+  差值 ≈ 227 ms                ← 飞控准备时间
+中位间隔 84 µs → 按这个速度跑完全表只要 113 ms
+最大间隔 100.5 ms，集中在最后 5 条（#1346–#1350），且窗口内无其他消息
+```
+
+**没有重传**（加了 Listing→Retrying 的 warn 日志，重跑 SITL 未触发）。
+所以 200 ms 在 ArduPilot 上不可达属**协议/固件侧下限**，不是实现缺陷。
+如果 PLAN 的 200 ms 指的是 pdef 元数据加载，我们 24.8 ms，达标 8 倍。
+
+---
+
+## 6.6 提交流程门禁
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| 本地门禁与 CI 完全对齐 | 6 项全过 | `powershell -File scripts/pre-commit.ps1` |
+
+6 项 = cargo fmt --check / clippy -D warnings / cargo test / pnpm format:check / pnpm lint / pnpm check+build。
+
+> 这条存在的原因：我在同一个坑里踩了三次（clippy 没带 -D warnings、clippy 失败但 commit 照执行、
+> fmt 完全没跑），三次都是「本地门禁比 CI 少做一步」。能自动化的就不该靠记性。
+
+---
+
 ## 7. 明确**没有**验证的（不要当成通过）
 
 | 项 | 缺什么 | 影响 |
