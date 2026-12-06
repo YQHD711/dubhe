@@ -124,6 +124,34 @@ node scripts/regression.mjs
 
 ---
 
+---
+
+## 9. 原生 App（Windows）
+
+| 结论 | 数字 | 复现 |
+|---|---|---|
+| 安装包体积 | **4.56 MB**（含后端 + 前端 + 壳） | `powershell -File scripts/build-desktop.ps1` |
+| 后端随包分发 | gcsd 作为 Tauri sidecar（7.4 MB），不再依赖外部二进制 | 同上 |
+| 启动链路 | 壳 spawn gcsd → 读到 `HTTP/WS 已启动` → 导航 WebView | `desktop/target/release/rgcs-desktop.exe` |
+| 运行时内存 | rgcs-desktop 28.6 MB + gcsd 19.0 MB | 任务管理器 |
+| **退出不丢录制** | 收尾后 24,946 → **32,948 字节**，且文件可被 `--source mcap:` 读回 36 帧 | 见下 |
+
+退出收尾的复现：
+```powershell
+gcsd --synth --record data/shutdown-test.mcap --listen 127.0.0.1:18091
+# 等 4 秒让它录一点
+curl -X POST http://127.0.0.1:18091/shutdown
+# 日志应出现「收到 POST /shutdown，开始收尾」-> 「录制已收尾 written=N bytes=M」
+gcsd --source mcap:data/shutdown-test.mcap --listen 127.0.0.1:18092   # 能读回 = footer 完整
+```
+
+> 对照：直接 kill 进程不会写 mcap footer，文件看起来完好但内容缺一截。
+> 这种损坏只在几个月后翻旧日志时才会发现。
+
+---
+
+## 10. 仍缺外部条件的三项
+
 ## 8. 复现这套东西的最小成本
 
 ```powershell
