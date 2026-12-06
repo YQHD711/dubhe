@@ -20,6 +20,9 @@
   import { startMockSource, type MockHandle } from './lib/mock';
   import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
   import { createMockRawSource } from './studio/mockRaw';
+  import { ingestParamsFrame, ingestParamsJson, setParamsSource, onLinkReady, type ParamsSource } from './studio/paramsFeed';
+  import { createMockParamsSource } from './studio/paramsMock';
+  import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
   import {
     ingestReplayFrame,
@@ -207,6 +210,7 @@
     let link: LinkHandle | null = null;
     let mock: MockHandle | null = null;
     let rawSource: RawSource | null = null;
+    let paramsSource: ParamsSource | null = null;
 
     if (useMock) {
       ui.link = 'mock';
@@ -216,6 +220,8 @@
       mock = startMockSource(Number.isFinite(hz) && hz > 0 ? Math.min(120, hz) : 30);
       // raw 通道的合成源：字段名与原始单位对齐 proto/frames.md 的 source 列
       rawSource = createMockRawSource(ingestRaw, ingestDropped);
+      // 参数合成源：5855 条元数据 30 页 + 1370 条值 7 帧，形状与真机一致
+      paramsSource = createMockParamsSource(ingestParamsJson);
     } else {
       link = createLink({
         onState(state) {
@@ -228,10 +234,13 @@
           // rate 与 position 是服务端全局状态、跨连接保持（proto/replay.md §3 规则 5），
           // 所以每次连上都要重新问一次真实状态，不能假设从头开始。
           if (state === 'connected') requestInfo();
+          // 面板 onMount 早于 WS OPEN 时那次 params.list 会被丢掉，这里补一次
+          if (state === 'connected') onLinkReady();
         },
         onControl(frame: ControlFrame) {
-          // replay.* 有自己的状态机，先让它吃掉
+          // replay.* / params.* 各有自己的状态机，先让它们吃掉
           if (ingestReplayFrame(frame)) return;
+          if (ingestParamsFrame(frame)) return;
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
@@ -264,6 +273,15 @@
     }
 
     if (rawSource !== null) setRawSource(rawSource);
+    if (paramsSource === null && link !== null) {
+      // 真链路：参数帧走文本控制帧
+      paramsSource = {
+        requestList: () => void link?.sendControl(encodeParamsList()),
+        search: (q: string, limit: number) => void link?.sendControl(encodeParamsSearch(q, limit)),
+        stop: () => {}
+      };
+    }
+    if (paramsSource !== null) setParamsSource(paramsSource);
     // 回放控制帧从 studio/replay.ts 构造，这里只给它一个发送口
     if (link !== null) {
       setReplayTransport((text) => link.sendControl(text));

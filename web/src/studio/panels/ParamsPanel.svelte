@@ -1,0 +1,562 @@
+<script lang="ts">
+  /**
+   * 参数面板（S5，契约 proto/params.md）。
+   *
+   * 三条性能约束决定了实现形态：
+   *   1. **5855 行不许有 5855 个 DOM 节点**：固定行高虚拟化，只渲染可见的十几行；
+   *   2. **搜索在服务端**（§3 规则 5）：本地不发全量过滤请求，输入框 debounce 200 ms 后发 params.search；
+   *   3. **元数据懒渲染**：documentation 是 2.42 MB 里的大头，只在这一行被选中时才渲染。
+   *
+   * 只读：阶段 1 服务端对 params.set 一律回 forbidden（§3 规则 6）。
+   * 所以这里**故意不提供编辑**，也不偷偷发 set 再弹 forbidden —— 用户会以为是 bug。
+   */
+  import { onMount } from 'svelte';
+  import {
+    acquireParams,
+    currentRows,
+    formatValue,
+    isSearchActive,
+    paramsState,
+    requestSearch,
+    type ParamEntry
+  } from '../paramsFeed';
+  // 这个面板不读 config/panelId（数据在 paramsFeed 单例里），不声明 $props()。
+  // 与 TablePanel / RawPanel 同一处理，注册表里对组件类型做了一次断言。
+
+  const ROW_H = 22;
+  const OVERSCAN = 8;
+
+  let listEl: HTMLDivElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewportH = $state(400);
+
+  // 过滤开关（低频，用户操作才变）
+  let onlyWithValue = $state(false);
+  let groupFilter = $state('');
+  let keyword = $state('');
+
+  // 行数据：每次刷新从 paramsFeed 取当前列表，再按开关过滤
+  let rows = $state<ParamEntry[]>([]);
+  let groups = $state<{ name: string; count: number; withValue: number }[]>([]);
+  let selected = $state<ParamEntry | null>(null);
+  let readOnlyHint = $state('');
+
+  // 统计（10 Hz 刷新）
+  let stat = $state({
+    stage: 'idle' as string,
+    received: 0,
+    total: 0,
+    metaPages: 0,
+    metaPageCount: 0,
+    valuesChunks: 0,
+    valuesChunkCount: 0,
+    firstInteractiveMs: 0,
+    allMetaMs: 0,
+    searchMs: 0,
+    searchPages: 0,
+    rowCount: 0,
+    withValueCount: 0
+  });
+
+  let refreshTimer = 0;
+  /** rebuild 时顺手算出的"有值条数"，避免再遍历一遍 5855 条 */
+  let totalWithValue = 0;
+
+  function rebuild(): void {
+    const all = currentRows();
+    const out: ParamEntry[] = [];
+    // 原生 Map：这是每次刷新重建的临时聚合表，不需要任何响应式语义
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const groupMap = new Map<string, { count: number; withValue: number }>();
+    let withValue = 0;
+
+    for (let i = 0; i < all.length; i++) {
+      const e = all[i];
+      if (e === undefined) continue;
+      const hasVal = e.value !== null;
+      if (hasVal) withValue++;
+      // 分组统计要基于未过滤的全集，否则点了分组之后其他组会消失
+      let g = groupMap.get(e.group);
+      if (g === undefined) {
+        g = { count: 0, withValue: 0 };
+        groupMap.set(e.group, g);
+      }
+      g.count++;
+      if (hasVal) g.withValue++;
+
+      if (onlyWithValue && !hasVal) continue;
+      if (groupFilter !== '' && e.group !== groupFilter) continue;
+      out.push(e);
+    }
+
+    rows = out;
+    totalWithValue = withValue;
+    const gs = Array.from(groupMap.entries())
+      .map(([name, v]) => ({ name, count: v.count, withValue: v.withValue }))
+      .sort((a, b) => b.count - a.count);
+    groups = gs;
+  }
+
+  function refresh(): void {
+    const s = paramsState;
+    stat = {
+      stage: s.stage,
+      received: s.received,
+      total: s.total,
+      metaPages: s.metaPages,
+      metaPageCount: s.metaPageCount,
+      valuesChunks: s.valuesChunks,
+      valuesChunkCount: s.valuesChunkCount,
+      firstInteractiveMs: s.firstMetaAt > 0 && s.requestAt > 0 ? Math.round(s.firstMetaAt - s.requestAt) : 0,
+      allMetaMs: s.lastMetaAt > 0 && s.requestAt > 0 ? Math.round(s.lastMetaAt - s.requestAt) : 0,
+      searchMs: s.searchDoneAt > 0 && s.searchStartedAt > 0 ? +(s.searchDoneAt - s.searchStartedAt).toFixed(1) : 0,
+      searchPages: s.searchPages,
+      rowCount: 0,
+      withValueCount: 0
+    };
+    rebuild();
+    stat = { ...stat, rowCount: rows.length, withValueCount: totalWithValue };
+  }
+
+  onMount(() => {
+    const release = acquireParams();
+    refreshTimer = window.setInterval(refresh, 100);
+    refresh();
+
+    let ro: ResizeObserver | null = null;
+    if (listEl !== undefined && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        viewportH = listEl?.clientHeight ?? 400;
+      });
+      ro.observe(listEl);
+      viewportH = listEl.clientHeight;
+    }
+    return () => {
+      window.clearInterval(refreshTimer);
+      ro?.disconnect();
+      release();
+    };
+  });
+
+  // ---- 搜索：debounce 200 ms，走服务端 ----
+  let debounceTimer = 0;
+  function onKeyword(v: string): void {
+    keyword = v;
+    window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(() => {
+      if (v.trim() === '') {
+        requestSearch('');
+        refresh();
+        return;
+      }
+      requestSearch(v, 200);
+      // 服务端 1 ms 就回，但要等它真正到（下一轮宏任务）再重建一次，
+      // 不能等 100 ms 的定时器 —— 那会把"搜索响应"变成 100 ms 起步。
+      window.setTimeout(refresh, 0);
+      window.setTimeout(refresh, 20);
+    }, 200);
+  }
+
+  function pickGroup(g: string): void {
+    groupFilter = groupFilter === g ? '' : g;
+    rebuild();
+  }
+
+  function toggleOnlyValue(): void {
+    onlyWithValue = !onlyWithValue;
+    rebuild();
+  }
+
+  /** 阶段 1 只读：不请求写入，只给一句明确的话 */
+  function onValueClick(): void {
+    readOnlyHint = '阶段 1 只读：服务端对 params.set 一律回 forbidden，写通道在阶段 2';
+    window.setTimeout(() => (readOnlyHint = ''), 2600);
+  }
+
+  const startIndex = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
+  const endIndex = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN));
+  const visible = $derived(rows.slice(startIndex, endIndex));
+
+  function onScroll(): void {
+    if (listEl === undefined) return;
+    scrollTop = listEl.scrollTop;
+    viewportH = listEl.clientHeight;
+  }
+
+  function progressText(): string {
+    if (stat.stage === 'idle') return '未开始（这条链路没有飞控可拉参数）';
+    const total = stat.total > 0 ? String(stat.total) : '未知';
+    return stat.stage + ' · ' + stat.received + ' / ' + total;
+  }
+</script>
+
+<div class="params">
+  <div class="tools">
+    <input
+      class="kw"
+      type="search"
+      placeholder="服务端搜索（如 ATC_RAT / BATT_）"
+      value={keyword}
+      oninput={(e) => onKeyword((e.currentTarget as HTMLInputElement).value)}
+    />
+    <button class="tb" class:on={onlyWithValue} onclick={toggleOnlyValue}>只显示有值</button>
+    {#if isSearchActive()}
+      <span class="tag">搜索结果{stat.searchPages > 1 ? '（共 ' + stat.searchPages + ' 页）' : ''}</span>
+      <button
+        class="tb"
+        onclick={() => {
+          onKeyword('');
+        }}
+      >
+        清除
+      </button>
+    {/if}
+    {#if groupFilter !== ''}
+      <span class="tag">分组 {groupFilter}</span>
+      <button class="tb" onclick={() => pickGroup(groupFilter)}>清除分组</button>
+    {/if}
+    <span class="grow"></span>
+    <span class="stat" class:warn={readOnlyHint !== ''}>{readOnlyHint || '阶段 1 只读'}</span>
+  </div>
+
+  <div class="stats">
+    <span class:ok={stat.stage === 'done'}>{progressText()}</span>
+    <span>元数据 {stat.metaPages}/{stat.metaPageCount || 0} 页</span>
+    <span>值 {stat.valuesChunks}/{stat.valuesChunkCount || 0} 帧</span>
+    <span>首屏可交互 <b>{stat.firstInteractiveMs} ms</b></span>
+    <span>全部 meta <b>{stat.allMetaMs} ms</b></span>
+    <span>搜索 <b>{stat.searchMs} ms</b></span>
+    <span>行 <b>{stat.rowCount}</b>（有值 {stat.withValueCount}）</span>
+    <span class="dim">DOM {visible.length} 行</span>
+  </div>
+
+  <div class="body">
+    <div class="groups">
+      <div class="gh">分组（{groups.length}）</div>
+      {#each groups as g (g.name)}
+        <button class="gitem" class:on={groupFilter === g.name} onclick={() => pickGroup(g.name)}>
+          <span class="gn">{g.name}</span>
+          <span class="gc">{g.count}</span>
+        </button>
+      {/each}
+    </div>
+
+    <div class="table">
+      <div class="thead">
+        <span class="c-name">参数名</span>
+        <span class="c-val">值</span>
+        <span class="c-unit">单位</span>
+        <span class="c-human">人类名</span>
+      </div>
+      <div class="list" bind:this={listEl} onscroll={onScroll}>
+        {#if rows.length === 0}
+          <div class="empty">
+            {#if stat.stage === 'idle' || stat.stage === 'fetching'}
+              正在拉取参数…（回放模式下没有飞控可拉，会一直停在 fetching）
+            {:else if isSearchActive()}
+              没有匹配「{paramsState.searchQuery}」的参数
+            {:else}
+              没有参数
+            {/if}
+          </div>
+        {:else}
+          <div style="height:{startIndex * ROW_H}px"></div>
+          {#each visible as e (e.name)}
+            <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
+              <button class="c-name" onclick={() => (selected = e)}>{e.name}</button>
+              <!-- 只读：点了给提示，不发 params.set -->
+              <button class="c-val" onclick={onValueClick}>{formatValue(e)}</button>
+              <span class="c-unit">{e.meta?.units ?? ''}</span>
+              <span class="c-human">{e.meta?.human_name ?? '（无元数据）'}</span>
+            </div>
+          {/each}
+          <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
+        {/if}
+      </div>
+    </div>
+  </div>
+
+  {#if selected !== null}
+    <div class="detail">
+      <div class="dhead">
+        <b>{selected.name}</b>
+        <span>{selected.meta?.human_name ?? ''}</span>
+        <span class="grow"></span>
+        <button class="tb" onclick={() => (selected = null)}>关闭</button>
+      </div>
+      <div class="dbody">
+        <div class="kv"><span>当前值</span><b>{formatValue(selected)}</b></div>
+        <div class="kv"><span>单位</span><b>{selected.meta?.units || '—'}</b></div>
+        <div class="kv">
+          <span>范围</span><b>{selected.meta?.range ? selected.meta.range[0] + ' … ' + selected.meta.range[1] : '—'}</b>
+        </div>
+        <div class="kv"><span>步进</span><b>{selected.meta?.increment ?? '—'}</b></div>
+        <div class="kv"><span>用户级别</span><b>{selected.meta?.user ?? '—'}</b></div>
+        {#if selected.meta?.values && selected.meta.values.length > 0}
+          <div class="kv">
+            <span>枚举</span><b>{selected.meta.values.map((v) => v.value + '=' + v.text).join(' / ')}</b>
+          </div>
+        {/if}
+        {#if selected.meta?.bitmask && selected.meta.bitmask.length > 0}
+          <div class="kv">
+            <span>位掩码</span><b>{selected.meta.bitmask.map((b) => 'bit' + b.bit + '=' + b.text).join(' / ')}</b>
+          </div>
+        {/if}
+        <!-- documentation 只在这一行被选中时才渲染：2.42 MB 里大头就是它 -->
+        <div class="doc">{selected.meta?.documentation ?? '（元数据里没有说明）'}</div>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .params {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: 11px;
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 5px;
+    border-bottom: 1px solid #101a24;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+  }
+  .kw {
+    font: inherit;
+    font-size: 11px;
+    color: #c9d7e2;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 6px;
+    width: 250px;
+  }
+  .tb {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 7px;
+    cursor: pointer;
+  }
+  .tb.on {
+    color: #06090d;
+    background: #35d07f;
+    border-color: #35d07f;
+  }
+  .tag {
+    color: #ffb020;
+    border: 1px solid #4a3a12;
+    border-radius: 3px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .stat {
+    color: #5d7486;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .stat.warn {
+    color: #ffb020;
+  }
+  .stats {
+    display: flex;
+    gap: 12px;
+    padding: 2px 6px;
+    color: #5d7486;
+    font-size: 10px;
+    border-bottom: 1px solid #101a24;
+    overflow-x: auto;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .stats b {
+    color: #c9d7e2;
+  }
+  .stats .ok {
+    color: #35d07f;
+  }
+  .stats .dim {
+    color: #3f5567;
+  }
+  .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  .groups {
+    width: 108px;
+    flex: 0 0 auto;
+    border-right: 1px solid #101a24;
+    overflow-y: auto;
+    padding: 2px 0;
+  }
+  .gh {
+    color: #4d6373;
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+  .gitem {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: transparent;
+    border: none;
+    padding: 1px 6px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .gitem:hover {
+    background: #0d1822;
+  }
+  .gitem.on {
+    background: #10202c;
+    color: #35d07f;
+  }
+  .gc {
+    color: #4d6373;
+  }
+  .table {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .thead {
+    display: grid;
+    grid-template-columns: 200px 90px 46px 1fr;
+    gap: 6px;
+    padding: 2px 6px;
+    color: #4d6373;
+    font-size: 10px;
+    border-bottom: 1px solid #101a24;
+    flex: 0 0 auto;
+  }
+  .list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    contain: strict;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 200px 90px 46px 1fr;
+    gap: 6px;
+    align-items: center;
+    padding: 0 6px;
+    border-bottom: 1px solid #0d161e;
+  }
+  .row:hover {
+    background: #0d1822;
+  }
+  .row.sel {
+    background: #10202c;
+  }
+  .c-name {
+    font: inherit;
+    font-size: 11px;
+    color: #79c0ff;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .c-name:hover {
+    color: #35d07f;
+  }
+  .c-val {
+    font: inherit;
+    font-size: 11px;
+    color: #8ea4b5;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: right;
+    cursor: not-allowed;
+    font-variant-numeric: tabular-nums;
+  }
+  .c-unit {
+    color: #4d6373;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .c-human {
+    color: #5d7486;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .empty {
+    padding: 12px;
+    color: #4d6373;
+  }
+  .detail {
+    flex: 0 0 34%;
+    min-height: 90px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid #1b2a36;
+    background: #070d13;
+  }
+  .dhead {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 2px 6px;
+    color: #5d7486;
+    font-size: 10px;
+    border-bottom: 1px solid #101a24;
+  }
+  .dhead b {
+    color: #79c0ff;
+  }
+  .dbody {
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 4px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .kv {
+    display: flex;
+    gap: 8px;
+    font-size: 10px;
+  }
+  .kv span {
+    color: #4d6373;
+    width: 70px;
+    flex: 0 0 auto;
+  }
+  .kv b {
+    color: #c9d7e2;
+    font-weight: 400;
+  }
+  .doc {
+    margin-top: 4px;
+    color: #8ea4b5;
+    font-size: 10px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+</style>

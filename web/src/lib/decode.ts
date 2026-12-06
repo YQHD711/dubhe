@@ -256,6 +256,57 @@ export interface ReplayStateFrame {
   rate: number;
 }
 
+// ---------------------------------------------------------------------------
+// proto/params.md：参数通道（控制面，JSON）
+// ---------------------------------------------------------------------------
+
+/** 元数据条目。除 name 外全部可选：没有元数据的参数也必须能列出来（§3 规则 1） */
+export interface ParamMetaItem {
+  name: string;
+  vehicle?: string;
+  human_name?: string;
+  /** 最长的字段，2.42 MB 里大头是它 —— 只在行展开时渲染 */
+  documentation?: string;
+  user?: string;
+  units?: string;
+  range?: [number, number];
+  increment?: number;
+  /** proto/params.md §2：元素是 {bit, text} */
+  bitmask?: { bit: number; text: string }[];
+  /** proto/params.md §2：元素是 {value, text} */
+  values?: { value: number; text: string }[];
+}
+
+export type ParamsStage = 'idle' | 'fetching' | 'retrying' | 'done';
+
+export interface ParamsProgressFrame {
+  type: 'params.progress';
+  received: number;
+  /** **未知时是 0**，不要拿 pdef 的 5855 冒充（§2 的 total 语义） */
+  total: number;
+  stage: ParamsStage;
+}
+
+export interface ParamsMetaFrame {
+  type: 'params.meta';
+  page: number;
+  pages: number;
+  items: ParamMetaItem[];
+}
+
+export interface ParamsValuesFrame {
+  type: 'params.values';
+  chunk: number;
+  chunks: number;
+  items: { name: string; value: number; type: number; index: number; count: number }[];
+}
+
+export interface ParamsErrorFrame {
+  type: 'params.error';
+  code: string;
+  message: string;
+}
+
 /** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
 export interface ReplayProgressFrame {
   type: 'replay.progress';
@@ -290,6 +341,10 @@ export type ControlFrame =
   | ReplayInfoFrame
   | ReplayStateFrame
   | ReplayProgressFrame
+  | ParamsProgressFrame
+  | ParamsMetaFrame
+  | ParamsValuesFrame
+  | ParamsErrorFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -394,6 +449,77 @@ export function parseControlFrame(text: string): ControlFrame | null {
         position_s: num(o, 'position_s', 0),
         rate: num(o, 'rate', 1)
       };
+    case 'params.progress': {
+      const stage = str(o, 'stage', 'idle');
+      const ok: ParamsStage[] = ['idle', 'fetching', 'retrying', 'done'];
+      return {
+        type: 'params.progress',
+        received: num(o, 'received', 0),
+        total: num(o, 'total', 0),
+        stage: ok.includes(stage as ParamsStage) ? (stage as ParamsStage) : 'idle'
+      };
+    }
+    case 'params.meta': {
+      const raw = Array.isArray(o.items) ? o.items : [];
+      const items: ParamMetaItem[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const name = str(r, 'name', '');
+        if (name === '') continue;
+        const item: ParamMetaItem = { name };
+        if (typeof r.human_name === 'string') item.human_name = r.human_name;
+        if (typeof r.documentation === 'string') item.documentation = r.documentation;
+        if (typeof r.units === 'string') item.units = r.units;
+        if (typeof r.user === 'string') item.user = r.user;
+        if (typeof r.vehicle === 'string') item.vehicle = r.vehicle;
+        if (typeof r.increment === 'number') item.increment = r.increment;
+        if (Array.isArray(r.range) && r.range.length === 2) {
+          const a = Number(r.range[0]);
+          const b = Number(r.range[1]);
+          if (Number.isFinite(a) && Number.isFinite(b)) item.range = [a, b];
+        }
+        if (Array.isArray(r.bitmask)) {
+          item.bitmask = r.bitmask
+            .filter((x) => x !== null && typeof x === 'object')
+            .map((x) => {
+              const e = x as Record<string, unknown>;
+              return { bit: num(e, 'bit', 0), text: str(e, 'text', '') };
+            });
+        }
+        if (Array.isArray(r.values)) {
+          item.values = r.values
+            .filter((x) => x !== null && typeof x === 'object')
+            .map((x) => {
+              const e = x as Record<string, unknown>;
+              return { value: num(e, 'value', 0), text: str(e, 'text', '') };
+            });
+        }
+        items.push(item);
+      }
+      return { type: 'params.meta', page: num(o, 'page', 0), pages: num(o, 'pages', 1), items };
+    }
+    case 'params.values': {
+      const raw = Array.isArray(o.items) ? o.items : [];
+      const items: ParamsValuesFrame['items'] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const name = str(r, 'name', '');
+        const value = num(r, 'value', Number.NaN);
+        if (name === '') continue;
+        items.push({
+          name,
+          value,
+          type: num(r, 'type', 0),
+          index: num(r, 'index', 0),
+          count: num(r, 'count', 0)
+        });
+      }
+      return { type: 'params.values', chunk: num(o, 'chunk', 0), chunks: num(o, 'chunks', 1), items };
+    }
+    case 'params.error':
+      return { type: 'params.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'replay.progress':
       return {
         type: 'replay.progress',
@@ -458,4 +584,16 @@ export function encodeReplaySeek(t: number): string {
 /** rate 服务端夹到 [0.1, 8.0] */
 export function encodeReplayRate(rate: number): string {
   return JSON.stringify({ type: 'replay.rate', rate });
+}
+
+// ---------------------------------------------------------------------------
+// proto/params.md §1
+// ---------------------------------------------------------------------------
+
+export function encodeParamsList(): string {
+  return JSON.stringify({ type: 'params.list' });
+}
+
+export function encodeParamsSearch(q: string, limit = 200): string {
+  return JSON.stringify({ type: 'params.search', q, limit });
 }

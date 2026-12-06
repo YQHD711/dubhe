@@ -1,0 +1,278 @@
+/**
+ * 参数通道的客户端状态（proto/params.md）。
+ *
+ * 三条硬约束：
+ *   1. **搜索在服务端做**（§3 规则 5）：5855 条元数据 2.42 MB，下载全量再本地过滤在 iPad 上是明显负担。
+ *      所以本地只保留"服务端已经给过的那部分"，搜索时替换列表。
+ *   2. **total 未知时是 0**（§2 的 total 语义）：不要把 pdef 的 5855 当成总数，
+ *      否则会先显示 0/5855 再跳成 0/1370。
+ *   3. **值边收边更新**（7 帧）：不要等 7 帧齐了再刷，每帧到了就更新对应行。
+ *
+ * 这个模块同样是"普通对象 + 面板自己轮询"，不走 Svelte 响应式 —— 5855 条灌进来时
+ * 逐个字段触发响应式更新是没必要的开销。
+ */
+
+import {
+  parseControlFrame,
+  type ControlFrame,
+  type ParamMetaItem,
+  type ParamsMetaFrame,
+  type ParamsProgressFrame,
+  type ParamsValuesFrame
+} from '../lib/decode';
+
+export interface ParamEntry {
+  name: string;
+  /** 元数据可能为空（§3 规则 1：没有元数据的参数也必须列出） */
+  meta: ParamMetaItem | null;
+  /** 当前值；没收到就是 null */
+  value: number | null;
+  /** 分组（参数名前缀聚类） */
+  group: string;
+}
+
+export const paramsState = {
+  stage: 'idle' as 'idle' | 'fetching' | 'retrying' | 'done',
+  /** 已拉到的参数值条数 */
+  received: 0,
+  /** 飞控报告的参数总数；**未知时 0** */
+  total: 0,
+  /** 元数据分页进度 */
+  metaPages: 0,
+  metaPageCount: 0,
+  /** 值分帧进度 */
+  valuesChunks: 0,
+  valuesChunkCount: 0,
+  /** 时间戳（performance.now），用于算"首屏可交互""搜索耗时" */
+  requestAt: 0,
+  firstMetaAt: 0,
+  lastMetaAt: 0,
+  firstValuesAt: 0,
+  searchStartedAt: 0,
+  searchDoneAt: 0,
+  /** 最近一次服务端搜索返回的总页数（每页 ≤ limit） */
+  searchPages: 0,
+  searchQuery: '',
+  lastError: ''
+};
+
+const byName = new Map<string, ParamEntry>();
+/** 全量列表（params.list 累积 30 页） */
+let allRows: ParamEntry[] = [];
+/** 搜索结果（替换式） */
+let searchRows: ParamEntry[] = [];
+let mode: 'all' | 'search' = 'all';
+let searchActive = false;
+
+/** 参数名前缀分组：去掉尾部实例号（RC1→RC、BATT2→BATT、INS3→INS，PITFALLS D3） */
+export function groupOf(name: string): string {
+  const i = name.indexOf('_');
+  let g = i > 0 ? name.slice(0, i) : name.slice(0, 3);
+  g = g.replace(/\d+$/, '');
+  return g === '' ? 'OTHER' : g;
+}
+
+function upsert(name: string, meta?: ParamMetaItem): ParamEntry {
+  let e = byName.get(name);
+  if (e === undefined) {
+    e = { name, meta: null, value: null, group: groupOf(name) };
+    byName.set(name, e);
+  }
+  if (meta !== undefined && e.meta === null) e.meta = meta;
+  return e;
+}
+
+/** 面板读这个（返回的是内部数组引用，调用方只读） */
+export function currentRows(): ParamEntry[] {
+  return searchActive ? searchRows : allRows;
+}
+
+export function isSearchActive(): boolean {
+  return searchActive;
+}
+
+export function clearSearch(): void {
+  searchActive = false;
+  searchRows = [];
+  paramsState.searchQuery = '';
+}
+
+export function ingestProgress(frame: ParamsProgressFrame): void {
+  paramsState.stage = frame.stage;
+  paramsState.received = frame.received;
+  // total 未知时服务端给 0，这里原样保留（不要用 meta 条数去补）
+  paramsState.total = frame.total;
+}
+
+export function ingestMeta(frame: ParamsMetaFrame): void {
+  const t = performance.now();
+  if (mode === 'search') {
+    if (frame.page === 0) {
+      searchRows = [];
+      paramsState.searchDoneAt = t;
+    }
+    for (const item of frame.items) searchRows.push(upsert(item.name, item));
+    paramsState.searchPages = frame.pages;
+    return;
+  }
+
+  if (paramsState.firstMetaAt === 0) paramsState.firstMetaAt = t;
+  paramsState.lastMetaAt = t;
+  paramsState.metaPages = Math.max(paramsState.metaPages, frame.page + 1);
+  paramsState.metaPageCount = frame.pages;
+  const start = frame.page * 200;
+  for (let i = 0; i < frame.items.length; i++) {
+    const item = frame.items[i]!;
+    const entry = upsert(item.name, item);
+    // 按页内位置放，页可能乱序到达但 page 是权威
+    allRows[start + i] = entry;
+  }
+  // 去掉空洞（页乱序时可能出现）
+  if (allRows.length > 0 && allRows.some((x) => x === undefined)) {
+    allRows = allRows.filter((x) => x !== undefined);
+  }
+}
+
+export function ingestValues(frame: ParamsValuesFrame): void {
+  const t = performance.now();
+  if (paramsState.firstValuesAt === 0) paramsState.firstValuesAt = t;
+  paramsState.valuesChunks = Math.max(paramsState.valuesChunks, frame.chunk + 1);
+  paramsState.valuesChunkCount = frame.chunks;
+  for (const item of frame.items) {
+    const entry = upsert(item.name);
+    entry.value = item.value;
+  }
+}
+
+export function noteParamsError(code: string, message: string): void {
+  paramsState.lastError = code + (message ? ': ' + message : '');
+}
+
+/** 统一的入口：真链路与 mock 都走这里，保证两条路解析的是同一套代码 */
+export function ingestParamsFrame(frame: ControlFrame): boolean {
+  switch (frame.type) {
+    case 'params.progress':
+      ingestProgress(frame);
+      return true;
+    case 'params.meta':
+      ingestMeta(frame);
+      return true;
+    case 'params.values':
+      ingestValues(frame);
+      return true;
+    case 'params.error':
+      noteParamsError(frame.code, frame.message);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** mock 源直接给 JSON 文本 */
+export function ingestParamsJson(text: string): void {
+  const frame = parseControlFrame(text);
+  if (frame !== null) ingestParamsFrame(frame);
+}
+
+// ---------------------------------------------------------------------------
+// 传输：面板只表达"我要什么"，怎么发出去由 source 决定（真链路 / mock）
+// ---------------------------------------------------------------------------
+
+export interface ParamsSource {
+  requestList(): void;
+  search(q: string, limit: number): void;
+  stop(): void;
+}
+
+let source: ParamsSource | null = null;
+let acquireCount = 0;
+
+export function setParamsSource(src: ParamsSource | null): void {
+  source = src;
+  // 面板的 onMount 比 App 的 onMount 早（Svelte 子先于父），
+  // 所以 acquireParams() 里那次 requestList() 往往发生在 source 还没设好之前。
+  // 这里补一次：已经有面板在等数据、而且还没拉到任何东西，就立刻发起。
+  if (src !== null && acquireCount > 0 && allRows.length === 0) requestList();
+}
+
+export function requestList(): void {
+  mode = 'all';
+  searchActive = false;
+  searchRows = [];
+  allRows = [];
+  paramsState.requestAt = performance.now();
+  paramsState.firstMetaAt = 0;
+  paramsState.lastMetaAt = 0;
+  paramsState.firstValuesAt = 0;
+  paramsState.metaPages = 0;
+  source?.requestList();
+}
+
+export function requestSearch(q: string, limit = 200): void {
+  const query = q.trim();
+  if (query === '') {
+    clearSearch();
+    return;
+  }
+  mode = 'search';
+  searchActive = true;
+  searchRows = [];
+  paramsState.searchQuery = query;
+  paramsState.searchStartedAt = performance.now();
+  paramsState.searchDoneAt = 0;
+  source?.search(query, limit);
+}
+
+/**
+ * 链路刚就绪时补一次拉取。
+ *
+ * 为什么需要：面板的 onMount 往往早于 WebSocket 变成 OPEN，
+ * 那一次 `requestList()` 会被 `sendControl` 静默丢掉（它只在 OPEN 时发），
+ * 而引用计数决定了**不会自动重试** —— 结果就是参数面板永远停在 0/0，
+ * 且界面上看不出任何错误（实测：面板显示"正在拉取参数…"但一条请求都没发出）。
+ */
+export function onLinkReady(): void {
+  if (acquireCount > 0 && allRows.length === 0) requestList();
+}
+
+/** 引用计数：第一块参数面板挂载时拉一次全量，最后一块卸载时不管（服务端没有退订语义） */
+export function acquireParams(): () => void {
+  acquireCount++;
+  if (acquireCount === 1 && allRows.length === 0) requestList();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    acquireCount--;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 展示辅助
+// ---------------------------------------------------------------------------
+
+/** increment 决定小数位（proto/params.md §2）；没有 increment 时按量级 */
+export function decimalsFor(inc: number | undefined): number {
+  if (inc === undefined || !Number.isFinite(inc) || inc <= 0) return -1;
+  const s = String(inc);
+  const dot = s.indexOf('.');
+  return dot < 0 ? 0 : s.length - dot - 1;
+}
+
+/** 值 → 显示文本。枚举类参数优先显示 text（pdef 的 values[]） */
+export function formatValue(entry: ParamEntry): string {
+  if (entry.value === null) return '—';
+  const v = entry.value;
+  const meta = entry.meta;
+  if (meta !== null && meta.values !== undefined) {
+    for (const opt of meta.values) {
+      if (Math.abs(opt.value - v) < 1e-9) return opt.text;
+    }
+  }
+  const d = decimalsFor(meta?.increment);
+  if (d >= 0) return v.toFixed(d);
+  if (Math.abs(v) >= 1000) return v.toFixed(0);
+  if (Math.abs(v) >= 10) return v.toFixed(1);
+  if (Math.abs(v) >= 1) return v.toFixed(2);
+  return v.toFixed(4);
+}

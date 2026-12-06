@@ -13,6 +13,7 @@ import MapPanel from './panels/MapPanel.svelte';
 import PlotPanel from './panels/PlotPanel.svelte';
 import RawPanel from './panels/RawPanel.svelte';
 import TablePanel from './panels/TablePanel.svelte';
+import ParamsPanel from './panels/ParamsPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -83,6 +84,16 @@ export const PANELS: readonly PanelSpec[] = [
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
     description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
+  },
+  {
+    type: 'params',
+    title: '参数',
+    defaultConfig: {},
+    // ParamsPanel 不消费 props（数据在 studio/paramsFeed 单例里），同 TablePanel 一样断言
+    component: ParamsPanel as unknown as Component<PanelProps>,
+    // 5855 行虚拟滚动 + 10 Hz 轮询，低频面板
+    highFrequency: false,
+    description: '参数表：虚拟滚动、服务端搜索、分组、阶段 1 只读'
   },
   {
     type: 'table',
