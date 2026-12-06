@@ -24,6 +24,7 @@ import RcPanel from './panels/RcPanel.svelte';
 import MotorTestPanel from './panels/MotorTestPanel.svelte';
 import PidPanel from './panels/PidPanel.svelte';
 import CalibPanel from './panels/CalibPanel.svelte';
+import FencePanel from './panels/FencePanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -59,6 +60,14 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+  },
+  {
+    type: 'fence',
+    title: '地理围栏',
+    defaultConfig: {},
+    component: FencePanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    description: 'FENCE_ENABLE/TYPE/ACTION/RADIUS/ALT_MAX/MARGIN（圆形+高度，不含多边形）'
   },
   {
     type: 'calib',

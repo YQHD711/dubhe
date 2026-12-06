@@ -1,0 +1,312 @@
+<script lang="ts">
+  /**
+   * 围栏面板（对应 MP 的 Config > GeoFence）。
+   *
+   * 只覆盖 **ArduPilot 的圆 + 高度围栏**（FENCE_TYPE 位掩码），不做多边形：
+   * 多边形围栏要用 MAVLink 的 FENCE_POINT 协议上传点集，那是一条独立的状态机，
+   * 而圆围栏只靠几个参数就能生效——先把能生效的做扎实。
+   *
+   * 重要提醒：围栏默认是**不启用**的（FENCE_ENABLE=0）。很多人以为设了半径就生效，
+   * 实际上不打开 FENCE_ENABLE 什么都不会发生。所以面板顶部单独强调这一条。
+   */
+  import { onMount } from 'svelte';
+  import { acquireParams, getParamMeta, getParamValue, submitWrite, writeStateOf } from '../paramsFeed';
+
+  const REFRESH_MS = 400;
+
+  interface Row {
+    param: string;
+    label: string;
+    hint: string;
+    kind: 'enum' | 'number' | 'bitmask';
+    value: number | null;
+    draft: string;
+    write: string;
+    options?: { v: number; text: string }[];
+  }
+
+  /** FENCE_TYPE 的位定义（ArduPilot 4.x） */
+  const FENCE_BITS: { bit: number; text: string }[] = [
+    { bit: 0, text: '圆形水平围栏' },
+    { bit: 1, text: '多边形水平围栏' },
+    { bit: 2, text: '高度围栏' },
+    { bit: 3, text: '圆形+多边形（备用）' },
+    { bit: 4, text: '排除区（keep-out）' },
+    { bit: 5, text: '自动启用' }
+  ];
+
+  const SPEC: Omit<Row, 'value' | 'draft' | 'write' | 'options'>[] = [
+    { param: 'FENCE_ENABLE', label: '总开关', hint: '必须为 1 围栏才会生效', kind: 'enum' },
+    { param: 'FENCE_TYPE', label: '围栏类型', hint: '按位选择要启用哪些围栏', kind: 'bitmask' },
+    { param: 'FENCE_ACTION', label: '越界动作', hint: '0=只报告 1=RTL 2=Land 3=RTL或Land 4=SmartRTL', kind: 'enum' },
+    { param: 'FENCE_RADIUS', label: '圆半径', hint: '以 home 为圆心的水平距离（米）', kind: 'number' },
+    { param: 'FENCE_ALT_MAX', label: '最高高度', hint: '相对 home 的最大高度（米）', kind: 'number' },
+    { param: 'FENCE_MARGIN', label: '容差', hint: '触发前的容差距离（米），太小会误触发', kind: 'number' }
+  ];
+
+  let rows = $state<Row[]>([]);
+  let ready = $state(false);
+
+  function build(): void {
+    const out: Row[] = [];
+    for (const s of SPEC) {
+      const meta = getParamMeta(s.param);
+      // 参数不存在就跳过（不同固件版本的围栏参数集合不同）
+      if (meta === null) continue;
+      const w = writeStateOf(s.param);
+      const v = getParamValue(s.param);
+      out.push({
+        ...s,
+        value: v,
+        draft: v === null ? '' : String(v),
+        write: w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败' : 'OK',
+        // 枚举/位掩码的选项来自 pdef 的 values / bitmask
+        options:
+          s.kind === 'bitmask'
+            ? FENCE_BITS.map((b) => ({ v: 1 << b.bit, text: b.text }))
+            : (meta.values ?? []).map((o) => ({ v: o.value, text: o.text }))
+      });
+    }
+    rows = out;
+    ready = out.length > 0;
+  }
+
+  function commit(row: Row, raw: string): void {
+    const v = Number(raw);
+    if (!Number.isFinite(v)) return;
+    submitWrite(row.param, v);
+  }
+
+  /** 位掩码：翻转某一位后用位运算合成整数再写 */
+  function toggleBit(row: Row, bit: number): void {
+    const cur = row.value ?? 0;
+    const next = (cur & (1 << bit)) !== 0 ? cur & ~(1 << bit) : cur | (1 << bit);
+    submitWrite(row.param, next);
+  }
+
+  onMount(() => {
+    const release = acquireParams();
+    const timer = window.setInterval(build, REFRESH_MS);
+    build();
+    return () => {
+      window.clearInterval(timer);
+      release();
+    };
+  });
+
+  const enabled = $derived((getParamValue('FENCE_ENABLE') ?? 0) > 0.5);
+  const radius = $derived(getParamValue('FENCE_RADIUS') ?? 0);
+</script>
+
+<div class="gf">
+  <div class="hdr">
+    <b>地理围栏</b>
+    <span class="tag" class:on={enabled}>{enabled ? '已启用' : '未启用'}</span>
+    {#if enabled && radius > 0}<span class="dim">半径 {radius.toFixed(0)} m</span>{/if}
+  </div>
+
+  {#if !enabled}
+    <div class="warn">
+      围栏**未启用**。设了半径/高度也不会生效——必须把「总开关」改成 1。 很多人以为填完参数就自动生效，实际上
+      FENCE_ENABLE=0 时飞控完全不看这些值。
+    </div>
+  {/if}
+
+  {#if !ready}
+    <div class="empty">还没有参数（等参数拉取完成）</div>
+  {:else}
+    {#each rows as r (r.param)}
+      <div class="item">
+        <div class="ih">
+          <span class="lbl" title={r.hint}>{r.label}</span>
+          <span class="pn">{r.param}</span>
+          <span class="grow"></span>
+          <span class="st" class:ok={r.write === 'OK'} class:bad={r.write === '失败'}>{r.write}</span>
+        </div>
+
+        {#if r.kind === 'bitmask'}
+          <div class="bits">
+            {#each r.options ?? [] as o (o.v)}
+              <label class="bit">
+                <input
+                  type="checkbox"
+                  checked={((r.value ?? 0) & o.v) !== 0}
+                  onchange={() => toggleBit(r, Math.log2(o.v))}
+                />
+                {o.text}
+              </label>
+            {/each}
+          </div>
+          <div class="cur">当前值：{r.value ?? '—'}</div>
+        {:else if r.kind === 'enum' && r.options && r.options.length > 0}
+          <select value={String(r.value ?? '')} onchange={(e) => commit(r, e.currentTarget.value)}>
+            {#each r.options as o (o.v)}
+              <option value={String(o.v)}>{o.v} · {o.text}</option>
+            {/each}
+          </select>
+        {:else}
+          <div class="numrow">
+            <input
+              type="text"
+              inputmode="decimal"
+              bind:value={r.draft}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') commit(r, r.draft);
+              }}
+            />
+            <span class="unit">m</span>
+            <button class="tb" onclick={() => commit(r, r.draft)}>应用</button>
+          </div>
+        {/if}
+        <div class="hint">{r.hint}</div>
+      </div>
+    {/each}
+  {/if}
+
+  <div class="note">
+    <b>没做的部分</b>：多边形围栏（FENCE_TYPE bit1）需要上传点集，走的是 MAVLink FENCE_POINT 协议，
+    那是独立的状态机。本面板只覆盖圆形 + 高度围栏——它们只靠参数就生效。
+  </div>
+</div>
+
+<style>
+  .gf {
+    height: 100%;
+    overflow: auto;
+    padding: 8px;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .hdr {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tag {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #3a1d1d;
+    color: #ff9b9b;
+  }
+  .tag.on {
+    background: #12301f;
+    color: #8ee9b0;
+  }
+  .dim {
+    color: #5d7486;
+    font-size: 11px;
+  }
+  .warn {
+    font-size: 11px;
+    color: #d9a441;
+    background: #2a2113;
+    border: 1px solid #4a3a1d;
+    border-radius: 3px;
+    padding: 5px 7px;
+    line-height: 1.6;
+  }
+  .empty {
+    color: #5d7486;
+    font-size: 11px;
+  }
+  .item {
+    background: #0b131a;
+    border: 1px solid #16222d;
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+  .ih {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .lbl {
+    color: #c9d7e2;
+  }
+  .pn {
+    color: #5d7486;
+    font-size: 10px;
+    font-family: ui-monospace, monospace;
+  }
+  .grow {
+    flex: 1;
+  }
+  .st {
+    font-size: 10px;
+  }
+  .st.ok {
+    color: #35d07f;
+  }
+  .st.bad {
+    color: #ff6b6b;
+  }
+  .bits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 4px;
+  }
+  .bit {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: #8aa4bb;
+  }
+  .cur {
+    font-size: 10px;
+    color: #5d7486;
+    margin-top: 2px;
+  }
+  .numrow {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .numrow input {
+    width: 7rem;
+    padding: 2px 4px;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-family: ui-monospace, monospace;
+  }
+  .unit {
+    color: #5d7486;
+    font-size: 11px;
+  }
+  select {
+    margin-top: 4px;
+    padding: 2px 4px;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+  }
+  .tb {
+    padding: 2px 8px;
+    background: #16222e;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .hint {
+    font-size: 10px;
+    color: #5d7486;
+    margin-top: 3px;
+  }
+  .note {
+    font-size: 10px;
+    color: #5d7486;
+    line-height: 1.6;
+    margin-top: 4px;
+  }
+</style>
