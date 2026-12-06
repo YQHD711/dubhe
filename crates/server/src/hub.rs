@@ -166,6 +166,7 @@ impl Hub {
     pub fn submit_mission(&self, cmd: crate::mission_cmd::MissionCmd) -> Result<(), String> {
         let tx = self.mission_tx.lock().expect("mission_tx lock").clone();
         let Some(tx) = tx else {
+            tracing::warn!("submit_mission: 还没有链路注册任务通道（pump 未启动？）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {

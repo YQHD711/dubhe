@@ -426,6 +426,7 @@ async fn pump(
     // 命令来自 server（mission.download / mission.current），状态机在 mission crate。
     let (mtx, mrx) = tokio::sync::mpsc::channel::<server::mission_cmd::MissionCmd>(4);
     hub.set_mission(mtx);
+    tracing::info!("任务命令通道已就绪（mission.download / mission.current）");
     let mut mission_rx: Option<tokio::sync::mpsc::Receiver<server::mission_cmd::MissionCmd>> =
         Some(mrx);
     let mut downloader: Option<mission::transfer::Downloader> = None;

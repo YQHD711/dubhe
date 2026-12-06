@@ -330,6 +330,28 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
                             }
+                            // ---- 任务（阶段 3）----
+                            "mission.download" | "mission.current" => {
+                                if !authed { continue }
+                                let cmd = if v.get("type").and_then(|x| x.as_str())
+                                    == Some("mission.download")
+                                {
+                                    crate::mission_cmd::MissionCmd::Download
+                                } else {
+                                    crate::mission_cmd::MissionCmd::Current
+                                };
+                                if let Err(code) = st.hub.submit_mission(cmd) {
+                                    let msg = match code.as_str() {
+                                        "busy" => "已有任务传输在进行",
+                                        "not_supported" => "当前数据源不支持任务操作（回放/合成源）",
+                                        _ => "无法执行",
+                                    };
+                                    let out = json!({"type":"mission.error","code":code,"message":msg});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
                             "snapshot" => {
                                 if !authed { continue }
                                 let snap = st.hub.snapshot().await;
