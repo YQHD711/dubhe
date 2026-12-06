@@ -189,6 +189,28 @@
     updateConfig?.({ def: id });
   }
 
+  // ---- requires / conflicts（写入前校验）----
+  /**
+   * 检查一条 ItemDef 的前置条件是否满足。
+   * 返回 null = 可以写；返回字符串 = 拒绝原因（原文）。
+   *
+   * 与 condOk 的区别：condOk 只影响"能不能编辑"，这里影响"能不能写下去"。
+   * 一个参数可能 cond 成立（可编辑）但 requires 不成立（写了也没用/会造成矛盾）。
+   */
+  function requireFailure(it: ItemDef): string | null {
+    for (const r of it.requires ?? []) {
+      const v = values[r.param];
+      if (v === undefined) return '读不到 ' + r.param + '，无法校验前置条件';
+      if (!condOk(r as CondDef)) return r.reason;
+    }
+    for (const r of it.conflicts ?? []) {
+      const v = values[r.param];
+      if (v === undefined) continue;
+      if (condOk(r as CondDef)) return r.reason;
+    }
+    return null;
+  }
+
   // ---- cond（§5，只有五个操作符）----
   function condOk(cond: CondDef | undefined): boolean {
     if (cond === undefined) return true;
@@ -227,6 +249,19 @@
     if (r.ok) clearWriteState(it.param);
   }
 
+  /**
+   * 写入前的统一守卫。返回 true = 放行。
+   * 拒绝时把原因写进 invalid[param]，UI 上会显示在那一行下面。
+   */
+  function guard(it: ItemDef): boolean {
+    const why = requireFailure(it);
+    if (why !== null) {
+      invalid = { ...invalid, [it.param]: why };
+      return false;
+    }
+    return true;
+  }
+
   function applyNumber(it: ItemDef): void {
     const text = draft[it.param];
     if (text === undefined) return;
@@ -236,6 +271,7 @@
       return; // 就地报错，**不发请求**
     }
     invalid = { ...invalid, [it.param]: '' };
+    if (!guard(it)) return;
     const ok = submitWrite(it.param, r.value);
     if (ok) {
       const next = { ...draft };
@@ -247,11 +283,13 @@
   function applyEnum(it: ItemDef, raw: string): void {
     const v = Number(raw);
     if (!Number.isFinite(v)) return;
+    if (!guard(it)) return;
     clearWriteState(it.param);
     submitWrite(it.param, v);
   }
 
   function applyBool(it: ItemDef, on: boolean): void {
+    if (!guard(it)) return;
     clearWriteState(it.param);
     submitWrite(it.param, on ? 1 : 0);
   }
@@ -264,6 +302,7 @@
 
   function applyBits(it: ItemDef): void {
     const v = bitDraft[it.param] ?? values[it.param] ?? 0;
+    if (!guard(it)) return;
     clearWriteState(it.param);
     submitWrite(it.param, v);
   }

@@ -557,3 +557,69 @@ MP 的 Ctrl+F 会显示 `Advanced` / `Dev` 级参数；现在我们也有。
 
 分组名写死在 `registry.ts` 里而不是由 UI 猜前缀——面板与分区的对应关系是**设计决定**，
 不是能从名字推导出来的（比如 `pid` 属于传感器调校而不属于调试）。
+---
+
+## 18. 配置约束校验（requires / conflicts）—— 机制就位，但没触发过
+
+### 做了什么
+
+DSL 的 `ItemDef` 新增两个字段：
+
+```ts
+requires?: RequireDef[];   // 写入前必须满足
+conflicts?: RequireDef[];  // 满足则拒绝（互斥）
+```
+
+`RequireDef` 复用 `CondDef` 的五个操作符，但**多一个必填的 `reason`**——
+只说"条件不满足"等于没说。
+
+四个写入路径（number / enum / bool / bitmask）都过同一个 `guard()`。
+
+### 一个诚实的发现：**当前没有真实场景需要它**
+
+我本来给 `FS_THR_VALUE` 加了 `requires`（要求 `FS_THR_ENABLE != 0`），
+但实测发现：**`cond` 已经先拦住了**——`FS_THR_ENABLE=0` 时那一行是灰的，
+根本点不到「应用」，`requires` 永远走不到。
+
+翻了一遍 8 份定义，**所有的"依赖"关系都用 `cond` 表达了**：
+
+| 定义 | 依赖方式 |
+|---|---|
+| failsafe | FS_THR_VALUE 依赖 FS_THR_ENABLE |
+| battery | BATT_CAPACITY/ARM_VOLT/ARM_MAH 依赖 BATT_MONITOR |
+| flight-modes | FLTMODE_CH 无依赖 |
+| 其余 | 同上，全是 cond |
+
+### 那 requires 什么时候才有用
+
+只有**「可编辑但写了无效」**的场景——`cond` 表达不了、或者表达起来很别扭的：
+
+1. **位掩码组合**：`FENCE_TYPE` 的 bit0 开着但 `FENCE_RADIUS=0` →
+   围栏半径是 0，等于没围栏。`cond` 无法表达"某个位是 1"。
+2. **枚举值的隐含依赖**：`BATT_MONITOR=4`（电压+电流）但 `BATT_AMP_PERVLT=0` →
+   电流永远读 0。
+
+这两种都涉及"参数的某一位/某个枚举值"，而 `CondDef` 只有 eq/neq/in/gt/lt，
+做不到按位判断。**要真正用上 requires，得先给 CondDef 加 `bit` 操作符**。
+
+### 所以现在的状态
+
+| 项 | 状态 |
+|---|---|
+| 类型定义 | ✅ |
+| 四个写入路径的 guard | ✅ |
+| 拒绝时的原文提示 | ✅ |
+| **真实场景触发** | ❌ **一次都没有** |
+
+> 机制写好了但没用上，和"做了但没验证"是同一类问题。
+> 按纪律记在这里，不写进"已完成功能"。
+
+### 顺带修的一个真问题
+
+`failsafe.json` 里原本引用 `FS_LONG_TIMEOUT`，但这个参数在 ArduCopter 4.x 的
+**当前 pdef 里根本不存在**（grep `data/apm.pdef.xml` 无匹配）。
+面板上显示"（无元数据）"——之前以为是正常现象，实际是**定义引用了不存在的参数**。
+已删除该项。
+
+> `FS_THR_ENABLE` / `FS_THR_VALUE` / `FS_GCS_ENABLE` / `FS_OPTIONS` 都在，
+> 只有 `FS_LONG_TIMEOUT` 不在。所以不是 pdef 缺整类，是这一个参数被改名/删除了。

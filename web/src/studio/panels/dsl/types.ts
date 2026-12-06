@@ -38,6 +38,15 @@ export interface CondDef {
   lt?: number;
 }
 
+/**
+ * 一条前置条件。语义：`param` 的当前值必须满足 `op`，否则本次写入被拒绝。
+ * 与 CondDef 复用同一套操作符（五个，不做表达式引擎）。
+ */
+export interface RequireDef extends CondDef {
+  /** 拒绝时给用户看的原文，**不允许省略**——只说"条件不满足"等于没说 */
+  reason: string;
+}
+
 export interface ItemDef {
   /** 参数名（MAVLink/pdef 原名，绝不用显示名做逻辑，PITFALLS C3） */
   param: string;
@@ -54,6 +63,16 @@ export interface ItemDef {
   /** 补充说明（pdef 的 documentation 之外的一句话） */
   help?: string;
   cond?: CondDef;
+  /**
+   * **写入前校验**（与 cond 不同）：cond 只决定"能不能编辑"，
+   * requires 决定"这个值写下去会不会造成矛盾配置"。
+   *
+   * 例子：FENCE_RADIUS > 0 但 FENCE_TYPE 不含圆形位 —— 半径写了也不生效，
+   * 用户会以为围栏设好了。这种要在写入前拦住并说明原因。
+   */
+  requires?: RequireDef[];
+  /** 与某些取值互斥的选项（例如同一通道不能同时给两个功能） */
+  conflicts?: RequireDef[];
   // ---- §3.1 action 专用 ----
   /** 二次确认原文，**不允许省略** */
   danger?: string;
