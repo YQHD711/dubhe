@@ -66,6 +66,16 @@ impl Hub {
         self.rx_frames.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// 只读访问聚合器（`recorder` 做 `/gcs/telemetry` 全量镜像时用）。
+    ///
+    /// 为什么需要这个而不是让调用方先把定长帧 encode 出去再 decode 回来：
+    /// 那是白走一趟 encode→decode，而且**会丢掉"哪些字段曾经有效"的信息**——
+    /// 没收到过的字段是 0.0，解码方无法区分"真的是 0"和"还没收到"。
+    pub async fn with_aggregator<R>(&self, f: impl FnOnce(&Aggregator) -> R) -> R {
+        let st = self.state.lock().await;
+        f(&st)
+    }
+
     pub async fn set_fields(&self, f: impl FnOnce(&mut Aggregator)) {
         let mut st = self.state.lock().await;
         f(&mut st);
