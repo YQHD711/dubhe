@@ -375,4 +375,38 @@ Start-Process -FilePath ".\ArduCopter.exe" -ArgumentList @(
 - [ ] 协议相关改动是否仍兼容 v1
 - [ ] 坐标系是否明确（WGS84 / GCJ-02 / BD-09）
 - [ ] 不确定的规格是否留了 `TODO(unknown-spec)` 并打了 warn
-- [ ] `cargo clippy -D warnings` / `pnpm lint` 是否干净
+- [ ] `cargo clippy -D warnings` / `pnpm lint` 是否干### E6. 串口读取：**serialport 在 open 时会 tcflush，抢跑的数据全丢**（已定位并解决）
+
+T0-004 一直标着“代码已写未测”。用 pty 造虚拟串口补测时，遇到一个非常迷惑的现象：
+
+```text
+INFO 打开串口 port=/dev/pts/2 baud=115200
+INFO 链路已建立
+WARN 5 秒没有心跳，判定链路失效 hb_age_s=5.94
+```
+
+打开成功、写方向正常，但**一帧都收不到**。而且时好时坏（3 次里 1 次成功）。
+
+**根因**：`serialport` 在 open 末尾调用 `tcflush(fd, TCIOFLUSH)`
+（`serialport-4.10.1/src/posix/tty.rs:173`），**把输入缓冲清空**。
+如果对端在 open 完成**之前**就开始发数据，那些字节会被直接丢掉。
+
+**怎么排除的其他可能**（每一步都有实验）：
+
+| 怀疑 | 实验 | 结论 |
+|---|---|---|
+| pty 通路坏 | `dd if=$PTY bs=1 count=64` 读到标准 `fd 09 00 00 ...` | 排除 |
+| termios 行规程 | 消费者就位后重设 `tty.setraw` 再投喂 | 排除 |
+| 我们的读取循环 | `RUST_LOG=debug` 看到 `rx sysid=1 name=HEARTBEAT` | 排除 |
+| 字节没进进程 | `/proc/<pid>/io` 的 rchar 增量 = 78251（与投喂字节数完全一致） | 排除 |
+| Duplex 包装 | blanket impl，`SerialStream` 直接满足 | 排除 |
+
+**修法（测试侧）**：等日志出现 `链路已建立`（= open 完成、tcflush 已发生）再开始投喂。
+固化进 `scripts/vserial-test.sh`，**3/3 稳定通过**。
+
+**这条对真实部署同样成立**：USB-TTL / 飞控要等主机打开端口后才开始发，否则开头几个帧会丢。
+不是 bug，是串口的物理事实——但测试脚本不处理它，就会得到一个“时好时坏”的假故障。
+
+---
+
+净

@@ -98,11 +98,16 @@ def main():
     tty.setraw(slave)
     print(f'[feed] 消费者就位（等了 {waited:.1f}s），已重设 raw，开始投喂', file=sys.stderr, flush=True)
 
+    # 循环投喂：串口在 open 时可能 tcflush 输入队列，加上 pty 缓冲有限，
+    # 一次性重放很容易"数据在 open 之前就到了、被 flush 掉"。
+    # 循环重放让连接在任何时刻都能收到完整流。
+    loop_forever = '--loop' in sys.argv
+
     t0 = time.monotonic()
     written = 0
     nbytes = 0
     errs = 0
-    for offset_ns, frame in fr:
+    for offset_ns, frame in (fr if not loop_forever else (fr * 1000)):
         target = offset_ns / 1e9
         now = time.monotonic() - t0
         if target > now:
