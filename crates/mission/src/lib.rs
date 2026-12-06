@@ -8,6 +8,7 @@
 //! 用 `as i32` 恰好是向零截断；`floor()` 会让负数偏一个单位。
 //! 这个差异在赤道附近是 1.1 厘米，但**验收要求"精确相等"**，所以不是学术问题。
 
+pub mod fence;
 pub mod transfer;
 
 /// 度 × 1e7（与 MAVLink 的 `MISSION_ITEM_INT` 一致）
