@@ -103,7 +103,8 @@ node scripts/soak.mjs 60 3
 
 ## 文档
 
-* [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) —— 验收清单：结论 + 数字 + 复现命令（**先看这个**）
+* **[docs/HANDOFF.md](docs/HANDOFF.md) —— 交接说明：10 分钟跑起来 / 代码地图 / 已知边界（新接手先看这个）**
+* [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) —— 验收清单：结论 + 数字 + 复现命令
 * [docs/PROGRESS.md](docs/PROGRESS.md) —— 进度与实测记录（含失败的尝试）
 * [docs/PITFALLS.md](docs/PITFALLS.md) —— 踩过的坑，每条都有现象与根因
 * [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录（D-001..D-013）
