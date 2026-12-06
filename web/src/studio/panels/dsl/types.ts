@@ -84,6 +84,18 @@ export interface ItemDef {
   requires?: RequireDef[];
   /** 与某些取值互斥的选项（例如同一通道不能同时给两个功能） */
   conflicts?: RequireDef[];
+  /**
+   * **覆盖 pdef 的位标签**。
+   *
+   * 为什么需要：pdef 是外部数据，版本可能与固件不符。
+   * 实测 `data/apm.pdef.xml` 与 MP 的 `ParameterMetaData.xml` 里 FENCE_TYPE 的
+   * Bitmask 都还是 ArduPilot 3.x 的定义（0:Altitude / 1:Circle / 2:Polygon），
+   * 而 4.x 是（0:圆形 / 1:多边形 / 2:高度 / 5:自动启用）。
+   *
+   * 这里写了就以这里为准，并在 UI 上标注"来自面板定义"，
+   * 免得以后有人以为是 pdef 的。
+   */
+  bits?: { bit: number; text: string }[];
   // ---- §3.1 action 专用 ----
   /** 二次确认原文，**不允许省略** */
   danger?: string;

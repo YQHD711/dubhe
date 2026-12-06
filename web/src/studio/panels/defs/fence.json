@@ -11,7 +11,15 @@
         {
           "param": "FENCE_TYPE",
           "type": "bitmask",
-          "help": "bit0 圆形 / bit1 多边形 / bit2 高度 / bit5 自动启用"
+          "help": "按 ArduPilot 4.x 的位定义；pdef 里这一项还是 3.x 的，所以位标签由本定义覆盖",
+          "bits": [
+            { "bit": 0, "text": "圆形水平围栏" },
+            { "bit": 1, "text": "多边形水平围栏" },
+            { "bit": 2, "text": "高度围栏" },
+            { "bit": 3, "text": "圆形+多边形（备用）" },
+            { "bit": 4, "text": "排除区（keep-out）" },
+            { "bit": 5, "text": "自动启用" }
+          ]
         },
         { "param": "FENCE_ACTION", "type": "enum" }
       ]

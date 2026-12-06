@@ -312,6 +312,15 @@
     submitWrite(it.param, v);
   }
 
+  /**
+   * 位标签的来源：面板定义优先，pdef 兜底。
+   * 返回的第二个值表示来源，UI 上要标出来——否则以后没人知道哪个是对的。
+   */
+  function bitLabels(it: ItemDef): { bits: { bit: number; text: string }[]; fromDef: boolean } {
+    if (it.bits !== undefined && it.bits.length > 0) return { bits: it.bits, fromDef: true };
+    return { bits: metas[it.param]?.bitmask ?? [], fromDef: false };
+  }
+
   function displayValue(it: ItemDef): string {
     const v = values[it.param];
     if (v === null || v === undefined) return '—';
@@ -457,8 +466,9 @@
                   <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
                   <button class="apply" disabled={off} onclick={() => applyNumber(it)}>应用</button>
                 {:else if it.type === 'bitmask'}
+                  {@const bl = bitLabels(it)}
                   <div class="bits">
-                    {#each metas[it.param]?.bitmask ?? [] as b (b.bit)}
+                    {#each bl.bits as b (b.bit)}
                       <label class="bit">
                         <input
                           type="checkbox"
@@ -469,8 +479,12 @@
                         <span>bit{b.bit} {b.text}</span>
                       </label>
                     {/each}
-                    {#if (metas[it.param]?.bitmask ?? []).length === 0}
+                    {#if bl.bits.length === 0}
                       <span class="dim">pdef 里没有这一项的位定义</span>
+                    {:else if bl.fromDef}
+                      <span class="dim" title="pdef 里这一项的定义与实际固件不符（旧版），所以按面板定义显示">
+                        位定义来自面板（非 pdef）
+                      </span>
                     {/if}
                   </div>
                   <span class="cur">= {bitDraft[it.param] ?? values[it.param] ?? 0}</span>
