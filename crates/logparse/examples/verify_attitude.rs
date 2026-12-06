@@ -102,7 +102,7 @@ fn main() {
         let mut best = None;
         for c in cand {
             let dt = fc[c].0.abs_diff(*ms);
-            if best.map_or(true, |(bd, _): (u64, usize)| dt < bd) {
+            if best.is_none_or(|(bd, _): (u64, usize)| dt < bd) {
                 best = Some((dt, c));
             }
         }
