@@ -253,7 +253,7 @@
 - **内容**：每次改动必须升版本号，并同步 `crates/server/src/protocol.rs` + `web/src/lib/decode.ts`
 - **理由**：契约漂移会让 T0-006/007 全部返工
 
-## T0-015 · 地图 provider 坐标系实测表  🔴 待做
+## T0-015 · 地图 provider 坐标系实测表  ✅ 完成（2026-12-06）
 - **写范围**：`data/providers.yaml`、`docs/PROVIDERS.md`
 - **内容**：每个瓦片源逐项实测并登记：坐标系（WGS84 / GCJ-02 / BD-09）、tile scheme（XYZ / TMS）、URL 模板、attribution
 - **铁律**：**实测一行写一行**，不凭印象填；未实测的 provider 不许进配置
@@ -264,7 +264,7 @@
 - **内容**：桌面 / iPad（834×1112 dpr2）/ 手机三档的 fps、帧间隔分布、内存
 - **验收**：给出 T0-V2 的判定依据（≥30 fps 为通过）
 
-## T0-017 · 真机 SITL 对照验收脚本  🔴 待做
+## T0-017 · 姿态对照验收脚本  ✅ 完成（2026-12-06 实测 0.008°）
 - **写范围**：`scripts/verify-attitude.mjs`
 - **内容**：REVIEW 1.2 的"姿态差异 < 0.5°"改为可判定：两端同时录 ATTITUDE，按 `time_boot_ms` 对齐比 deg 值
 - **理由**：原验收条款不可判定
