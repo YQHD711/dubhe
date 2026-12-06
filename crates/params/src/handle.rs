@@ -219,6 +219,27 @@ impl ParamsHandle {
         }
     }
 
+    /// 新链路建立时调用：把进度状态复位成 `Idle`。
+    ///
+    /// **为什么必须有**：链路断开时，参数服务会因为长时间收不到 PARAM_VALUE
+    /// 从 `Listing` 转成 `Retrying`，这个状态被 handle 记住了。重连后新链路的
+    /// 状态机是全新的 `Idle`，但 `fetching()` 读的是 handle 的**旧缓存**，
+    /// 于是自动拉取会误判成「已经在拉了」而跳过 —— 表现为**重连后不重新拉参数**，
+    /// 界面上显示的还是上一次的旧值。实测过：SITL 重启后 gcsd 日志出现
+    /// `参数拉取已由客户端触发，跳过自动拉取`，然后一直没有新的 `参数拉取结束`。
+    pub fn reset_for_new_link(&self) {
+        self.inner.received.store(0, Ordering::Relaxed);
+        self.inner.total.store(0, Ordering::Relaxed);
+        self.inner
+            .stage
+            .store(stage_to_u8(ParamStage::Idle), Ordering::Relaxed);
+        // 遗留的「重新拉取」请求位也要清掉。否则新链路的第一个 tick 会先消费
+        // 这个陈旧请求（把状态机推到 Listing），紧接着 autofetch 看到 Listing
+        // 就跳过 —— 结果偏偏是没有重新拉。
+        // 诊断日志实测：第二次建链时 ticks=0 stage=Listing cached=Listing。
+        self.inner.fetch_req.store(false, Ordering::Release);
+    }
+
     /// 链路任务侧：同步状态机的进度与阶段。
     pub fn set_progress(&self, progress: ParamsProgress) {
         self.inner

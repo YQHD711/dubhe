@@ -467,6 +467,15 @@ async fn pump(
         .as_ref()
         .map(|h| params::ParamService::new(h.snapshot_meta()));
 
+    // 新链路：参数进度状态必须复位。
+    // 链路断开时参数服务会从 Listing 转成 Retrying，这个状态被 handle 记住；
+    // 重连后 fetching() 读的是旧缓存，自动拉取会误判成"已经在拉了"而跳过，
+    // 表现为**重连后不重新拉参数**、界面停在上一次的旧值。实测过（见 handle.rs）。
+    if let Some(h) = params_handle.as_ref() {
+        h.reset_for_new_link();
+        tracing::debug!(stage = ?h.progress().stage, "参数状态已复位");
+    }
+
     // ---- 通用命令（proto/command.md）----
     let (ctx, crx) = tokio::sync::mpsc::channel::<server::command_cmd::CommandCmd>(4);
     hub.set_command(ctx);
@@ -659,10 +668,20 @@ async fn pump(
                 if autofetch_ticks > 0 {
                     autofetch_ticks -= 1;
                     if autofetch_ticks == 0 {
-                        // 客户端可能已经先一步触发了拉取（params.list），别让飞控把列表
-                        // 从头再推一遍 —— 那会让前端看到进度条归零后重来。
-                        if handle.fetching() {
-                            info!("参数拉取已由客户端触发，跳过自动拉取");
+                        // 判据用**本轮**状态机的 stage，而不是 handle 的跨轮缓存。
+                        // handle.fetching() 读的是上一次链路遗留的进度（链路断开时参数服务
+                        // 会转成 Retrying 并被记住），重连后会把"新链路还什么都没拉"
+                        // 误判成"已经在拉了"，于是永远不拉 —— 这就是"重连后不重新拉参数"的真因。
+                        // 判据：本轮状态机**已经有进展**才算"在拉"。
+                        //
+                        // 只看 stage 不够 —— 实测过一种情况：链路刚建立、飞控还没准备好时，
+                        // 客户端（浏览器标签页会自动重连并 params.list）先触发了一次拉取，
+                        // 状态机被推到 Listing，但一条 PARAM_VALUE 都没收到。
+                        // 之后 autofetch 看到 Listing 就跳过 → **永远不拉**，界面上参数一直是空的。
+                        // 所以额外要求 received > 0，否则视为"假在拉"，重新拉一次。
+                        let (recv, _) = svc.progress();
+                        if svc.stage() != params::ParamStage::Idle && recv > 0 {
+                            info!(stage = ?svc.stage(), received = recv, "本轮已在拉参数，跳过自动拉取");
                         } else {
                             info!("建链已稳定，开始拉取全量参数（PARAM_REQUEST_LIST）");
                             handle.request_all();

@@ -336,6 +336,34 @@ Start-Process -FilePath ".\ArduCopter.exe" -ArgumentList @(
 
 已踩三处：参数（写入状态）、命令（可用性）、日志（transport 就绪）。
 
+### F7. 重连后**不重新拉参数**（已修，2026-12-06 实测）
+
+链路断开重连（飞机关机重开、拔线、数传掉线）后，gcsd 重连成功但**参数一直是空的**。
+
+```text
+INFO 链路已建立
+INFO 本轮已在拉参数，跳过自动拉取 stage=Listing      <- 其实一条都没收到
+（然后 18 秒内再没有任何 参数拉取结束）
+```
+
+两层原因叠在一起：
+
+1. **上一轮的进度被 handle 记住了**：链路断开时参数服务会从 `Listing` 转成 `Retrying`，
+   这个状态存在 `ParamsHandle` 里（不是链路任务的局部变量）。重连后新状态机是 `Idle`，
+   但 `fetching()` 读的是这份**旧缓存**，于是误判成'已经在拉了'。
+2. **即使换成本轮状态机的 `stage` 也不够**：浏览器标签页会自动重连并发 `params.list`，
+   server 随即 `handle.request_all()`，把状态机推到 `Listing` —— 但此刻飞控还没准备好，
+   一条 `PARAM_VALUE` 都没回。只看 `stage` 依然会判成'在拉'。
+
+**修法**：判据改成「本轮 stage 非 Idle **且 received > 0**」（有真实进展才算在拉）；
+并在 `reset_for_new_link()` 里同时清掉遗留的 `fetch_req` 请求位。
+
+**验证**：`scripts/reconnect-test.ps1` —— 杀掉 SITL 再拉起，
+要求日志里出现第二次 `参数拉取结束`。修前 4/5，修后 **5/5**。
+
+**这类 bug 的可怕之处**：重连是成功的、心跳是通的、界面是连着的，
+只有参数是空的。而从'连接状态'上完全看不出异常。
+
 ---
 
 ## G. Agent 自身的行为陷阱
