@@ -104,13 +104,18 @@
 
 ### `mission.items`（下载完成或 `mission.current` 的答复）
 ```json
-{ "type": "mission.items", "items": [ /* 同 upload 的元素 */ ],
-  "home": { "lat": 47.3977419, "lon": 8.5455939, "alt": 488.0 } }
+{ "type": "mission.items", "items": [ /* 同 upload 的元素 */ ] }
 ```
+
+> **没有 `home` 字段**（2026-12-06 修正）。契约原来写了 `home`，但实现只发 `items`，
+> 前端也从 `items[0]` 里取 home。多写一个字段的坏处是：照着契约写探针的人会一直等它。
+>
+> `items[0]`（seq=0）就是 home —— 见 PITFALLS A7：飞控会静默丢弃对它的写入但仍回 ACCEPTED，
+> 所以上传时由后端在 seq=0 插占位，UI 上要画成 home 并从 1 开始编号。
 
 ### `mission.error`
 ```json
-{ "type": "mission.error", "code": "not_supported|busy|timeout|rejected", "message": "..." }
+{ "type": "mission.error", "code": "not_supported|busy|timeout|rejected|bad_request", "message": "..." }
 ```
 
 ## 7. 规则
