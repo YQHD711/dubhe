@@ -42,6 +42,19 @@
   let selected = $state(0);
   let confirmOpen = $state(false);
   let altDraft = $state('50');
+  let latDraft = $state('');
+  let lonDraft = $state('');
+
+  /** 把输入的纬度/经度写回航点。任一非法就整个放弃，不做部分应用。 */
+  function applyCoord(): void {
+    if (selectedItem === null) return;
+    const lat = Number(latDraft);
+    const lon = Number(lonDraft);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return;
+    moveWaypoint(selectedItem.seq, lat, lon);
+    refresh();
+  }
   let hover = $state('');
   let rev = $state(0);
 
@@ -56,7 +69,10 @@
     total: 0,
     error: '',
     downloadedOnce: false,
-    hasHome: false
+    hasHome: false,
+    // **必须在这里放一份**：missionState.local 是普通对象，{#each} 遍历它不会响应变化。
+    // 症状是标题计数在变、列表却一直是空的（第一版就是这样）。
+    items: [] as { seq: number; command: number; alt: number; lat: number; lon: number }[]
   });
 
   const selectedItem = $derived(selected > 0 ? (missionState.local.find((x) => x.seq === selected) ?? null) : null);
@@ -77,6 +93,15 @@
     map.setMission(lat, lon, alt, n, home?.lat ?? Number.NaN, home?.lon ?? Number.NaN, home !== null);
   }
 
+  /** 列表里点一行：选中它，并让地图居中到该航点（MP 的交互习惯）。 */
+  function selectWp(seq: number): void {
+    missionState.selected = seq;
+    selected = seq;
+    map?.setSelected(seq);
+    map?.recenter();
+    refresh();
+  }
+
   function refresh(): void {
     snap = {
       localCount: missionState.local.length,
@@ -89,11 +114,22 @@
       total: missionState.total,
       error: missionState.error,
       downloadedOnce: missionState.downloadedOnce,
-      hasHome: missionState.remoteHome !== null
+      hasHome: missionState.remoteHome !== null,
+      items: missionState.local.map((x) => ({
+        seq: x.seq,
+        command: x.command,
+        alt: x.alt,
+        lat: x.lat,
+        lon: x.lon
+      }))
     };
     selected = missionState.selected;
     const it = selectedItem;
-    if (it !== null && document.activeElement?.tagName !== 'INPUT') altDraft = String(it.alt);
+    if (it !== null && document.activeElement?.tagName !== 'INPUT') {
+      altDraft = String(it.alt);
+      latDraft = it.lat.toFixed(7);
+      lonDraft = it.lon.toFixed(7);
+    }
     pushMission();
     rev++;
   }
@@ -275,51 +311,139 @@
     <div class="hover">{hover}</div>
   {/if}
 
-  {#if selectedItem !== null && edit}
-    <div class="sel">
-      <b>#{selectedItem.seq}</b>
-      <span class="coord">{selectedItem.lat.toFixed(6)}, {selectedItem.lon.toFixed(6)}</span>
-      <label class="alt">
-        高度
-        <input
-          type="text"
-          inputmode="decimal"
-          value={altDraft}
-          oninput={(e) => (altDraft = (e.currentTarget as HTMLInputElement).value)}
-          onkeydown={(e) => {
-            if (e.key === 'Enter') applyAlt();
-          }}
-        />
-        m
-      </label>
-      <select
-        class="cmd"
-        onchange={(e) => {
-          patchWaypoint(selectedItem.seq, { command: Number((e.currentTarget as HTMLSelectElement).value) });
-          refresh();
-        }}
-      >
-        {#each Object.entries(CMD_NAMES) as [k, v] (k)}
-          <option value={k} selected={selectedItem.command === Number(k)}>{v} ({k})</option>
+  <div class="body">
+    <!-- 航点列表：MP 的航点管理就是左边一张表、右边一张图。
+         列表与地图双向联动：点行选中并居中，点图上的点选中对应行。 -->
+    <div class="wplist">
+      <div class="wl-h">
+        <b>航点</b>
+        <span class="grow"></span>
+        <span class="wl-n">{snap.localCount}</span>
+      </div>
+      <div class="wl-scroll">
+        {#each snap.items as it (it.seq)}
+          <div
+            class="wl-row"
+            class:sel={selected === it.seq}
+            role="button"
+            tabindex="0"
+            onclick={() => selectWp(it.seq)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') selectWp(it.seq);
+            }}
+          >
+            <span class="wl-seq">{it.seq}</span>
+            <span class="wl-cmd" title={CMD_NAMES[it.command] ?? String(it.command)}>
+              {CMD_NAMES[it.command] ?? it.command}
+            </span>
+            <span class="wl-alt">{it.alt.toFixed(0)}m</span>
+            <span class="wl-ll">{it.lat.toFixed(5)}<br />{it.lon.toFixed(5)}</span>
+          </div>
         {/each}
-      </select>
-      <span class="frame">{FRAME_NAMES[selectedItem.frame] ?? 'frame ' + selectedItem.frame}</span>
-      <span class="grow"></span>
-      <button
-        class="tb warn"
-        onclick={() => {
-          removeWaypoint(selectedItem.seq);
-          missionState.selected = 0;
-          refresh();
-        }}
-      >
-        删除
-      </button>
+        {#if snap.items.length === 0}
+          <div class="wl-empty">
+            {#if edit}双击地图空白处添加航点{:else}点「编辑」后可以增加/移动航点{/if}
+          </div>
+        {/if}
+      </div>
+      {#if missionState.remoteHome !== null}
+        <div class="wl-home" title="起飞点（seq=0，不可编辑）">
+          <span class="wl-seq h">H</span>
+          <span class="wl-ll">
+            {missionState.remoteHome.lat.toFixed(5)}<br />{missionState.remoteHome.lon.toFixed(5)}
+          </span>
+        </div>
+      {/if}
     </div>
-  {/if}
 
-  <div class="cw">
-    <canvas bind:this={el}></canvas>
+    <div class="cw">
+      <canvas bind:this={el}></canvas>
+
+      <!-- 航点参数卡片：点地图上的航点就浮出来，不用去顶部工具栏找。
+         放地图上是因为'改的是地图上的那个点'，位置本身就是上下文。 -->
+      {#if selectedItem !== null && edit}
+        <div class="wpcard">
+          <div class="wc-h">
+            <b>航点 #{selectedItem.seq}</b>
+            <span class="grow"></span>
+            <button
+              class="wc-x"
+              title="关闭"
+              onclick={() => {
+                missionState.selected = 0;
+                refresh();
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <label class="wc-row">
+            <span>纬度</span>
+            <input
+              type="text"
+              inputmode="decimal"
+              value={latDraft}
+              oninput={(e) => (latDraft = (e.currentTarget as HTMLInputElement).value)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') applyCoord();
+              }}
+            />
+          </label>
+          <label class="wc-row">
+            <span>经度</span>
+            <input
+              type="text"
+              inputmode="decimal"
+              value={lonDraft}
+              oninput={(e) => (lonDraft = (e.currentTarget as HTMLInputElement).value)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') applyCoord();
+              }}
+            />
+          </label>
+          <label class="wc-row">
+            <span>高度</span>
+            <input
+              type="text"
+              inputmode="decimal"
+              value={altDraft}
+              oninput={(e) => (altDraft = (e.currentTarget as HTMLInputElement).value)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') applyAlt();
+              }}
+            />
+            <i>m</i>
+          </label>
+          <label class="wc-row">
+            <span>动作</span>
+            <select
+              onchange={(e) => {
+                patchWaypoint(selectedItem.seq, { command: Number((e.currentTarget as HTMLSelectElement).value) });
+                refresh();
+              }}
+            >
+              {#each Object.entries(CMD_NAMES) as [k, v] (k)}
+                <option value={k} selected={selectedItem.command === Number(k)}>{v} ({k})</option>
+              {/each}
+            </select>
+          </label>
+          <div class="wc-f">
+            <span class="wc-frame">{FRAME_NAMES[selectedItem.frame] ?? 'frame ' + selectedItem.frame}</span>
+            <span class="grow"></span>
+            <button
+              class="wc-del"
+              onclick={() => {
+                removeWaypoint(selectedItem.seq);
+                missionState.selected = 0;
+                refresh();
+              }}
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
   </div>
 
   {#if confirmOpen}
@@ -342,6 +466,98 @@
 </div>
 
 <style>
+  /* 主体：左列表 + 右地图 */
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .wplist {
+    width: 15rem;
+    min-width: 12rem;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid #1b2733;
+    background: #0b131a;
+  }
+  .wl-h {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+    color: #8aa4bb;
+    border-bottom: 1px solid #1b2733;
+  }
+  .wl-n {
+    color: #4aa3ff;
+    font-family: ui-monospace, monospace;
+  }
+  .wl-scroll {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .wl-row {
+    display: grid;
+    grid-template-columns: 1.6rem 1fr 3rem;
+    grid-template-rows: auto auto;
+    gap: 0 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: #cfe3f5;
+    cursor: pointer;
+    border-left: 2px solid transparent;
+  }
+  .wl-row:hover {
+    background: #121c26;
+  }
+  .wl-row.sel {
+    background: #16283a;
+    border-left-color: #4aa3ff;
+  }
+  .wl-seq {
+    grid-row: span 2;
+    color: #4aa3ff;
+    font-family: ui-monospace, monospace;
+    align-self: center;
+  }
+  .wl-cmd {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wl-alt {
+    color: #ffb020;
+    font-family: ui-monospace, monospace;
+    text-align: right;
+  }
+  .wl-ll {
+    grid-column: 2 / span 2;
+    color: #6c8399;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    line-height: 1.25;
+  }
+  .wl-empty {
+    padding: 12px 10px;
+    font-size: 11px;
+    color: #5d7486;
+    line-height: 1.6;
+  }
+  .wl-home {
+    display: grid;
+    grid-template-columns: 1.6rem 1fr;
+    gap: 6px;
+    padding: 4px 8px;
+    border-top: 1px solid #1b2733;
+    font-size: 11px;
+  }
+  .wl-seq.h {
+    color: #ffb020;
+    font-family: ui-monospace, monospace;
+  }
+
   .mp {
     position: relative;
     display: flex;
@@ -439,47 +655,98 @@
     pointer-events: none;
     z-index: 3;
   }
-  .sel {
+  /* 航点参数卡片：浮在地图右下角 */
+  .wpcard {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    width: 15rem;
+    padding: 6px 8px;
+    background: rgba(10, 18, 26, 0.94);
+    border: 1px solid #2b3d4f;
+    border-radius: 5px;
+    box-shadow: 0 6px 20px #0008;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .wc-h {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 3px 6px;
-    font-size: 10px;
-    color: #8ea4b5;
-    background: #0d1822;
-    border-bottom: 1px solid #1b2a36;
-    flex-wrap: wrap;
-  }
-  .sel b {
+    gap: 4px;
     color: #4aa3ff;
+    padding-bottom: 2px;
   }
-  .coord {
+  .wc-x {
+    background: none;
+    border: none;
+    color: #6c8399;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .wc-x:hover {
+    color: #ff6b6b;
+  }
+  .wc-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wc-row > span {
+    width: 2.2rem;
+    color: #8aa4bb;
+  }
+  .wc-row > input {
+    flex: 1;
+    min-width: 0;
+    padding: 2px 4px;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: #c9d7e2;
+    font-size: 11px;
   }
-  .alt input {
-    width: 60px;
-    font: inherit;
-    font-size: 10px;
-    color: #c9d7e2;
-    background: #0a1219;
-    border: 1px solid #1b2a36;
+  .wc-row > select {
+    flex: 1;
+    min-width: 0;
+    padding: 2px 4px;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
     border-radius: 3px;
-    padding: 1px 4px;
-    text-align: right;
+    font-size: 11px;
   }
-  .cmd {
-    font: inherit;
-    font-size: 10px;
-    color: #c9d7e2;
-    background: #0a1219;
-    border: 1px solid #1b2a36;
-    border-radius: 3px;
-    padding: 1px 3px;
+  .wc-row > i {
+    color: #6c8399;
+    font-style: normal;
   }
-  .frame {
+  .wc-f {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-top: 2px;
+  }
+  .wc-frame {
     color: #5d7486;
+    font-size: 10px;
   }
+  .wc-del {
+    padding: 2px 8px;
+    background: #3a1d1d;
+    color: #ffb0b0;
+    border: 1px solid #5a2a2a;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .wc-del:hover {
+    background: #4a2424;
+  }
+
   .cw {
     flex: 1 1 auto;
     min-height: 0;

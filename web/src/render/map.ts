@@ -72,6 +72,8 @@ export interface MapHandle {
   readonly zoom: number;
   readonly follow: boolean;
   readonly provider: Provider;
+  /** 调试用只读视图：编辑态与航点数。canvas 里看不到，探针/排查需要它。 */
+  readonly debug: { editEnabled: boolean; missionCount: number; hasHome: boolean };
   setProvider(p: Provider): void;
   recenter(): void;
   /** 覆盖航点（预分配 Float32Array，[lat, lon] 交错） */
@@ -135,8 +137,16 @@ class TrackRing {
 }
 
 export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHandle {
+  // 页面里同时有 HUD / 地图 / 曲线三个 canvas，探针靠标记找准这一个
+  // （第一版探针用 document.querySelector('canvas') 抓到了 HUD，
+  //  于是"双击加航点"测了个寂寞）。
+  canvas.setAttribute('data-rgcs-map', '1');
   const got = canvas.getContext('2d', { alpha: false });
   if (got === null) {
+    // 降级分支也要留痕：否则探针拿不到 __rgcsMap，会误以为"代码没加载"，
+    // 而真实情况是 canvas 2D 上下文没拿到（headless/受限环境）。
+    const degraded = { degraded: true } as unknown as MapHandle;
+    (globalThis as unknown as Record<string, unknown>).__rgcsMap = degraded;
     return {
       start() {},
       stop() {},
@@ -149,6 +159,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       },
       get follow() {
         return true;
+      },
+      // 空实现也要满足接口（这个分支是浏览器不支持 canvas 时的降级）
+      get debug() {
+        return { editEnabled: false, missionCount: 0, hasHome: false };
       },
       provider: options.provider,
       setProvider() {},
@@ -310,20 +324,23 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
    * home 单独画成 H 图标、**不参与编号**（PITFALLS A7：seq=0 是 home，用户不该把它当成第一条航点）。
    * 真实航点从 1 开始编号，与飞控 seq 一致。
    */
-  function drawMission(tileZ: number): void {
+  function drawMission(tileZ: number, left: number, top: number, sc: number): void {
     if (missionCount === 0 && !hasMissionHome) return;
 
-    // 先投影一次（命中测试也用这份缓存）
+    // 先投影一次（命中测试也用这份缓存）。
+    // **必须减去视口左上角**：projectWorld 给的是 tileZ 级世界像素（z=16 时上千万），
+    // 直接画到 620×311 的 canvas 上等于画到屏幕外。
+    // 这个 bug 让航点"数据在、画面没有"，而 DOM 里看不出任何异常。
     for (let i = 0; i < missionCount; i++) {
       projectWorld(missionLat[i]!, missionLon[i]!, tileZ, wpScr);
-      missionScr[i * 2] = wpScr.x;
-      missionScr[i * 2 + 1] = wpScr.y;
+      missionScr[i * 2] = (wpScr.x - left) * sc;
+      missionScr[i * 2 + 1] = (wpScr.y - top) * sc;
     }
     homeScr.ok = false;
     if (hasMissionHome && Number.isFinite(missionHomeLat)) {
       projectWorld(missionHomeLat, missionHomeLon, tileZ, wpScr);
-      homeScr.x = wpScr.x;
-      homeScr.y = wpScr.y;
+      homeScr.x = (wpScr.x - left) * sc;
+      homeScr.y = (wpScr.y - top) * sc;
       homeScr.ok = true;
     }
 
@@ -631,7 +648,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''), 10, cssH - 8);
 
-    drawMission(tileZ);
+    drawMission(tileZ, left, top, sc);
 
     // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
     // 不提示的话用户只会看到白茫茫一片，以为是渲染坏了。
@@ -835,10 +852,19 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       // 双击已有航点不新增（避免"想选中结果多出一条"）
       if (hitMission(x, y) > 0) return;
       const w = screenToWgs(x, y);
+      // 诊断：这行以前没有任何输出，导致"双击没反应"无法判断是
+      // 事件没到 / 坐标算错 / 回调没挂，三者中的哪一个。
+      debugLog('dblclick', { x, y, lat: w.lat, lon: w.lon, hasCb: typeof handle?.onAddWaypoint });
       handle?.onAddWaypoint?.(w.lat, w.lon);
       return;
     }
     recenter();
+  }
+
+  /** 极轻的诊断日志：只在 window.__gcsMapDebug 打开时输出 */
+  function debugLog(tag: string, data: unknown): void {
+    const flag = (globalThis as unknown as Record<string, unknown>).__gcsMapDebug;
+    if (flag) console.log('[map]', tag, JSON.stringify(data));
   }
 
   function onContextMenu(ev: MouseEvent): void {
@@ -974,8 +1000,14 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     setEditEnabled(v: boolean) {
       editEnabled = v;
       if (!v) dragSeq = 0;
+    },
+    get debug() {
+      return { editEnabled, missionCount, hasHome: hasMissionHome };
     }
   };
+  // 调试出口：canvas 内部状态（编辑态、航点数）在 DOM 里看不到，
+  // CDP 探针需要读它才能验证"双击是否真的进了地图"。只读，不改行为。
+  (globalThis as unknown as Record<string, unknown>).__rgcsMap = handle;
   return handle;
 }
 
