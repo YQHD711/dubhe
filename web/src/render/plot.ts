@@ -291,7 +291,9 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
           started = true;
         }
         breakBefore = false;
-        if (maxY - minY >= 1.5 && segCount * 4 + 4 <= segs.length) {
+        // 阈值 2.5px：1.5px 时密集采样会画出一片竖线，视觉上像"第二条曲线"。
+        // 真正需要保留的是**跨度明显的尖峰**，不是每个像素列的亚像素抖动。
+        if (maxY - minY >= 2.5 && segCount * 4 + 4 <= segs.length) {
           const q = segCount * 4;
           segs[q] = curCol;
           segs[q + 1] = minY;
@@ -311,7 +313,9 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
     if (haveCol) {
       if (started) ctx.lineTo(curCol, lastY);
       else ctx.moveTo(curCol, lastY);
-      if (maxY - minY >= 1.5 && segCount * 4 + 4 <= segs.length) {
+      // 阈值 2.5px（与列内那处一致）：1.5px 时密集采样会画出一片竖线，
+      // 视觉上像"第二条曲线"，用户会以为数据坏了。
+      if (maxY - minY >= 2.5 && segCount * 4 + 4 <= segs.length) {
         const q = segCount * 4;
         segs[q] = curCol;
         segs[q + 1] = minY;
@@ -341,14 +345,18 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
     return drew;
   }
 
+  /**
+   * 刻度文字。**小数位必须由 span 决定，不能按数值大小猜**。
+   *
+   * 之前的写法对 span < 1 一律 toFixed(3)：roll 的量级是 0.0015 rad，
+   * 三个刻度会全部显示成 0.001 / 0.000 / -0.000，看起来"轴坏了"。
+   * 现在按 10 的幂次自动给足位数（最多 8 位，再多多半是噪声）。
+   */
   function fmtTick(v: number, span: number): string {
-    const a = Math.abs(v);
-    if (span >= 100) return v.toFixed(0);
-    if (span >= 10) return v.toFixed(1);
-    if (a >= 1000) return v.toFixed(0);
-    if (a >= 10) return v.toFixed(1);
-    if (a >= 1) return v.toFixed(2);
-    return v.toFixed(3);
+    const s = Math.abs(span);
+    if (!Number.isFinite(s) || s === 0) return v.toFixed(2);
+    const digits = Math.min(8, Math.max(0, Math.ceil(-Math.log10(s)) + 1));
+    return v.toFixed(digits);
   }
 
   function draw(): void {
