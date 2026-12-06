@@ -4,22 +4,46 @@
 
 二进制名 `gcsd`。目标平台：**Windows x64 / Linux x64 / Linux aarch64（Jetson Orin）**，不做 macOS（[D-003](docs/DECISIONS.md)）。
 
-## 现状（阶段 0 第一轮）
+## 现状
 
-只读监控器：链路 → 聚合 → WebSocket → 浏览器 HUD。**不向飞控写任何东西。**
+**五个阶段全部实现**，并各有一批实测证据（见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)）：
+
+| 阶段 | 能力 |
+|---|---|
+| 0 | 只读监控器：HUD / 地图（GCJ-02）/ 3D 场景 / 曲线 / 原始消息 / 数值表 |
+| 1 | 参数只读：pdef 索引 5855 条、全量拉取、服务端搜索、虚拟滚动 |
+| 2 | 参数写入 + **10 个声明式面板**（一份 JSON 驱动，7 种字段类型） |
+| 3 | 任务规划（上下传、地图编辑）+ 控制动作（命令白名单 + ACK） |
+| 4 | 日志分析：DataFlash `.bin` / `.tlog` / MCAP 回放 + 曲线 |
+
+三种交付形态，**共用同一份后端与同一份 UI**：
+
+| 形态 | 用法 |
+|---|---|
+| 网页（开发） | `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
+| 网页（部署） | `gcsd --source tcp:127.0.0.1:5760 --web web/dist` |
+| **原生 App** | `powershell -File scripts/build-desktop.ps1` → 4.56 MB 安装包（含后端） |
+
+## 快速开始
 
 ```powershell
-# 用合成数据（不需要 SITL / 不需要飞控）
+# 1) 合成数据（不需要 SITL / 飞控）
 cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist
 
-# 连 SITL（SITL 默认入口是 tcp 5760，不是 UDP 14550）
+# 2) 连 SITL（SITL 默认入口是 tcp 5760，不是 UDP 14550）
 cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --web web/dist
 
-# 连真机串口（Windows 上 COM10 及以上会自动写成 \\.\COM10）
+# 3) 连真机串口（Windows 上 COM10+ 会自动规范成 \\.\COM10）
 cargo run -p gcsd -- --source serial:COM7:57600 --web web/dist
 
-# 给局域网（iPad）用：必须给 token，否则拒绝启动
-cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --listen 0.0.0.0:8080 --token <随机串> --web web/dist
+# 4) 局域网 / iPad：必须给 token，否则拒绝启动
+gcsd --source tcp:127.0.0.1:5760 --listen 0.0.0.0:8080 --token <随机串> --web web/dist
+#    iPad 打开 http://<笔记本IP>:8080/?token=<随机串>
+#    若打不开，先检查 Windows 防火墙是否放行了该端口（启动日志会提示）
+
+# 5) 录日志 / 回放
+gcsd --source tcp:127.0.0.1:5760 --record data/run.mcap --record-tlog data/run.tlog
+gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 ```
 
 浏览器打开 `http://127.0.0.1:8080`。
@@ -28,61 +52,52 @@ cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --listen 0.0.0.0:8080 --token <
 
 | 路径 | 内容 |
 |---|---|
-| `crates/mav-core` | MAVLink 编解码、v1/v2 双栈、心跳 1 Hz、消息广播 |
-| `crates/transport` | 统一 `Duplex` 抽象：TCP / UDP(in,out) / 串口 / tlog 回放 |
-| `crates/telemetry` | 60 个字段的聚合器，单位统一 SI，脏标记 |
-| `crates/server` | axum + WebSocket，定长二进制数据帧，慢客户端丢帧 |
-| `crates/gcsd` | 主程序：CLI、链路监督与重连、合成源 |
-| `crates/params` `mission` `logparse` | 阶段 1/3/4 占位 |
-| `web` | Vite + Svelte + TS 前端，Canvas2D HUD |
-| `proto/frames.md` | **前后端唯一契约**（只有 Lead 能改） |
-
-## 文档
-
-* [docs/REVIEW.md](docs/REVIEW.md) —— 对 PLAN/TASKS/PITFALLS 的审阅意见（7 处必须改、5 处表述错误、4 个缺失任务）
-* [docs/PLAN.md](docs/PLAN.md) / [docs/TASKS.md](docs/TASKS.md) / [docs/PITFALLS.md](docs/PITFALLS.md) —— 原规划（TASKS 末尾有 Lead 追加的任务）
-* [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录
-* [docs/PROGRESS.md](docs/PROGRESS.md) —— 已完成 / 未完成 / 已知偏差
-
-## Foxglove 接入（阶段 4 的可视化外包）
-
-一条依赖同时解决**归档**与**实时**（[docs/FOXGLOVE.md](docs/FOXGLOVE.md)）：
-
-| 路线 | 用途 | 端口 |
-|---|---|---|
-| MCAP 归档 | 录 `.mcap`，用 Foxglove Studio 打开看曲线/3D/回放 —— **替代自研的 uPlot + 地图回放** | 文件 |
-| 实时端点 | Foxglove Studio 直连，作为**第二个前端** | `8765`（默认关，`--foxglove-listen` 打开） |
-
-自家前端仍是 `8080`，两套 UI 可以同时开着看同一路数据。
-
-```powershell
-# 检查录下来的 MCAP（python 的 mcap 包没有 -m 入口，用这个脚本）
-python scripts/mcap-info.py out.mcap --n 3
-
-# 不启动 Studio 也能验证服务端是否合规（零依赖协议探针）
-node scripts/foxglove-probe.mjs ws://127.0.0.1:8765
-```
+| `crates/mav-core` | MAVLink v1/v2 双栈、心跳、消息广播、会话监督 |
+| `crates/transport` | `Duplex` 抽象：TCP / UDP(in,out) / 串口 / tlog 回放 |
+| `crates/telemetry` | 60 字段聚合器，内部单位统一 SI，脏标记 |
+| `crates/server` | axum + WebSocket，定长二进制帧，慢客户端丢帧 |
+| `crates/params` | pdef 索引 + 拉取状态机 + 写入队列 |
+| `crates/mission` | 任务模型、diff、上下传状态机 |
+| `crates/logparse` | DataFlash `.bin`（2 份真实日志 93k/119k 记录）与 `.tlog` |
+| `crates/recorder` | MCAP 录制（foxglove SDK）+ Foxglove 实时端点 |
+| `crates/gcsd` | 主程序。**同时是 lib**（`gcsd::run`），供原生壳内嵌 |
+| `desktop/` | Tauri 2 原生外壳（Win 安装包 4.56 MB） |
+| `web` | Vite + Svelte 5 + TS 前端，Canvas2D 自绘 |
+| `proto/` | **前后端契约**：frames / params / raw / replay / mission / command / log |
 
 ## 验证
 
-**一条命令跑完端到端回归**（需要 SITL + gcsd 在跑）：
-
 ```powershell
-node scripts/regression.mjs              # 10 项通道全跑，约 40 秒
-node scripts/regression.mjs --only mission,command   # 只跑子集
+# 提交前门禁：与 CI 完全对齐的 6 项
+powershell -File scripts/pre-commit.ps1
+
+# 端到端回归 12 项（需要 SITL + gcsd 在跑）
+node scripts/regression.mjs
+
+# 传输层（自己起临时 gcsd，不占 8080）
+node scripts/transport-e2e.mjs
+
+# 安全边界 / 鉴权 / 多客户端浸泡
+node scripts/security-probe.mjs
+node scripts/auth-probe.mjs ws://127.0.0.1:8080/ws <token>
+node scripts/soak.mjs 60 3
 ```
 
-单元/集成测试：
+**每一条结论的数字与复现命令都在 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) 里**，
+包括明确标注为「没有验证」的项。
 
-```powershell
-cargo test --workspace          # mav-core / telemetry / server / transport / params / mission / logparse / recorder
-node scripts/verify-e2e.mjs     # 端到端：连上 gcsd，校验帧格式与频率
-cd web; pnpm check; pnpm build  # 前端类型检查与构建
-cd web; pnpm lint; pnpm format:check
-cd web; node scripts/smoke.mjs  # decode 契约单测（手拼字节，12 项）
-```
+## 文档
+
+* [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) —— 验收清单：结论 + 数字 + 复现命令（**先看这个**）
+* [docs/PROGRESS.md](docs/PROGRESS.md) —— 进度与实测记录（含失败的尝试）
+* [docs/PITFALLS.md](docs/PITFALLS.md) —— 踩过的坑，每条都有现象与根因
+* [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录（D-001..D-013）
+* [docs/STUDIO.md](docs/STUDIO.md) —— 面板工作台设计
+* [docs/PANEL_DSL.md](docs/PANEL_DSL.md) —— 声明式面板的 7 种字段类型
+* [docs/PROVIDERS.md](docs/PROVIDERS.md) —— 地图 provider 坐标系实测表
+* [docs/REVIEW.md](docs/REVIEW.md) / [PLAN](docs/PLAN.md) / [TASKS](docs/TASKS.md) —— 原始规划与审阅
 
 ## 不做的事（硬边界）
 
-固件刷写 / bootloader、冷门配置面板、SITL 启动管理、原生 App、视频流、多机编队。
+固件刷写 / bootloader、冷门配置面板、SITL 启动管理、视频流、多机编队。
 遇到这些需求，用 Mission Planner 兜底。
