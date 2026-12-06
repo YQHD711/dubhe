@@ -365,6 +365,8 @@ fn send_mission_tx(
     session: &mav_core::MavSession,
     hub: &Arc<Hub>,
     tx: &mission::transfer::MissionTx,
+    // 下载进度条的分母（MISSION_COUNT 报的条数）。上传时传 0 即可。
+    total: u16,
 ) {
     let msg = mission_link::to_mavlink(tx, 1, 0);
     // 诊断用：把要发的东西打出来，否则"上传成功但坐标变 0"这种问题无从定位
@@ -384,10 +386,10 @@ fn send_mission_tx(
     let sender = session.sender();
     let hub = hub.clone();
     let _ = sender.try_send(msg);
-    // 顺手把进度推给 UI（下载时按收到条数，上传时按已发条数）
+    // 顺手把进度推给 UI（下载时按已收到条数）
     if let mission::transfer::MissionTx::RequestItem { seq } = tx {
         let frame = serde_json::json!({
-            "type":"mission.progress","dir":"download","received":seq,"total":0,"stage":"running"
+            "type":"mission.progress","dir":"download","received":seq,"total":total,"stage":"running"
         });
         hub.broadcast_control(frame.to_string());
     }
@@ -436,6 +438,9 @@ fn broadcast_mission_items(hub: &Arc<Hub>, m: &mission::Mission) {
 /// 链路失效的判定有两种：
 /// * `broadcast` 关闭 —— 会话任务全部退出
 /// * **5 秒没有心跳** —— 读任务死了但发送端还活着（TCP 半开、USB 拔出）
+// MISSION_REQUEST 已被 MAVLink 标为 deprecated（2020-06，推荐 MISSION_REQUEST_INT），
+// 但老固件仍会发它，我们必须识别 —— 所以整个函数允许 deprecated。
+#[allow(deprecated)]
 async fn pump(
     io: Box<dyn transport::Duplex>,
     hub: Arc<Hub>,
@@ -504,6 +509,10 @@ async fn pump(
     // 本次拉取的起始时刻（用于"全量拉取耗时"日志）
     let mut fetch_started: Option<std::time::Instant> = None;
     let mut last_stage = params::ParamStage::Idle;
+    // 任务传输的"上次有动静"时刻。Downloader/Uploader 都有 on_timeout()（重传/放弃），
+    // 但**从来没人调用它** —— 丢一个包就会永久卡住，之后所有任务操作都返回 busy。
+    // 这里用 sec tick（1s）做心跳：3 秒没有任何任务消息就调一次 on_timeout。
+    let mut mission_idle = std::time::Instant::now();
     // tokio 的 interval 第一次 tick 立即就绪。此时还没收到任何消息，
     // counters 里 last_heartbeat 是 None（age = INFINITY），会在建链瞬间
     // 误判"5 秒无心跳"并立刻断链。先把这个立即 tick 吃掉。
@@ -528,15 +537,29 @@ async fn pump(
                             commander.on_ack(d.command as u16, d.result as u8).await;
                         }
                         // ---- 任务消息（阶段 3）：上传优先，因为只有上传时飞控才会 Request ----
+                        if matches!(
+                            &f.msg,
+                            mav_core::MavMessage::MISSION_COUNT(_)
+                                | mav_core::MavMessage::MISSION_ITEM_INT(_)
+                                | mav_core::MavMessage::MISSION_REQUEST(_)
+                                | mav_core::MavMessage::MISSION_REQUEST_INT(_)
+                                | mav_core::MavMessage::MISSION_ACK(_)
+                        ) {
+                            mission_idle = std::time::Instant::now();
+                        }
                         if let (Some(u), Some(m)) =
                             (uploader.as_mut(), mission_link::from_mavlink(&f.msg))
                         {
                             match u.on_message(m) {
-                                Ok(Some(tx)) => send_mission_tx(&session, &hub, &tx),
+                                Ok(Some(tx)) => send_mission_tx(&session, &hub, &tx, 0),
                                 Ok(None) => {
+                                    // 用**本次上传**的条数，不是下载缓存 —— 后者在上传时是 0/旧值，
+                                    // 会让界面显示"上传完成 0 条"（实测踩到过）。
+                                    let n = u.effective_len();
+                                    tracing::debug!(n, "任务上传完成，广播 done");
                                     hub.broadcast_control(
                                         serde_json::json!({"type":"mission.progress","dir":"upload",
-                                         "received":mission_cached.items.len(),"total":mission_cached.items.len(),
+                                         "received":n,"total":n,
                                          "stage":"done"}).to_string());
                                     uploader = None;
                                 }
@@ -552,7 +575,12 @@ async fn pump(
                             (downloader.as_mut(), mission_link::from_mavlink(&f.msg))
                         {
                             match d.on_message(m) {
-                                Ok(Some(tx)) => send_mission_tx(&session, &hub, &tx),
+                                Ok(Some(tx)) => {
+                                    // 下载进度条的分母来自 MISSION_COUNT（downloader 记着的 total），
+                                    // 不能像原来那样硬编码 0 —— 那会让 UI 显示 "8/0"。
+                                    let (_, total) = d.progress();
+                                    send_mission_tx(&session, &hub, &tx, total)
+                                }
                                 Ok(None) => {
                                     // 下载完成（或空任务）
                                     mission_cached =
@@ -612,7 +640,7 @@ async fn pump(
                         } else {
                             let mut u = mission::transfer::Uploader::with_items(items);
                             let tx = u.start();
-                            send_mission_tx(&session, &hub, &tx);
+                            send_mission_tx(&session, &hub, &tx, 0);
                             uploader = Some(u);
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.progress","dir":"upload",
@@ -620,6 +648,11 @@ async fn pump(
                         }
                     }
                     server::mission_cmd::MissionCmd::Download => {
+                        tracing::debug!(
+                            up = uploader.is_some(),
+                            down = downloader.is_some(),
+                            "收到 mission.download"
+                        );
                         if downloader.is_some() || uploader.is_some() {
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.error","code":"busy",
@@ -627,7 +660,7 @@ async fn pump(
                         } else {
                             let mut d = mission::transfer::Downloader::new();
                             let tx = d.start();
-                            send_mission_tx(&session, &hub, &tx);
+                            send_mission_tx(&session, &hub, &tx, 0);
                             downloader = Some(d);
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.progress","dir":"download",
@@ -715,6 +748,44 @@ async fn pump(
                 }
             }
             _ = sec.tick() => {
+                // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃
+                if mission_idle.elapsed() > std::time::Duration::from_secs(3) {
+                    if let Some(d) = downloader.as_mut() {
+                        match d.on_timeout() {
+                            Some(tx) => {
+                                warn!("任务下载超时，重发当前请求");
+                                let (_, total) = d.progress();
+                                send_mission_tx(&session, &hub, &tx, total);
+                                mission_idle = std::time::Instant::now();
+                            }
+                            None => {
+                                warn!("任务下载多次超时，放弃");
+                                hub.broadcast_control(
+                                    serde_json::json!({"type":"mission.error","code":"timeout",
+                                     "message":"任务下载超时（飞控无响应）"}).to_string());
+                                downloader = None;
+                            }
+                        }
+                    } else if let Some(u) = uploader.as_mut() {
+                        match u.on_timeout() {
+                            Some(tx) => {
+                                warn!("任务上传超时，重发 Count");
+                                send_mission_tx(&session, &hub, &tx, 0);
+                                mission_idle = std::time::Instant::now();
+                            }
+                            None => {
+                                warn!("任务上传多次超时，放弃");
+                                hub.broadcast_control(
+                                    serde_json::json!({"type":"mission.error","code":"timeout",
+                                     "message":"任务上传超时（飞控无响应）"}).to_string());
+                                uploader = None;
+                            }
+                        }
+                    } else {
+                        // 没有在传的任务：只是把计时器推后，避免空转
+                        mission_idle = std::time::Instant::now();
+                    }
+                }
                 counters.tick_second().await;
                 let hb_age = counters.heartbeat_age_s().await;
                 let att_age = counters.attitude_age_s().await;
