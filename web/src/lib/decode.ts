@@ -238,6 +238,33 @@ export interface RawErrorFrame {
   message: string;
 }
 
+/** proto/replay.md §2：查询/连接后的完整状态 */
+export interface ReplayInfoFrame {
+  type: 'replay.info';
+  duration_s: number;
+  position_s: number;
+  playing: boolean;
+  rate: number;
+  frames: number;
+}
+
+/** proto/replay.md §2：控制操作的即时回执 */
+export interface ReplayStateFrame {
+  type: 'replay.state';
+  playing: boolean;
+  position_s: number;
+  rate: number;
+}
+
+/** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
+export interface ReplayProgressFrame {
+  type: 'replay.progress';
+  position_s: number;
+  duration_s: number;
+  playing: boolean;
+  rate: number;
+}
+
 /**
  * 未识别的控制帧。
  *
@@ -260,6 +287,9 @@ export type ControlFrame =
   | RawFrame
   | RawDroppedFrame
   | RawErrorFrame
+  | ReplayInfoFrame
+  | ReplayStateFrame
+  | ReplayProgressFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -348,6 +378,30 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'raw.dropped', dropped: num(o, 'dropped', 0), window_s: num(o, 'window_s', 1) };
     case 'raw.error':
       return { type: 'raw.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'replay.info':
+      return {
+        type: 'replay.info',
+        duration_s: num(o, 'duration_s', 0),
+        position_s: num(o, 'position_s', 0),
+        playing: o.playing === true,
+        rate: num(o, 'rate', 1),
+        frames: num(o, 'frames', 0)
+      };
+    case 'replay.state':
+      return {
+        type: 'replay.state',
+        playing: o.playing === true,
+        position_s: num(o, 'position_s', 0),
+        rate: num(o, 'rate', 1)
+      };
+    case 'replay.progress':
+      return {
+        type: 'replay.progress',
+        position_s: num(o, 'position_s', 0),
+        duration_s: num(o, 'duration_s', 0),
+        playing: o.playing === true,
+        rate: num(o, 'rate', 1)
+      };
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
       return { type: 'unknown', unknownType: type };
@@ -378,4 +432,30 @@ export function encodeRawSubscribe(names: string[], maxHz: number): string {
 
 export function encodeRawUnsubscribe(): string {
   return JSON.stringify({ type: 'raw.unsubscribe' });
+}
+
+// ---------------------------------------------------------------------------
+// proto/replay.md §1：回放控制
+// ---------------------------------------------------------------------------
+
+export function encodeReplayInfo(): string {
+  return JSON.stringify({ type: 'replay.info' });
+}
+
+export function encodeReplayPlay(): string {
+  return JSON.stringify({ type: 'replay.play' });
+}
+
+export function encodeReplayPause(): string {
+  return JSON.stringify({ type: 'replay.pause' });
+}
+
+/** t 是秒，服务端会夹到 [0, duration] */
+export function encodeReplaySeek(t: number): string {
+  return JSON.stringify({ type: 'replay.seek', t });
+}
+
+/** rate 服务端夹到 [0.1, 8.0] */
+export function encodeReplayRate(rate: number): string {
+  return JSON.stringify({ type: 'replay.rate', rate });
 }

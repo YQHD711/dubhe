@@ -9,7 +9,7 @@
    */
   import { onMount } from 'svelte';
   import { FIELDS, UNKNOWN_SPEC_IDS } from '../lib/fields';
-  import { get, hasSeen } from '../state/telemetry';
+  import { commit, get, hasSeen } from '../state/telemetry';
 
   interface Row {
     id: number;
@@ -43,6 +43,11 @@
     // 一次拿到预分配缓冲的引用（永不重新分配，只读）
     const snap = get();
     const timer = window.setInterval(() => {
+      // 必须自己 commit：遥测是 values(写端) → snapshot(读端) 的双缓冲，
+      // 而 commit 原本只由 HUD/Map/Plot 的 rAF 循环调用。
+      // 布局里只有数值表（没有任何高频面板）时，没人提交，snapshot 永远是初值 0 ——
+      // 表现就是"表里全是 0.000"，但数据其实已经到了。
+      commit();
       rows = FIELDS.map((f) => ({
         id: f.id,
         name: f.name,

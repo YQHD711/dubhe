@@ -52,6 +52,8 @@ export interface LinkHandle {
   rawSubscribe(names: string[], maxHz: number): void;
   /** 关闭 raw 推送（proto/raw.md §2） */
   rawUnsubscribe(): void;
+  /** 发一条控制帧（文本）。返回 false 表示当前没有可用的连接 */
+  sendControl(text: string): boolean;
   /** 当前状态 */
   readonly state: LinkUiState;
 }
@@ -318,6 +320,16 @@ export function createLink(options: LinkOptions = {}): LinkHandle {
     rawUnsubscribe() {
       const sock = ws;
       if (sock && sock.readyState === WebSocket.OPEN) sock.send(encodeRawUnsubscribe());
+    },
+    sendControl(text: string) {
+      const sock = ws;
+      if (sock === null || sock.readyState !== WebSocket.OPEN) return false;
+      try {
+        sock.send(text);
+        return true;
+      } catch {
+        return false;
+      }
     },
     get state() {
       return state;

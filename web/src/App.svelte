@@ -20,6 +20,16 @@
   import { startMockSource, type MockHandle } from './lib/mock';
   import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
   import { createMockRawSource } from './studio/mockRaw';
+  import Timeline from './studio/Timeline.svelte';
+  import {
+    ingestReplayFrame,
+    noteEndpoint,
+    noteNotReplay,
+    replay,
+    requestInfo,
+    setReplayTransport,
+    setSnapshotRequester
+  } from './studio/replay';
   import { stats } from './state/telemetry';
   import type { ControlFrame } from './lib/decode';
 
@@ -49,7 +59,13 @@
     drop: 0,
     seen: 0,
     server: '',
-    proto: 0
+    proto: 0,
+    /** 数据源：live / replay（从 status.endpoint 与 replay.* 帧综合判断） */
+    datasource: 'unknown' as 'unknown' | 'live' | 'replay',
+    endpoint: '',
+    /** 飞控模式名（status.mode，§3 field 43 的字符串落点） */
+    mode: '',
+    lastError: ''
   });
 
   const LINK_LABEL: Record<LinkUiState, string> = {
@@ -209,11 +225,23 @@
             const sub = getSubscription();
             rawSource.configure(sub.names, sub.maxHz);
           }
+          // rate 与 position 是服务端全局状态、跨连接保持（proto/replay.md §3 规则 5），
+          // 所以每次连上都要重新问一次真实状态，不能假设从头开始。
+          if (state === 'connected') requestInfo();
         },
         onControl(frame: ControlFrame) {
+          // replay.* 有自己的状态机，先让它吃掉
+          if (ingestReplayFrame(frame)) return;
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
+          } else if (frame.type === 'status') {
+            noteEndpoint(frame.endpoint);
+            ui.endpoint = frame.endpoint;
+            if (frame.mode !== undefined) ui.mode = frame.mode;
+          } else if (frame.type === 'error') {
+            if (frame.code === 'not_replay') noteNotReplay();
+            ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
           } else if (frame.type === 'raw') {
             ingestRaw(frame);
           } else if (frame.type === 'raw.dropped') {
@@ -236,6 +264,12 @@
     }
 
     if (rawSource !== null) setRawSource(rawSource);
+    // 回放控制帧从 studio/replay.ts 构造，这里只给它一个发送口
+    if (link !== null) {
+      setReplayTransport((text) => link.sendControl(text));
+      // seek 后补一次全量快照：脏字段增量不足以让画面"跳到那一刻"
+      setSnapshotRequester(() => link.requestSnapshot());
+    }
 
     // 5 Hz 轮询裸统计对象：不把 20 Hz 遥测塞进响应式
     const poll = window.setInterval(() => {
@@ -243,6 +277,9 @@
       ui.seq = stats.seq;
       ui.drop = stats.dropFrames;
       ui.seen = stats.seenCount;
+      // replay 的状态是普通对象（高频外推不经过响应式），这里 5 Hz 镜像一次给 UI
+      ui.datasource = replay.mode;
+      ui.endpoint = replay.endpoint !== '' ? replay.endpoint : ui.endpoint;
     }, 200);
 
     const clearHint = window.setInterval(() => {
@@ -268,6 +305,11 @@
     <span class="kv"><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
     <span class="kv" class:warn={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
     <span class="kv"><b>字段</b> {ui.seen}</span>
+    <span class="kv src" class:replay={ui.datasource === 'replay'}>
+      <b>数据源</b>
+      {ui.datasource === 'replay' ? 'replay' : ui.datasource === 'live' ? 'live' : '—'}
+      {#if ui.endpoint}<span class="dim">({ui.endpoint})</span>{/if}
+    </span>
     {#if ui.server}
       <span class="kv dim">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
     {/if}
@@ -324,6 +366,11 @@
   <div class="workspace">
     <Layout node={layout.root} {editing} {actions} />
   </div>
+
+  <!-- 时间轴只在确认是回放源时出现；live 模式下隐藏（proto/replay.md 头）。 -->
+  {#if ui.datasource === 'replay'}
+    <Timeline />
+  {/if}
 </main>
 
 <style>
@@ -381,6 +428,12 @@
   }
   .kv.dim {
     color: #4d6373;
+  }
+  .kv.src.replay {
+    color: #4aa3ff;
+  }
+  .kv.src.replay b {
+    color: #2f6f9f;
   }
   .kv.warn {
     color: #ffb020;
