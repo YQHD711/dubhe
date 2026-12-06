@@ -6,6 +6,7 @@
 //! 3. 把消息喂给 `telemetry` 聚合，再交给 `server` 推给浏览器
 //! 4. 断线重连
 
+mod param_write;
 mod params_link;
 mod replay;
 mod synth;
@@ -359,6 +360,19 @@ async fn pump(
     let mut param_svc = params_handle
         .as_ref()
         .map(|h| params::ParamService::new(h.snapshot_meta()));
+
+    // ---- 参数写入（阶段 2）----
+    // 写入必须由持有会话的一方做（要发 PARAM_SET 并等 PARAM_VALUE），所以队列在这里建，
+    // 把**发送端**注册到 hub 供 server 投递。链路断开后这个 sender 会变成 Closed，
+    // server 就会回 not_writable —— 不需要额外清理。
+    let mut writer: Option<std::sync::Arc<param_write::ParamWriter>> = None;
+    let mut write_rx: Option<tokio::sync::mpsc::Receiver<server::param_write::WriteCmd>> = None;
+    if params_handle.is_some() {
+        let (wtx, wrx) = tokio::sync::mpsc::channel(8);
+        hub.set_param_writer(wtx);
+        writer = Some(param_write::ParamWriter::new(session.sender(), hub.clone()));
+        write_rx = Some(wrx);
+    }
     let mut param_tick = tokio::time::interval(Duration::from_millis(200));
     param_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     param_tick.tick().await; // 吃掉 tokio interval 的立即首次 tick
@@ -381,12 +395,20 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
+                        // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
+                        if let (Some(w), MavMessage::HEARTBEAT(_)) = (writer.as_ref(), &f.msg) {
+                            w.set_sysid(f.header.system_id as u8);
+                        }
                         // 参数：喂状态机 + 更新给 server 的快照
                         if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
                             (param_svc.as_mut(), params_handle.as_ref(), &f.msg)
                         {
                             let incoming = params_link::incoming_from_value(d);
                             svc.on_param_value(incoming.clone());
+                            // 写入回执：名字匹配 pending 才算（飞控会周期性重发全部参数）
+                            if let Some(w) = writer.as_ref() {
+                                w.on_value(&incoming.name, incoming.value).await;
+                            }
                             handle.publish(incoming);
                             handle.set_progress(progress_of(svc, handle.progress().total));
                         }
@@ -397,10 +419,21 @@ async fn pump(
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
+            // ---- 参数写入请求（阶段 2，串行）----
+            cmd = async { write_rx.as_mut().expect("checked").recv().await }, if write_rx.is_some() => {
+                let Some(cmd) = cmd else { continue };
+                if let (Some(w), Some(handle)) = (writer.as_ref(), params_handle.as_ref()) {
+                    w.submit(&handle.snapshot_meta(), cmd.id, cmd.name, cmd.value).await;
+                }
+            }
             // ---- 参数：超时重传 / 补拉 / 处理 WS 侧"重新拉全量"请求 ----
             _ = param_tick.tick(), if param_svc.is_some() => {
                 let (Some(svc), Some(handle)) = (param_svc.as_mut(), params_handle.as_ref())
                 else { continue };
+                // 写入超时重传（3s × 3 次后判失败）
+                if let Some(w) = writer.as_ref() {
+                    w.tick().await;
+                }
                 if autofetch_ticks > 0 {
                     autofetch_ticks -= 1;
                     if autofetch_ticks == 0 {

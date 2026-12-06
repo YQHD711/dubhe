@@ -19,10 +19,14 @@
 { "type": "params.search", "q": "ATC_RAT_", "limit": 200 }
 ```
 
-### `params.set` —— 写入（**阶段 2 才启用**，阶段 1 服务端必须直接回 `forbidden`）
+### `params.set` —— 写入（阶段 2 已启用）
 ```json
 { "type": "params.set", "name": "ATC_RAT_RLL_P", "value": 0.15 }
 ```
+
+服务端立刻回一条 `params.ack`（`status=queued` 或 `failed`），之后按进度再推
+`pending` / `done` / `failed`。**写入是串行的**：上一条没回执时，新的请求会立刻
+`failed`（`上一条写入（X）还没回执`），不会排队。
 
 ---
 
@@ -74,6 +78,16 @@
 
 > `chunk` / `chunks` 是实现时补的（契约原版没有），用于让前端知道分了多少帧、是否收齐。
 > **向后兼容**：不认识的客户端忽略这两个字段即可。1370 条实测分 7 帧。
+
+### `params.ack` —— 写入进度（阶段 2）
+```json
+{ "type": "params.ack", "id": 7, "status": "queued|pending|done|failed",
+  "name": "ATC_RAT_RLL_P", "value": 0.2, "error": "可选，仅 failed" }
+```
+- `id` 由服务端分配，用于把结果对回发起者（多客户端时必需）
+- `done` 时的 `value` 是**飞控回帧里的值**，不是我们请求的值——两者不同说明飞控改了它
+- 校验失败（超范围 / 未知参数 / 枚举外）会在 `queued` 后紧跟一条 `failed`，
+  `error` 里是具体原因（实测文案：`ATC_RAT_RLL_P=9999 超出范围 [0.01, 0.5]`）
 
 ### `params.error`
 ```json

@@ -1,0 +1,262 @@
+//! 参数写入（阶段 2）：校验 → 发 `PARAM_SET` → 等 `PARAM_VALUE` 回执 → 广播结果。
+//!
+//! 三条铁律（PITFALLS A3）：
+//!
+//! 1. **串行**：一次只有一个 pending。参数协议是逐条请求-应答，并发写会互相盖掉。
+//! 2. **必须等回执**：`PARAM_SET` 发出去不等于写成功。飞控丢了或拒绝都会让界面与实机不一致。
+//! 3. **超时重传有限**：3 秒超时、最多 3 次重传，之后判失败并广播，不无限重试。
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use mav_core::MavMessage;
+use mav_core::mavlink::dialects::ardupilotmega::*;
+use params::ParamIndex;
+use server::hub::Hub;
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+/// 单次写入的超时。SITL 通常 <50 ms 回执；真机数传 1~2 秒。
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// 最多重传次数（不含首次发送）。
+const MAX_RETRIES: u8 = 3;
+
+struct Pending {
+    id: u64,
+    name: String,
+    value: f32,
+    sent_at: Instant,
+    retries: u8,
+}
+
+pub struct ParamWriter {
+    inner: Mutex<Option<Pending>>,
+    /// 往 MAVLink 会话里发帧
+    out: tokio::sync::mpsc::Sender<MavMessage>,
+    hub: Arc<Hub>,
+    /// 目标 sysid（从飞控 HEARTBEAT 得来；未知时用 1）
+    sysid: std::sync::atomic::AtomicU8,
+}
+
+impl ParamWriter {
+    pub fn new(out: tokio::sync::mpsc::Sender<MavMessage>, hub: Arc<Hub>) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(None),
+            out,
+            hub,
+            sysid: std::sync::atomic::AtomicU8::new(1),
+        })
+    }
+
+    pub fn set_sysid(&self, sysid: u8) {
+        self.sysid
+            .store(sysid, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 写入前校验。**只校验 pdef 能证明的东西**（PITFALLS D4）：
+    /// 没有元数据的参数不做范围校验，只要求"是有限数"。
+    pub fn validate(index: &ParamIndex, name: &str, value: f32) -> Result<(), String> {
+        if !value.is_finite() {
+            return Err("值必须是有限数".into());
+        }
+        let Some(meta) = index.get(name) else {
+            return Err(format!("未知参数 {name}"));
+        };
+        if !meta.values.is_empty() && !meta.values.iter().any(|(v, _)| (*v as f32) == value) {
+            return Err(format!(
+                "{name}={value} 不在允许的取值集合内（{:?}）",
+                meta.values.iter().map(|(v, _)| *v).collect::<Vec<_>>()
+            ));
+        }
+        if let Some(range) = &meta.range {
+            if !range.contains(f64::from(value)) {
+                return Err(format!(
+                    "{name}={value} 超出范围 [{}, {}]",
+                    range.min, range.max
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    async fn send_set(&self, name: &str, value: f32) {
+        let mut data = PARAM_SET_DATA::default();
+        // param_id 是定长 [char; 16]，不足补 0；超长直接截断（飞控也只认 16）
+        // param_id 是 [u8; 16] 的定长数组（不是 char），不足补 0
+        for (i, b) in name.bytes().take(15).enumerate() {
+            data.param_id[i] = b;
+        }
+        data.param_value = value;
+        data.param_type = MavParamType::MAV_PARAM_TYPE_REAL32;
+        data.target_system = self.sysid.load(std::sync::atomic::Ordering::Relaxed);
+        data.target_component = 0; // 0 = 所有组件
+        let _ = self.out.send(MavMessage::PARAM_SET(data)).await;
+    }
+
+    /// 处理一条写入请求。返回 false 表示被校验拒绝（已经广播过失败）。
+    pub async fn submit(&self, index: &ParamIndex, id: u64, name: String, value: f32) -> bool {
+        if let Err(e) = Self::validate(index, &name, value) {
+            warn!(id, name = %name, error = %e, "参数写入被校验拒绝");
+            self.ack_failed(id, &name, value, &e);
+            return false;
+        }
+
+        {
+            let mut g = self.inner.lock().await;
+            // 先取出名字再释放锁（否则 borrow 会跨过 drop）
+            let busy_with = g.as_ref().map(|p| p.name.clone());
+            if let Some(prev) = busy_with {
+                drop(g);
+                let msg = format!("上一条写入（{prev}）还没回执，请稍后");
+                self.ack_failed(id, &name, value, &msg);
+                return false;
+            }
+            *g = Some(Pending {
+                id,
+                name: name.clone(),
+                value,
+                sent_at: Instant::now(),
+                retries: 0,
+            });
+        }
+
+        self.broadcast(id, server::param_write::status::PENDING, &name, value, None);
+        self.send_set(&name, value).await;
+        true
+    }
+
+    /// 收到 `PARAM_VALUE`。名字匹配 pending 才算回执（飞控会周期性重发所有参数）。
+    pub async fn on_value(&self, name: &str, value: f32) {
+        let done = {
+            let mut g = self.inner.lock().await;
+            match g.as_ref() {
+                Some(p) if p.name == name => {
+                    let p = g.take().expect("just matched");
+                    Some(p)
+                }
+                _ => None,
+            }
+        };
+        if let Some(p) = done {
+            info!(id = p.id, name = %p.name, got = value, want = p.value, "参数写入回执");
+            // 用飞控回的值（不是我们想写的值）：如果两者不同，说明飞控改了它
+            self.broadcast(
+                p.id,
+                server::param_write::status::DONE,
+                &p.name,
+                value,
+                None,
+            );
+        }
+    }
+
+    /// 每秒（或每 100 ms）调用：超时重传。
+    pub async fn tick(&self) {
+        let action = {
+            let mut g = self.inner.lock().await;
+            match g.as_mut() {
+                Some(p) if p.sent_at.elapsed() >= WRITE_TIMEOUT => {
+                    if p.retries >= MAX_RETRIES {
+                        let p = g.take().expect("timed out");
+                        Some(Err(p))
+                    } else {
+                        p.retries += 1;
+                        p.sent_at = Instant::now();
+                        Some(Ok((p.name.clone(), p.value, p.retries)))
+                    }
+                }
+                _ => None,
+            }
+        };
+        match action {
+            Some(Ok((name, value, retries))) => {
+                warn!(name = %name, retries, "写入超时，重传");
+                self.send_set(&name, value).await;
+            }
+            Some(Err(p)) => {
+                warn!(id = p.id, name = %p.name, "写入超时放弃");
+                self.ack_failed(p.id, &p.name, p.value, "飞控未回执（超时）");
+            }
+            None => {}
+        }
+    }
+
+    fn ack_failed(&self, id: u64, name: &str, value: f32, error: &str) {
+        self.broadcast(
+            id,
+            server::param_write::status::FAILED,
+            name,
+            value,
+            Some(error),
+        );
+    }
+
+    fn broadcast(&self, id: u64, status: &str, name: &str, value: f32, error: Option<&str>) {
+        let mut frame = serde_json::json!({
+            "type": "params.ack",
+            "id": id,
+            "status": status,
+            "name": name,
+            "value": value,
+        });
+        if let Some(e) = error {
+            frame["error"] = serde_json::Value::String(e.to_string());
+        }
+        self.hub.broadcast_control(frame.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn index() -> ParamIndex {
+        params::parse_pdef_str(
+            r#"<paramfile><vehicles><parameters name="T">
+                 <param name="T:WITH_RANGE" humanName="r"><field name="Range">0 10</field></param>
+                 <param name="T:WITH_VALUES" humanName="v"><values><value code="1">a</value><value code="3">b</value></values></param>
+                 <param name="T:BARE" humanName="b"/>
+               </parameters></vehicles></paramfile>"#,
+        )
+        .expect("解析测试 pdef")
+    }
+
+    #[test]
+    fn rejects_non_finite() {
+        let idx = index();
+        assert!(ParamWriter::validate(&idx, "WITH_RANGE", f32::NAN).is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_param() {
+        let idx = index();
+        assert!(ParamWriter::validate(&idx, "NOPE", 1.0).is_err());
+    }
+
+    #[test]
+    fn enforces_range_when_present() {
+        let idx = index();
+        assert!(
+            ParamWriter::validate(&idx, "WITH_RANGE", 10.0).is_ok(),
+            "边界内应通过"
+        );
+        assert!(ParamWriter::validate(&idx, "WITH_RANGE", 10.1).is_err());
+    }
+
+    #[test]
+    fn enforces_enum_when_present() {
+        let idx = index();
+        assert!(ParamWriter::validate(&idx, "WITH_VALUES", 1.0).is_ok());
+        assert!(
+            ParamWriter::validate(&idx, "WITH_VALUES", 2.0).is_err(),
+            "枚举外的值应被拒"
+        );
+    }
+
+    #[test]
+    fn bare_param_only_checks_finite() {
+        let idx = index();
+        // PITFALLS D4：没有元数据的参数不做范围校验
+        assert!(ParamWriter::validate(&idx, "BARE", 12345.0).is_ok());
+    }
+}

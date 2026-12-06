@@ -5,6 +5,7 @@
 //! 写参数。
 
 pub mod hub;
+pub mod param_write;
 pub mod params_ws;
 pub mod protocol;
 pub mod replay_ctl;
@@ -199,11 +200,30 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         break;
                                     }
                                 }
-                                Ok(Some(ParamClientMsg::Set { name, .. })) => {
-                                    // 阶段 1：写入一律 forbid（契约 §3.6）
-                                    warn!(name = %name, "收到 params.set，阶段 1 直接拒绝");
-                                    let err = params_ws::forbidden_frame();
-                                    if send_text(&mut socket, &err.to_string()).await.is_err() {
+                                Ok(Some(ParamClientMsg::Set { name, value })) => {
+                                    // 阶段 2：入队（**串行**执行，见 proto/params.md §6）。
+                                    // 结果通过 params.ack 广播回来，用 id 对上。
+                                    let reply = match st.hub.submit_param_write(name.clone(), value as f32) {
+                                        Ok(id) => {
+                                            info!(id, name = %name, value, "params.set 已入队");
+                                            json!({
+                                                "type": "params.ack",
+                                                "id": id,
+                                                "status": crate::param_write::status::QUEUED,
+                                                "name": name,
+                                                "value": value,
+                                            })
+                                        }
+                                        Err(code) => {
+                                            let msg = match code.as_str() {
+                                                "busy" => "写入队列已满（参数写入是串行的，请等前一条完成）",
+                                                "not_writable" => "当前数据源不支持写入（回放/合成源）",
+                                                _ => "无法写入",
+                                            };
+                                            params_ws::error_frame(&code, msg)
+                                        }
+                                    };
+                                    if send_text(&mut socket, &reply.to_string()).await.is_err() {
                                         break;
                                     }
                                 }

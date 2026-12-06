@@ -48,6 +48,10 @@ pub struct Hub {
     pub raw_serialized: AtomicU64,
     /// 回放时间轴；live 模式下为 `None`（控制帧会回 `not_replay`）
     replay: std::sync::Mutex<Option<Arc<crate::replay_ctl::ReplayCtl>>>,
+    /// 参数写入队列（阶段 2）。`None` = 链路不支持写入（回放/合成源）
+    write_tx: std::sync::Mutex<Option<crate::param_write::WriteTx>>,
+    /// 写入请求号分配器
+    write_seq: AtomicU64,
     pub seq: AtomicU32,
     started: Instant,
     pub rx_frames: AtomicU64,
@@ -69,6 +73,8 @@ impl Hub {
             raw,
             raw_serialized: AtomicU64::new(0),
             replay: std::sync::Mutex::new(None),
+            write_tx: std::sync::Mutex::new(None),
+            write_seq: AtomicU64::new(1),
             seq: AtomicU32::new(0),
             started: Instant::now(),
             rx_frames: AtomicU64::new(0),
@@ -122,6 +128,32 @@ impl Hub {
 
     pub fn replay(&self) -> Option<Arc<crate::replay_ctl::ReplayCtl>> {
         self.replay.lock().expect("replay lock").clone()
+    }
+
+    /// 注册参数写入队列（`gcsd` 在 live 链路下调用）。
+    pub fn set_param_writer(&self, tx: crate::param_write::WriteTx) {
+        *self.write_tx.lock().expect("write_tx lock") = Some(tx);
+    }
+
+    /// 提交一次写入。返回分配到的请求号。
+    ///
+    /// 队列满说明前面还有一堆未完成的写（串行队列），此时**直接拒绝**而不是排队等——
+    /// 让用户知道"现在发不进去"，比静默积压好。
+    pub fn submit_param_write(&self, name: String, value: f32) -> Result<u64, String> {
+        let tx = {
+            let g = self.write_tx.lock().expect("write_tx lock");
+            g.clone()
+        };
+        let Some(tx) = tx else {
+            return Err("not_writable".into());
+        };
+        let id = self.write_seq.fetch_add(1, Ordering::Relaxed);
+        let cmd = crate::param_write::WriteCmd { id, name, value };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_writable".to_string(),
+        })?;
+        Ok(id)
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {
