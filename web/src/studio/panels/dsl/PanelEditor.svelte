@@ -9,7 +9,7 @@
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
   import { onMount, untrack } from 'svelte';
-  import type { PanelDef, ItemDef, CondDef } from '../dsl/types';
+  import type { PanelDef, ItemDef, CondDef, GroupDef } from '../dsl/types';
   import {
     acquireParams,
     clearWriteState,
@@ -53,6 +53,35 @@
   let metas = $state<Record<string, ReturnType<typeof getParamMeta>>>({});
   let writeStates = $state<Record<string, WriteState | undefined>>({});
 
+  /**
+   * 把一组展开成 item 列表。
+   * generator（多实例）在这里生成**参数名**——命名规则来自 ArduPilot 本身：
+   * 实例 1 没有数字（COMPASS_OFS_X），实例 n 把 n 插在后缀前面（COMPASS_OFS2_X）。
+   * 注意只生成名字，不猜分组（§4）。生成的项按 number 处理，范围/步进仍取自 pdef。
+   */
+  function groupItems(g: GroupDef): ItemDef[] {
+    if (g.items !== undefined) return g.items;
+    const gen = g.generator;
+    if (gen === undefined || gen.kind !== 'multi_instance') return [];
+    const out: ItemDef[] = [];
+    for (const inst of gen.instances) {
+      const mid = inst === 1 ? '' : String(inst);
+      for (const suffix of gen.suffixes) {
+        // ArduPilot 的多实例命名不是把数字放在前缀后，而是**插在后缀的最后一个下划线之前**：
+        //   OFS_X + 2 → OFS2_X  → COMPASS_OFS2_X   （不是 COMPASS2_OFS_X）
+        //   USE   + 2 → USE2    → COMPASS_USE2
+        // 一开始我按"前缀+数字"生成，生成了 COMPASS2_OFS_X —— 用 pdef 对照立刻能发现它不存在。
+        const parts = suffix.split('_');
+        const cut = Math.max(0, parts.length - 1);
+        const head = parts.slice(0, cut).join('_');
+        const tail = parts.slice(cut).join('_');
+        const body = head === '' ? tail + mid : head + mid + '_' + tail;
+        out.push({ param: gen.prefix + '_' + body, type: 'number' });
+      }
+    }
+    return out;
+  }
+
   // 每 200 ms 把"服务器的值 + 写入状态"镜像到响应式状态。
   // 低频（面板是参数编辑，不是高频遥测），不会踩 PITFALLS F2。
   onMount(() => {
@@ -66,7 +95,7 @@
       const nextMetas: Record<string, ReturnType<typeof getParamMeta>> = {};
       const nextWrites: Record<string, WriteState | undefined> = {};
       for (const g of d.groups) {
-        for (const it of g.items ?? []) {
+        for (const it of groupItems(g)) {
           nextValues[it.param] = getParamValue(it.param);
           nextMetas[it.param] = getParamMeta(it.param);
           nextWrites[it.param] = writeStateOf(it.param);
@@ -221,7 +250,7 @@
       {#each def.groups as g (g.title)}
         <section class="group">
           <h3>{g.title}</h3>
-          {#each g.items ?? [] as it (it.param)}
+          {#each groupItems(g) as it (it.param)}
             {@const off = disabled(it)}
             {@const st = statusText(it)}
             <div class="item" class:off>
@@ -234,20 +263,25 @@
 
               <div class="ctrl">
                 {#if it.type === 'enum'}
-                  <select
-                    class="inp"
-                    disabled={off}
-                    onchange={(e) => applyEnum(it, (e.currentTarget as HTMLSelectElement).value)}
-                  >
-                    {#if values[it.param] === null || values[it.param] === undefined}
-                      <option value="">—</option>
-                    {/if}
-                    {#each metas[it.param]?.values ?? [] as o (o.value)}
-                      <option value={String(o.value)} selected={values[it.param] === o.value}>
-                        {o.value} · {o.text}
-                      </option>
-                    {/each}
-                  </select>
+                  {#if (metas[it.param]?.values ?? []).length === 0}
+                    <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分 -->
+                    <span class="ro" title="pdef 里没有这个参数的枚举定义">无元数据（无法选择）</span>
+                  {:else}
+                    <select
+                      class="inp"
+                      disabled={off}
+                      onchange={(e) => applyEnum(it, (e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      {#if values[it.param] === null || values[it.param] === undefined}
+                        <option value="">—</option>
+                      {/if}
+                      {#each metas[it.param]?.values ?? [] as o (o.value)}
+                        <option value={String(o.value)} selected={values[it.param] === o.value}>
+                          {o.value} · {o.text}
+                        </option>
+                      {/each}
+                    </select>
+                  {/if}
                 {:else if it.type === 'number'}
                   <input
                     class="inp num"

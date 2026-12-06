@@ -1,0 +1,31 @@
+{
+  "id": "compass",
+  "title": "罗盘",
+  "vehicle": "ArduCopter",
+  "danger": "罗盘朝向或偏角配错会让返航方向朝反。改完请在室外重新做一次罗盘校准，并确认 HUD 航向与真实朝向一致。",
+  "groups": [
+    {
+      "title": "罗盘 1",
+      "items": [
+        { "param": "COMPASS_USE", "type": "enum" },
+        { "param": "COMPASS_ORIENT", "type": "enum", "help": "罗盘在机身上的安装朝向" },
+        { "param": "COMPASS_OFS_X", "type": "number", "unit": "mGauss" },
+        { "param": "COMPASS_OFS_Y", "type": "number", "unit": "mGauss" },
+        { "param": "COMPASS_OFS_Z", "type": "number", "unit": "mGauss" }
+      ]
+    },
+    {
+      "title": "地磁偏角",
+      "items": [{ "param": "COMPASS_DEC", "type": "number", "unit": "rad", "min": -3.2, "max": 3.2 }]
+    },
+    {
+      "title": "多实例偏移（generator 生成）",
+      "generator": {
+        "kind": "multi_instance",
+        "prefix": "COMPASS",
+        "suffixes": ["OFS_X", "OFS_Y", "OFS_Z"],
+        "instances": [2, 3]
+      }
+    }
+  ]
+}

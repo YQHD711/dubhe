@@ -1,0 +1,29 @@
+{
+  "id": "rc-input",
+  "title": "遥控输入",
+  "vehicle": "ArduCopter",
+  "danger": "通道映射改错会导致某个摇杆控制错轴，解锁瞬间就可能翻车。改完必须在地面逐个摇杆确认方向（拆桨）。",
+  "groups": [
+    {
+      "title": "通道映射",
+      "items": [
+        { "param": "RCMAP_ROLL", "type": "number", "min": 1, "max": 16, "help": "横滚对应的接收机通道号" },
+        { "param": "RCMAP_PITCH", "type": "number", "min": 1, "max": 16 },
+        { "param": "RCMAP_THROTTLE", "type": "number", "min": 1, "max": 16 },
+        { "param": "RCMAP_YAW", "type": "number", "min": 1, "max": 16 }
+      ]
+    },
+    {
+      "title": "通道 1 校准",
+      "items": [
+        { "param": "RC1_MIN", "type": "number", "unit": "PWM", "min": 800, "max": 2200 },
+        { "param": "RC1_MAX", "type": "number", "unit": "PWM", "min": 800, "max": 2200 },
+        { "param": "RC1_TRIM", "type": "number", "unit": "PWM", "min": 800, "max": 2200 }
+      ]
+    },
+    {
+      "title": "死区",
+      "items": [{ "param": "RC1_DZ", "type": "number", "unit": "PWM", "min": 0, "max": 200 }]
+    }
+  ]
+}

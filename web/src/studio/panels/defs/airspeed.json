@@ -1,0 +1,17 @@
+{
+  "id": "airspeed",
+  "title": "空速计",
+  "vehicle": "ArduCopter",
+  "danger": "空速读数偏高会让飞控以为速度够而失速。改完必须在地面做一次传感器检查，确认无风时读数接近 0。",
+  "groups": [
+    {
+      "title": "传感器",
+      "items": [
+        { "param": "ARSPD_TYPE", "type": "enum", "help": "0 = 未安装；此时下面几项全部失效" },
+        { "param": "ARSPD_USE", "type": "enum", "cond": { "param": "ARSPD_TYPE", "neq": 0 } },
+        { "param": "ARSPD_RATIO", "type": "number", "cond": { "param": "ARSPD_TYPE", "neq": 0 } },
+        { "param": "ARSPD_TUBE_ORDER", "type": "enum", "cond": { "param": "ARSPD_TYPE", "neq": 0 } }
+      ]
+    }
+  ]
+}

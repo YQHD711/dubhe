@@ -94,7 +94,9 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: { def: 'battery-monitoring' },
     component: PanelEditor,
     highFrequency: false,
-    description: '声明式参数面板：电池/飞行模式/失效保护（阶段 2 可写）'
+    // TODO(阶段 3): 电机测试面板不在 DSL 里做——它需要 COMMAND_LONG 这类控制动作，
+    // 现在做只会得到一个点了没反应的假按钮。等控制通道就绪再加。
+    description: '声明式参数面板：电池/飞行模式/失效保护/遥控/罗盘/空速计/调参（阶段 2 可写）'
   },
   {
     type: 'scene3d',
