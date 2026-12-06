@@ -44,12 +44,32 @@ cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --listen 0.0.0.0:8080 --token <
 * [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录
 * [docs/PROGRESS.md](docs/PROGRESS.md) —— 已完成 / 未完成 / 已知偏差
 
+## Foxglove 接入（阶段 4 的可视化外包）
+
+一条依赖同时解决**归档**与**实时**（[docs/FOXGLOVE.md](docs/FOXGLOVE.md)）：
+
+| 路线 | 用途 | 端口 |
+|---|---|---|
+| MCAP 归档 | 录 `.mcap`，用 Foxglove Studio 打开看曲线/3D/回放 —— **替代自研的 uPlot + 地图回放** | 文件 |
+| 实时端点 | Foxglove Studio 直连，作为**第二个前端** | `8765`（默认关，`--foxglove-listen` 打开） |
+
+自家前端仍是 `8080`，两套 UI 可以同时开着看同一路数据。
+
+```powershell
+# 检查录下来的 MCAP（python 的 mcap 包没有 -m 入口，用这个脚本）
+python scripts/mcap-info.py out.mcap --n 3
+
+# 不启动 Studio 也能验证服务端是否合规（零依赖协议探针）
+node scripts/foxglove-probe.mjs ws://127.0.0.1:8765
+```
+
 ## 验证
 
 ```powershell
 cargo test --workspace          # mav-core 6 / telemetry 7 / server 2 / transport 4
 node scripts/verify-e2e.mjs     # 端到端：连上 gcsd，校验帧格式与频率
 cd web; pnpm check; pnpm build  # 前端类型检查与构建
+cd web; pnpm lint; pnpm format:check
 cd web; node scripts/smoke.mjs  # decode 契约单测（手拼字节，12 项）
 ```
 

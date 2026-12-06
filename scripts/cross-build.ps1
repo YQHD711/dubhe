@@ -16,6 +16,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 $profileName = if ($Release) { "release" } else { "debug" }
+
+# zig 常常不在 PATH 里（pip install ziglang 会把它放进 site-packages）。
+# 找不到时自动从 python 包里定位，避免"明明装了却检出不到"。
+if (-not (Get-Command zig -ErrorAction SilentlyContinue)) {
+    try {
+        $zdir = python -c "import ziglang,os;print(os.path.dirname(ziglang.__file__))" 2>$null
+        if ($zdir -and (Test-Path (Join-Path $zdir "zig.exe"))) {
+            $env:PATH = "$zdir;$env:PATH"
+            Write-Host "zig 来自 python ziglang 包: $zdir" -ForegroundColor DarkGray
+        }
+    } catch { }
+}
 $targets = @(
     "x86_64-pc-windows-msvc",
     "x86_64-unknown-linux-gnu",

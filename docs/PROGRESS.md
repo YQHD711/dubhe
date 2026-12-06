@@ -46,7 +46,7 @@ RESULT: PASS
 | T0-012 CI | ✅ 配置已写 | win/linux 双矩阵 + linux-arm64 交叉编译；无 macOS（D-003）。未在 GitHub 上跑过 |
 | T0-V1 推流性能 | 🔴 未验证 | 需要真 SITL 的 68 msg/s |
 | T0-V2 移动端渲染 | 🔴 未验证 | 需要 iPad |
-| T0-V3 ARM 部署 | 🔴 未验证 | 需要 Orin |
+| T0-V3 ARM 部署 | 🟡 **产物已验证，待上机** | 见下方「T0-V3 交叉编译实测」 |
 
 ## 4. 已知偏差（诚实记录）
 
@@ -159,3 +159,44 @@ web-frontend 子代理回归时，8080 上跑着真实 gcsd（连着 SITL），�
 
 **T0-V1 判定：通过**（后端 78 msg/s + 前端 60 fps，均为真实 SITL 数据）。
 仍未验证的是 **T0-V2（iPad Safari + WebGL2）**——需要真机，headless Chrome 不等于 iPad Safari。
+
+---
+
+# 追加：T0-V3 交叉编译实测（2026-12-06）
+
+## 环境
+```
+pip install ziglang              → zig.exe 190 MB（在 python site-packages 里，不在 PATH）
+cargo install cargo-zigbuild     → 0.24.1（37 s）
+rustup target add aarch64-unknown-linux-gnu   → 已装
+```
+
+## 命令与结果
+```powershell
+$env:PATH = "<...>\site-packages\ziglang;$env:PATH"
+cargo zigbuild -p gcsd --release --target aarch64-unknown-linux-gnu
+# Finished release in 1m 16s
+```
+
+产物 `target/aarch64-unknown-linux-gnu/release/gcsd`，3.76 MB，ELF 头核对：
+
+| 字段 | 值 | 期望 |
+|---|---|---|
+| magic | `7F 45 4C 46` | ELF ✓ |
+| class | ELF64 | ✓ |
+| endian | little | ✓ |
+| e_machine | **183 (EM_AARCH64)** | ✓ |
+| e_type | 3 (DYN/PIE) | ✓ |
+
+**结论**：`T0-V3` 的"能不能产出 aarch64 单二进制"已确认为 **能**。
+剩下的是"能不能在 Orin 上通串口"——那必须上机，交叉编译证明不了。
+
+## 这一条也顺手验证了 cross-build 脚本的必要改动
+zig 装在 python 的 site-packages 里，不在 PATH。`scripts/cross-build.ps1` 已加 fallback：
+找不到 `zig` 时自动 `python -c "import ziglang..."` 定位并临时加 PATH。
+否则"明明装了却检出不到"会变成又一条没人查的 TODO。
+
+## 时机说明
+这次是**趁 gcsd 还没接上 recorder（foxglove SDK 会引入 aws-lc-rs 等 C 依赖）**先把干净的
+交叉编译打通。等 recorder 接进去之后，aarch64 目标可能需要额外处理 C 交叉编译，
+届时如果失败，至少知道"干净基线是通的"，能把问题定位在新增依赖上。
