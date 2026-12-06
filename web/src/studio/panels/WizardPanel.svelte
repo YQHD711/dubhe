@@ -33,7 +33,9 @@
   }
 
   let steps = $state<Step[]>([]);
-  let ready = $state(false);
+
+  /** 六项全都读不到参数 —— 实际会发生（没连飞控），这时要单独说一句 */
+  let valueMissing = $state(false);
 
   /** 读参数；读不到返回 null（区分"没拉完"与"值为 0"） */
   function p(name: string): number | null {
@@ -141,7 +143,13 @@
     });
 
     steps = out;
-    ready = out.some((s) => s.status !== 'unknown');
+    // **六项总是渲染**：即使读不到参数，也要让用户看到有哪六项要检查，
+    // 只是每项的状态是 unknown + 那句"读不到"。
+    // 之前是 `ready = out.some(s => s.status !== 'unknown')`，
+    // 结果是"六项全都读不到"时整块不显示——反而什么都没告诉用户。
+
+    // 全部 unknown = 有定义但一个值都没读到（没连飞控 / 参数未推完）
+    valueMissing = out.length > 0 && out.every((s) => s.status === 'unknown');
   }
 
   onMount(() => {
@@ -172,8 +180,14 @@
     {#if failed > 0}<span class="bad">{failed} 项未通过</span>{/if}
   </div>
 
-  {#if !ready}
-    <div class="empty">参数还没拉完，检查项暂时无法判断</div>
+  {#if valueMissing}
+    <div class="warn">
+      参数定义已就绪，但**还没从飞控读到值** —— 下面六项都判断不了。 检查链路是否连通，或等参数推完。
+    </div>
+  {/if}
+
+  {#if steps.length === 0}
+    <div class="empty">没有可检查的项（这不应该发生，检查代码）</div>
   {:else}
     {#each steps as s (s.key)}
       <div class="step" class:ok={s.status === 'pass'} class:bad={s.status === 'fail'} class:na={s.status === 'na'}>
@@ -220,6 +234,15 @@
   .empty {
     color: #5d7486;
     font-size: 11px;
+  }
+  .warn {
+    font-size: 11px;
+    color: #d9a441;
+    background: #2a2113;
+    border: 1px solid #4a3a1d;
+    border-radius: 3px;
+    padding: 5px 7px;
+    line-height: 1.6;
   }
   .step {
     background: #0b131a;
