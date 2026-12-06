@@ -1,0 +1,23 @@
+[package]
+name = "rgcs-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "rgcs 原生外壳（Tauri 2）：复用同一份 Rust 后端与 Svelte 前端"
+publish = false
+
+# 刻意**不加入**主 workspace：
+#   1. Tauri 的依赖树很大，混进来会让 cargo test --workspace 变慢
+#   2. 它有自己的构建脚本与目标三元组（移动端未来要用）
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Tauri 2 的默认 custom-protocol 特性用于生产构建
+custom-protocol = ["tauri/custom-protocol"]

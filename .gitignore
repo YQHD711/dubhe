@@ -10,6 +10,8 @@ web/.vite/
 
 # 产物
 /dist/
+desktop/target/
+desktop/gen/
 
 # 录制产物
 *.mcap
