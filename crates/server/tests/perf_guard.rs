@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use server::protocol::{Entry, encode_telemetry, entries_from_mask};
+use server::protocol::{encode_telemetry, entries_from_mask};
 use telemetry::Aggregator;
 
 /// 跑 f 若干次，返回单次中位耗时。
