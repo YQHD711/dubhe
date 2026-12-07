@@ -542,6 +542,23 @@ async fn pump(
         Some(mrx_manual);
     let manual_sender = session.sender();
 
+    // ---- GUIDED 位置目标（"点击飞到此处"）----
+    // SET_POSITION_TARGET_GLOBAL_INT(86) 是**流式 setpoint**，不是 COMMAND_LONG：
+    // 飞控不回 ACK，而且 ArduPilot 的位置目标有超时（GUID_TIMEOUT，默认 3 s）——
+    // 只发一帧，飞机会在往目标飞的路上停住。所以这里保存"最后一个目标"，
+    // 由 sec tick 按 1 Hz 重发，直到收到新目标 / 超过 HOLD / 飞控离开 GUIDED。
+    let (gtx, grx) = tokio::sync::mpsc::channel::<server::guided_cmd::GotoTarget>(2);
+    hub.set_guided(gtx);
+    let mut guided_rx: Option<tokio::sync::mpsc::Receiver<server::guided_cmd::GotoTarget>> =
+        Some(grx);
+    let guided_sender = session.sender();
+    // 目标 sysid 从心跳里学（默认 1，与 command_link 的默认一致；SITL 与多数
+    // 飞控都是 1，收到心跳后立刻纠正）。不能挂在 writer 上——gcsd --no-params
+    // 时 writer 是 None，那样 sysid 永远是猜的。
+    let mut guided_sysid: u8 = 1;
+    // 保持中的目标 + 停止重发的时刻
+    let mut guided_hold: Option<(server::guided_cmd::GotoTarget, std::time::Instant)> = None;
+
     // ---- 任务下载（阶段 3）----
     // 命令来自 server（mission.download / mission.current），状态机在 mission crate。
     let (mtx, mrx) = tokio::sync::mpsc::channel::<server::mission_cmd::MissionCmd>(4);
@@ -666,6 +683,11 @@ async fn pump(
                             w.set_sysid(f.header.system_id as u8);
                             commander.set_sysid(f.header.system_id as u8);
                         }
+                        // GUIDED 目标也要目标 sysid，但**不能**跟着 writer 走：
+                        // gcsd --no-params 时 writer 是 None，上面的块根本不执行。
+                        if matches!(&f.msg, MavMessage::HEARTBEAT(_)) {
+                            guided_sysid = f.header.system_id as u8;
+                        }
                         // 参数：喂状态机 + 更新给 server 的快照
                         if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
                             (param_svc.as_mut(), params_handle.as_ref(), &f.msg)
@@ -702,6 +724,19 @@ async fn pump(
                         buttons: 0,
                     },
                 ));
+            }
+            // ---- GUIDED 位置目标（"点击飞到此处"）----
+            // 不走 command_tx：不需要 ACK，不是一次性的"命令"。
+            target = async { guided_rx.as_mut().expect("checked").recv().await }, if guided_rx.is_some() => {
+                let Some(target) = target else { continue };
+                info!(
+                    lat = target.lat_deg,
+                    lon = target.lon_deg,
+                    alt_m = target.alt_m,
+                    "发 SET_POSITION_TARGET_GLOBAL_INT"
+                );
+                send_goto_target(&guided_sender, guided_sysid, &target);
+                guided_hold = Some((target, std::time::Instant::now() + server::guided_cmd::HOLD));
             }
             // ---- 通用命令（proto/command.md）----
             cmd = async { command_rx.as_mut().expect("checked").recv().await }, if command_rx.is_some() => {
@@ -872,6 +907,27 @@ async fn pump(
                         mission_idle = std::time::Instant::now();
                     }
                 }
+                // GUIDED 目标保持：位置 setpoint 有超时，按 1 Hz 重发。
+                if let Some((target, until)) = guided_hold {
+                    let mode = hub.custom_mode().await;
+                    if !mode.is_some_and(server::guided_cmd::is_guided) {
+                        // 离开 GUIDED：飞控会忽略 setpoint，继续发只是占带宽。
+                        // 这也是"用户手动接管/切模式后地面站不该抢控制权"的落点。
+                        warn!(mode = ?mode, "已离开 GUIDED 模式，停止重发位置目标");
+                        guided_hold = None;
+                        hub.broadcast_control(
+                            serde_json::json!({"type":"guided.cancelled","reason":"not_guided"})
+                                .to_string());
+                    } else if std::time::Instant::now() >= until {
+                        info!("位置目标保持到期，停止重发");
+                        guided_hold = None;
+                        hub.broadcast_control(
+                            serde_json::json!({"type":"guided.cancelled","reason":"timeout"})
+                                .to_string());
+                    } else {
+                        send_goto_target(&guided_sender, guided_sysid, &target);
+                    }
+                }
                 counters.tick_second().await;
                 let hb_age = counters.heartbeat_age_s().await;
                 let att_age = counters.attitude_age_s().await;
@@ -925,10 +981,684 @@ fn progress_of(svc: &params::ParamService, prev_total: usize) -> params::ParamsP
     }
 }
 
+/// 发一条 GUIDED 位置目标（`SET_POSITION_TARGET_GLOBAL_INT`, msgid 86）。
+///
+/// **独立消息，不是 `COMMAND_LONG`**：飞控不回 ACK，位置目标在 ArduPilot 侧
+/// 还有超时，所以要按 1 Hz 重复调用（调用点在 sec tick）。
+///
+/// 各维度的取舍见 `server::guided_cmd::TYPEMASK_POSITION_ONLY` 的逐位表：
+/// 只写位置，速度/加速度/偏航全部 IGNORE，因此那些字段填 0 也无副作用。
+///
+/// `time_boot_ms` 填 0（未知）：MAVLink 规范说它用于让飞控补偿链路延迟，
+/// 但我们没有飞控的 boot 时间基准；填 0 等于"不补偿"，比填本地时间更好——
+/// 填错基准会让飞控把 setpoint 当成来自未来/过去的帧。
+// `MAV_FRAME_GLOBAL_RELATIVE_ALT_INT`(6) 在 mavlink 0.21 里标了 deprecated，
+// 提示可以用同义的 `MAV_FRAME_GLOBAL_RELATIVE_ALT`(3)。这里**故意保留 6**：
+// 本消息的 lat/lon 就是 int32 deg×1e7，"INT" 才是准确的名字，而 3 是给
+// 浮点帧用的写法（值不同，飞控对两者都接受，但日志里 6 更能自证坐标是定点）。
+// mission_link.rs 出于同一个理由整模块 `#![allow(deprecated)]`。
+#[allow(deprecated)]
+fn send_goto_target(
+    sender: &tokio::sync::mpsc::Sender<mav_core::MavMessage>,
+    sysid: u8,
+    t: &server::guided_cmd::GotoTarget,
+) {
+    use mav_core::mavlink::dialects::ardupilotmega::{
+        MavFrame, PositionTargetTypemask, SET_POSITION_TARGET_GLOBAL_INT_DATA,
+    };
+    let d = SET_POSITION_TARGET_GLOBAL_INT_DATA {
+        time_boot_ms: 0,
+        // deg → deg×1e7：lat/lon 在 *_INT 帧里是定点整数
+        lat_int: server::guided_cmd::deg_to_e7(t.lat_deg),
+        lon_int: server::guided_cmd::deg_to_e7(t.lon_deg),
+        // 单位是**米**（float），不是毫米；毫米那是 MISSION_ITEM_INT.z
+        alt: t.alt_m,
+        vx: 0.0,
+        vy: 0.0,
+        vz: 0.0,
+        afx: 0.0,
+        afy: 0.0,
+        afz: 0.0,
+        yaw: 0.0,
+        yaw_rate: 0.0,
+        type_mask: PositionTargetTypemask::from_bits_truncate(
+            server::guided_cmd::TYPEMASK_POSITION_ONLY,
+        ),
+        target_system: sysid,
+        target_component: 0,
+        coordinate_frame: MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+    };
+    // 出站队列满就丢这一拍：sec tick 1 s 后还会再发。
+    let _ = sender.try_send(mav_core::MavMessage::SET_POSITION_TARGET_GLOBAL_INT(d));
+}
+
 /// 发一条参数请求。目标 sys/comp 固定 1/1（ArduPilot 标准地址）。
 async fn send_param_request(session: &mav_core::MavSession, req: params::ParamRequest) {
     let msg = params_link::request_to_msg(req, 1, 1);
     if !session.send(msg).await {
         warn!("参数请求发送失败（出站队列已关闭）");
+    }
+}
+
+#[cfg(test)]
+mod guided_tests {
+    //! GUIDED 位置目标的线上表示。
+    //!
+    //! 这些断言的价值不在于"跑通"，而在于把**协议常量**钉住：
+    //! `server::guided_cmd` 里的纯数值常量与 mavlink 方言枚举必须一致，
+    //! 否则 type_mask / frame 会在不知不觉中变成另一套语义（飞错高度、忽略坐标）。
+
+    use mav_core::mavlink::dialects::ardupilotmega::{
+        MavFrame, PositionTargetTypemask, SET_POSITION_TARGET_GLOBAL_INT_DATA,
+    };
+
+    #[test]
+    fn typemask_roundtrips_into_mavlink_enum() {
+        let mask =
+            PositionTargetTypemask::from_bits_truncate(server::guided_cmd::TYPEMASK_POSITION_ONLY);
+        assert_eq!(mask.bits(), 0x0DF8);
+        // from_bits_truncate 会丢掉未定义位；相等说明我们没有用到方言外的位
+        assert_eq!(mask.bits(), server::guided_cmd::TYPEMASK_POSITION_ONLY);
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn frame_constant_matches_dialect() {
+        assert_eq!(
+            MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT as u32,
+            u32::from(server::guided_cmd::FRAME_GLOBAL_RELATIVE_ALT_INT),
+        );
+    }
+
+    #[test]
+    fn message_carries_target_verbatim() {
+        let t = server::guided_cmd::GotoTarget {
+            lat_deg: 47.3977419,
+            lon_deg: 8.5455939,
+            alt_m: 15.0,
+        };
+        let d = SET_POSITION_TARGET_GLOBAL_INT_DATA {
+            time_boot_ms: 0,
+            lat_int: server::guided_cmd::deg_to_e7(t.lat_deg),
+            lon_int: server::guided_cmd::deg_to_e7(t.lon_deg),
+            alt: t.alt_m,
+            type_mask: PositionTargetTypemask::from_bits_truncate(
+                server::guided_cmd::TYPEMASK_POSITION_ONLY,
+            ),
+            target_system: 1,
+            target_component: 0,
+            ..Default::default()
+        };
+        // 编解码走真实 MAVLink 线格式：定点数必须一位不差
+        // （这一步能抓住"结构体填对了但字节布局理解错了"这类错误，
+        //  比如把 alt 当成 i32 毫米塞进去。）
+        let msg = mav_core::MavMessage::SET_POSITION_TARGET_GLOBAL_INT(d);
+        let mut bytes: Vec<u8> = Vec::new();
+        mav_core::mavlink::write_versioned_msg(
+            &mut bytes,
+            mav_core::MavlinkVersion::V2,
+            mav_core::mavlink::MavHeader {
+                system_id: u32::from(mav_core::GCS_SYSID),
+                component_id: mav_core::GCS_COMPID,
+                sequence: 0,
+            },
+            &msg,
+        )
+        .expect("编码失败");
+        let mut reader = mav_core::mavlink::MavlinkReader::new(std::io::Cursor::new(bytes));
+        let (header, back) = reader
+            .read_message::<mav_core::MavMessage>(mav_core::MavlinkVersion::V2)
+            .expect("解码失败");
+        assert_eq!(header.system_id, u32::from(mav_core::GCS_SYSID));
+        let mav_core::MavMessage::SET_POSITION_TARGET_GLOBAL_INT(back) = back else {
+            panic!("解码成了别的消息");
+        };
+        assert_eq!(back.lat_int, 473_977_419);
+        assert_eq!(back.lon_int, 85_455_939);
+        assert_eq!(back.alt, 15.0);
+        assert_eq!(back.type_mask.bits(), 0x0DF8);
+        assert_eq!(back.target_system, 1);
+    }
+}
+
+#[cfg(test)]
+mod guided_link_tests {
+    //! GUIDED 位置目标的**链路级**验证：一个假飞控 + 真实的 [`pump`]。
+    //!
+    //! 自动验证的是"帧真的出去了、字段一位不差、1 Hz 重发、离开 GUIDED 就停"。
+    //! 唯一无法在这里验证的是**飞机会不会真的飞过去**——那要 SITL 或真机。
+
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// MAVLink 的 CRC-16/MCRF4XX（X.25），与 mavlink crate 内部同一算法。
+    fn x25(data: &[u8], mut crc: u16) -> u16 {
+        for &b in data {
+            let mut tmp = b ^ (crc & 0xFF) as u8;
+            tmp ^= tmp << 4;
+            crc = (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4);
+        }
+        crc
+    }
+
+    /// 组一个 MAVLink v2 帧（无签名）。仅测试端使用。
+    fn mav_frame(msgid: u32, payload: &[u8], seq: u8, extra_crc: u8) -> Vec<u8> {
+        let mut body = vec![
+            payload.len() as u8,
+            0, // incompat_flags
+            0, // compat_flags
+            seq,
+            1, // sysid
+            1, // compid
+            (msgid & 0xFF) as u8,
+            ((msgid >> 8) & 0xFF) as u8,
+            ((msgid >> 16) & 0xFF) as u8,
+        ];
+        body.extend_from_slice(payload);
+        let crc = x25(&[extra_crc], x25(&body, 0xFFFF));
+        let mut out = vec![0xFD];
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    /// HEARTBEAT(0)：wire order 是 custom_mode(u32) 在前，其余 u8 依次排后面。
+    fn heartbeat(custom_mode: u32, seq: u8) -> Vec<u8> {
+        let mut p = Vec::with_capacity(9);
+        p.extend_from_slice(&custom_mode.to_le_bytes());
+        p.extend(std::iter::once(2)); // MAV_TYPE_QUADROTOR
+        p.extend(std::iter::once(3)); // MAV_AUTOPILOT_ARDUPILOTMEGA
+        p.extend(std::iter::once(0)); // base_mode：未解锁
+        p.extend(std::iter::once(4)); // MAV_STATE_ACTIVE
+        p.extend(std::iter::once(3)); // mavlink_version
+        mav_frame(0, &p, seq, 50)
+    }
+
+    /// 从 `SET_POSITION_TARGET_GLOBAL_INT` 里读出来的、我们真正关心的几个字段。
+    #[derive(Debug, Clone, Copy)]
+    struct GotoFrame {
+        lat_int: i32,
+        lon_int: i32,
+        alt: f32,
+        type_mask: u16,
+        target_system: u8,
+        coordinate_frame: u8,
+    }
+
+    /// 假飞控：200 ms 一帧心跳（模式由 `mode` 实时控制），并把收到的 86 帧转出去。
+    async fn fake_vehicle(
+        sock: TcpStream,
+        mode: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        sink: tokio::sync::mpsc::Sender<GotoFrame>,
+    ) {
+        let (mut rd, mut wr) = tokio::io::split(sock);
+        tokio::spawn(async move {
+            let mut seq = 0u8;
+            loop {
+                let mode = mode.load(std::sync::atomic::Ordering::Relaxed);
+                if wr.write_all(&heartbeat(mode, seq)).await.is_err() {
+                    return;
+                }
+                seq = seq.wrapping_add(1);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+
+        let mut buf: Vec<u8> = Vec::new();
+        let mut tmp = [0u8; 2048];
+        loop {
+            let n = match rd.read(&mut tmp).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&tmp[..n]);
+            // 逐个切帧：GCS 会同时发心跳、数据流请求等，全部跳过。
+            loop {
+                let Some(pos) = buf.iter().position(|b| *b == 0xFD || *b == 0xFE) else {
+                    buf.clear();
+                    break;
+                };
+                buf.drain(..pos);
+                let magic = buf[0];
+                let hdr = if magic == 0xFD { 9 } else { 5 };
+                if buf.len() < 1 + hdr {
+                    break;
+                }
+                let plen = buf[1] as usize;
+                let total = 1 + hdr + plen + 2;
+                if buf.len() < total {
+                    break;
+                }
+                let msgid: u32 = if magic == 0xFD {
+                    u32::from(buf[7]) | (u32::from(buf[8]) << 8) | (u32::from(buf[9]) << 16)
+                } else {
+                    u32::from(buf[5])
+                };
+                let payload = buf[1 + hdr..1 + hdr + plen].to_vec();
+                buf.drain(..total);
+                if msgid == 86 && payload.len() >= 53 {
+                    let g = GotoFrame {
+                        lat_int: i32::from_le_bytes(payload[4..8].try_into().expect("4 字节")),
+                        lon_int: i32::from_le_bytes(payload[8..12].try_into().expect("4 字节")),
+                        alt: f32::from_le_bytes(payload[12..16].try_into().expect("4 字节")),
+                        type_mask: u16::from_le_bytes(payload[48..50].try_into().expect("2 字节")),
+                        target_system: payload[50],
+                        coordinate_frame: payload[52],
+                    };
+                    if sink.send(g).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn guided_target_is_sent_at_1hz_and_stops_when_leaving_guided() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("绑定失败");
+        let addr = listener.local_addr().expect("localhost 一定有地址");
+        let mode = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(4)); // GUIDED
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<GotoFrame>(64);
+
+        let m = mode.clone();
+        tokio::spawn(async move {
+            if let Ok((sock, _)) = listener.accept().await {
+                fake_vehicle(sock, m, tx).await;
+            }
+        });
+
+        let hub = Hub::new(64);
+        let io = transport::open(&transport::Endpoint::Tcp(addr))
+            .await
+            .expect("连不上假飞控");
+        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let h = hub.clone();
+        tokio::spawn(async move {
+            let mut lr = link_rx;
+            let _ = pump(io, h, None, None, &mut lr).await;
+        });
+        let _link_tx = link_tx; // 保持切换通道活着
+
+        // 等心跳把 custom_mode 灌进聚合器（"点飞到此处"的模式判断就读它）
+        let mut waited_ms = 0u32;
+        while hub.custom_mode().await != Some(4.0) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            waited_ms += 50;
+            assert!(waited_ms < 4000, "4 秒内没等到心跳灌入 custom_mode");
+        }
+
+        hub.submit_guided(server::guided_cmd::GotoTarget {
+            lat_deg: 47.3977419,
+            lon_deg: 8.5455939,
+            alt_m: 15.0,
+        })
+        .expect("通道没接上");
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("2 秒内没发出 SET_POSITION_TARGET_GLOBAL_INT")
+            .expect("channel 关了");
+        assert_eq!(first.lat_int, 473_977_419, "lat_int 不是 deg×1e7");
+        assert_eq!(first.lon_int, 85_455_939, "lon_int 不是 deg×1e7");
+        assert!((first.alt - 15.0).abs() < 1e-4, "alt 单位不是米");
+        assert_eq!(first.type_mask, 0x0DF8, "type_mask 应是「纯位置」0x0DF8");
+        assert_eq!(
+            first.coordinate_frame,
+            server::guided_cmd::FRAME_GLOBAL_RELATIVE_ALT_INT,
+            "坐标系不是 GLOBAL_RELATIVE_ALT_INT"
+        );
+        assert_ne!(first.target_system, 0, "target_system 必须是飞控 sysid");
+
+        // ArduPilot 的位置目标 3 秒超时，只发一帧飞机会半路停住 —— 必须 1 Hz 重发
+        let again = tokio::time::timeout(Duration::from_millis(2500), rx.recv())
+            .await
+            .expect("没有按 1 Hz 重发位置目标")
+            .expect("channel 关了");
+        assert_eq!(again.lat_int, 473_977_419);
+
+        // 切出 GUIDED（心跳里改成 STABILIZE=0）：重发必须停。
+        mode.store(0, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        while rx.try_recv().is_ok() {}
+        let late = tokio::time::timeout(Duration::from_millis(2500), rx.recv()).await;
+        assert!(
+            late.is_err(),
+            "已经离开 GUIDED，仍在继续发位置目标：{late:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod guided_ws_tests {
+    //! WS 层端到端：客户端发 \`guided.goto\` → server 校验模式 → 通道 → pump 发出 MAVLink。
+    //!
+    //! 这里**故意不引入 WebSocket 客户端依赖**（server/gcsd 都没有）：握手与文本帧
+    //! 各十几行就能写清楚，比多一个依赖更划算，也让测试只依赖 tokio。
+
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    fn x25(data: &[u8], mut crc: u16) -> u16 {
+        for &b in data {
+            let mut tmp = b ^ (crc & 0xFF) as u8;
+            tmp ^= tmp << 4;
+            crc = (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4);
+        }
+        crc
+    }
+
+    fn mav_frame(msgid: u32, payload: &[u8], seq: u8, extra_crc: u8) -> Vec<u8> {
+        let mut body = vec![
+            payload.len() as u8,
+            0,
+            0,
+            seq,
+            1,
+            1,
+            (msgid & 0xFF) as u8,
+            ((msgid >> 8) & 0xFF) as u8,
+            ((msgid >> 16) & 0xFF) as u8,
+        ];
+        body.extend_from_slice(payload);
+        let crc = x25(&[extra_crc], x25(&body, 0xFFFF));
+        let mut out = vec![0xFD];
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    fn heartbeat(custom_mode: u32, seq: u8) -> Vec<u8> {
+        let mut p = Vec::with_capacity(9);
+        p.extend_from_slice(&custom_mode.to_le_bytes());
+        p.extend_from_slice(&[2, 3, 0, 4, 3]);
+        mav_frame(0, &p, seq, 50)
+    }
+
+    /// 极简 WS 客户端：只支持不掩码的文本帧读取与掩码文本帧发送。
+    struct WsClient {
+        stream: TcpStream,
+        buf: Vec<u8>,
+    }
+
+    impl WsClient {
+        async fn connect(port: u16) -> Self {
+            let mut stream = TcpStream::connect(("127.0.0.1", port))
+                .await
+                .expect("连不上 HTTP 端口");
+            let req = format!(
+                "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).await.expect("写握手失败");
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            loop {
+                let n = stream.read(&mut b).await.expect("读握手失败");
+                assert_eq!(n, 1, "服务端在握手阶段断开");
+                head.push(b[0]);
+                if head.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+                assert!(head.len() < 8192, "响应头异常长");
+            }
+            let text = String::from_utf8_lossy(&head).to_string();
+            assert!(text.starts_with("HTTP/1.1 101"), "WS 握手失败：{text}");
+            Self {
+                stream,
+                buf: Vec::new(),
+            }
+        }
+
+        async fn send_text(&mut self, text: &str) {
+            let payload = text.as_bytes();
+            assert!(payload.len() < 126, "测试帧过长，需要扩展长度编码");
+            let mask = [0x12u8, 0x34, 0x56, 0x78];
+            let mut frame = vec![0x81u8, 0x80 | payload.len() as u8];
+            frame.extend_from_slice(&mask);
+            for (i, b) in payload.iter().enumerate() {
+                frame.push(b ^ mask[i % 4]);
+            }
+            self.stream.write_all(&frame).await.expect("写帧失败");
+        }
+
+        /// Some(Some(text)) = 文本帧；Some(None) = 非文本帧（遥测二进制）；None = 数据不够。
+        fn try_take_text(&mut self) -> Option<Option<String>> {
+            if self.buf.len() < 2 {
+                return None;
+            }
+            let opcode = self.buf[0] & 0x0F;
+            let masked = self.buf[1] & 0x80 != 0;
+            let mut len = (self.buf[1] & 0x7F) as usize;
+            let mut off = 2;
+            if len == 126 {
+                if self.buf.len() < 4 {
+                    return None;
+                }
+                len = u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize;
+                off = 4;
+            } else if len == 127 {
+                if self.buf.len() < 10 {
+                    return None;
+                }
+                let mut a = [0u8; 8];
+                a.copy_from_slice(&self.buf[2..10]);
+                len = u64::from_be_bytes(a) as usize;
+                off = 10;
+            }
+            let data_at = if masked { off + 4 } else { off };
+            if self.buf.len() < data_at + len {
+                return None;
+            }
+            let payload: Vec<u8> = if masked {
+                let mask = [
+                    self.buf[off],
+                    self.buf[off + 1],
+                    self.buf[off + 2],
+                    self.buf[off + 3],
+                ];
+                (0..len)
+                    .map(|i| self.buf[data_at + i] ^ mask[i % 4])
+                    .collect()
+            } else {
+                self.buf[data_at..data_at + len].to_vec()
+            };
+            self.buf.drain(..data_at + len);
+            if opcode == 1 {
+                Some(Some(String::from_utf8_lossy(&payload).to_string()))
+            } else {
+                Some(None)
+            }
+        }
+
+        async fn recv_text(&mut self, timeout: Duration) -> Option<String> {
+            let deadline = tokio::time::Instant::now() + timeout;
+            loop {
+                match self.try_take_text() {
+                    Some(Some(t)) => return Some(t),
+                    Some(None) => continue,
+                    None => {}
+                }
+                let remain = deadline.checked_duration_since(tokio::time::Instant::now())?;
+                let mut tmp = [0u8; 4096];
+                let n = tokio::time::timeout(remain, self.stream.read(&mut tmp))
+                    .await
+                    .ok()?
+                    .ok()?;
+                if n == 0 {
+                    return None;
+                }
+                self.buf.extend_from_slice(&tmp[..n]);
+            }
+        }
+
+        /// 一直读到出现含 \`needle\` 的文本帧为止。
+        async fn recv_until(&mut self, needle: &str, timeout: Duration) -> Option<String> {
+            let deadline = tokio::time::Instant::now() + timeout;
+            loop {
+                let remain = deadline.checked_duration_since(tokio::time::Instant::now())?;
+                let t = self.recv_text(remain).await?;
+                if t.contains(needle) {
+                    return Some(t);
+                }
+            }
+        }
+    }
+
+    async fn fake_vehicle(
+        sock: TcpStream,
+        mode: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        sink: tokio::sync::mpsc::Sender<()>,
+    ) {
+        let (mut rd, mut wr) = tokio::io::split(sock);
+        tokio::spawn(async move {
+            let mut seq = 0u8;
+            loop {
+                let m = mode.load(std::sync::atomic::Ordering::Relaxed);
+                if wr.write_all(&heartbeat(m, seq)).await.is_err() {
+                    return;
+                }
+                seq = seq.wrapping_add(1);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+        let mut buf: Vec<u8> = Vec::new();
+        let mut tmp = [0u8; 2048];
+        loop {
+            let n = match rd.read(&mut tmp).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&tmp[..n]);
+            loop {
+                let Some(pos) = buf.iter().position(|b| *b == 0xFD || *b == 0xFE) else {
+                    buf.clear();
+                    break;
+                };
+                buf.drain(..pos);
+                let hdr = if buf[0] == 0xFD { 9 } else { 5 };
+                if buf.len() < 1 + hdr {
+                    break;
+                }
+                let plen = buf[1] as usize;
+                let total = 1 + hdr + plen + 2;
+                if buf.len() < total {
+                    break;
+                }
+                let msgid: u32 = if buf[0] == 0xFD {
+                    u32::from(buf[7]) | (u32::from(buf[8]) << 8) | (u32::from(buf[9]) << 16)
+                } else {
+                    u32::from(buf[5])
+                };
+                buf.drain(..total);
+                if msgid == 86 && sink.send(()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn ws_guided_goto_validates_mode_and_bounds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("绑定失败");
+        let veh_addr = listener.local_addr().expect("有地址");
+        let mode = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(4)); // GUIDED
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(64);
+        let m = mode.clone();
+        tokio::spawn(async move {
+            if let Ok((sock, _)) = listener.accept().await {
+                fake_vehicle(sock, m, tx).await;
+            }
+        });
+
+        let hub = Hub::new(64);
+        let io = transport::open(&transport::Endpoint::Tcp(veh_addr))
+            .await
+            .expect("连不上假飞控");
+        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let h = hub.clone();
+        tokio::spawn(async move {
+            let mut lr = link_rx;
+            let _ = pump(io, h, None, None, &mut lr).await;
+        });
+        let _link_tx = link_tx;
+
+        // 起 HTTP/WS
+        let http = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("HTTP 绑定失败");
+        let http_addr = http.local_addr().expect("有地址");
+        let h2 = hub.clone();
+        tokio::spawn(async move {
+            let cfg = server::ServerConfig {
+                listen: http_addr,
+                token: None,
+                web_dir: None,
+                push_hz: 20.0,
+                params: None,
+                log_dir: None,
+                shutdown: None,
+            };
+            let _ = server::serve_on(cfg, h2, http).await;
+        });
+
+        let mut waited = 0u32;
+        while hub.custom_mode().await != Some(4.0) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            waited += 50;
+            assert!(waited < 4000, "4 秒内没等到心跳灌入 custom_mode");
+        }
+
+        let mut ws = WsClient::connect(http_addr.port()).await;
+        // 无 token 时服务端先发 hello
+        let hello = ws
+            .recv_until("hello", Duration::from_secs(2))
+            .await
+            .expect("没收到 hello");
+        assert!(hello.contains("\"hello\""), "{hello}");
+
+        // 1) 正常路径：GUIDED + 合法坐标 → ack，并且飞控真的收到 msgid 86
+        ws.send_text(r#"{"type":"guided.goto","lat":47.3977419,"lon":8.5455939,"alt":15.0}"#)
+            .await;
+        let ack = ws
+            .recv_until("guided.ack", Duration::from_secs(3))
+            .await
+            .expect("没收到 guided.ack");
+        assert!(ack.contains("guided.ack"), "{ack}");
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("ack 了但飞控没收到 SET_POSITION_TARGET_GLOBAL_INT")
+            .expect("channel 关了");
+
+        // 2) 高度超范围 → bad_request（不 clamp，也不发出去）
+        while rx.try_recv().is_ok() {}
+        ws.send_text(r#"{"type":"guided.goto","lat":47.0,"lon":8.0,"alt":900.0}"#)
+            .await;
+        let bad = ws
+            .recv_until("guided.error", Duration::from_secs(3))
+            .await
+            .expect("没收到 guided.error");
+        assert!(bad.contains("bad_request"), "{bad}");
+        assert!(bad.contains("alt"), "错误信息要指出是高度的问题：{bad}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rx.try_recv().is_err(), "被拒绝的目标不该发上飞控");
+
+        // 3) 离开 GUIDED → not_guided，且提示先切模式
+        mode.store(0, std::sync::atomic::Ordering::Relaxed); // STABILIZE
+        let mut waited = 0u32;
+        while hub.custom_mode().await == Some(4.0) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            waited += 50;
+            assert!(waited < 3000, "假飞控的模式切换没生效");
+        }
+        while rx.try_recv().is_ok() {}
+        ws.send_text(r#"{"type":"guided.goto","lat":47.0,"lon":8.0,"alt":15.0}"#)
+            .await;
+        let ng = ws
+            .recv_until("not_guided", Duration::from_secs(3))
+            .await
+            .expect("没收到 not_guided");
+        assert!(ng.contains("GUIDED"), "提示里要说明先切 GUIDED：{ng}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rx.try_recv().is_err(), "非 GUIDED 时不该发位置目标");
     }
 }

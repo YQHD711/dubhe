@@ -5,6 +5,7 @@
 //! 写参数。
 
 pub mod command_cmd;
+pub mod guided_cmd;
 pub mod hub;
 pub mod log_ws;
 pub mod manual_cmd;
@@ -498,6 +499,45 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                     }
                                 }
+                            }
+                            // ---- GUIDED 位置目标（"点击飞到此处"）----
+                            // 单帧请求，不是高频流：用户点一次发一次。
+                            //
+                            // **必须先确认处在 GUIDED**：非 GUIDED 下飞控会静默忽略
+                            // SET_POSITION_TARGET_GLOBAL_INT，用户看到的就是"点了没反应"。
+                            // 返回错误码而不是静默丢弃，前端才能提示"请先切到 GUIDED"。
+                            "guided.goto" => {
+                                if !authed { continue }
+                                let reply = match st.hub.custom_mode().await {
+                                    None => json!({"type":"guided.error","code":"no_telemetry",
+                                        "message":"还没收到飞控心跳，无法确认飞行模式"}),
+                                    Some(m) if !crate::guided_cmd::is_guided(m) => {
+                                        json!({"type":"guided.error","code":"not_guided",
+                                            "message":format!(
+                                                "请先切换到 GUIDED 模式（当前 custom_mode={m:.0}）")})
+                                    }
+                                    Some(_) => match crate::guided_cmd::validate(&v) {
+                                        Err(e) => json!({"type":"guided.error","code":"bad_request",
+                                            "message":e}),
+                                        Ok(target) => match st.hub.submit_guided(target) {
+                                            Ok(()) => json!({
+                                                "type": "guided.ack",
+                                                "lat": target.lat_deg,
+                                                "lon": target.lon_deg,
+                                                "alt": target.alt_m,
+                                            }),
+                                            Err(code) => {
+                                                let msg = match code.as_str() {
+                                                    "busy" => "上一个目标还排在队列里（位置目标是 1 Hz 重发的，请等一拍）",
+                                                    "not_supported" => "当前数据源不支持控制动作（回放/合成源）",
+                                                    _ => "无法发送位置目标",
+                                                };
+                                                json!({"type":"guided.error","code":code,"message":msg})
+                                            }
+                                        },
+                                    },
+                                };
+                                if send_text(&mut socket, &reply.to_string()).await.is_err() { break }
                             }
                             // ---- 通用命令（阶段 3，proto/command.md）----
                             "command.send" => {

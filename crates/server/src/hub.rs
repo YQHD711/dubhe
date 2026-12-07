@@ -55,6 +55,8 @@ pub struct Hub {
     /// 通用命令队列（proto/command.md）
     command_tx: std::sync::Mutex<Option<crate::command_cmd::CommandTx>>,
     manual_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>>,
+    /// GUIDED 位置目标队列（"点击飞到此处"）。同样**不排队等 ACK**，理由见 `set_guided`。
+    guided_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>>>,
     command_seq: AtomicU64,
     /// 写入请求号分配器
     write_seq: AtomicU64,
@@ -86,6 +88,7 @@ impl Hub {
             mission_tx: std::sync::Mutex::new(None),
             command_tx: std::sync::Mutex::new(None),
             manual_tx: std::sync::Mutex::new(None),
+            guided_tx: std::sync::Mutex::new(None),
             command_seq: AtomicU64::new(1),
             write_seq: AtomicU64::new(1),
             seq: AtomicU32::new(0),
@@ -204,6 +207,32 @@ impl Hub {
         Ok(())
     }
 
+    /// GUIDED 位置目标通道（"点击飞到此处"）。**与 `command_tx` 分开**：
+    ///
+    /// `SET_POSITION_TARGET_GLOBAL_INT`(86) 是**独立消息**，不是 `COMMAND_LONG`——
+    /// 飞控不回 ACK，而且需要 ~1 Hz 重发（ArduPilot 的位置目标有 3 s 超时）。
+    /// 它塞进命令队列会占死队列，让解锁 / 切模式全被拒（同 `set_manual`）。
+    pub fn set_guided(&self, tx: tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>) {
+        *self.guided_tx.lock().expect("guided_tx lock") = Some(tx);
+    }
+
+    /// 提交一次"飞到此处"。
+    ///
+    /// 与 `submit_manual` 不同：这里**返回队列状态**而不是静默丢弃——
+    /// 用户点一次就是一次明确意图，丢了他只会觉得"点了没反应"。
+    pub fn submit_guided(&self, target: crate::guided_cmd::GotoTarget) -> Result<(), String> {
+        let tx = self.guided_tx.lock().expect("guided_tx lock").clone();
+        let Some(tx) = tx else {
+            // 回放 / 合成源没有 MAVLink 链路 —— 预期行为，不是接线漏了。
+            tracing::debug!("submit_guided: 当前数据源没有链路（回放/合成源）");
+            return Err("not_supported".into());
+        };
+        tx.try_send(target).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
     pub fn set_command(&self, tx: crate::command_cmd::CommandTx) {
         *self.command_tx.lock().expect("command_tx lock") = Some(tx);
     }
@@ -252,6 +281,21 @@ impl Hub {
     pub async fn is_armed(&self) -> bool {
         let g = self.state.lock().await;
         g.is_valid(36) && g.value(36) > 0.5
+    }
+
+    ///
+    /// 当前飞行模式编号（遥测字段 37 = `custom_mode`）。`None` = 还没收到心跳。
+    ///
+    /// 与 `is_armed` 同一条路径：只读聚合器，不加额外状态。
+    /// "点飞到此处"必须先确认模式——非 GUIDED 下飞控会**静默忽略**
+    /// `SET_POSITION_TARGET_GLOBAL_INT`，用户看到的是"点了没反应"。
+    pub async fn custom_mode(&self) -> Option<f32> {
+        let g = self.state.lock().await;
+        if g.is_valid(37) {
+            Some(g.value(37))
+        } else {
+            None
+        }
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {
