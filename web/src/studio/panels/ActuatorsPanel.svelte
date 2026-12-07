@@ -122,6 +122,16 @@
     rows = rows.map((r) => (r.ch === ch ? { ...r, live: pwm } : r));
   }
 
+  /** 拖动中：只更新本地预览，不发命令 */
+  function preview(ch: number, pwm: number): void {
+    rows = rows.map((r) => (r.ch === ch ? { ...r, live: pwm } : r));
+  }
+
+  /** 松手：发一次 DO_SET_SERVO */
+  function applySlider(ch: number, pwm: number): void {
+    sendCommand(183, { param1: ch, param2: pwm }, '舵机 ' + ch + ' 输出 ' + pwm);
+  }
+
   /** 停止：把该通道的 MIN 发回去（ArduPilot 没有"释放舵机"命令） */
   function stop(ch: number): void {
     const row = rows.find((r) => r.ch === ch);
@@ -181,6 +191,21 @@
             <button class="tb hi" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 3)}>高</button>
             <button class="tb stop" disabled={!propsRemoved || busy} onclick={() => stop(r.ch)}>停</button>
           </div>
+          <!--
+            滑块：拖动时**不发命令**（DO_SET_SERVO 是串行队列，拖一次会塞几十条）；
+            松手（onchange）才发一次。拖动过程中只更新本地预览值。
+          -->
+          <input
+            class="sld"
+            type="range"
+            min={Math.round(r.min ?? 1100)}
+            max={Math.round(r.max ?? 1900)}
+            step="5"
+            value={r.live ?? Math.round(r.min ?? 1100)}
+            disabled={!propsRemoved || busy}
+            oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
+            onchange={(e) => applySlider(r.ch, Number(e.currentTarget.value))}
+          />
           <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
         </div>
       {/each}
@@ -274,7 +299,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 3.4rem 6.5rem 5.6rem 1fr 4.6rem;
+    grid-template-columns: 3.4rem 6rem 5.4rem auto 9rem 4.4rem;
     gap: 6px;
     align-items: center;
     padding: 2px 4px;
@@ -329,6 +354,14 @@
     background: #2a1414;
     border-color: #4a2020;
     color: #ff8c8c;
+  }
+  .sld {
+    width: 100%;
+    accent-color: #4aa3ff;
+    height: 14px;
+  }
+  .sld:disabled {
+    opacity: 0.3;
   }
   .live {
     color: #35d07f;
