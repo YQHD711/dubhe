@@ -6,18 +6,18 @@
 
 use std::sync::Mutex;
 
+use tauri::Manager;
 #[cfg(desktop)]
 use tauri::RunEvent;
-use tauri::Manager;
 
 #[cfg(desktop)]
 use std::io::{Read, Write};
 #[cfg(desktop)]
 use std::time::{Duration, Instant};
 #[cfg(desktop)]
-use tauri_plugin_shell::process::CommandEvent;
-#[cfg(desktop)]
 use tauri_plugin_shell::ShellExt;
+#[cfg(desktop)]
+use tauri_plugin_shell::process::CommandEvent;
 
 /// 后端子进程句柄（仅桌面）。
 ///
@@ -73,12 +73,45 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 let handle = app.handle().clone();
-                let cmd = app
+                //
+                // **必须显式传 `--web` 的绝对路径。**
+                //
+                // gcsd 的默认值是相对路径 `web/dist`，它相对的是 **gcsd 进程的 cwd**——
+                // 而 sidecar 的 cwd 是 desktop/ 目录，于是它去找 `desktop/web/dist`，
+                // 那里什么都没有，Tauri 窗口拿到 HTTP 404「找不到此 127.0.0.1 页」。
+                //
+                // 开发模式下仓库根就是 `desktop/..`；打包后资源被复制到 Tauri 的
+                // resource 目录（见 tauri.conf.json 的 bundle.resources）。
+                let web_dir = std::env::var("RGCS_WEB_DIR").ok().or_else(|| {
+                    for cand in ["../web/dist", "web/dist"] {
+                        if let Ok(abs) = std::fs::canonicalize(cand) {
+                            if abs.is_dir() {
+                                return Some(abs.to_string_lossy().to_string());
+                            }
+                        }
+                    }
+                    app.path()
+                        .resolve("web", tauri::path::BaseDirectory::Resource)
+                        .ok()
+                        .filter(|p| p.is_dir())
+                        .map(|p| p.to_string_lossy().to_string())
+                });
+
+                let mut cmd = app
                     .shell()
                     .sidecar("gcsd")?
                     .args(["--listen", &format!("127.0.0.1:{port}")]);
+                if let Some(dir) = web_dir {
+                    cmd = cmd.args(["--web", &dir]);
+                } else {
+                    eprintln!("[tauri] 找不到 web/dist，界面会是 404");
+                }
                 let (mut rx, child) = cmd.spawn()?;
-                app.state::<Backend>().0.lock().expect("lock").replace(child);
+                app.state::<Backend>()
+                    .0
+                    .lock()
+                    .expect("lock")
+                    .replace(child);
 
                 tauri::async_runtime::spawn(async move {
                     while let Some(ev) = rx.recv().await {
@@ -188,7 +221,10 @@ pub fn run() {
             let port = state.1;
             let child = state.0.lock().expect("lock").take();
             let asked = request_shutdown(port);
-            println!("[desktop] 已请求后端收尾（{}）", if asked { "已送达" } else { "未送达" });
+            println!(
+                "[desktop] 已请求后端收尾（{}）",
+                if asked { "已送达" } else { "未送达" }
+            );
             let deadline = Instant::now() + Duration::from_secs(5);
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(100));
