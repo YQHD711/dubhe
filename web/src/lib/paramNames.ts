@@ -19,7 +19,8 @@
  *
  *   1. PanelParam 的 name 字段；
  *   2. Px4OutputChannel 的 fn / min / max / dis / cent 字段；
- *   3. 纯字符串数组（本文件目前没有这种，留作扩展）。
+ *   3. 纯字符串数组的元素，或**单个字符串导出**（例如 PX4_FENCE_HOR）；
+ *   4. { param, text } 形式的轴表（PX4_RC_AXES）的 param 字段。
  *
  * 换句话说：**不要在 label / hint / 注释里写参数名当"示例"**，测试不检查那些位置，
  * 写错了没人发现，反而会让人以为它存在。

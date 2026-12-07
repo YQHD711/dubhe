@@ -5,8 +5,11 @@
    * 与「基本调参」DSL 面板的区别：这里给**滑块**，因为调 PID 是连续微调，
    * 在输入框里敲数字既慢又容易敲错一位（0.135 → 0.0135 就是另一个故事了）。
    *
-   * 滑块范围**取自 pdef 的 Range**，不是我瞎定的 —— 同一个参数在不同机型/固件上
-   * 范围可能不同，硬编码会让人撞到"拖到底还是不够"或"一拖就超限被飞控取整"。
+   * 滑块范围**优先取自 pdef 的 Range**，不是我瞎定的 —— 同一个参数在不同机型/固件上
+   * 范围可能不同，硬编码会让人撞到「拖到底还是不够」或「一拖就超限被飞控取整」。
+   *
+   * **PX4 是例外**：我们的 pdef 是 ArduPilot 的（data/apm.pdef.xml），里面不可能有
+   * MC_* / MPC_*，所以 PX4 下走的是按量纲分类的兜底区间（见 rangeOf），面板上也如实标注。
    */
   import { onMount } from 'svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
