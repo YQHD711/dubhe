@@ -90,12 +90,17 @@
   /** 当前固件（HEARTBEAT.autopilot）。-1 = 还没收到心跳 */
   let ap = $state(AUTOPILOT_UNKNOWN);
   let px4 = $state(false);
+  /** 元数据来源（`params.meta-source` 帧）：哪份文件、什么版本、多少条 */
+  let metaSrc = $state<{ label: string; version: string; count: number; path: string } | null>(null);
   /**
    * 用户是否主动选择"不看元数据、只看原始名字+数字"。
    *
-   * 默认 **false**：接 PX4 时默认不显示参数列表，而是显示"仓库里没有 PX4 元数据"。
-   * 理由见模板里那段说明——一张没有人类名/单位/范围/枚举/位掩码的裸数字表
-   * 看上去"参数就是这样"，而事实是我们不知道它是什么。
+   * **列表何时隐藏由 `!hasMeta` 决定，不由这个标志决定**——
+   * 它只在「一条元数据都没有」时作为用户的手动开关（"我就要看裸数字"）。
+   * 有元数据时列表永远显示，这个标志不起作用。
+   *
+   * 以前默认 false 意味着"接 PX4 就默认看不到参数"，现在有 88% 覆盖率了，
+   * 再那样等于把可用功能藏起来。
    */
   let rawShown = $state(false);
 
@@ -151,6 +156,10 @@
   let localCov = { matched: 0, missing: 0, stale: 0, missingSamples: [] as string[], staleSamples: [] as string[] };
 
   function rebuild(): void {
+    //
+    // `paramsState` 是普通对象（不是 `$state`），直接读它不会触发重渲染。
+    // 所以每次 rebuild 把元数据来源镜像到这个 `$state` 里。
+    metaSrc = paramsState.metaSource;
     const all = currentRows();
     const out: ParamEntry[] = [];
     // 原生 Map：这是每次刷新重建的临时聚合表，不需要任何响应式语义
@@ -329,8 +338,19 @@
    * 它们挂在列表里，用户改了却被飞控拒绝，很容易以为是自己操作错了。
    * 所以任一条件成立就提示：覆盖率低，**或** 陈旧比例高。
    */
+  /**
+   * 当前固件有没有可用的元数据。
+   *
+   * **这是 PX4 相关逻辑的真正判据**，不是「固件是不是 PX4」。
+   * 以前写成 `if (px4) 就说没有元数据`——那时确实没有（只有 pdef）。
+   * 现在仓库带了 `data/px4-parameters.xml`（PX4 官方那份，与 QGC 用的是同一文件），
+   * 实测 1.15 版覆盖了飞控 1200 个参数里的 88%，把整块提示逻辑判死是错的。
+   */
+  const hasMeta = $derived(stat.metaCount > 0);
+
   function coverageLow(): boolean {
-    if (px4 || stat.stage !== 'done' || cov.fw <= 0) return false;
+    // 没有元数据时由另一块横幅说明，这里只管「有元数据但覆盖不全」
+    if (!hasMeta || stat.stage !== 'done' || cov.fw <= 0) return false;
     if (cov.ratio < LOW_COVERAGE) return true;
     // 陈旧比例：pdef 有、飞控没有的那批占 pdef 的比例
     const staleRatio = cov.pdefTotal > 0 ? cov.stale / cov.pdefTotal : 0;
@@ -583,25 +603,22 @@
     </div>
   {/if}
   <!--
-    接 PX4 时的如实说明。
-    仓库里只有 data/apm.pdef.xml（ArduPilot 的 pdef）。PX4 的参数名
-    （EKF2_* / BAT1_* / SYS_AUTOSTART / MAV_PROTO_VER）与它**完全不重叠**，
-    所以每条参数的 meta 都是 null：没有人类名、单位、范围、步进、枚举、位掩码、说明。
-    默认因此不显示列表 —— 一屏裸数字会让人以为"参数就是这样"。
+    **这份元数据一条都没对上**时的说明。
+
+    注意判据是 `!hasMeta`（有没有元数据），**不是**「固件是不是 PX4」。
+    以前写成 `{#if px4}`——那时仓库只有 pdef（ArduPilot 的），PX4 确实没元数据。
+    现在带了 `data/px4-parameters.xml`，1.15 版实测覆盖飞控 1200 个参数中的 88%，
+    整块判死 PX4 是错的。真一条都对不上时（元数据文件没加载 / 版本差太远）才显示。
   -->
-  {#if px4}
+  {#if !hasMeta && stat.stage === 'done' && stat.allCount > 0}
     <div class="nometa">
-      <b>当前固件是 {autopilotName(ap)}，但仓库里没有 PX4 的参数元数据。</b>
+      <b>当前固件是 {autopilotName(ap)}，但没有可用的参数元数据。</b>
       <span>
-        仓库只带 <code>data/apm.pdef.xml</code>（ArduPilot 的参数定义）。PX4 的参数名（<code>EKF2_*</code> /
-        <code>BAT1_*</code>
-        / <code>SYS_AUTOSTART</code> / <code>MAV_PROTO_VER</code>）与 ArduPilot 完全不重叠，一条也匹配不上。
-        缺的是：说明文字、单位、取值范围、步进、枚举、位掩码、官方说明。
-        所以本面板默认不显示参数表——全是没有元数据的裸数字，看上去像"参数就是这样"，其实我们不知道它是什么。
+        飞控报了 {stat.allCount} 个参数，但当前这份元数据一条都对不上： 没有人类名、单位、范围、枚举、说明。所以默认不显示列表——
+        一屏裸数字会让人以为"参数就是这样"。
       </span>
       <span class="dim">
-        参数本身照常可用：名字和值都是飞控报的真实数据，写入也照常走服务端白名单。 只是改之前请自己核对参数名（对照 PX4
-        官方参数参考），这里给不了任何解释。
+        参数本身照常可用：名字和值都是飞控报的真实数据，写入也照常走白名单。 只是改之前得自己核对参数名。
       </span>
       <button class="tb" onclick={() => (rawShown = !rawShown)}>
         {rawShown ? '收起原始参数，回到说明' : '仍然查看原始参数（只有名字和数字）'}
@@ -611,6 +628,18 @@
 
   <div class="stats">
     <span class:ok={stat.stage === 'done'}>{progressText()}</span>
+    <!--
+      元数据来源：哪份文件、什么版本、多少条。
+
+      放在 stats 第一行而不是折叠里：用户看到参数没有人类名时，
+      需要立刻知道「我现在用的是哪份表」，否则无从判断该做什么。
+    -->
+    {#if metaSrc !== null}
+      <span class="src" title={metaSrc.path}>
+        {metaSrc.label}{#if metaSrc.version !== ''}
+          <b>{metaSrc.version}</b>{/if}（{metaSrc.count} 条）
+      </span>
+    {/if}
     <span>元数据 {stat.metaPages}/{stat.metaPageCount || 0} 页</span>
     <!-- 有元数据的参数条数：PX4 接进来时这个数是 0/全部，是"缺元数据"的客观证据而不是猜测 -->
     <span class:warn={px4 && stat.allCount > 0 && stat.metaCount === 0}>
@@ -631,11 +660,11 @@
     <span class="dim">DOM {visible.length} 行</span>
   </div>
 
-  {#if px4 && !rawShown}
+  {#if !hasMeta && stat.stage === 'done' && stat.allCount > 0 && !rawShown}
     <!-- 说明都在上面的横幅里，这里只说"为什么是空的"，不重复一遍 -->
     <div class="missing">
-      参数列表已隐藏：没有 PX4 的参数元数据，列出来只是一串没有解释的数字。 原因与影响见上方说明；确实要看时点那里的
-      「仍然查看原始参数」。
+      参数列表已隐藏：没有可用的元数据，列出来只是一串没有解释的数字。
+      原因见上方说明；确实要看时点那里的「仍然查看原始参数」。
     </div>
   {:else}
     <div class="body">

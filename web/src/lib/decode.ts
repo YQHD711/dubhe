@@ -514,6 +514,24 @@ export interface LogMessageInfo {
   fields: string[];
 }
 
+/**
+ * 当前在用的参数元数据来源（`params.meta-source`）。
+ *
+ * 两个固件用两套完全不同的文件：
+ *   ArduPilot  `data/apm.pdef.xml`
+ *   PX4        `data/px4-parameters.xml`（v3 格式，与 QGC 用的是同一份）
+ *
+ * 把它摆在界面上，用户看到「参数没有人类名」时才不会以为是功能坏了，
+ * 而是知道「我该更新哪份文件」。
+ */
+export interface ParamsMetaSourceFrame {
+  type: 'params.meta-source';
+  label: string;
+  version: string;
+  count: number;
+  path: string;
+}
+
 /** 本机串口列表（数据源表单用）。 */
 export interface SerialPortsFrame {
   type: 'serial.ports';
@@ -632,6 +650,7 @@ export type ControlFrame =
   | MissionErrorFrame
   | LogFilesFrame
   | SerialPortsFrame
+  | ParamsMetaSourceFrame
   | LogDeletedFrame
   | LogOpenedFrame
   | LogSeriesFrame
@@ -905,6 +924,15 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'command.ack', id: num(o, 'id', 0), command: num(o, 'command', 0), result: num(o, 'result', 0) };
     case 'command.error':
       return { type: 'command.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'params.meta-source': {
+      return {
+        type: 'params.meta-source',
+        label: str(o, 'label', ''),
+        version: str(o, 'version', ''),
+        count: num(o, 'count', 0),
+        path: str(o, 'path', '')
+      };
+    }
     case 'serial.ports': {
       const raw = Array.isArray(o.ports) ? o.ports : [];
       const ports: { name: string; desc: string }[] = [];

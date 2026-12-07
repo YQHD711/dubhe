@@ -66,7 +66,15 @@ export const paramsState = {
    * 服务端手上同时有完整索引和值快照，由它算才是权威口径。
    * mock 源不产这条帧，那时面板回落到本地统计（见 ParamsPanel 的 coverageOf）。
    */
-  coverage: null as ParamsCoverageFrame | null
+  coverage: null as ParamsCoverageFrame | null,
+  /**
+   * 当前在用的参数元数据来源（`params.meta-source`）。`null` = 还没收到。
+   *
+   * 界面用它显示「这份元数据是哪来的、哪个版本、多少条」——
+   * 用户看到参数没有人类名时，第一反应是「功能坏了」，
+   * 有这个才知道其实是「我该更新哪份文件」。
+   */
+  metaSource: null as { label: string; version: string; count: number; path: string } | null
 };
 
 const byName = new Map<string, ParamEntry>();
@@ -141,6 +149,17 @@ export function getParamMeta(name: string): ParamMetaItem | null {
   return byName.get(name)?.meta ?? null;
 }
 
+/**
+ * 当前生效的元数据是不是 PX4 那份。
+ *
+ * 不用 `isPx4Now()`：参数通道自己就知道（`params.meta-source` 帧是服务端按固件选的），
+ * 而那个帧比 `vehicle.info` 更可靠——它就是由固件决定的。
+ */
+function metaSourceIsPx4(): boolean {
+  const s = paramsState.metaSource;
+  return s !== null && s.label.includes('PX4');
+}
+
 /** 面板读这个（返回的是内部数组引用，调用方只读） */
 export function currentRows(): ParamEntry[] {
   if (searchActive) return searchRows;
@@ -149,11 +168,22 @@ export function currentRows(): ParamEntry[] {
   // 判据用「pdef 的行里有多少是有值的」——PX4 下这个比例极低（实测 4%），
   // 而 ArduPilot 下大多数参数都有值。不用 `isPx4Now()` 是为了让这一段
   // 不依赖 UI 层的固件探测（参数通道自己就知道这件事）。
-  if (valueRows.length > 0 && allRows.length > 0) {
+  if (valueRows.length > 0) {
+    //
+    // **PX4：行集永远以飞控实际参数为准。**
+    //
+    // 元数据文件里有的参数不一定在这台飞控上——`data/px4-parameters.xml` 是**全机型**的
+    // （实测 2038 条），而飞控只报 1200 条（ADSB_* 那些机型没装就没有）。
+    // 用元数据那份当行集，会得到一屏「值 = —」的参数，用户改了飞控根本不认。
+    //
+    // ArduPilot 反过来：pdef 的 4691 条里飞控只有一半多，但我们**故意**保留全量，
+    // 理由是要让用户看见「pdef 有、飞控没有」的陈旧参数（面板上有单独的覆盖率提示）。
+    // 两个固件的取舍不同，所以这里按「当前元数据源是不是 PX4」分叉。
+    if (metaSourceIsPx4() && valueRows.length > 0) return valueRows;
     let withVal = 0;
     for (const r of allRows) if (r.value !== null) withVal++;
     // pdef 的行里不到 20% 有值 -> 这份 pdef 与当前固件不是一套，改用飞控行集
-    if (withVal / allRows.length < 0.2) {
+    if (allRows.length > 0 && withVal / allRows.length < 0.2) {
       //
       // **顺手清掉这 48 个碰巧重名参数上的 ArduPilot 元数据。**
       //
@@ -241,6 +271,11 @@ export function ingestValues(frame: ParamsValuesFrame): void {
 
 export function ingestCoverage(frame: ParamsCoverageFrame): void {
   paramsState.coverage = frame;
+}
+
+/// 当前在用的参数元数据来源（`params.meta-source` 帧）
+export function ingestMetaSource(frame: { label: string; version: string; count: number; path: string }): void {
+  paramsState.metaSource = frame;
 }
 
 export function noteParamsError(code: string, message: string): void {
@@ -394,6 +429,9 @@ export function ingestParamsFrame(frame: ControlFrame): boolean {
       return true;
     case 'params.coverage':
       ingestCoverage(frame);
+      return true;
+    case 'params.meta-source':
+      ingestMetaSource(frame);
       return true;
     case 'params.error':
       noteParamsError(frame.code, frame.message);
