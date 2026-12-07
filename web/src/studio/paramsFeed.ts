@@ -72,6 +72,22 @@ export const paramsState = {
 const byName = new Map<string, ParamEntry>();
 /** 全量列表（params.list 累积 30 页） */
 let allRows: ParamEntry[] = [];
+
+/**
+ * **按飞控实际参数**建的行（顺序来自 `params.values` 的到达顺序）。
+ *
+ * ## 为什么需要第二份
+ *
+ * `allRows` 是由 `params.meta`（pdef 元数据分页）填的。
+ * 而 `data/apm.pdef.xml` 是 **ArduPilot 的参数定义**——接 PX4 时，
+ * `allRows` 里是 4691 条 ArduPilot 参数名，PX4 一条都不认识，
+ * 面板上就是**一屏「—」和一堆根本不存在的参数**（实测覆盖率 4%）。
+ *
+ * PX4 没有 pdef，所以它的行只能来自 `params.values`。
+ * 两个固件用不同的行集：ArduPilot 用 pdef（更全，含默认值/范围/枚举），
+ * PX4 用飞控实际报上来的。
+ */
+let valueRows: ParamEntry[] = [];
 /** 搜索结果（替换式） */
 let searchRows: ParamEntry[] = [];
 let mode: 'all' | 'search' = 'all';
@@ -127,7 +143,29 @@ export function getParamMeta(name: string): ParamMetaItem | null {
 
 /** 面板读这个（返回的是内部数组引用，调用方只读） */
 export function currentRows(): ParamEntry[] {
-  return searchActive ? searchRows : allRows;
+  if (searchActive) return searchRows;
+  //
+  // PX4：pdef 是别人的表，只用飞控实际报上来的那批参数。
+  // 判据用「pdef 的行里有多少是有值的」——PX4 下这个比例极低（实测 4%），
+  // 而 ArduPilot 下大多数参数都有值。不用 `isPx4Now()` 是为了让这一段
+  // 不依赖 UI 层的固件探测（参数通道自己就知道这件事）。
+  if (valueRows.length > 0 && allRows.length > 0) {
+    let withVal = 0;
+    for (const r of allRows) if (r.value !== null) withVal++;
+    // pdef 的行里不到 20% 有值 -> 这份 pdef 与当前固件不是一套，改用飞控行集
+    if (withVal / allRows.length < 0.2) {
+      //
+      // **顺手清掉这 48 个碰巧重名参数上的 ArduPilot 元数据。**
+      //
+      // 实测 PX4 的 1200 个参数里有 48 个名字与 ArduPilot 相同（`ARMING_CHECK`、
+      // `BAT1_*` 这类）。套上 ArduPilot 的人类名/范围/枚举会给出**语义错误**的提示，
+      // 比「没有元数据」更糟——用户会按错的范围去改值。
+      for (const r of valueRows) r.meta = null;
+      return valueRows;
+    }
+  }
+  if (allRows.length === 0 && valueRows.length > 0) return valueRows;
+  return allRows;
 }
 
 export function isSearchActive(): boolean {
@@ -148,6 +186,18 @@ export function ingestProgress(frame: ParamsProgressFrame): void {
 }
 
 export function ingestMeta(frame: ParamsMetaFrame): void {
+  //
+  // **PX4 时整帧丢弃**：`params.meta` 来自 `data/apm.pdef.xml`（ArduPilot 的定义）。
+  // 实测 PX4 的 1200 个参数里有 48 个**名字碰巧与 ArduPilot 相同**
+  // （`ARMING_CHECK`、`BAT1_*` 这类），套上 ArduPilot 的人类名/范围/枚举
+  // 会给出**语义错误**的提示——比「没有元数据」更糟。
+  //
+  // 丢弃后行集完全来自 `params.values`（见 `currentRows`），
+  // 说明列显示「（无 PX4 元数据）」——这是实话。
+  //
+  // 注意：这里**没有**用 `isPx4Now()` 提前丢弃。
+  // 时序不可靠——`params.meta` 往往比 `vehicle.info` 先到，那时固件号还是 0，
+  // 判不出来。真正的过滤放在 `currentRows()` 里（它每次都知道该用哪份行集）。
   const t = performance.now();
   if (mode === 'search') {
     if (frame.page === 0) {
@@ -184,6 +234,8 @@ export function ingestValues(frame: ParamsValuesFrame): void {
   for (const item of frame.items) {
     const entry = upsert(item.name);
     entry.value = item.value;
+    // 按飞控顺序记一份（用于 PX4 的行集；ArduPilot 仍走 pdef 那份）
+    if (!valueRows.includes(entry)) valueRows.push(entry);
   }
 }
 
@@ -386,6 +438,7 @@ export function requestList(): void {
   searchActive = false;
   searchRows = [];
   allRows = [];
+  valueRows = [];
   paramsState.requestAt = performance.now();
   paramsState.firstMetaAt = 0;
   paramsState.lastMetaAt = 0;
