@@ -18,6 +18,7 @@
   import { clearStorage, loadFromStorage, loadFromUrl, saveToStorage, shareUrl } from './studio/storage';
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { startMockSource, type MockHandle } from './lib/mock';
+  import { ingestStatustext } from './studio/messagesFeed';
   import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
   import { createMockRawSource } from './studio/mockRaw';
   import {
@@ -310,6 +311,8 @@
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
+          } else if (frame.type === 'statustext') {
+            ingestStatustext(frame);
           } else if (frame.type === 'raw') {
             ingestRaw(frame);
           } else if (frame.type === 'raw.dropped') {

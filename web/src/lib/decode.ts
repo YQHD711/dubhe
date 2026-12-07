@@ -192,6 +192,23 @@ export interface StatsFrame {
   uptime_s: number;
 }
 
+/**
+ * 飞控的 STATUSTEXT。
+ *
+ * **不需要订阅 raw 就能收到** —— 它是飞控对用户的回话，
+ * 要求先订阅原始消息才能看见是没道理的（服务端在 publish_raw 里单独转发）。
+ */
+export interface StatustextFrame {
+  type: 'statustext';
+  /** MAV_SEVERITY：0 EMERGENCY / 1 ALERT / 2 CRITICAL / 3 ERROR / 4 WARNING / 5 NOTICE / 6 INFO / 7 DEBUG */
+  severity: number;
+  text: string;
+  sysid: number;
+  compid: number;
+  /** 服务器收到该帧的 Unix 秒 */
+  t: number;
+}
+
 /** §2.1 error */
 export interface ErrorFrame {
   type: 'error';
@@ -461,6 +478,7 @@ export type ControlFrame =
   | HelloFrame
   | StatusFrame
   | StatsFrame
+  | StatustextFrame
   | ErrorFrame
   | PongFrame
   | RawFrame
@@ -548,6 +566,16 @@ export function parseControlFrame(text: string): ControlFrame | null {
         drop_frames: num(o, 'drop_frames', 0),
         clients: num(o, 'clients', 0),
         uptime_s: num(o, 'uptime_s', 0)
+      };
+    case 'statustext':
+      // 飞控对用户的回话。severity 是 MAV_SEVERITY（0=EMERGENCY … 7=DEBUG）
+      return {
+        type: 'statustext',
+        severity: num(o, 'severity', 6),
+        text: str(o, 'text', ''),
+        sysid: num(o, 'sysid', 0),
+        compid: num(o, 'compid', 0),
+        t: num(o, 't', 0)
       };
     case 'error':
       return { type: 'error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };

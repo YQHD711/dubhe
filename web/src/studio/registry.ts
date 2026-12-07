@@ -27,6 +27,7 @@ import CalibPanel from './panels/CalibPanel.svelte';
 import FencePanel from './panels/FencePanel.svelte';
 import CameraPanel from './panels/CameraPanel.svelte';
 import WizardPanel from './panels/WizardPanel.svelte';
+import MessagesPanel from './panels/MessagesPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -151,6 +152,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '飞行操作',
     description: '链路/电池/GPS/EKF/振动/导航/环境 七组健康度，超阈值变黄变红'
+  },
+  {
+    type: 'messages',
+    title: '飞控消息',
+    defaultConfig: {},
+    component: MessagesPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '飞行操作',
+    description: 'STATUSTEXT（解锁失败/EKF 异常/模式切换）；不需要订阅 raw 就能收到'
   },
   {
     type: 'wizard',

@@ -228,7 +228,35 @@ impl Hub {
 
     /// 发布一条原始消息。**没有订阅者时直接返回，不序列化**——
     /// 这是 `proto/raw.md` §4 的规则 1，也是不给正常使用付代价的关键。
+    ///
+    /// **STATUSTEXT 是例外**：它是飞控对用户的回话（"Arming failed: ..."、
+    /// "EKF variance"），不该要求用户先订阅 raw 才能看到。
+    /// 所以这条单独推到 control 通道，所有 WS 客户端无条件收到。
     pub fn publish_raw(&self, header: &mav_core::mavlink::MavHeader, msg: &mav_core::MavMessage) {
+        // 先处理 STATUSTEXT：它的广播与 raw 订阅无关，必须在 early-return 之前。
+        if let mav_core::MavMessage::STATUSTEXT(d) = msg {
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|x| x.as_secs_f64())
+                .unwrap_or(0.0);
+            // severities 0..7，见 MAV_SEVERITY；未知值原样带出去让前端自己决定怎么染色。
+            let text = d
+                .text
+                .to_str()
+                .unwrap_or("")
+                .trim_end_matches('\0')
+                .to_string();
+            let frame = serde_json::json!({
+                "type": "statustext",
+                "severity": d.severity as u8,
+                "text": text,
+                "sysid": header.system_id.min(255),
+                "compid": header.component_id,
+                "t": t,
+            });
+            self.broadcast_control(frame.to_string());
+        }
+
         if self.raw.receiver_count() == 0 {
             return;
         }
