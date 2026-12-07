@@ -114,6 +114,13 @@ export interface MapHandle {
   onMoveWaypoint?: (seq: number, lat: number, lon: number) => void;
   onSelectWaypoint?: (seq: number) => void;
   onDeleteWaypoint?: (seq: number) => void;
+  /**
+   * 右键（长按）地图。
+   *
+   * 回传 WGS84 坐标与**相对 canvas 的 CSS 像素坐标**——
+   * 后者用于把菜单定位在鼠标附近，省得调用方再算一遍。
+   */
+  onContextMenu?: (lat: number, lon: number, x: number, y: number) => void;
 }
 
 export interface MapOptions {
@@ -928,13 +935,32 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     if (flag) console.log('[map]', tag, JSON.stringify(data));
   }
 
+  /**
+   * 右键。**一个手势两种含义**：
+   *
+   *   在航点上（且编辑态）-> 删除该航点（原有行为）
+   *   在空白处          -> 弹菜单（飞到此处 / 设为 Home / 在此加航点）
+   *
+   * 为什么合在一个函数里：浏览器的 contextmenu 只有一个事件，
+   * 注册两个监听会让「删航点」和「弹菜单」同时发生。
+   *
+   * 「弹菜单」不要求编辑态——飞到此处是飞行中要用的。
+   */
   function onContextMenu(ev: MouseEvent): void {
-    if (!editEnabled) return;
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitMission(ev.clientX - rect.left, ev.clientY - rect.top);
-    if (hit <= 0) return;
     ev.preventDefault();
-    handle?.onDeleteWaypoint?.(hit);
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    if (editEnabled) {
+      const hit = hitMission(x, y);
+      if (hit > 0) {
+        handle?.onDeleteWaypoint?.(hit);
+        return;
+      }
+    }
+    const w = screenToWgs(x, y);
+    debugLog('contextmenu', { x, y, lat: w.lat, lon: w.lon, hasCb: typeof handle?.onContextMenu });
+    handle?.onContextMenu?.(w.lat, w.lon, x, y);
   }
 
   function recenter(): void {
@@ -972,6 +998,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     canvas.addEventListener('pointercancel', onPointerUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('dblclick', onDblClick);
+    canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('contextmenu', onContextMenu);
     raf = requestAnimationFrame(drawFrame);
   }

@@ -17,6 +17,9 @@
   import { registerPanelFps } from '../fpsBus';
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
   import { acquireParams, getParamValue } from '../paramsFeed';
+  import { sendRawFrame } from '../commandFeed';
+  import { get, hasSeen } from '../../state/telemetry';
+  import { copterModeName } from '../../lib/vehicleMode';
   import type { PanelProps } from '../registry';
   import {
     CMD_NAMES,
@@ -50,6 +53,61 @@
   let paramDraft = $state(['', '', '', '']);
   /** 地图内部状态（跟随/缩放）的只读镜像，供按钮高亮用 */
   let mapDebug = $state({ editEnabled: false, missionCount: 0, hasHome: false, follow: true });
+
+  /**
+   * 右键菜单。`null` = 关着。
+   *
+   * 存了屏幕坐标（x/y）用来定位，也存了地理坐标用来发命令——
+   * 两样都要，因为菜单弹出时地图可能还在动（跟随模式）。
+   */
+  let ctxMenu = $state<{ lat: number; lon: number; x: number; y: number } | null>(null);
+  /** 飞到此处时用的相对高度，默认取当前高度 */
+  let gotoAlt = $state(20);
+  let gotoNote = $state('');
+
+  /** 打开菜单时把高度默认成当前相对高度（字段 10，没数据就 20 m） */
+  function openCtxMenu(lat: number, lon: number, x: number, y: number): void {
+    ctxMenu = { lat, lon, x, y };
+    gotoAlt = Math.max(1, Math.round(currentAltRel()));
+    gotoNote = '';
+  }
+
+  function currentAltRel(): number {
+    const v = get();
+    return hasSeen(10) ? v[10]! : 20;
+  }
+
+  /**
+   * 飞到此处。
+   *
+   * **前置检查在客户端也做一遍**（后端还会校验一次）：
+   * 不一致的模式下点了没反应，用户会以为功能坏了。
+   */
+  function flyToHere(): void {
+    const m = ctxMenu;
+    if (m === null) return;
+    const v = get();
+    const armed = hasSeen(36) && v[36]! > 0.5;
+    const mode = hasSeen(37) ? copterModeName(v[37]!) : '未知';
+    if (!armed) {
+      gotoNote = '未解锁：GUIDED 飞到此处需要先解锁';
+      return;
+    }
+    if (mode !== 'GUIDED') {
+      gotoNote = '当前模式是 ' + mode + '，请先切到 GUIDED';
+      return;
+    }
+    const ok = sendRawFrame({
+      type: 'guided.goto',
+      lat: m.lat,
+      lon: m.lon,
+      alt: gotoAlt
+    });
+    gotoNote = ok
+      ? '已发送：' + m.lat.toFixed(6) + ', ' + m.lon.toFixed(6) + ' @ ' + gotoAlt + ' m'
+      : '发送失败：链路不可用';
+    if (ok) ctxMenu = null;
+  }
 
   function refreshDebug(): void {
     const d = map?.debug;
@@ -242,6 +300,9 @@
       removeWaypoint(seq);
       if (missionState.selected === seq) missionState.selected = 0;
       refresh();
+    };
+    m.onContextMenu = (lat: number, lon: number, x: number, y: number) => {
+      openCtxMenu(lat, lon, x, y);
     };
     m.setEditEnabled(false);
 
@@ -463,6 +524,34 @@
 
     <div class="cw">
       <canvas bind:this={el}></canvas>
+
+      <!-- 右键菜单。定位用屏幕坐标（地图可能还跟着飞机动），
+           但发命令用地理坐标——两样都要。 -->
+      {#if ctxMenu !== null}
+        <div class="ctxmenu" style:left={ctxMenu.x + 'px'} style:top={ctxMenu.y + 'px'}>
+          <div class="ctxcoord">{ctxMenu.lat.toFixed(6)}, {ctxMenu.lon.toFixed(6)}</div>
+          <div class="ctxalt">
+            <span>高度</span>
+            <input type="number" min="1" max="500" bind:value={gotoAlt} />
+            <span class="unit">m</span>
+          </div>
+          <button class="ctxitem primary" onclick={flyToHere}>✈ 飞到此处</button>
+          <button
+            class="ctxitem"
+            disabled={!edit}
+            title={edit ? '' : '需要先开启航点编辑'}
+            onclick={() => {
+              if (ctxMenu !== null) addWaypoint(ctxMenu.lat, ctxMenu.lon, missionState.selected);
+              refresh();
+              ctxMenu = null;
+            }}
+          >
+            ＋ 在此加航点
+          </button>
+          <button class="ctxitem" onclick={() => (ctxMenu = null)}>取消</button>
+          {#if gotoNote !== ''}<div class="ctxnote">{gotoNote}</div>{/if}
+        </div>
+      {/if}
 
       <!-- 航点参数卡片：点地图上的航点就浮出来，不用去顶部工具栏找。
          放地图上是因为'改的是地图上的那个点'，位置本身就是上下文。 -->
@@ -914,6 +1003,78 @@
     background: #4a2424;
   }
 
+  .ctxmenu {
+    position: absolute;
+    z-index: 20;
+    min-width: 178px;
+    background: #0b131a;
+    border: 1px solid #24303d;
+    border-radius: 4px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    padding: 5px;
+    font-size: 11px;
+    /* 菜单不要超出地图右/下边缘 */
+    max-width: 240px;
+  }
+  .ctxcoord {
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    color: #5d7486;
+    padding: 2px 4px 4px;
+    border-bottom: 1px solid #16222d;
+    margin-bottom: 4px;
+  }
+  .ctxalt {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px 5px;
+    color: #8aa4bb;
+  }
+  .ctxalt input {
+    width: 4.2rem;
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+  .ctxalt .unit {
+    font-size: 9px;
+    color: #5d7486;
+  }
+  .ctxitem {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    color: #c9d7e2;
+    font-size: 11px;
+    padding: 4px 6px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .ctxitem:hover:not(:disabled) {
+    background: #16222e;
+  }
+  .ctxitem:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .ctxitem.primary {
+    color: #79c0ff;
+    font-weight: 600;
+  }
+  .ctxnote {
+    font-size: 10px;
+    color: #ffb020;
+    padding: 4px 6px 2px;
+    line-height: 1.5;
+    border-top: 1px solid #16222d;
+    margin-top: 3px;
+  }
   .cw {
     flex: 1 1 auto;
     min-height: 0;

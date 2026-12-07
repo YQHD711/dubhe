@@ -42,6 +42,20 @@ export const commandState = {
 
 let transport: ((text: string) => boolean) | null = null;
 
+/**
+ * 发送一条**自定义**控制帧（不是 `COMMAND_LONG`）。
+ *
+ * 为什么需要：`COMMAND_LONG` 是排队 + 等 ACK 的语义，而有些帧不是命令——
+ * 比如 `guided.goto`（位置目标）和 `manual.control`（杆量流）。
+ * 把它们塞进命令队列会让「命令在途」的判定被这些流污染。
+ *
+ * 返回 false 表示没有可用链路（调用方据此提示用户，不要假装成功）。
+ */
+export function sendRawFrame(frame: Record<string, unknown>): boolean {
+  if (transport === null) return false;
+  return transport(JSON.stringify(frame));
+}
+
 export function setCommandTransport(fn: ((text: string) => boolean) | null): void {
   transport = fn;
 }
