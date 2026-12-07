@@ -118,26 +118,51 @@ function collectFromDefs() {
   return { names: out, panels };
 }
 
+/**
+ * **已知存在、但本机导出的清单里没有**的参数。
+ *
+ * 这类参数的共同点是「按配置动态生成」——飞控上没有对应的硬件或没启用某项功能时，
+ * 固件根本不生成它们，所以从真机导出的清单里自然查不到。
+ *
+ * 加进这张表必须**写明为什么它不出现在清单里**，否则就成了给「凭记忆写参数名」开后门。
+ */
+const KNOWN_NOT_IN_DUMP = new Map([
+  //
+  // PX4 的 MAVLink 串口配置：`MAV_n_MODE` / `MAV_n_RATE` / `MAV_n_FORWARD`
+  // **只为「已启用的串口」生成**——MAV_INSTANCE 的存在条件是 `MAV_n_CONFIG != 0`。
+  // 导出清单的那台飞控 `MAV_0/1/2_CONFIG` 全是 0，所以这三个口一个都没生成。
+  // 依据：PX4 参数参考里 Mode/Rate 明确属于 MAVLink 实例参数组。
+  ['MAV_0_MODE', 'MAVLink 串口 0 未启用，PX4 不生成该实例的 MODE 参数'],
+  ['MAV_0_RATE', 'MAVLink 串口 0 未启用，PX4 不生成该实例的 RATE 参数'],
+  ['MAV_0_FORWARD', 'MAVLink 串口 0 未启用，PX4 不生成该实例的 FORWARD 参数'],
+  ['MAV_1_MODE', 'MAVLink 串口 1 未启用'],
+  ['MAV_1_RATE', 'MAVLink 串口 1 未启用'],
+  ['MAV_1_FORWARD', 'MAVLink 串口 1 未启用'],
+  ['MAV_2_MODE', 'MAVLink 串口 2 未启用'],
+  ['MAV_2_RATE', 'MAVLink 串口 2 未启用'],
+  ['MAV_2_FORWARD', 'MAVLink 串口 2 未启用']
+]);
+
 test('paramNames.ts 里所有 PX4 参数名都存在于 px4-params-1.18.txt', () => {
   const known = knownNames();
   const names = collectFromTables();
   assert.ok(names.length > 0, '一个 PX4 参数名都没收集到，测试本身就失效了');
-  const bad = names.filter((n) => !known.has(n.name));
+  const bad = names.filter((n) => !known.has(n.name) && !KNOWN_NOT_IN_DUMP.has(n.name));
   assert.deepEqual(
     bad.map((n) => n.where + ' → ' + n.name),
     [],
-    '下面这些参数名不在 data/px4-params-1.18.txt 里（别凭记忆写参数名）'
+    '下面这些参数名不在 data/px4-params-1.18.txt 里（别凭记忆写参数名；确属「按配置生成」的请加进 KNOWN_NOT_IN_DUMP 并写明理由）'
   );
 });
 
 test('defs/*.json 的 px4Groups 里所有参数名都存在', () => {
   const known = knownNames();
   const { names } = collectFromDefs();
-  const bad = names.filter((n) => !known.has(n.name));
+  const bad = names.filter((n) => !known.has(n.name) && !KNOWN_NOT_IN_DUMP.has(n.name));
   assert.deepEqual(
     bad.map((n) => n.where + ' → ' + n.name),
     [],
-    '下面这些 px4Groups 里的参数名不在 data/px4-params-1.18.txt 里'
+    '下面这些 px4Groups 里的参数名不在 data/px4-params-1.18.txt 里（确属「按配置生成」的请加进 KNOWN_NOT_IN_DUMP 并写明理由）'
   );
 });
 

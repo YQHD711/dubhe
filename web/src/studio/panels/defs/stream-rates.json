@@ -2,13 +2,20 @@
   "id": "stream-rates",
   "title": "消息流速率",
   "vehicle": "ArduCopter",
-  "danger": "把流速率调太高会打满数传带宽，导致姿态数据延迟——看起来像飞控卡顿，实际是链路堵了。调完在地面看一遍 MAVLink 检查器的实际频率。",
+  "danger": "PX4 的流速率由**串口实例**决定，不是全局参数。出厂默认三个 MAVLink 串口都没启用（MAV_n_CONFIG = 0），所以这页可能一条参数都读不到——那不是 bug，是没配串口。配了串口之后 PX4 才会生成对应的 MODE/RATE 参数，且**改了要重启飞控**才生效。",
   "note": "SRx_* 里的 x 是**串口编号**，不是通道号。SR0 对应 SERIAL0（USB），SR1 对应 SERIAL1（通常是数传）。单位是 Hz，0 = 不发。",
   "groups": [
     {
       "title": "数传（SR1）主通道",
       "items": [
-        { "param": "SR1_POSITION", "type": "number", "unit": "Hz", "min": 0, "max": 50, "help": "位置相关消息组" },
+        {
+          "param": "SR1_POSITION",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "位置相关消息组"
+        },
         {
           "param": "SR1_EXTRA1",
           "type": "number",
@@ -17,8 +24,21 @@
           "max": 50,
           "help": "姿态/航向（曲线面板最常用）"
         },
-        { "param": "SR1_EXTRA2", "type": "number", "unit": "Hz", "min": 0, "max": 50, "help": "VFR_HUD/电池等" },
-        { "param": "SR1_EXTRA3", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
+        {
+          "param": "SR1_EXTRA2",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "VFR_HUD/电池等"
+        },
+        {
+          "param": "SR1_EXTRA3",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
         {
           "param": "SR1_RC_CHAN",
           "type": "number",
@@ -27,25 +47,211 @@
           "max": 50,
           "help": "遥控通道（遥控面板需要）"
         },
-        { "param": "SR1_PARAMS", "type": "number", "unit": "Hz", "min": 0, "max": 50, "help": "参数变化通知" }
+        {
+          "param": "SR1_PARAMS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "参数变化通知"
+        }
       ]
     },
     {
       "title": "数传（SR1）其余",
       "items": [
-        { "param": "SR1_RAW_SENS", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
-        { "param": "SR1_RAW_CTRL", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
-        { "param": "SR1_EXT_STAT", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
-        { "param": "SR1_ADSB", "type": "number", "unit": "Hz", "min": 0, "max": 50 }
+        {
+          "param": "SR1_RAW_SENS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
+        {
+          "param": "SR1_RAW_CTRL",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
+        {
+          "param": "SR1_EXT_STAT",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
+        {
+          "param": "SR1_ADSB",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        }
       ]
     },
     {
       "title": "USB（SR0）",
       "items": [
-        { "param": "SR0_POSITION", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
-        { "param": "SR0_EXTRA1", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
-        { "param": "SR0_EXTRA2", "type": "number", "unit": "Hz", "min": 0, "max": 50 },
-        { "param": "SR0_RC_CHAN", "type": "number", "unit": "Hz", "min": 0, "max": 50 }
+        {
+          "param": "SR0_POSITION",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
+        {
+          "param": "SR0_EXTRA1",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
+        {
+          "param": "SR0_EXTRA2",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        },
+        {
+          "param": "SR0_RC_CHAN",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50
+        }
+      ]
+    }
+  ],
+  "px4Note": "PX4 用 MAV_n_MODE + MAV_n_RATE 控制每个 MAVLink 串口的发送速率，不是 SRn_*。\n\n**这两个参数只为「已启用的串口」生成**：MAV_INSTANCE 只有在你把某个串口的\nMAV_n_CONFIG 设成具体端口之后才会出现。出厂默认 0（未启用），所以很多飞控上\n一条都读不到——那不是 bug，是没配串口。\n\nMAV_n_MODE 是预设档（Normal / Onboard / Config / Minimal …），\nMAV_n_RATE 是字节率上限（B/s，0 = 用该档的默认值）。\n改了之后要重启飞控才生效（这两个参数是启动时读的）。",
+  "px4Groups": [
+    {
+      "title": "MAVLink 串口 0",
+      "items": [
+        {
+          "param": "MAV_0_CONFIG",
+          "type": "number",
+          "min": 0,
+          "max": 255,
+          "help": "绑定到哪个串口（0 = 未启用）。改这个之后才会出现 MODE/RATE"
+        },
+        {
+          "param": "MAV_0_MODE",
+          "type": "number",
+          "min": 0,
+          "max": 6,
+          "help": "预设档：0 常规 / 1 机载 / 2 配置 / 3 最小 / 4 外部视觉 / 5 机载低带宽 / 6 Iridium"
+        },
+        {
+          "param": "MAV_0_RATE",
+          "type": "number",
+          "unit": "B/s",
+          "min": 0,
+          "max": 1000000,
+          "help": "字节率上限；0 = 用该档的默认值"
+        },
+        {
+          "param": "MAV_0_FORWARD",
+          "type": "bool",
+          "help": "是否转发其他 MAVLink 设备的消息"
+        }
+      ]
+    },
+    {
+      "title": "MAVLink 串口 1",
+      "items": [
+        {
+          "param": "MAV_1_CONFIG",
+          "type": "number",
+          "min": 0,
+          "max": 255,
+          "help": "绑定到哪个串口（0 = 未启用）"
+        },
+        {
+          "param": "MAV_1_MODE",
+          "type": "number",
+          "min": 0,
+          "max": 6,
+          "help": "预设档：0 常规 / 1 机载 / 2 配置 / 3 最小 / 4 外部视觉 / 5 机载低带宽 / 6 Iridium"
+        },
+        {
+          "param": "MAV_1_RATE",
+          "type": "number",
+          "unit": "B/s",
+          "min": 0,
+          "max": 1000000,
+          "help": "字节率上限；0 = 用该档的默认值"
+        },
+        {
+          "param": "MAV_1_FORWARD",
+          "type": "bool",
+          "help": "是否转发其他 MAVLink 设备的消息"
+        }
+      ]
+    },
+    {
+      "title": "MAVLink 串口 2",
+      "items": [
+        {
+          "param": "MAV_2_CONFIG",
+          "type": "number",
+          "min": 0,
+          "max": 255,
+          "help": "绑定到哪个串口（0 = 未启用）"
+        },
+        {
+          "param": "MAV_2_MODE",
+          "type": "number",
+          "min": 0,
+          "max": 6,
+          "help": "预设档"
+        },
+        {
+          "param": "MAV_2_RATE",
+          "type": "number",
+          "unit": "B/s",
+          "min": 0,
+          "max": 1000000,
+          "help": "字节率上限；0 = 用该档的默认值"
+        },
+        {
+          "param": "MAV_2_FORWARD",
+          "type": "bool",
+          "help": "是否转发其他 MAVLink 设备的消息"
+        }
+      ]
+    },
+    {
+      "title": "链路通用",
+      "items": [
+        {
+          "param": "MAV_PROTO_VER",
+          "type": "number",
+          "min": 0,
+          "max": 2,
+          "help": "偏好的 MAVLink 版本：0 自动 / 1 v1 / 2 v2"
+        },
+        {
+          "param": "MAV_RADIO_TOUT",
+          "type": "number",
+          "unit": "s",
+          "min": 1,
+          "max": 60,
+          "help": "数传链路静默超时"
+        },
+        {
+          "param": "MAV_HB_FORW_EN",
+          "type": "bool",
+          "help": "是否转发心跳"
+        },
+        {
+          "param": "MAV_TYPE",
+          "type": "number",
+          "min": 0,
+          "max": 100,
+          "help": "对外宣告的机型（HEARTBEAT.type）"
+        }
       ]
     }
   ]

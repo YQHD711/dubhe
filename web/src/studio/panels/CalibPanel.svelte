@@ -13,6 +13,11 @@
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
+  //
+  // 引导面板：它们各自是自包含的（有自己的「开始校准」按钮、STATUSTEXT 解析、
+  // 姿态/覆盖绘制）。这里只做入口，点开就展开，不重复实现一遍。
+  import AccelCalibPanel from './AccelCalibPanel.svelte';
+  import CompassCalibPanel from './CompassCalibPanel.svelte';
 
   const REFRESH_MS = 400;
 
@@ -154,6 +159,13 @@
   let busy = $state(false);
   let lastText = $state('');
   let lastCmd = $state(-1);
+  /**
+   * 当前展开的引导：'' 表示都收起。
+   *
+   * 为什么折叠而不是常驻：这个面板是「状态总览」，四项常驻展开会把列表挤没；
+   * 用户来这里是先看「哪些没校准」，只有要动手的那一项才需要引导。
+   */
+  let guide = $state<'' | 'accel' | 'compass'>('');
 
   function refresh(): void {
     px4 = isPx4(readAutopilot());
@@ -237,11 +249,32 @@
           <span class="tag bad">未校准</span>
         {/if}
         <span class="grow"></span>
-        <button class="tb" disabled={busy || src === undefined} onclick={() => trigger(it)}> 开始校准 </button>
+        {#if it.key === 'accel' || it.key === 'compass'}
+          <!--
+            这两项有专门的引导面板（六面姿态 / 半球覆盖）。
+            按钮变成「打开引导」，点开在下方展开——**不在这一行直接发命令**，
+            因为校准是飞控主导的多步流程，没有引导用户不知道下一步该干什么。
+          -->
+          <button
+            class="tb"
+            class:on={guide === it.key}
+            disabled={src === undefined}
+            onclick={() => (guide = guide === it.key ? '' : (it.key as 'accel' | 'compass'))}
+          >
+            {guide === it.key ? '收起引导' : '打开引导'}
+          </button>
+        {:else}
+          <button class="tb" disabled={busy || src === undefined} onclick={() => trigger(it)}>开始校准</button>
+        {/if}
       </div>
       <div class="phys">⚠ {src === undefined ? it.physical : src.physical}</div>
       {#if src !== undefined && lastCmd === src.cmd && lastText !== ''}
         <div class="res">{lastText}</div>
+      {/if}
+      {#if guide === it.key && it.key === 'accel'}
+        <div class="guide"><AccelCalibPanel /></div>
+      {:else if guide === it.key && it.key === 'compass'}
+        <div class="guide"><CompassCalibPanel /></div>
       {/if}
     </div>
   {/each}
@@ -274,6 +307,26 @@
   .dim {
     color: #5d7486;
     font-size: 11px;
+  }
+  /* 按钮的「当前展开」态 */
+  .tb.on {
+    background: #1b3550;
+    color: #cfe3f5;
+    border-color: #2f557f;
+  }
+  /*
+    展开的引导面板。
+    它原本是独立面板（高度 100%），嵌进来要给个固定高度——
+    否则子面板的 100% 会塌成 0。
+    420px 是量出来的：够放下那个 3D 立方体 + 六个方向的按钮行。
+  */
+  .guide {
+    height: 420px;
+    min-height: 320px;
+    margin-top: 6px;
+    border: 1px solid #16222d;
+    border-radius: 4px;
+    overflow: hidden;
   }
   .item {
     background: #0b131a;
