@@ -30,6 +30,7 @@ import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
 import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
 import PreflightPanel from './panels/PreflightPanel.svelte';
+import AccelCalibPanel from './panels/AccelCalibPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -108,6 +109,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与载荷',
     description: 'FENCE_ENABLE/TYPE/ACTION/RADIUS/ALT_MAX/MARGIN（圆形+高度，不含多边形）'
+  },
+  {
+    type: 'accelcal',
+    title: '加速度计校准',
+    defaultConfig: {},
+    component: AccelCalibPanel as unknown as Component<PanelProps>,
+    highFrequency: true,
+    group: '传感器与调校',
+    description: '六面引导 + 立方体姿态可视化；从 STATUSTEXT 解析飞控当前要求'
   },
   {
     type: 'calib',
