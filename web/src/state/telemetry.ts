@@ -154,6 +154,28 @@ export function get(): Float32Array {
 }
 
 /** 解码写入端。只给 decode 路径用 */
+/**
+ * 调试钩子：让 CDP 探针能注入一帧遥测。
+ *
+ * **为什么需要**：验证「接 PX4 时参数面板显示警告条」这类分支，
+ * 要么有 PX4 真机/SITL，要么能伪造一帧 `autopilot=12`。前者我们没有。
+ *
+ * 与 `__rgcsMap` 同一条约定：只在 window 上挂一个只读引用，
+ * 不改变任何生产行为，也不提供写 snapshot 的入口（只能写**写入缓冲**，
+ * 和真实解码路径完全一样，所以测到的就是真实路径）。
+ */
+(globalThis as unknown as Record<string, unknown>).__rgcsTel = {
+  getWriteBuffer,
+  commit,
+  /** 便捷：直接按字段 id 写一个值（探针用，免得手算索引） */
+  poke(id: number, value: number): void {
+    const b = getWriteBuffer();
+    b[id] = value;
+    dirty[id] = 1;
+    commit();
+  }
+};
+
 export function getWriteBuffer(): Float32Array {
   return values;
 }
