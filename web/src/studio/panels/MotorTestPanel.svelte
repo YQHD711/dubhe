@@ -78,23 +78,9 @@
     不存在我们二次翻译的问题。
   -->
   <ArduPilotOnly
-    what="ArduCopter 的电机编号顺序（A/B/C/D = 右前/左后/左前/右后）"
-    alt="QGC 的 Actuators 页有 PX4 自己的电机测试（逐个点转），它用的是飞控报告的真实混控顺序。"
+    what="ArduCopter 的电机编号顺序（A/B/C/D）"
+    alt="用 QGC 的 Actuators 页（它按飞控报告的真实混控顺序逐个点转）。"
   />
-  <div class="px4why">
-    <b>为什么这个面板不做 PX4 版</b>
-    <ul>
-      <li>
-        PX4 的 Motor1..N 顺序由机型/混控（SYS_AUTOSTART 选中的 mixer）决定，<strong>不是固定的四轴 A/B/C/D</strong>：
-        同一个 Motor 2 在四轴、六轴、Y6 上是不同的物理位置。
-      </li>
-      <li>
-        <code>DO_MOTOR_TEST</code> 的 param1 在 MAVLink 里是「motor number」，但 PX4 是否按 mixer 序号解释、 param4
-        的测试类型是否支持，<strong>我们没在真机上验证过</strong>。
-      </li>
-      <li>猜错顺序的后果是「照着界面确认了错误的电机转向」—— 装机阶段最容易在这里出事，比少一个面板严重得多。</li>
-    </ul>
-  </div>
 {:else}
   <div class="mt">
     <div class="hdr"><b>电机测试</b><span class="dim">DO_MOTOR_TEST (209)</span></div>
@@ -156,32 +142,6 @@
 {/if}
 
 <style>
-  .px4why {
-    margin: 8px;
-    background: #0d1a22;
-    border: 1px solid #16222d;
-    border-radius: 4px;
-    padding: 8px 10px;
-    font-size: 10px;
-    line-height: 1.7;
-    color: #9fb4c7;
-  }
-  .px4why b {
-    color: #d8e6f2;
-    display: block;
-    margin-bottom: 3px;
-  }
-  .px4why ul {
-    margin: 0;
-    padding-left: 16px;
-  }
-  .px4why code {
-    font-family: ui-monospace, monospace;
-    background: #1a1408;
-    color: #ffb020;
-    padding: 0 3px;
-    border-radius: 2px;
-  }
   .mt {
     height: 100%;
     overflow: auto;

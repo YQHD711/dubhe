@@ -213,6 +213,28 @@ pub fn progress_frame(p: &ParamsProgress) -> Value {
 ///
 /// 字段全是**观测值**，不含任何推断：`fw_count` 是飞控报了多少个参数，
 /// `matched` 是其中多少个在 pdef 里能查到元数据。
+///
+/// `params.meta-source` 帧：当前在用的是哪一份参数表。
+///
+/// ## 为什么要有这个帧
+///
+/// 两个固件用**两套完全不同的文件**：
+///   ArduPilot  `data/apm.pdef.xml`
+///   PX4        `data/px4-parameters.xml`（v3 格式，与 QGC 用的是同一份）
+///
+/// 用户看到参数面板里没有人类名时，第一反应是「功能坏了」——
+/// 实际上是「这份元数据没覆盖这个固件」。把来源与版本摆在界面上，
+/// 这个问题就变成「我该更新哪份文件」。
+pub fn meta_source_frame(s: &params::MetaSourceInfo) -> Value {
+    json!({
+        "type": "params.meta-source",
+        "label": s.label,
+        "version": s.version,
+        "count": s.count,
+        "path": s.path,
+    })
+}
+
 pub fn coverage_frame(c: &PdefCoverage) -> Value {
     json!({
         "type": "params.coverage",
@@ -282,6 +304,9 @@ pub async fn stream_list(socket: &mut WebSocket, handle: &ParamsHandle) -> Resul
     // 这一帧里的 fw_count 才和客户端**刚收到的值**是同一批数据的口径。
     // （参数还在陆续到达时这里会是部分统计，随后由 1 Hz 的进度帧持续刷新。）
     send_json(socket, &coverage_frame(&handle.coverage())).await?;
+
+    // 元数据来源（哪一份文件、什么版本、多少条）——见 `meta_source_frame` 的说明
+    send_json(socket, &meta_source_frame(&handle.meta_source())).await?;
 
     send_json(socket, &progress_frame(&handle.progress())).await?;
     Ok(())

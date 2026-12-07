@@ -24,12 +24,16 @@
 mod handle;
 mod meta;
 mod pdef;
+mod px4;
 mod service;
 mod value;
 
-pub use handle::{ParamValue, ParamsHandle, ParamsProgress, PdefCoverage};
+pub use handle::{
+    MetaSource, MetaSourceInfo, ParamValue, ParamsHandle, ParamsProgress, PdefCoverage,
+};
 pub use meta::{IndexStats, ParamIndex, ParamMeta, ParamRange, UserLevel};
 pub use pdef::{load_pdef_file, parse_pdef_str};
+pub use px4::{Px4Meta, load_px4_meta_file, parse_px4_meta_str};
 pub use service::{
     Clock, FetchConfig, IncomingParam, ManualClock, ParamRequest, ParamService, ParamStage,
     ParamType, SystemClock,

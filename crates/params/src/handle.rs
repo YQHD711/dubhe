@@ -119,8 +119,47 @@ impl PdefCoverage {
     }
 }
 
+/// 参数元数据的来源。
+///
+/// 两个固件的参数表**是两份完全不同的文件**：
+///   ArduPilot  `data/apm.pdef.xml`（pdef 格式）
+///   PX4        `data/px4-parameters.xml`（v3 格式，与 QGC 用的是同一份）
+///
+/// 名字有重叠（实测 48 个），但语义不同，所以**按固件选，不合并**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetaSource {
+    /// ArduPilot pdef
+    ArduPilot,
+    /// PX4 parameters.xml
+    Px4,
+}
+
+/// 一份元数据源的描述（给 `params.meta-source` 帧用）。
+#[derive(Debug, Clone)]
+pub struct MetaSourceInfo {
+    /// 来源名（`ArduPilot pdef` / `PX4 parameters.xml`）
+    pub label: String,
+    /// 版本（PX4 有；pdef 文件里没写版本，给空串）
+    pub version: String,
+    /// 参数条数
+    pub count: usize,
+    /// 文件路径（展示用，便于用户确认自己在用哪一份）
+    pub path: String,
+}
+
 struct Inner {
     meta: Arc<ParamIndex>,
+    /// PX4 的元数据（没加载就是 None）。
+    ///
+    /// **存两份而不是按固件加载一次**：固件识别发生在链路建立之后，
+    /// 而元数据在启动时就加载好了；等到知道固件再回头加载要多一次文件 IO。
+    px4: Option<Arc<ParamIndex>>,
+    /// 当前该用哪份（由 `set_meta_source` 设置，默认 ArduPilot）
+    source: AtomicU8,
+    /// 两份来源的描述（ArduPilot 在前）
+    pdef_path: String,
+    px4_path: String,
+    px4_version: String,
     values: Mutex<HashMap<String, ParamValue>>,
     received: AtomicU64,
     total: AtomicU64,
@@ -171,9 +210,33 @@ impl std::fmt::Debug for ParamsHandle {
 impl ParamsHandle {
     /// 用 pdef 索引建句柄（gcsd 启动时建一次，然后 clone 给链路任务与 server）。
     pub fn new(meta: Arc<ParamIndex>) -> Self {
+        Self::with_px4(meta, None, String::new(), String::new())
+    }
+
+    ///
+    /// 同时带上一份 PX4 元数据。
+    ///
+    /// `pdef_path` / `px4_path` 只用于展示（`params.meta-source` 帧），
+    /// 让用户能确认自己手上用的是哪两份文件。
+    pub fn with_px4(
+        meta: Arc<ParamIndex>,
+        px4: Option<Arc<ParamIndex>>,
+        pdef_path: String,
+        px4_version: String,
+    ) -> Self {
+        let px4_path = if px4.is_some() {
+            "data/px4-parameters.xml".to_string()
+        } else {
+            String::new()
+        };
         Self {
             inner: Arc::new(Inner {
                 meta,
+                px4,
+                source: AtomicU8::new(0),
+                pdef_path,
+                px4_path,
+                px4_version,
                 values: Mutex::new(HashMap::new()),
                 received: AtomicU64::new(0),
                 total: AtomicU64::new(0),
@@ -184,9 +247,53 @@ impl ParamsHandle {
         }
     }
 
-    /// 元数据索引（`Arc` 克隆，零拷贝）。
+    /// 切换元数据来源（固件识别出来后调用）。0 = ArduPilot，12 = PX4。
+    ///
+    /// 没有 PX4 元数据时**不切换**——宁可用错的元数据（至少名字能对上）
+    /// 也不要什么都不给。
+    pub fn set_autopilot(&self, autopilot: u8) {
+        let want = if autopilot == 12 && self.inner.px4.is_some() {
+            1u8
+        } else {
+            0u8
+        };
+        self.inner.source.store(want, Ordering::Relaxed);
+    }
+
+    /// 当前生效的元数据索引。
+    fn active_meta(&self) -> &Arc<ParamIndex> {
+        if self.inner.source.load(Ordering::Relaxed) == 1
+            && let Some(px4) = &self.inner.px4
+        {
+            return px4;
+        }
+        &self.inner.meta
+    }
+
+    /// 当前元数据来源的描述（`params.meta-source` 帧）。
+    pub fn meta_source(&self) -> MetaSourceInfo {
+        let px4 = self.inner.source.load(Ordering::Relaxed) == 1;
+        if px4 && self.inner.px4.is_some() {
+            MetaSourceInfo {
+                label: "PX4 parameters.xml".into(),
+                version: self.inner.px4_version.clone(),
+                count: self.inner.px4.as_ref().map(|p| p.len()).unwrap_or(0),
+                path: self.inner.px4_path.clone(),
+            }
+        } else {
+            MetaSourceInfo {
+                label: "ArduPilot pdef".into(),
+                // pdef 文件里没有版本号，只有参数定义
+                version: String::new(),
+                count: self.inner.meta.len(),
+                path: self.inner.pdef_path.clone(),
+            }
+        }
+    }
+
+    /// 元数据索引（`Arc` 克隆，零拷贝）。**返回当前生效的那份**（按固件）。
     pub fn snapshot_meta(&self) -> Arc<ParamIndex> {
-        self.inner.meta.clone()
+        self.active_meta().clone()
     }
 
     /// 服务端搜索（`proto/params.md` §3.5：搜索在服务端做）。
@@ -211,10 +318,9 @@ impl ParamsHandle {
         }
         let ql = q.trim().to_lowercase();
 
-        // pdef 的命中（可能带完整元数据）
+        // 当前固件那份元数据的命中（可能带完整元数据）
         let mut out: Vec<ParamMeta> = self
-            .inner
-            .meta
+            .active_meta()
             .search(q, limit)
             .into_iter()
             .cloned()
@@ -367,9 +473,9 @@ impl ParamsHandle {
             .store(stage_to_u8(progress.stage), Ordering::Relaxed);
     }
 
-    /// pdef 元数据条数（`params.list` 分页时用）。
+    /// 当前生效元数据的条数（`params.list` 分页时用）。
     pub fn meta_len(&self) -> usize {
-        self.inner.meta.len()
+        self.active_meta().len()
     }
 
     /// pdef 与飞控实际参数表的匹配度（见 [`PdefCoverage`] 的说明）。
@@ -382,7 +488,9 @@ impl ParamsHandle {
     /// **锁的粒度**：只在这一瞬间拿 `values` 的读锁，算完立刻释放；
     /// 采样列表按名字排序后取，同一份数据每次输出完全一致（可复现）。
     pub fn coverage(&self) -> PdefCoverage {
-        let meta = &self.inner.meta;
+        // 按当前固件那份元数据算。PX4 下 pdef 的 4691 条与飞控的 1200 条几乎不重合，
+        // 用错的那份会报出 4% 这种吓人但没有意义的覆盖率。
+        let meta = self.active_meta();
         let guard = match self.inner.values.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),

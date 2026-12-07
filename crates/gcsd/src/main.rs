@@ -65,6 +65,15 @@ struct Args {
     /// 参数元数据 pdef.xml 路径（默认 data/apm.pdef.xml，ArduPilot 官方参数文档）
     #[arg(long, value_name = "PATH", default_value = "data/apm.pdef.xml")]
     pdef: PathBuf,
+
+    ///
+    /// PX4 参数表路径（默认 data/px4-parameters.xml）。
+    ///
+    /// 与 `--pdef` 是两套独立的文件，两份都加载、按固件选一份用。
+    /// **QGC 用的也是同样的文件**（它缓存在 `<UserData>/ParameterFactMetaData.xml`）——
+    /// PX4 固件不通过 MAVLink 发送参数元数据，所以这份文件是唯一来源。
+    #[arg(long, value_name = "PATH", default_value = "data/px4-parameters.xml")]
+    px4_meta: PathBuf,
 }
 
 #[tokio::main]
@@ -95,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
         foxglove_listen: args.foxglove_listen,
         no_params: args.no_params,
         pdef: args.pdef,
+        px4_meta: args.px4_meta,
     })
     .await
 }

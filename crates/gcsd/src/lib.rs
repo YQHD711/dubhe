@@ -54,6 +54,12 @@ pub struct RunConfig {
     pub foxglove_listen: Option<SocketAddr>,
     pub no_params: bool,
     pub pdef: PathBuf,
+    ///
+    /// PX4 的参数表（`data/px4-parameters.xml`，v3 格式）。
+    ///
+    /// 与 `pdef` 是**两套独立的文件**：pdef 是 ArduPilot 的，这份是 PX4 的。
+    /// 两份都在启动时加载，固件识别出来后按固件选一份用。
+    pub px4_meta: PathBuf,
 }
 
 /// 初始化日志（只在第一次调用时生效；嵌入方可以先自己初始化）。
@@ -92,7 +98,44 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     } else {
         match params::load_pdef_file(&args.pdef) {
             Ok(idx) => {
-                let handle = params::ParamsHandle::new(Arc::new(idx));
+                //
+                // **同时加载 PX4 的参数表。**
+                //
+                // 两份表是两套完全不同的文件：
+                //   ArduPilot  data/apm.pdef.xml（pdef 格式）
+                //   PX4        data/px4-parameters.xml（v3 格式，与 QGC 用的是同一份）
+                //
+                // 名字有 48 个重叠但语义不同，所以按固件选而不是合并。
+                // 固件号在链路建立后才知道，所以两份都在启动时加载好。
+                //
+                // PX4 那份缺失不算错误：没有它就用 pdef（至少名字能对上），
+                // 只是 PX4 上的人类名/单位/枚举会是空的。
+                let (px4_idx, px4_version) = match params::load_px4_meta_file(&args.px4_meta) {
+                    Ok(m) => {
+                        let label = m.version_label();
+                        info!(
+                            px4_meta = %args.px4_meta.display(),
+                            params = m.index.len(),
+                            version = %label,
+                            "PX4 参数元数据已加载"
+                        );
+                        (Some(Arc::new(m.index)), label)
+                    }
+                    Err(e) => {
+                        info!(
+                            error = %e,
+                            path = %args.px4_meta.display(),
+                            "未加载 PX4 参数元数据（只影响 PX4 固件的显示，ArduPilot 不受影响）"
+                        );
+                        (None, String::new())
+                    }
+                };
+                let handle = params::ParamsHandle::with_px4(
+                    Arc::new(idx),
+                    px4_idx,
+                    args.pdef.display().to_string(),
+                    px4_version,
+                );
                 info!(
                     pdef = %args.pdef.display(),
                     meta = handle.meta_len(),
@@ -710,7 +753,27 @@ async fn pump(
                         // 心跳带 autopilot / mavtype：版本号怎么解、固件叫什么名字，
                         // 全看这两个字段（ArduPilot 与 PX4 的 version 编码不同）。
                         if let MavMessage::HEARTBEAT(d) = &f.msg {
-                            vehicle_hb = Some((d.autopilot as u8, d.mavtype as u8));
+                            let ap = d.autopilot as u8;
+                            if vehicle_hb.map(|(p, _)| p) != Some(ap) {
+                                //
+                                // 固件号一变就切元数据源：PX4 用 `data/px4-parameters.xml`，
+                                // ArduPilot 用 `data/apm.pdef.xml`。
+                                //
+                                // 不在这里切的话，PX4 上参数面板会拿 pdef 的 4691 条
+                                // ArduPilot 参数当列表——名字一条都对不上，值全空。
+                                if let Some(h) = params_handle.as_ref() {
+                                    h.set_autopilot(ap);
+                                    let src = h.meta_source();
+                                    info!(
+                                        autopilot = ap,
+                                        source = %src.label,
+                                        version = %src.version,
+                                        count = src.count,
+                                        "参数元数据源已切换"
+                                    );
+                                }
+                            }
+                            vehicle_hb = Some((ap, d.mavtype as u8));
                         }
                         if let MavMessage::AUTOPILOT_VERSION(d) = &f.msg {
                             info!(
