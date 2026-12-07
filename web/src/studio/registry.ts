@@ -31,6 +31,13 @@ import WizardPanel from './panels/WizardPanel.svelte';
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
   config: Record<string, unknown>;
+  /**
+   * 本面板在布局里的 type（如 `def-rtl` / `map`）。
+   *
+   * 用途：让面板知道自己**是谁**。DSL 渲染器需要它——
+   * `def-*` 这类面板的定义由 type 决定，不该再给用户一个能改 `config.def` 的下拉。
+   */
+  panelType: string;
   editing: boolean;
   panelId: string;
   /**

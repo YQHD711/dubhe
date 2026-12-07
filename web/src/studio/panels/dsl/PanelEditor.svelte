@@ -36,9 +36,21 @@
     config: Record<string, unknown>;
     editing: boolean;
     panelId: string;
+    /** 布局里的面板类型（如 `def-rtl`）；决定定义是否可切换 */
+    panelType?: string;
     updateConfig?: (patch: Record<string, unknown>) => void;
   }
-  let { config, updateConfig }: Props = $props();
+  let { config, panelType = '', updateConfig }: Props = $props();
+
+  /**
+   * `def-xxx` 类型的面板，**定义由面板类型决定**，不该再给用户一个能改 def 的下拉。
+   *
+   * 之前两个下拉都能换定义：面板头部换类型（改 type+config）、
+   * 面板内部选定义（只改 config.def）——两者可以不一致，
+   * 表现就是"头部说返航行为、里面渲染消息流速率"。
+   * 现在内部那个下拉只在通用 `panel` 类型下出现。
+   */
+  const lockedDef = $derived(panelType.startsWith('def-'));
 
   // 只读一次 config（之后真相是组件状态 + updateConfig 回写），untrack 明确表达这个意图
   const initialDefId = untrack(() =>
@@ -428,11 +440,17 @@
 {:else}
   <div class="editor">
     <div class="tools">
-      <select class="defsel" onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
-        {#each ALL_DEFS as d (d.id)}
-          <option value={d.id} selected={d.id === defId}>{d.title}</option>
-        {/each}
-      </select>
+      {#if lockedDef}
+        <!-- def-xxx 类型的定义由面板类型决定，这里只显示名字不给改；
+             要换定义请用面板头部的「换面板类型」下拉。 -->
+        <span class="deflock">{def.title}</span>
+      {:else}
+        <select class="defsel" onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
+          {#each ALL_DEFS as d (d.id)}
+            <option value={d.id} selected={d.id === defId}>{d.title}</option>
+          {/each}
+        </select>
+      {/if}
       <span class="tag">{def.vehicle ?? '通用'}</span>
       <span class="grow"></span>
       <span class="dim">{def.id}.json · 声明式渲染，无一次性界面代码</span>
@@ -655,6 +673,14 @@
     padding: 3px 6px;
     border-bottom: 1px solid #101a24;
     flex: 0 0 auto;
+  }
+  .deflock {
+    font-size: 11px;
+    color: #c9d7e2;
+    padding: 2px 6px;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    background: #0a1218;
   }
   .defsel {
     font: inherit;

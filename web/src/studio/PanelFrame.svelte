@@ -7,7 +7,7 @@
    */
   import { onMount } from 'svelte';
   import type { PanelNode } from './types';
-  import { getPanel, PANELS, PANEL_GROUPS } from './registry';
+  import { getPanel, PANELS, PANEL_GROUPS, type PanelSpec } from './registry';
   import { readPanelFps } from './fpsBus';
 
   export interface PanelActions {
@@ -22,6 +22,25 @@
   let { node, editing, actions }: { node: PanelNode; editing: boolean; actions: PanelActions } = $props();
 
   const spec = $derived(getPanel(node.type));
+
+  /**
+   * 合并 defaultConfig 与 node.config，**并处理 `def-*` 面板的冲突**。
+   *
+   * 背景：`def-rtl` 这类面板靠 defaultConfig 指定子定义（`{def:'rtl'}`）。
+   * 但 PanelEditor 内部还有一个能写 `config.def` 的下拉，用户点了之后
+   * `node.config.def` 会变成别的值，而 `node.type` 仍是 `def-rtl`——
+   * 于是面板头部显示"返航行为"、内部却渲染"消息流速率"。
+   *
+   * 修法：**type 是 `def-xxx` 时，def 一律由 type 推导**，`node.config` 里的同名键被忽略。
+   * 这样即使旧布局里存了脏值，显示也永远与类型一致。
+   */
+  function mergedConfig(s: PanelSpec, n: PanelNode): Record<string, unknown> {
+    const merged = { ...s.defaultConfig, ...n.config };
+    if (n.type.startsWith('def-')) {
+      merged.def = n.type.slice(4);
+    }
+    return merged;
+  }
   const title = $derived(spec?.title ?? node.type);
 
   // 5 Hz 读一次 fps：这是低频读数字，不是把高频数据塞进响应式
@@ -103,9 +122,10 @@
         会把 undefined 传给面板，面板只能退回第一个定义（实测：失效保护显示成了空速计）。
       -->
       <Comp
-        config={{ ...spec.defaultConfig, ...node.config }}
+        config={mergedConfig(spec, node)}
         {editing}
         panelId={node.id}
+        panelType={node.type}
         updateConfig={(patch) => actions.changeConfig(node.id, patch)}
       />
     {/if}
