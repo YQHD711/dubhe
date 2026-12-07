@@ -210,14 +210,23 @@
     const lat = new Float64Array(n);
     const lon = new Float64Array(n);
     const alt = new Float32Array(n);
+    /**
+     * 哪些点真的要用坐标。
+     *
+     * DO_ 系动作（改变速/延时/设舵机…）的 lat/lon 是 0，
+     * 不告诉地图的话它会画在 (0,0)，连线甩到非洲西海岸。
+     */
+    const hasCoord = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const it = missionState.local[i]!;
+      const use = coordsUsed(it.command);
       lat[i] = it.lat;
       lon[i] = it.lon;
       alt[i] = it.alt;
+      hasCoord[i] = use.lat ? 1 : 0;
     }
     const home = missionState.remoteHome;
-    map.setMission(lat, lon, alt, n, home?.lat ?? Number.NaN, home?.lon ?? Number.NaN, home !== null);
+    map.setMission(lat, lon, alt, n, home?.lat ?? Number.NaN, home?.lon ?? Number.NaN, home !== null, hasCoord);
   }
 
   /** 列表里点一行：选中它，并让地图居中到该航点（MP 的交互习惯）。 */

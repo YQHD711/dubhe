@@ -105,7 +105,15 @@ export interface MapHandle {
     count: number,
     homeLat: number,
     homeLon: number,
-    hasHome: boolean
+    hasHome: boolean,
+    /**
+     * 每个点是否**使用坐标**（1 = 用，0 = 不用）。
+     *
+     * DO_ 系动作（改变速/延时/设舵机…）的 mission item 里 lat/lon 是 0，
+     * 但它们**不是航点**——画出来会在 (0,0)，连线会甩到非洲西海岸。
+     * 掩码缺省时全部视为的用坐标（保持老调用方的行为）。
+     */
+    hasCoord?: Uint8Array
   ): void;
   setSelected(seq: number): void;
   setEditEnabled(v: boolean): void;
@@ -216,6 +224,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   const missionLon = new Float64Array(MAX_MISSION);
   const missionAlt = new Float32Array(MAX_MISSION);
   let missionCount = 0;
+  /** 每个 mission item 是否使用坐标；全长 MAX_MISSION，避免每帧分配 */
+  const missionHasCoord = new Uint8Array(MAX_MISSION);
   let missionHomeLat = Number.NaN;
   let missionHomeLon = Number.NaN;
   let hasMissionHome = false;
@@ -385,6 +395,12 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.beginPath();
     let started = false;
     for (let i = 0; i < missionCount; i++) {
+      // 不用坐标的动作（改变速/延时…）**跳过但不打断连线**。
+      //
+      // 为什么不断开：飞控的执行顺序是「飞完 1 -> 在当前位置执行改变速 -> 飞 3」，
+      // 所以 1 和 3 之间**是有航路的**。断开成两段会让用户以为要分开飞两趟。
+      // 我们只是不能把这个点本身画到 (0,0) 上。
+      if (missionHasCoord[i] === 0) continue;
       const x = missionScr[i * 2]!;
       const y = missionScr[i * 2 + 1]!;
       if (!started) {
@@ -429,6 +445,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
     // 航点 + 编号（从 1 开始）
     for (let i = 0; i < missionCount; i++) {
+      // 不用坐标的动作没有位置可画；跳过标记但**编号仍然占位**（seq 不变）
+      if (missionHasCoord[i] === 0) continue;
       const x = missionScr[i * 2]!;
       const y = missionScr[i * 2 + 1]!;
       const seq = i + 1;
@@ -497,6 +515,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     let best = 0;
     let bestD = 16 * 16;
     for (let i = 0; i < missionCount; i++) {
+      if (missionHasCoord[i] === 0) continue;
       const dx = missionScr[i * 2]! - sx;
       const dy = missionScr[i * 2 + 1]! - sy;
       const d = dx * dx + dy * dy;
@@ -1143,12 +1162,19 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       count: number,
       homeLat: number,
       homeLon: number,
-      hasHome: boolean
+      hasHome: boolean,
+      hasCoord?: Uint8Array
     ) {
       const n = Math.min(count, MAX_MISSION);
       missionLat.set(lat.subarray(0, n));
       missionLon.set(lon.subarray(0, n));
       missionAlt.set(alt.subarray(0, n));
+      // 掩码缺省 = 全部用坐标（老调用方行为不变）
+      if (hasCoord === undefined) {
+        missionHasCoord.fill(1, 0, n);
+      } else {
+        missionHasCoord.set(hasCoord.subarray(0, n));
+      }
       missionCount = n;
       missionHomeLat = homeLat;
       missionHomeLon = homeLon;
