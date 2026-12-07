@@ -76,7 +76,16 @@ export const CMD_NAMES: Record<number, string> = {
   21: '降落',
   22: '起飞',
   82: '样条航点',
-  177: '跳转'
+  177: '跳转',
+  // ---- 以下是不带坐标的动作（DO_ 系）----
+  // 它们与航点共用同一份 mission item 列表，飞控按顺序执行。
+  93: '延时',
+  112: '延时(直到)',
+  178: '改变速',
+  181: '设 Relay',
+  183: '设舵机',
+  200: '拍照',
+  206: '设相机模式'
 };
 
 /**
@@ -109,7 +118,15 @@ export const PARAM_LABELS: Record<number, [string, string, string, string]> = {
   21: ['', '', '', ''],
   22: ['最小俯仰(°)', '', '', ''],
   82: ['停留(秒)', '接受半径(m)', '过点朝向(°)', ''],
-  177: ['跳转目标 seq', '', '', '']
+  177: ['跳转目标 seq', '重复次数', '', ''],
+  // ---- DO_ 系：param 含义来自 MAV_CMD 定义，写错了飞控照收不误 ----
+  93: ['延时(秒)', '', '', ''],
+  112: ['延时(秒)', '用时(秒)', '', ''],
+  178: ['速度(m/s)', '速度类型(-1=默认 0=空速 1=地速)', '', ''],
+  181: ['Relay 号(0 基)', '通断(0/1)', '', ''],
+  183: ['通道号(1 基)', 'PWM(800-2200)', '', ''],
+  200: ['', '', '', ''],
+  206: ['相机模式', '', '', '']
 };
 
 export function paramLabels(command: number): [string, string, string, string] {
@@ -129,12 +146,34 @@ export function paramLabels(command: number): [string, string, string, string] {
  * 为什么要在 UI 上禁掉：不禁的话用户会改经纬度、发现飞机没去，
  * 然后怀疑是地面站没写进去 —— 实际是飞控根本不看这两个字段。
  */
+/**
+ * 动作分组。UI 用两级下拉：先选类别再选具体动作，
+ * 一次列出十几种命令用户会挑花眼。
+ */
+export const ACTION_GROUPS: { label: string; commands: number[] }[] = [
+  { label: '飞行', commands: [16, 82, 22, 17, 18, 19, 20, 21] },
+  { label: '流程', commands: [93, 112, 177] },
+  { label: '载荷', commands: [183, 181, 200, 206] },
+  { label: '速度', commands: [178] }
+];
+
 export function coordsUsed(command: number): { lat: boolean; lon: boolean; alt: boolean } {
   switch (command) {
+    // 这一组都不带坐标。DO_ 系动作（93/112/178/181/183/200/206）
+    // **飞控仍会读 item 里的 lat/lon**，所以上传时要填 0，
+    // 但界面上不该让用户以为要填坐标。
     case 20:
     case 21:
     case 177:
+    case 93:
+    case 112:
+    case 178:
+    case 181:
+    case 183:
+    case 200:
+    case 206: {
       return { lat: false, lon: false, alt: false };
+    }
     case 22:
       return { lat: false, lon: false, alt: true };
     default:
