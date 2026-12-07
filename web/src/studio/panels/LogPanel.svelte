@@ -18,6 +18,22 @@
   let plot: LogPlotHandle | null = null;
 
   let tab = $state<'files' | 'msgs'>('files');
+  /**
+   * 文件排序。
+   *
+   * 为什么需要：日志目录跑久了会有几十上百个文件，
+   * 默认顺序是后端 `readdir` 的原始顺序（不保证），
+   * 找"最近那次飞行"或"最大的那个"都要翻。
+   */
+  let sortBy = $state<'mtime' | 'size' | 'name'>('mtime');
+
+  /** mtime 是 Unix 秒；显示成 MM-DD HH:MM 就够了（日志不会跨年） */
+  function fmtDate(t: number): string {
+    if (!Number.isFinite(t) || t <= 0) return '';
+    const d = new Date(t * 1000);
+    const p2 = (n: number): string => String(n).padStart(2, '0');
+    return p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
   let fps = $state(0);
   let drawMs = $state(0);
   let shownPoints = $state(0);
@@ -42,6 +58,16 @@
     seriesMs: 0,
     downsampled: false,
     seriesCount: 0
+  });
+
+  const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
+
+  const sortedFiles = $derived.by(() => {
+    const arr = [...snap.files];
+    if (sortBy === 'mtime') arr.sort((a, b) => b.mtime - a.mtime);
+    else if (sortBy === 'size') arr.sort((a, b) => b.size - a.size);
+    else arr.sort((a, b) => a.name.localeCompare(b.name));
+    return arr;
   });
 
   function refresh(): void {
@@ -168,7 +194,14 @@
         {#if snap.files.length === 0}
           <div class="empty">日志目录里没有可解析的文件</div>
         {/if}
-        {#each snap.files as f (f.name)}
+        <div class="sortbar">
+          <span class="dim">共 {snap.files.length} 个 · {formatBytes(totalBytes)}</span>
+          <span class="grow"></span>
+          <button class="tb" class:on={sortBy === 'mtime'} onclick={() => (sortBy = 'mtime')}>按时间</button>
+          <button class="tb" class:on={sortBy === 'size'} onclick={() => (sortBy = 'size')}>按大小</button>
+          <button class="tb" class:on={sortBy === 'name'} onclick={() => (sortBy = 'name')}>按名字</button>
+        </div>
+        {#each sortedFiles as f (f.name)}
           <button
             class="item"
             class:on={snap.path === f.name}
@@ -178,6 +211,7 @@
             }}
           >
             <span class="nm">{f.name}</span>
+            <span class="meta">{fmtDate(f.mtime)}</span>
             <span class="sub">{formatBytes(f.size)}</span>
           </button>
         {/each}
@@ -329,6 +363,38 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .sortbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 4px;
+  }
+  .sortbar .dim {
+    font-size: 10px;
+    color: #5d7486;
+  }
+  .sortbar .grow {
+    flex: 1;
+  }
+  .tb {
+    background: #12202c;
+    color: #8aa4bb;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 10px;
+    padding: 1px 6px;
+    cursor: pointer;
+  }
+  .tb.on {
+    background: #1b3550;
+    color: #cfe3f5;
+    border-color: #2f557f;
+  }
+  .meta {
+    font-size: 9px;
+    color: #5d7486;
+    font-family: ui-monospace, monospace;
   }
   .sub {
     color: #4d6373;

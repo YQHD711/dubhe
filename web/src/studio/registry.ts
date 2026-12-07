@@ -31,6 +31,7 @@ import MessagesPanel from './panels/MessagesPanel.svelte';
 import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
 import PreflightPanel from './panels/PreflightPanel.svelte';
 import AccelCalibPanel from './panels/AccelCalibPanel.svelte';
+import CompassCalibPanel from './panels/CompassCalibPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -118,6 +119,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: true,
     group: '传感器与调校',
     description: '六面引导 + 立方体姿态可视化；从 STATUSTEXT 解析飞控当前要求'
+  },
+  {
+    type: 'compasscal',
+    title: '罗盘校准',
+    defaultConfig: {},
+    component: CompassCalibPanel as unknown as Component<PanelProps>,
+    highFrequency: true,
+    group: '传感器与调校',
+    description: '半球轨迹图 + 8 卦限覆盖率；STATUSTEXT 解析飞控阶段'
   },
   {
     type: 'calib',
