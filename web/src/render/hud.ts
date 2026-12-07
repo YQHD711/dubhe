@@ -54,7 +54,50 @@ export interface HudHandle {
 export interface HudOptions {
   /** devicePixelRatio 上限。iPad dpr=2，超过 2 的收益极小但填充率翻倍 */
   maxDpr?: number;
+  /** 显示哪些元素（缺省全开） */
+  config?: Partial<HudConfig>;
 }
+
+/**
+ * HUD 显示配置。
+ *
+ * 每一项对应一块画面。**默认全开**——不配就保持原来的完整 HUD，
+ * 配置的目的是「在小面板里只留必要的」，不是「默认精简」。
+ */
+export interface HudConfig {
+  /** 顶部航向带 */
+  headingTape: boolean;
+  /** 左侧速度带（含垂直速度） */
+  speedTape: boolean;
+  /** 右侧高度带 */
+  altTape: boolean;
+  /** 中央 已锁定/已解锁 徽标 */
+  centerBadge: boolean;
+  /** 底部状态行各段 */
+  statusBattery: boolean;
+  statusGps: boolean;
+  statusEkf: boolean;
+  statusVibe: boolean;
+  statusLink: boolean;
+  /**
+   * 自定义字段（最多 4 个）。显示在底部状态行中间，格式 `名称 值`。
+   * 用字段 id 而不是名字——与 PITFALLS C3 一致。
+   */
+  customFields: number[];
+}
+
+export const HUD_CONFIG_DEFAULT: HudConfig = {
+  headingTape: true,
+  speedTape: true,
+  altTape: true,
+  centerBadge: true,
+  statusBattery: true,
+  statusGps: true,
+  statusEkf: false,
+  statusVibe: false,
+  statusLink: true,
+  customFields: []
+};
 
 export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): HudHandle {
   const got = canvas.getContext('2d', { alpha: false });
@@ -75,6 +118,7 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
   const ctx: CanvasRenderingContext2D = got;
 
   const maxDpr = options.maxDpr ?? 2;
+  const cfg: HudConfig = { ...HUD_CONFIG_DEFAULT, ...(options.config ?? {}) };
   let raf = 0;
   let running = false;
   let width = 0;
@@ -128,7 +172,7 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
     commit();
     // 2) 读端：整个绘制过程只读这一个数组
     const v = get();
-    render(ctx, v, width, height, fps);
+    render(ctx, v, width, height, fps, cfg);
     // 3) 消费完清脏
     markClean();
   }
@@ -176,7 +220,14 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
 // 绘制
 // ---------------------------------------------------------------------------
 
-function render(ctx: CanvasRenderingContext2D, v: Float32Array, w: number, h: number, fps: number): void {
+function render(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  w: number,
+  h: number,
+  fps: number,
+  cfg: HudConfig
+): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const scale = w > 0 ? ctx.canvas.width / w : 1;
   // 用 CSS 像素坐标系绘制，线宽/字号跟设备无关；dpr 由这个 transform 承担
@@ -185,20 +236,26 @@ function render(ctx: CanvasRenderingContext2D, v: Float32Array, w: number, h: nu
   ctx.fillStyle = COLOR_BG;
   ctx.fillRect(0, 0, w, h);
 
-  const tapeW = clamp(w * 0.15, 52, 96);
-  const headH = clamp(h * 0.11, 28, 46);
-  const attCx = w / 2;
+  // **布局随配置变化**：关掉的带不再占位置，否则中间会留一块空白。
+  const showSpeed = cfg.speedTape;
+  const showAlt = cfg.altTape;
+  const tapeW = showSpeed || showAlt ? clamp(w * 0.15, 52, 96) : 0;
+  const headH = cfg.headingTape ? clamp(h * 0.11, 28, 46) : 0;
+  const leftPad = showSpeed ? tapeW : 0;
+  const rightPad = showAlt ? tapeW : 0;
+  const attCx = (leftPad + (w - rightPad)) / 2;
   const bodyTop = headH;
   const bodyH = h - headH;
   const attCy = bodyTop + bodyH / 2;
-  const attR = Math.max(10, Math.min((w - 2 * tapeW) / 2 - 10, bodyH / 2 - 10));
+  const attR = Math.max(10, Math.min((w - leftPad - rightPad) / 2 - 10, bodyH / 2 - 10));
 
-  drawHeadingTape(ctx, v, 0, 0, w, headH);
-  drawSpeedTape(ctx, v, 0, bodyTop, tapeW, bodyH);
-  drawAltTape(ctx, v, w - tapeW, bodyTop, tapeW, bodyH);
+  if (cfg.headingTape) drawHeadingTape(ctx, v, 0, 0, w, headH);
+  if (showSpeed) drawSpeedTape(ctx, v, 0, bodyTop, tapeW, bodyH);
+  if (showAlt) drawAltTape(ctx, v, w - tapeW, bodyTop, tapeW, bodyH);
   drawAttitude(ctx, v, attCx, attCy, attR);
+  if (cfg.centerBadge) drawCenterBadge(ctx, v, attCx, attCy, attR);
   // 底部状态文字左移一个速度带的宽度：否则会和速度带底部的垂直速度读数叠字
-  drawBottomLine(ctx, v, w, h, fps, tapeW + 8);
+  drawStatusLine(ctx, v, w, h, fps, leftPad + 8, cfg);
 
   // 外框：让画面边界清晰（iPad 强光下尤其重要）
   ctx.strokeStyle = COLOR_FRAME;
@@ -508,26 +565,188 @@ function drawAltTape(ctx: CanvasRenderingContext2D, v: Float32Array, x: number, 
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
 
-function drawBottomLine(
+/** 底部状态行。左边链路统计，中间自定义字段，右边电池/GPS/EKF/振动。 */
+function drawStatusLine(
   ctx: CanvasRenderingContext2D,
   v: Float32Array,
   w: number,
   h: number,
   fps: number,
-  leftPad: number
+  leftPad: number,
+  cfg: HudConfig
 ): void {
-  const text = `seq ${stats.seq < 0 ? '—' : stats.seq}  hud ${fps.toFixed(0)}Hz  rx ${stats.fps.toFixed(0)}Hz  drop ${stats.dropFrames}`;
-  ctx.font = `${Math.round(clamp(h * 0.028, 9, 12))}px ui-monospace, monospace`;
-  ctx.textAlign = 'left';
+  const fs = Math.round(clamp(h * 0.028, 9, 12));
+  const y = h - 6;
+  ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   ctx.textBaseline = 'bottom';
-  ctx.fillStyle = COLOR_DIM;
-  ctx.fillText(text, leftPad, h - 6);
 
-  // 电池电压（hPa 等未使用字段不在这里画，避免臆造展示语义）
+  // ---- 左：链路统计 ----
+  if (cfg.statusLink) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLOR_DIM;
+    const text = `seq ${stats.seq < 0 ? '—' : stats.seq}  ${fps.toFixed(0)}Hz  rx ${stats.fps.toFixed(0)}Hz  drop ${stats.dropFrames}`;
+    ctx.fillText(text, leftPad, y);
+  }
+
+  // ---- 中：自定义字段（最多 4 个） ----
+  if (cfg.customFields.length > 0) {
+    const parts: string[] = [];
+    for (const id of cfg.customFields.slice(0, 4)) {
+      if (!hasSeen(id)) continue;
+      parts.push(fieldLabel(id) + ' ' + format(v[id]!, fieldDecimals(id)));
+    }
+    if (parts.length > 0) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = COLOR_TEXT;
+      ctx.fillText(parts.join('   '), w / 2, y);
+    }
+  }
+
+  // ---- 右：从右往左依次拼 ----
+  const segs: { text: string; color: string }[] = [];
+  if (cfg.statusVibe) {
+    // 振动峰值：三轴里最大的那个。>30 m/s² 是 ArduPilot 的告警线
+    const peak = Math.max(
+      hasSeen(49) ? Math.abs(v[49]!) : 0,
+      hasSeen(50) ? Math.abs(v[50]!) : 0,
+      hasSeen(51) ? Math.abs(v[51]!) : 0
+    );
+    segs.push({
+      text: 'VIBE ' + peak.toFixed(1),
+      color: peak > 30 ? COLOR_WARN : peak > 15 ? COLOR_TEXT : COLOR_DIM
+    });
+  }
+  if (cfg.statusEkf) {
+    // EKF 水平位置方差：<1 好，<4 可用，再大说明估计不可信
+    if (hasSeen(48)) {
+      const e = v[48]!;
+      segs.push({ text: 'EKF ' + e.toFixed(2), color: e > 4 ? COLOR_WARN : e > 1 ? COLOR_TEXT : COLOR_ACCENT });
+    } else {
+      segs.push({ text: 'EKF —', color: COLOR_DIM });
+    }
+  }
+  if (cfg.statusGps) {
+    const fix = hasSeen(27) ? v[27]! : -1;
+    const sats = hasSeen(28) ? v[28]! : -1;
+    const eph = hasSeen(29) ? v[29]! : -1;
+    // fix 3 = 3D，4 = DGPS，5 = RTK Float，6 = RTK Fixed
+    const ok = fix >= 3;
+    const label = fix < 0 ? 'GPS —' : `${fixName(fix)} ${sats.toFixed(0)}★`;
+    segs.push({ text: eph >= 0 ? `${label} ${eph.toFixed(1)}m` : label, color: ok ? COLOR_TEXT : COLOR_WARN });
+  }
+  if (cfg.statusBattery) {
+    if (hasSeen(21)) {
+      const volt = v[21]!;
+      const curr = hasSeen(22) ? v[22]! : -1;
+      const pct = hasSeen(23) ? v[23]! : -1;
+      let text = volt.toFixed(2) + 'V';
+      if (curr >= 0) text += ' ' + curr.toFixed(1) + 'A';
+      if (pct >= 0) text += ' ' + pct.toFixed(0) + '%';
+      // 低于 3.5V/cell 折算到 4S ≈ 14V，这里只按绝对值粗判，逐机型阈值应该看参数
+      segs.push({ text, color: volt > 0 && volt < 10 ? COLOR_WARN : COLOR_TEXT });
+    }
+  }
+
   ctx.textAlign = 'right';
-  if (hasSeen(21)) {
-    ctx.fillStyle = COLOR_TEXT;
-    ctx.fillText(`BAT ${format(v[21]!, 2)} V`, w - 8, h - 6);
+  let x = w - 8;
+  for (const s of segs) {
+    ctx.fillStyle = s.color;
+    ctx.fillText(s.text, x, y);
+    x -= ctx.measureText(s.text).width + 12;
+  }
+}
+
+/** 中央徽标：已解锁时显示红色块，未解锁显示暗色。比原来的大字克制。 */
+function drawCenterBadge(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number, cy: number, r: number): void {
+  if (!hasSeen(36)) return;
+  const armed = v[36]! > 0.5;
+  const fs = Math.round(clamp(r * 0.13, 10, 18));
+  const text = armed ? '已解锁' : '已锁定';
+  ctx.font = `600 ${fs}px ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif`;
+  const tw = ctx.measureText(text).width;
+  const padX = fs * 0.55;
+  const padY = fs * 0.42;
+  const bw = tw + padX * 2;
+  const bh = fs + padY * 2;
+  const by = cy - r * 0.62 - bh / 2;
+  ctx.fillStyle = armed ? 'rgba(255,60,60,0.16)' : 'rgba(20,32,44,0.72)';
+  ctx.fillRect(cx - bw / 2, by, bw, bh);
+  ctx.strokeStyle = armed ? 'rgba(255,90,90,0.75)' : COLOR_FRAME;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(cx - bw / 2 + 0.5, by + 0.5, bw - 1, bh - 1);
+  ctx.fillStyle = armed ? '#ff6b6b' : COLOR_DIM;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, by + bh / 2);
+}
+
+/** 字段显示名（底部自定义字段用）。只覆盖常用的，其余显示 #id */
+function fieldLabel(id: number): string {
+  switch (id) {
+    case 10:
+      return 'ALT';
+    case 15:
+      return 'GS';
+    case 16:
+      return 'AS';
+    case 17:
+      return 'THR';
+    case 18:
+      return 'VS';
+    case 21:
+      return 'BAT';
+    case 22:
+      return 'CUR';
+    case 24:
+      return 'LOAD';
+    case 44:
+      return 'PRS';
+    case 46:
+      return 'TEMP';
+    case 52:
+      return 'RSSI';
+    case 53:
+      return 'HOME';
+    case 55:
+      return 'WP';
+    default:
+      return '#' + id;
+  }
+}
+
+function fieldDecimals(id: number): number {
+  switch (id) {
+    case 21:
+      return 2;
+    case 22:
+      return 1;
+    case 46:
+      return 0;
+    case 52:
+      return 0;
+    default:
+      return 1;
+  }
+}
+
+function fixName(fix: number): string {
+  switch (Math.round(fix)) {
+    case 0:
+      return 'NOFIX';
+    case 1:
+      return 'NOFIX';
+    case 2:
+      return '2D';
+    case 3:
+      return '3D';
+    case 4:
+      return 'DGPS';
+    case 5:
+      return 'RTKF';
+    case 6:
+      return 'RTK';
+    default:
+      return 'GPS?';
   }
 }
 
