@@ -34,6 +34,29 @@
      */
     polarity: 'nonzero' | 'zero';
     done: boolean | null;
+    /**
+     * PX4 的对应项。**没有就说明这个传感器 PX4 上不通过这个面板校**。
+     *
+     * 参数名依据真机实测（PX4 1.18）：
+     * ```
+     * CAL_ACC0_ID  = 6946826   <- 校准过就是非零的设备 ID
+     * CAL_GYRO0_ID = 6684682
+     * CAL_MAG0_ID  = 396321
+     * SENS_BOARD_X_OFF = 0.5517（水平微调，弧度）
+     * ```
+     * 命令都是 `PREFLIGHT_CALIBRATION`(241)，只是 param 位不同：
+     * ```
+     * param1 = 陀螺   param2 = 罗盘
+     * param5 = 水平   param6 = 加速度计
+     * ```
+     */
+    px4?: {
+      probes: string[];
+      cmd: number;
+      params: Record<string, number>;
+      physical: string;
+      polarity: 'nonzero' | 'zero';
+    };
   }
 
   /**
@@ -52,7 +75,14 @@
       params: { param5: 3 },
       physical: '需要按提示把机身摆到 6 个方向（平放、倒放、左右侧、前后侧）',
       polarity: 'nonzero',
-      done: null
+      done: null,
+      px4: {
+        probes: ['CAL_ACC0_ID'],
+        cmd: 241,
+        params: { param6: 1 },
+        physical: 'Pixhawk 会提示「把飞机放平后按确认」，之后依次翻到各个方向；进度看飞控消息',
+        polarity: 'nonzero'
+      }
     },
     {
       key: 'compass',
@@ -62,7 +92,14 @@
       params: { param1: 0, param2: 1 },
       physical: '需要抱着飞机绕三个轴各转一圈（或使用自动校准）',
       polarity: 'nonzero',
-      done: null
+      done: null,
+      px4: {
+        probes: ['CAL_MAG0_ID'],
+        cmd: 241,
+        params: { param2: 1 },
+        physical: '绕三个轴各转一圈；PX4 会通过飞控消息告诉你要不要继续转',
+        polarity: 'nonzero'
+      }
     },
     {
       key: 'level',
@@ -73,7 +110,33 @@
       params: { param6: 1 },
       physical: '只需把飞机放在水平面上，无需移动',
       polarity: 'zero',
-      done: null
+      done: null,
+      px4: {
+        // PX4 把水平微调存成 SENS_BOARD_X_OFF / Y_OFF（弧度），校准后接近 0 表示不用修正
+        probes: ['SENS_BOARD_X_OFF', 'SENS_BOARD_Y_OFF'],
+        cmd: 241,
+        params: { param5: 1 },
+        physical: '只需把飞机放在水平面上，无需移动',
+        polarity: 'zero'
+      }
+    },
+    {
+      key: 'gyro',
+      name: '陀螺仪',
+      // ArduPilot 没有单独的「陀螺校准」参数（开机自校），所以这一项只对 PX4 有意义
+      probes: [],
+      cmd: 241,
+      params: { param1: 1 },
+      physical: '保持机身在静止平面上，不要碰它',
+      polarity: 'nonzero',
+      done: null,
+      px4: {
+        probes: ['CAL_GYRO0_ID'],
+        cmd: 241,
+        params: { param1: 1 },
+        physical: '保持机身在静止平面上，不要碰它',
+        polarity: 'nonzero'
+      }
     }
   ];
 
@@ -95,16 +158,22 @@
   function refresh(): void {
     px4 = isPx4(readAutopilot());
     for (const it of items) {
+      // 按固件选用哪一套 probes；PX4 上没定义 px4 的项（ArduPilot 独有的）不判
+      const src = px4 ? it.px4 : it;
+      if (src === undefined) {
+        it.done = null;
+        continue;
+      }
       let any = false;
       let anySeen = false;
-      for (const p of it.probes) {
+      for (const p of src.probes) {
         const v = getParamValue(p);
         if (v === null) continue;
         anySeen = true;
         if (Math.abs(v) > 1e-6) any = true;
       }
       // nonzero：任一分量非零 = 已校准；zero：所有分量都接近 0 = 已调平
-      it.done = anySeen ? (it.polarity === 'nonzero' ? any : !any) : null;
+      it.done = anySeen ? (src.polarity === 'nonzero' ? any : !any) : null;
     }
     busy = isBusy();
     const l = commandState.last;
@@ -124,7 +193,9 @@
   }
 
   function trigger(it: Item): void {
-    sendCommand(it.cmd, it.params, '校准：' + it.name);
+    const src = px4 ? it.px4 : it;
+    if (src === undefined) return;
+    sendCommand(src.cmd, src.params, '校准：' + it.name);
   }
 
   onMount(() => {
@@ -146,49 +217,43 @@
     <span class="dim">只负责触发与显示进度；物理步骤必须由人完成</span>
   </div>
 
-  {#if px4}
-    <div class="nofit">
-      <b>此流程为 ArduPilot 专用。</b>
-      <br />
-      当前固件是 PX4。这一栏的三项（加速度计 / 罗盘 / 水平微调）都是 ArduPilot 的流程： "是否已校准"读的是
-      <code>INS_ACCOFFS_*</code>
-      / <code>COMPASS_OFS_*</code> / <code>AHRS_TRIM_*</code>， 触发用的是 <code>PREFLIGHT_CALIBRATION</code> 的
-      param5/param6。PX4 里没有这些参数名，存储和命令语义也不同。
-      <br />
-      所以这里不显示状态、也不发命令——排一排"未校准"只会让人以为自己的 PX4 没校准过。 要校准 PX4：用 QGroundControl 的 Sensors
-      页，或飞控控制台上的 <code>commander calibrate …</code>。
-    </div>
-  {:else}
-    {#each items as it (it.key)}
-      <div class="item">
-        <div class="ih">
-          <b>{it.name}</b>
-          {#if it.done === null}
-            <span class="tag unk">参数未就绪</span>
-          {:else if it.done}
-            <span class="tag ok">已校准</span>
-          {:else}
-            <span class="tag bad">未校准</span>
-          {/if}
-          <span class="grow"></span>
-          <button class="tb" disabled={busy} onclick={() => trigger(it)}>开始校准</button>
-        </div>
-        <div class="phys">⚠ {it.physical}</div>
-        {#if lastCmd === it.cmd && lastText !== ''}
-          <div class="res">{lastText}</div>
+  <!--
+    **一项都不预先排除**：ArduPilot 独有的项（probes 为空且没有 px4 定义）在
+    `refresh()` 里就不判状态，界面上显示「参数未就绪」——这比整块藏起来好，
+    因为用户至少能看到「有这么一项」并知道为什么看不到状态。
+  -->
+  {#each items as it (it.key)}
+    {@const src = px4 ? it.px4 : it}
+    <div class="item">
+      <div class="ih">
+        <b>{it.name}</b>
+        {#if src === undefined}
+          <span class="tag unk">此固件无此流程</span>
+        {:else if it.done === null}
+          <span class="tag unk">参数未就绪</span>
+        {:else if it.done}
+          <span class="tag ok">已校准</span>
+        {:else}
+          <span class="tag bad">未校准</span>
         {/if}
+        <span class="grow"></span>
+        <button class="tb" disabled={busy || src === undefined} onclick={() => trigger(it)}> 开始校准 </button>
       </div>
-    {/each}
-
-    {#if busy}
-      <div class="note run">校准命令在途…飞控会先回 IN_PROGRESS(5)，完成后才回最终结果</div>
-    {/if}
-
-    <div class="note">
-      校准期间不要断电、不要移动（除了提示要求的那一步）。
-      完成后必须重新解锁检查一次——校准失败时飞控通常只在下次解锁时才报 EKF 异常。
+      <div class="phys">⚠ {src === undefined ? it.physical : src.physical}</div>
+      {#if src !== undefined && lastCmd === src.cmd && lastText !== ''}
+        <div class="res">{lastText}</div>
+      {/if}
     </div>
+  {/each}
+
+  {#if busy}
+    <div class="note run">校准命令在途…飞控会先回 IN_PROGRESS(5)，完成后才回最终结果</div>
   {/if}
+
+  <div class="note">
+    校准期间不要断电、不要移动（除了提示要求的那一步）。
+    完成后必须重新解锁检查一次——校准失败时飞控通常只在下次解锁时才报 EKF 异常。
+  </div>
 </div>
 
 <style>
@@ -278,20 +343,4 @@
     color: #ffb020;
   }
   /* 与加速度计/罗盘面板同一条：这是"不适用"，不是"暂时没数据" */
-  .nofit {
-    padding: 10px 12px;
-    font-size: 11px;
-    line-height: 1.8;
-    color: #d9c08a;
-    background: #241d10;
-    border: 1px solid #4a3a1d;
-    border-radius: 4px;
-  }
-  .nofit b {
-    color: #ffb020;
-  }
-  .nofit code {
-    font-family: ui-monospace, monospace;
-    color: #79c0ff;
-  }
 </style>
