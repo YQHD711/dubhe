@@ -217,6 +217,34 @@ export interface ErrorFrame {
 }
 
 /**
+ * GUIDED 位置目标的回执。
+ *
+ * **`ack` 只代表帧已投递到出站队列**，不代表飞控接受——
+ * 飞控对 SET_POSITION_TARGET_GLOBAL_INT 不回 ACK。
+ * EKF 未就绪 / GPS fix 差时飞控照样会忽略。
+ */
+export interface GuidedAckFrame {
+  type: 'guided.ack';
+  lat: number;
+  lon: number;
+  alt: number;
+}
+
+export interface GuidedErrorFrame {
+  type: 'guided.error';
+  /** no_telemetry / not_guided / bad_request / busy / not_supported */
+  code: string;
+  message: string;
+}
+
+/** 位置目标被中止（离开 GUIDED 或 60 s 超时） */
+export interface GuidedCancelledFrame {
+  type: 'guided.cancelled';
+  /** not_guided / timeout */
+  reason: string;
+}
+
+/**
  * 手动控制被拒（未解锁 / 超范围 / 数据源不支持）。
  *
  * 与 `command.error` 分开：手动控制是 20 Hz 的流，错误也按流处理——
@@ -491,6 +519,9 @@ export type ControlFrame =
   | StatusFrame
   | StatsFrame
   | StatustextFrame
+  | GuidedAckFrame
+  | GuidedErrorFrame
+  | GuidedCancelledFrame
   | ManualErrorFrame
   | ErrorFrame
   | PongFrame
@@ -580,6 +611,16 @@ export function parseControlFrame(text: string): ControlFrame | null {
         clients: num(o, 'clients', 0),
         uptime_s: num(o, 'uptime_s', 0)
       };
+    case 'guided.ack':
+      return { type: 'guided.ack', lat: num(o, 'lat', 0), lon: num(o, 'lon', 0), alt: num(o, 'alt', 0) };
+    case 'guided.error':
+      return {
+        type: 'guided.error',
+        code: str(o, 'code', 'unknown'),
+        message: str(o, 'message', '')
+      };
+    case 'guided.cancelled':
+      return { type: 'guided.cancelled', reason: str(o, 'reason', '') };
     case 'manual.error':
       return {
         type: 'manual.error',

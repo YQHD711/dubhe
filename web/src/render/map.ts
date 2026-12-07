@@ -109,6 +109,13 @@ export interface MapHandle {
   ): void;
   setSelected(seq: number): void;
   setEditEnabled(v: boolean): void;
+  /**
+   * GUIDED 目标点。传 has=false 清除。
+   *
+   * 与航点分开画：航点是任务（固定航线），目标是**临时的**（飞到了就没意义）。
+   * 混在一起会让用户以为目标点也是任务的一部分。
+   */
+  setGuidedTarget(lat: number, lon: number, has: boolean): void;
   /** 双击空白处添加航点（编辑开启时） */
   onAddWaypoint?: (lat: number, lon: number) => void;
   onMoveWaypoint?: (seq: number, lat: number, lon: number) => void;
@@ -186,6 +193,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       recenter() {},
       setFollow() {},
       centerOnAircraft() {},
+      setGuidedTarget() {},
       setFence() {},
       setWaypoints() {},
       pushWaypoint() {},
@@ -213,6 +221,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let hasMissionHome = false;
   // ---- 地理围栏（FENCE_ENABLE / FENCE_RADIUS）----
   let fenceEnabled = false;
+  /** GUIDED 目标点（临时，飞到了就该被清掉） */
+  let guidedHas = false;
+  let guidedLat = 0;
+  let guidedLon = 0;
   let fenceRadiusM = 0;
   let selectedSeq = 0;
   let editEnabled = false;
@@ -440,6 +452,43 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         ctx.textAlign = 'left';
         ctx.fillText(missionAlt[i]!.toFixed(0) + 'm', x + 8, y - 6);
       }
+    }
+
+    // ---- GUIDED 目标点 ----
+    // 画成**紫色菱形 + 到飞机的虚线**：与圆形航点在形状和颜色上都区分开，
+    // 因为它是临时目标不是任务的一部分。
+    if (guidedHas) {
+      projectWorld(guidedLat, guidedLon, tileZ, wpScr);
+      const gx = (wpScr.x - left) * sc;
+      const gy = (wpScr.y - top) * sc;
+      if (hasAircraft) {
+        // 飞机 -> 目标：虚线
+        projectWorld(aircraftWgs.lat, aircraftWgs.lon, tileZ, wpScr);
+        const ax = (wpScr.x - left) * sc;
+        const ay = (wpScr.y - top) * sc;
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(180,140,255,0.75)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(gx, gy);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // 菱形
+      const r = 7;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - r);
+      ctx.lineTo(gx + r, gy);
+      ctx.lineTo(gx, gy + r);
+      ctx.lineTo(gx - r, gy);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(180,140,255,0.85)';
+      ctx.fill();
+      ctx.strokeStyle = '#0a1219';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
   }
 
@@ -1050,6 +1099,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     setFence(enabled: boolean, radiusM: number) {
       fenceEnabled = enabled;
       fenceRadiusM = radiusM;
+    },
+    setGuidedTarget(lat: number, lon: number, has: boolean) {
+      guidedHas = has;
+      guidedLat = lat;
+      guidedLon = lon;
     },
     setWaypoints(pts: Float32Array, count: number) {
       const n = Math.min(count, MAX_WAYPOINTS);

@@ -33,6 +33,7 @@
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
+  import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
@@ -355,6 +356,12 @@
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
+          } else if (frame.type === 'guided.ack') {
+            ingestGuidedAck(frame);
+          } else if (frame.type === 'guided.error') {
+            ingestGuidedError(frame);
+          } else if (frame.type === 'guided.cancelled') {
+            ingestGuidedCancelled(frame);
           } else if (frame.type === 'manual.error') {
             // 两个参数分开传：`not_armed`/`forbidden` 要翻译成中文
             ingestManualError(frame.code, frame.message);

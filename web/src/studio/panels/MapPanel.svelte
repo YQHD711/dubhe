@@ -18,6 +18,7 @@
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { sendRawFrame } from '../commandFeed';
+  import { guidedState, onGuided } from '../guidedFeed';
   import { get, hasSeen } from '../../state/telemetry';
   import { copterModeName } from '../../lib/vehicleMode';
   import type { PanelProps } from '../registry';
@@ -103,8 +104,10 @@
       lon: m.lon,
       alt: gotoAlt
     });
+    // **只显示「已投递」**：飞控不回 ACK 位置目标，说「已发送/已到达」是撒谎。
+    // 真正的回执由 guided.ack 帧回来后再更新（guidedFeed 里做）。
     gotoNote = ok
-      ? '已发送：' + m.lat.toFixed(6) + ', ' + m.lon.toFixed(6) + ' @ ' + gotoAlt + ' m'
+      ? '已投递：' + m.lat.toFixed(6) + ', ' + m.lon.toFixed(6) + ' @ ' + gotoAlt + ' m'
       : '发送失败：链路不可用';
     if (ok) ctxMenu = null;
   }
@@ -306,6 +309,14 @@
     };
     m.setEditEnabled(false);
 
+    // GUIDED 目标点：状态变化时同步给地图（目标可能由别处设置，比如状态栏按钮）
+    const syncGuided = (): void => {
+      const t = guidedState.target;
+      m.setGuidedTarget(t?.lat ?? 0, t?.lon ?? 0, t !== null);
+    };
+    syncGuided();
+    const offGuided = onGuided(syncGuided);
+
     const unregister = registerPanelFps(panelId, () => map?.fps ?? 0);
 
     const wpParam = params.get('waypoints');
@@ -320,6 +331,7 @@
       window.clearInterval(fenceTimer);
       releaseParams();
       unregister();
+      offGuided();
       m.stop();
       map = null;
     };
