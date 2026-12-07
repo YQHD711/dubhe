@@ -41,6 +41,9 @@ export const manualState = {
    * '' = 没有未处理的错误。**收到一次成功帧不清它**，由面板的解锁状态变化来清。
    */
   error: '',
+  /** error 拆开的两半：code 查中文文案，message 是服务端附带的细节 */
+  code: '',
+  message: '',
   /** 本地发送失败的原因（没有发送口 / 链路不是 OPEN），'' = 没有 */
   transportError: '',
   /** 成功发出的帧数与最后一帧的时间戳（performance.now 口径），调试用 */
@@ -109,18 +112,44 @@ export function sendManual(axes: ManualAxes): boolean {
  * 所以这里按"code + message"收，接线的调用方直接传字段值即可
  * （在 decode.ts / App 的帧分发处加一支 manual.error 时顺手调用它）。
  */
-export function ingestManualError(code: string, message = ''): void {
-  manualState.error = message === '' ? code : code + '：' + message;
+export function ingestManualError(code: string, message?: string): void;
+export function ingestManualError(frame: { code?: unknown; message?: unknown }): void;
+export function ingestManualError(codeOrFrame: string | { code?: unknown; message?: unknown }, message = ''): void {
+  // 两种调用方式都收：拆开的 (code, message) 是推荐写法（能查到中文文案），
+  // 直接把整帧传进来是为了让 App.svelte 那边少写两行时也能编译。
+  // 整帧形式在 decode.ts 还没给 manual.error 加类型之前拿不到 code（会被解析成
+  // unknown 帧，字段已经丢了），那时只能显示兜底文案。
+  let code: string;
+  let msg: string;
+  if (typeof codeOrFrame === 'string') {
+    code = codeOrFrame;
+    msg = message;
+  } else {
+    code = typeof codeOrFrame.code === 'string' ? codeOrFrame.code : 'manual.error';
+    msg = typeof codeOrFrame.message === 'string' ? codeOrFrame.message : '';
+  }
+  manualState.code = code;
+  manualState.message = msg;
+  manualState.error = msg === '' ? code : code + '：' + msg;
 }
 
 /** 清掉错误显示（面板在解锁状态变化、或用户重新推杆时调用） */
 export function clearManualError(): void {
   manualState.error = '';
+  manualState.code = '';
+  manualState.message = '';
 }
 
-/** 错误码 → 人话。不认识的码原样显示，避免把新错误吞掉。 */
-export function manualErrorText(code: string): string {
-  if (code === 'not_armed') return '飞控未解锁，手动控制被拒绝';
-  if (code === 'forbidden') return '杆量超出允许范围，帧被拒绝';
-  return code;
+/**
+ * 错误码 → 人话。不认识的码原样显示，避免把服务端新增的错误吞掉。
+ *
+ * 参数是**拆开的** code 与 message：早期版本让调用方传拼好的 'code：message'，
+ * 结果一带 message 就翻译不出来（实测 forbidden：x out of range 会原样漏给用户）。
+ * 所以这里两个参数分开，message 只作为后缀。
+ */
+export function manualErrorText(code: string, message = ''): string {
+  let text = code;
+  if (code === 'not_armed') text = '飞控未解锁，手动控制被拒绝';
+  else if (code === 'forbidden') text = '杆量超出允许范围，帧被拒绝';
+  return message === '' ? text : text + '（' + message + '）';
 }

@@ -32,6 +32,7 @@ import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
 import PreflightPanel from './panels/PreflightPanel.svelte';
 import AccelCalibPanel from './panels/AccelCalibPanel.svelte';
 import CompassCalibPanel from './panels/CompassCalibPanel.svelte';
+import JoystickPanel from './panels/JoystickPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -155,6 +156,16 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '传感器与调校',
     description: 'RC1..8 实时 PWM 与中位偏移（订阅 RC_CHANNELS，不占遥测契约）'
+  },
+  {
+    type: 'joystick',
+    title: '虚拟摇杆',
+    defaultConfig: {},
+    component: JoystickPanel as unknown as Component<PanelProps>,
+    // 不是 highFrequency：面板不上报 fps，标 true 会让标题栏一直显示 —
+    highFrequency: false,
+    group: '飞行操作',
+    description: '双摇杆（油门/偏航 + 俯仰/横滚）→ MANUAL_CONTROL；未解锁时禁用'
   },
   {
     type: 'actuators',

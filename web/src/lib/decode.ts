@@ -216,6 +216,18 @@ export interface ErrorFrame {
   message: string;
 }
 
+/**
+ * 手动控制被拒（未解锁 / 超范围 / 数据源不支持）。
+ *
+ * 与 `command.error` 分开：手动控制是 20 Hz 的流，错误也按流处理——
+ * 插进命令通道会让"命令在途"的判定被杆量帧污染。
+ */
+export interface ManualErrorFrame {
+  type: 'manual.error';
+  code: string;
+  message: string;
+}
+
 /** §2.2 pong */
 export interface PongFrame {
   type: 'pong';
@@ -479,6 +491,7 @@ export type ControlFrame =
   | StatusFrame
   | StatsFrame
   | StatustextFrame
+  | ManualErrorFrame
   | ErrorFrame
   | PongFrame
   | RawFrame
@@ -566,6 +579,12 @@ export function parseControlFrame(text: string): ControlFrame | null {
         drop_frames: num(o, 'drop_frames', 0),
         clients: num(o, 'clients', 0),
         uptime_s: num(o, 'uptime_s', 0)
+      };
+    case 'manual.error':
+      return {
+        type: 'manual.error',
+        code: str(o, 'code', 'unknown'),
+        message: str(o, 'message', '')
       };
     case 'statustext':
       // 飞控对用户的回话。severity 是 MAV_SEVERITY（0=EMERGENCY … 7=DEBUG）
