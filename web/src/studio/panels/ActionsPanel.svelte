@@ -21,6 +21,7 @@
     modeCodeText,
     modeColor,
     modeDetail,
+    modeCommandParams,
     modeName,
     quickModes,
     readAutopilot,
@@ -81,8 +82,16 @@
   }
 
   function setMode(next: number): void {
-    // DO_SET_MODE: param1 = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED(1)，param2 = custom_mode
-    sendCommand(176, { param1: 1, param2: next }, '切换到 ' + modeName(ap, next));
+    // DO_SET_MODE: param1 = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED(1)
+    //
+    // **param2/param3 的编码按固件分**（真机撞出来的）：
+    //   ArduPilot  param2 = 模式编号（0..27），param3 不用
+    //   PX4        param2 = main_mode 数值，param3 = sub_mode 数值
+    //
+    // 把 HEARTBEAT 的 `custom_mode` 原样发回去是不行的——PX4 会回
+    // `Unsupported main mode`，连 MANUAL 都拒绝。
+    const c = modeCommandParams(ap, next);
+    sendCommand(176, { param1: 1, param2: c.param2, param3: c.param3 }, '切换到 ' + modeName(ap, next));
   }
 
   function setArmed(want: boolean): void {

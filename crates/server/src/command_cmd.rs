@@ -148,12 +148,29 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
         }
         let u = m as u32;
         let is_ardupilot = u <= 27;
-        let px4_main = (u >> 16) & 0xff;
-        let px4_sub = (u >> 24) & 0xff;
-        let is_px4 = u & 0xffff == 0 && (1..=11).contains(&px4_main) && px4_sub <= 19;
+        //
+        // **PX4 的 DO_SET_MODE 与 HEARTBEAT 不是同一套编码**（真机撞出来的）：
+        //   HEARTBEAT.custom_mode  = sub<<24 | main<<16
+        //   DO_SET_MODE.param2     = main 数值本身
+        //   DO_SET_MODE.param3     = sub 数值本身
+        //
+        // 我们原来把 HEARTBEAT 的编码原样发回 param2，PX4 解 `>>16` 得到 0，
+        // 回 `Unsupported main mode`——连 MANUAL 都切不过去。
+        //
+        // 真机实测（PX4 1.18）：
+        //   param2=1 param3=0 -> result=0 (MANUAL)
+        //   param2=3 param3=0 -> result=0 (POSCTL)
+        //   param2=4 param3=3 -> result=0 (AUTO.LOITER)
+        let px4_main = u;
+        let px4_sub = params[2];
+        let is_px4 = params[0] == 1.0
+            && (1..=11).contains(&px4_main)
+            && px4_sub.fract() == 0.0
+            && (0.0..=19.0).contains(&px4_sub);
         if !is_ardupilot && !is_px4 {
             return Err(format!(
-                "custom_mode 既不是 ArduPilot 的 0..27，也不是 PX4 的 main<<16|sub<<24（低 16 位为 0），收到 {m}"
+                "custom_mode 既不是 ArduPilot 的 0..27（param2），也不是 PX4 的 main 1..11（param2）+ sub 0..19（param3），收到 param2={m} param3={}",
+                params[2]
             ));
         }
     }
@@ -195,26 +212,26 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
 mod tests {
     use super::check_extra;
 
-    fn set_mode(m: f32) -> Result<(), String> {
-        check_extra(176, &[1.0, m, 0.0, 0.0, 0.0, 0.0, 0.0])
+    fn set_mode(m: f32, sub: f32) -> Result<(), String> {
+        check_extra(176, &[1.0, m, sub, 0.0, 0.0, 0.0, 0.0])
     }
 
     #[test]
     fn accepts_ardupilot_modes() {
         for m in [0.0, 4.0, 6.0, 27.0] {
-            assert!(set_mode(m).is_ok(), "ArduPilot 模式 {m} 应通过");
+            assert!(set_mode(m, 0.0).is_ok(), "ArduPilot 模式 {m} 应通过");
         }
-        assert!(set_mode(28.0).is_err(), "28 超出 ArduPilot 范围");
+        assert!(set_mode(28.0, 0.0).is_err(), "28 超出 ArduPilot 范围");
     }
 
+    /// 真机实测（PX4 1.18）：param2 = main 数值，param3 = sub 数值。
     #[test]
     fn accepts_px4_modes() {
-        // 真机值：AUTO.LOITER = sub3<<24 | main4<<16 = 0x03040000
-        assert!(set_mode(50_593_792.0).is_ok(), "PX4 AUTO.LOITER 应通过");
-        // AUTO.MISSION = sub4<<24 | main4<<16 = 0x04040000（用户截图里被拒的那个）
-        assert!(set_mode(67_371_010.0).is_ok(), "PX4 AUTO.MISSION 应通过");
-        // OFFBOARD = main6<<16 = 393216
-        assert!(set_mode(393_216.0).is_ok(), "PX4 OFFBOARD 应通过");
+        assert!(set_mode(1.0, 0.0).is_ok(), "MANUAL");
+        assert!(set_mode(3.0, 0.0).is_ok(), "POSCTL");
+        assert!(set_mode(4.0, 3.0).is_ok(), "AUTO.LOITER");
+        assert!(set_mode(4.0, 4.0).is_ok(), "AUTO.MISSION");
+        assert!(set_mode(6.0, 0.0).is_ok(), "OFFBOARD");
     }
 
     ///
@@ -229,21 +246,18 @@ mod tests {
     /// 传进来就被舍入成 `0x03040000`（合法值），所以那条断言不成立。
     /// **这恰恰说明了「低 16 位为 0」这个判据是稳健的。**
     #[test]
-    fn rejects_malformed_px4_mode() {
-        // main = 0：PX4 里 0 表示未设置
-        assert!(set_mode(0x0300_0000u32 as f32).is_err());
-        // main = 12：超出 PX4 的 1..11
-        assert!(set_mode(0x030C_0000u32 as f32).is_err());
-        // sub = 20：超出 PX4 的 0..19（0x14 << 24）
-        assert!(set_mode(0x1404_0000u32 as f32).is_err());
-        // 低 16 位不为 0，且值小到 f32 能精确表示（65537 = 0x00010001）
-        assert!(set_mode(65_537.0).is_err());
-    }
-
-    #[test]
-    fn rejects_non_integer() {
-        assert!(set_mode(4.5).is_err());
-        assert!(set_mode(-1.0).is_err());
+    fn rejects_malformed_modes() {
+        // main 12：超出 PX4 的 1..11，也超出 ArduPilot 的 0..27？不，12 <= 27 —— 但作为
+        // ArduPilot 是合法的。所以这条要靠 param3 不平来判：
+        assert!(set_mode(12.0, 0.0).is_ok(), "12 作为 ArduPilot 模式合法");
+        // sub 越界（20），且 main 不在 ArduPilot 范围
+        assert!(set_mode(40.0, 20.0).is_err());
+        // 非整数
+        assert!(set_mode(4.5, 0.0).is_err());
+        // 负数
+        assert!(set_mode(-1.0, 0.0).is_err());
+        // 越界 main（100 > 27 且 > 11）
+        assert!(set_mode(100.0, 0.0).is_err());
     }
     use super::*;
     use serde_json::json;

@@ -55,12 +55,27 @@ impl ParamWriter {
 
     /// 写入前校验。**只校验 pdef 能证明的东西**（PITFALLS D4）：
     /// 没有元数据的参数不做范围校验，只要求"是有限数"。
+    ///
+    /// ## pdef 里查不到时**不阻止**
+    ///
+    /// 第一版是 `let Some(meta) = index.get(name) else { return Err("未知参数") }`。
+    /// 接 PX4 后这条直接让写参数整个不可用：
+    /// ```text
+    /// ack: {status: failed, error: "未知参数 MPC_XY_P"}
+    /// ```
+    /// 但**读是好的**（能读到 0.7），因为读不查 pdef。
+    /// 原因是 `data/apm.pdef.xml` 是 ArduPilot 的参数定义，PX4 的参数一个都不在里面。
+    ///
+    /// **飞控才是权威**：它不认识这个参数会自己拒绝（PARAM_VALUE 回不来 /
+    /// COMMAND_ACK 报错），我们没必要替它拒绝。而 pdef 只在**有**元数据时才用来
+    /// 做范围与枚举校验——那部分保留。
     pub fn validate(index: &ParamIndex, name: &str, value: f32) -> Result<(), String> {
         if !value.is_finite() {
             return Err("值必须是有限数".into());
         }
         let Some(meta) = index.get(name) else {
-            return Err(format!("未知参数 {name}"));
+            // pdef 里没有这个参数：不做额外校验，交给飞控判断
+            return Ok(());
         };
         if !meta.values.is_empty() && !meta.values.iter().any(|(v, _)| (*v as f32) == value) {
             return Err(format!(
@@ -227,10 +242,21 @@ mod tests {
         assert!(ParamWriter::validate(&idx, "WITH_RANGE", f32::NAN).is_err());
     }
 
+    ///
+    /// **pdef 里没有的参数不再被拒**（真机撞出来的行为变更）。
+    ///
+    /// 原因：`data/apm.pdef.xml` 是 ArduPilot 的参数定义，**PX4 的参数一个都不在里面**；
+    /// 原来这里返回 `未知参数`，接 PX4 后写参数整个不可用（读却是好的，因为读不查 pdef）。
+    ///
+    /// 现在的约定：**飞控才是权威**——它不认识会自己拒绝；
+    /// pdef 只在**有**元数据时用于范围/枚举校验。
     #[test]
-    fn rejects_unknown_param() {
+    fn allows_param_not_in_pdef() {
         let idx = index();
-        assert!(ParamWriter::validate(&idx, "NOPE", 1.0).is_err());
+        assert!(
+            ParamWriter::validate(&idx, "MPC_XY_P", 0.71).is_ok(),
+            "pdef 里没有的 PX4 参数应放行，交给飞控判断"
+        );
     }
 
     #[test]

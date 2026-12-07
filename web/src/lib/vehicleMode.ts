@@ -180,6 +180,41 @@ export function px4CustomMode(main: number, sub = 0): number {
   return sub * 16_777_216 + main * 65_536;
 }
 
+/**
+ * 把 `custom_mode` 转成 **`DO_SET_MODE` 要发的参数**。
+ *
+ * ## 这是一个真机撞出来的坑：两个方向的编码不同
+ *
+ * | 方向 | 编码 |
+ * |---|---|
+ * | HEARTBEAT.custom_mode（飞控 → GCS） | `sub << 24 \| main << 16`（PX4） |
+ * | DO_SET_MODE.param2/param3（GCS → 飞控） | **`param2 = main` 数值，`param3 = sub` 数值** |
+ *
+ * 我们原来把 HEARTBEAT 的编码原样发回去，PX4 全部回：
+ * ```
+ * MAV_RESULT_DENIED + STATUSTEXT "Unsupported main mode"
+ * ```
+ * 连 `MANUAL` 都不行——因为它解 `param2 >> 16` 得到的是 0。
+ *
+ * 真机实测（PX4 1.18）：
+ * ```
+ * param1=1 param2=1 param3=0  -> result=0  (MANUAL)
+ * param1=1 param2=3 param3=0  -> result=0  (POSCTL)
+ * param1=1 param2=4 param3=3  -> result=0  (AUTO.LOITER)
+ * ```
+ *
+ * ArduPilot 那边是**另一种**：它的 `param2` 就是模式编号（0..27），`param3` 不用。
+ * 所以返回的两个值对 ArduPilot 来说就是 `(custom_mode, 0)`。
+ */
+export function modeCommandParams(autopilot: number, customMode: number): { param2: number; param3: number } {
+  if (!isPx4(autopilot)) {
+    // ArduPilot：param2 = 模式编号，param3 忽略
+    return { param2: customMode, param3: 0 };
+  }
+  const { main, sub } = px4Split(customMode);
+  return { param2: main, param3: sub };
+}
+
 /** PX4 MAIN_MODE。0 不是合法值（0 = 未设置），所以表里没有 */
 const PX4_MAIN: Record<number, string> = {
   1: 'MANUAL',
