@@ -125,11 +125,13 @@
     <span class="dim">范围与步进取自 pdef；松手才写入</span>
   </div>
 
-  <div class="warn">每次只改**一个**轴、**一项**，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。</div>
+  <div class="warn">
+    每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
+  </div>
 
   {#if valueMissing}
     <div class="warn">
-      参数定义已就绪，但**还没从飞控读到值**（滑块位置不代表当前值）。 检查链路是否连通，或等参数推完再拖。
+      参数定义已就绪，但<strong>还没从飞控读到值</strong>（滑块位置不代表当前值）。 检查链路是否连通，或等参数推完再拖。
     </div>
   {/if}
 

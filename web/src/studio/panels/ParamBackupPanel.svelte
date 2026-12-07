@@ -111,7 +111,7 @@
 
   <div class="sect">
     <h4>导入</h4>
-    <p class="dim">选文件 → 预览差异 → 确认后**逐条串行写入**（不是批量）。</p>
+    <p class="dim">选文件 → 预览差异 → 确认后<strong>逐条串行写入</strong>（不是批量）。</p>
     <input bind:this={fileInput} type="file" accept=".json,application/json" disabled={!writable} onchange={onFile} />
     {#if parseError !== ''}<div class="note err">{parseError}</div>{/if}
   </div>

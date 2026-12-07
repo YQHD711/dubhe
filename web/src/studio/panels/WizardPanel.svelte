@@ -77,7 +77,7 @@
         ax === null
           ? '读不到 INS_ACCOFFS_*'
           : accAllZero
-            ? 'INS_ACCOFFS 全为 0，说明**从未校准过**'
+            ? 'INS_ACCOFFS 全为 0，说明<strong>从未校准过</strong>'
             : `INS_ACCOFFS = (${ax.toFixed(3)}, ${ay?.toFixed(3)}, ${az?.toFixed(3)})`,
       fix: '在「传感器校准」面板点加速度计校准（需要把机体摆到六个面）'
     });
@@ -182,7 +182,7 @@
 
   {#if valueMissing}
     <div class="warn">
-      参数定义已就绪，但**还没从飞控读到值** —— 下面六项都判断不了。 检查链路是否连通，或等参数推完。
+      参数定义已就绪，但<strong>还没从飞控读到值</strong> —— 下面六项都判断不了。 检查链路是否连通，或等参数推完。
     </div>
   {/if}
 

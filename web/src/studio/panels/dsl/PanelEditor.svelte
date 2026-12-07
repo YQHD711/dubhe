@@ -9,6 +9,7 @@
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
   import { onMount } from 'svelte';
+  import InlineMd from '../../InlineMd.svelte';
   import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
   import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
   import {
@@ -466,14 +467,14 @@
     </div>
 
     <!-- §6：每个面板都必须有危险提示 -->
-    <div class="danger">⚠ {def.danger}</div>
+    <div class="danger">⚠ <InlineMd text={def.danger} /></div>
     {#if valueMissing()}
       <div class="pnote warn">
-        参数定义已就绪，但**还没从飞控读到值**（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
+        参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
       </div>
     {/if}
     {#if def.note !== undefined}
-      <div class="pnote">{def.note}</div>
+      <div class="pnote"><InlineMd text={def.note} /></div>
     {/if}
 
     <div class="body">
@@ -719,26 +720,56 @@
   }
   .danger {
     flex: 0 0 auto;
-    padding: 3px 8px;
+    padding: 5px 9px;
     background: #2a1a08;
     border-bottom: 1px solid #4a3a12;
     color: #ffb020;
-    font-size: 10px;
-    line-height: 1.45;
+    /* 10px 在 1080p 上太小、也太密；11px + 1.65 行高读起来松一些 */
+    font-size: 11px;
+    line-height: 1.65;
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      'PingFang SC',
+      'Microsoft YaHei',
+      sans-serif;
+  }
+  /* `{@html}` 注入的 <strong> 不在 Svelte 的 CSS 作用域里，必须用 :global */
+  .danger :global(strong) {
+    /* 粗体在深色背景上用亮一档的同色，比 font-weight:bold 更清楚 */
+    color: #ffd479;
+    font-weight: 600;
   }
   .pnote {
     flex: 0 0 auto;
-    padding: 3px 8px;
+    padding: 5px 9px;
     background: #0d1a22;
     border-bottom: 1px solid #16222d;
-    color: #8aa4bb;
-    font-size: 10px;
-    line-height: 1.5;
+    color: #9fb4c7;
+    font-size: 11px;
+    line-height: 1.65;
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      'PingFang SC',
+      'Microsoft YaHei',
+      sans-serif;
+  }
+  .pnote :global(strong) {
+    color: #d8e6f2;
+    font-weight: 600;
   }
   .pnote.warn {
     background: #2a2113;
     border-bottom-color: #4a3a1d;
-    color: #d9a441;
+    color: #e0b04e;
+  }
+  .pnote.warn :global(strong) {
+    color: #ffd479;
   }
   .body {
     flex: 1 1 auto;

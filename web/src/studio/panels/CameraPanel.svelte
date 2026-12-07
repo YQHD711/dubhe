@@ -94,8 +94,8 @@
       <span class="dim">本次会话已触发 {shots} 次</span>
     </div>
     <div class="hint">
-      触发的是 **DO_DIGICAM_CONTROL(param6=1)**。能不能真的拍取决于相机接线： ArduPilot 侧要配 CAM_TRIGG_TYPE /
-      CAM_DURATION，相机侧要接快门线。 没有相机时这条命令会被飞控接受（result=0）但什么都不会发生。
+      触发的是 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。能不能真的拍取决于相机接线： ArduPilot 侧要配
+      CAM_TRIGG_TYPE / CAM_DURATION，相机侧要接快门线。 没有相机时这条命令会被飞控接受（result=0）但什么都不会发生。
     </div>
   </div>
 
@@ -127,7 +127,7 @@
       <button class="big" disabled={busy} onclick={neutral}>回中</button>
     </div>
     <div class="hint">
-      俯仰按 MAVLink 约定：**正数朝下**。范围限制在 ±90°/±45°/±180°，
+      俯仰按 MAVLink 约定：<strong>正数朝下</strong>。范围限制在 ±90°/±45°/±180°，
       服务端也会拒掉超限值（避免把云台拧到机械限位后堵转）。
     </div>
   </div>
