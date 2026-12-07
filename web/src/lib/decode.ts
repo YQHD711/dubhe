@@ -168,6 +168,13 @@ export interface HelloFrame {
   proto: number;
   server: string;
   fields: FieldDef[];
+  /**
+   * 飞控身份（如果已经收到过 AUTOPILOT_VERSION）。
+   *
+   * 为什么放在 hello 里：那条消息**每条链路只请求一次**，
+   * 只广播不存的话，用户刷新页面就永远看不到自己连的是什么飞控。
+   */
+  vehicle?: VehicleInfoFrame;
 }
 
 /** §2.1 status：链路状态变化时。mode 见 §3 字段 43 的说明（字符串走控制帧） */
@@ -214,6 +221,34 @@ export interface ErrorFrame {
   type: 'error';
   code: string;
   message: string;
+}
+
+/**
+ * 飞控身份：固件类型/版本/硬件。
+ *
+ * `hello` 里也会带一份（挂在 `vehicle` 键下）——
+ * AUTOPILOT_VERSION 每条链路只请求一次，只广播不存的话刷新页面就看不到。
+ */
+export interface VehicleInfoFrame {
+  type: 'vehicle.info';
+  /** 3 = ArduPilot, 12 = PX4 */
+  autopilot: number;
+  autopilot_name: string;
+  vehicle_type: number;
+  vehicle_type_name: string;
+  /** ArduCopter / ArduPlane / PX4 */
+  fw_name: string;
+  fw_version: string;
+  fw_version_raw: number;
+  middleware_version: string;
+  os_version: string;
+  board_version: number;
+  vendor_id: number;
+  product_id: number;
+  /** 0x + 16 位大写十六进制 */
+  uid: string;
+  /** 状态栏一行：`ArduCopter 4.5.7 · uid 0x…` */
+  label: string;
 }
 
 /**
@@ -519,6 +554,7 @@ export type ControlFrame =
   | StatusFrame
   | StatsFrame
   | StatustextFrame
+  | VehicleInfoFrame
   | GuidedAckFrame
   | GuidedErrorFrame
   | GuidedCancelledFrame
@@ -564,6 +600,31 @@ const LINK_STATES = new Set<string>(['connected', 'disconnected', 'reconnecting'
  * 防御式：JSON 坏、type 缺失、字段类型不对都不抛，降级成 UnknownFrame 或 null。
  * （PITFALLS D1 的精神：用户可见/外部来源的字符串一律校验后再用。）
  */
+/**
+ * 解析飞控身份帧。**`vehicle.info` 与 `hello.vehicle` 共用这一段**——
+ * 两处各写一遍的话，字段名改一处就会漏一处（这种 bug 特别难发现，
+ * 因为表现为「状态栏有的时候空有的时候不空」）。
+ */
+function parseVehicleInfo(o: Record<string, unknown>): VehicleInfoFrame {
+  return {
+    type: 'vehicle.info',
+    autopilot: num(o, 'autopilot', 0),
+    autopilot_name: str(o, 'autopilot_name', ''),
+    vehicle_type: num(o, 'vehicle_type', 0),
+    vehicle_type_name: str(o, 'vehicle_type_name', ''),
+    fw_name: str(o, 'fw_name', ''),
+    fw_version: str(o, 'fw_version', ''),
+    fw_version_raw: num(o, 'fw_version_raw', 0),
+    middleware_version: str(o, 'middleware_version', ''),
+    os_version: str(o, 'os_version', ''),
+    board_version: num(o, 'board_version', 0),
+    vendor_id: num(o, 'vendor_id', 0),
+    product_id: num(o, 'product_id', 0),
+    uid: str(o, 'uid', ''),
+    label: str(o, 'label', '')
+  };
+}
+
 export function parseControlFrame(text: string): ControlFrame | null {
   let obj: unknown;
   try {
@@ -587,7 +648,17 @@ export function parseControlFrame(text: string): ControlFrame | null {
         if (id < 0) continue;
         fields.push({ id, name: str(r, 'name', ''), unit: str(r, 'unit', '') });
       }
-      return { type: 'hello', proto: num(o, 'proto', 0), server: str(o, 'server', ''), fields };
+      const frame: HelloFrame = {
+        type: 'hello',
+        proto: num(o, 'proto', 0),
+        server: str(o, 'server', ''),
+        fields
+      };
+      const veh = o.vehicle;
+      if (veh !== null && typeof veh === 'object' && !Array.isArray(veh)) {
+        frame.vehicle = parseVehicleInfo(veh as Record<string, unknown>);
+      }
+      return frame;
     }
     case 'status': {
       const link = str(o, 'link', 'disconnected');
@@ -611,6 +682,8 @@ export function parseControlFrame(text: string): ControlFrame | null {
         clients: num(o, 'clients', 0),
         uptime_s: num(o, 'uptime_s', 0)
       };
+    case 'vehicle.info':
+      return parseVehicleInfo(o);
     case 'guided.ack':
       return { type: 'guided.ack', lat: num(o, 'lat', 0), lon: num(o, 'lon', 0), alt: num(o, 'alt', 0) };
     case 'guided.error':

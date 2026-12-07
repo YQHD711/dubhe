@@ -47,7 +47,7 @@
     setSnapshotRequester
   } from './studio/replay';
   import { stats } from './state/telemetry';
-  import type { ControlFrame } from './lib/decode';
+  import type { ControlFrame, VehicleInfoFrame } from './lib/decode';
 
   type Source = 'url' | 'storage' | 'preset';
 
@@ -85,6 +85,13 @@
     endpoint: '',
     /** 飞控模式名（status.mode，§3 field 43 的字符串落点） */
     mode: '',
+    /**
+     * 飞控身份（vehicle.info）。`null` = 还没收到。
+     *
+     * 取自 AUTOPILOT_VERSION，每条链路只请求一次，
+     * 所以 `hello` 里也带一份——否则刷新页面后这里永远是空的。
+     */
+    vehicle: null as VehicleInfoFrame | null,
     lastError: ''
   });
 
@@ -157,6 +164,19 @@
       rememberLink(s);
       linkOpen = false;
     }
+  }
+
+  /** 飞控身份的 hover 详情。板名不编——board_version 只是一串编号 */
+  function vehicleTip(v: VehicleInfoFrame): string {
+    return [
+      '固件 ' + v.fw_name + ' ' + v.fw_version,
+      '机型 ' + v.vehicle_type_name,
+      '中间件 ' + v.middleware_version,
+      '系统 ' + v.os_version,
+      'board_version ' + v.board_version,
+      'vendor ' + v.vendor_id + ' / product ' + v.product_id,
+      'uid ' + v.uid
+    ].join('\n');
   }
 
   const LINK_LABEL: Record<LinkUiState, string> = {
@@ -344,6 +364,9 @@
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;
+            // hello 里可能带一份 vehicle：那条消息每条链路只请求一次，
+            // 不在这里恢复的话刷新页面后状态栏就空了
+            if (frame.vehicle !== undefined) ui.vehicle = frame.vehicle;
           } else if (frame.type === 'status') {
             noteEndpoint(frame.endpoint);
             ui.endpoint = frame.endpoint;
@@ -356,6 +379,8 @@
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
+          } else if (frame.type === 'vehicle.info') {
+            ui.vehicle = frame;
           } else if (frame.type === 'guided.ack') {
             ingestGuidedAck(frame);
           } else if (frame.type === 'guided.error') {
@@ -542,6 +567,12 @@
     {/if}
     {#if ui.server}
       <span class="kv dim">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
+    {/if}
+    {#if ui.vehicle !== null}
+      <!-- 飞控身份：固件名 + 版本 + uid。hover 给出硬件编号与内部版本号。 -->
+      <span class="kv vehicle" title={vehicleTip(ui.vehicle)}>
+        {ui.vehicle.label}
+      </span>
     {/if}
 
     <span class="grow"></span>
@@ -757,6 +788,10 @@
   }
   .grow {
     flex: 1 1 auto;
+  }
+  .vehicle {
+    color: #8ee9b0;
+    cursor: help;
   }
   .kv {
     color: #8ea4b5;

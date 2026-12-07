@@ -2034,9 +2034,11 @@ mod vehicle_info_link_tests {
     /// ArduPilot 排布：0xFF|04|05|07 → 4.5.7
     fn ardu_version() -> mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA {
         mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA {
-            flight_sw_version: u32::from_be_bytes([0xFF, 4, 5, 7]),
-            middleware_sw_version: u32::from_be_bytes([0xFF, 4, 5, 7]),
-            os_sw_version: u32::from_be_bytes([0xFF, 4, 5, 7]),
+            // 排布：major<<24 | minor<<16 | patch<<8 | type（两族一致；
+            // 早先"类型在高字节"是错的，见 server::vehicle_info::layout_of 的注释）
+            flight_sw_version: u32::from_be_bytes([4, 5, 7, 0xFF]),
+            middleware_sw_version: u32::from_be_bytes([4, 5, 7, 0xFF]),
+            os_sw_version: u32::from_be_bytes([4, 5, 7, 0xFF]),
             board_version: 0x35,
             vendor_id: 0x1209,
             product_id: 0x5741,
@@ -2074,7 +2076,7 @@ mod vehicle_info_link_tests {
         assert_eq!(info["fw_version"], "4.5.7", "ArduPilot 布局解错了：{info}");
         assert_eq!(
             info["fw_version_raw"],
-            i64::from(u32::from_be_bytes([0xFF, 4, 5, 7]))
+            i64::from(u32::from_be_bytes([4, 5, 7, 0xFF]))
         );
         assert_eq!(info["uid"], "0x003300473830510C");
         assert_eq!(info["board_version"], 0x35);

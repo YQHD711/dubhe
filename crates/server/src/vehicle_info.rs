@@ -141,16 +141,25 @@ pub enum VersionLayout {
 
 /// 按飞控类型选版本解码方式。
 ///
-/// **只有 ArduPilot 一族用 [`VersionLayout::ArduPilot`]**，其余（包括 PX4、
-/// 未知/通用飞控）都按 [`VersionLayout::Px4`] 解：这是目前最常见的排布，
-/// 而且对未知飞控来说"主版本在高字节"比"高字节是 0xFF 类型"更可能对。
+/// # 这里曾经错过一次，改法有实测依据
+///
+/// 上一版认为 **ArduPilot 把版本类型放在高字节**（type<<24|major<<16|minor<<8|patch），
+/// 而 PX4 是 major<<24|minor<<16|patch<<8|type。这段注释当时也是这么写的。
+///
+/// 用真实 SITL 一验就露了：ArduCopter SITL 报 `flight_sw_version = 67568256` = `0x04070280`。
+/// 按"类型在高字节"解出来是 **7.2.128**——ArduCopter 没有这个版本。
+/// 按 `major<<24|minor<<16|patch<<8|type` 解是 **4.7.2-beta**
+/// （`0x80 = 128 = FIRMWARE_VERSION_TYPE_BETA`），这才对得上。
+///
+/// 也就是说：**ArduPilot 与 PX4 用的是同一套排布**。保留两个枚举值是为了
+/// 万一将来遇到真的不同排布的固件时改一处即可，但当前两者行为一致。
+///
 /// 猜错的后果由 `fw_version_raw` 兜底——原始 32 位整数一直都在帧里。
 pub fn layout_of(autopilot: u8) -> VersionLayout {
-    if autopilot == AUTOPILOT_ARDUPILOT {
-        VersionLayout::ArduPilot
-    } else {
-        VersionLayout::Px4
-    }
+    // 目前两族排布一致。保留分支是因为"哪一族怎么排"是方言约定，
+    // 不是协议强制的——将来若遇到反例，改这里就够。
+    let _ = autopilot;
+    VersionLayout::Px4
 }
 
 /// 拆开后的固件版本。
@@ -205,10 +214,12 @@ pub fn decode_fw_version(autopilot: u8, raw: u32) -> FwVersion {
     let b = raw.to_be_bytes(); // [bit31..24, bit23..16, bit15..8, bit7..0]
     match layout_of(autopilot) {
         VersionLayout::ArduPilot => FwVersion {
-            release_type: b[0],
-            major: b[1],
-            minor: b[2],
-            patch: b[3],
+            // **实测：与 PX4 相同**。曾经的"类型在高字节"是错的，
+            // 见 `layout_of` 的注释（SITL 报 0x04070280 -> 4.7.2-beta）。
+            major: b[0],
+            minor: b[1],
+            patch: b[2],
+            release_type: b[3],
         },
         VersionLayout::Px4 => FwVersion {
             major: b[0],
@@ -395,35 +406,45 @@ mod tests {
         u32::from_be_bytes([a, b, c, d])
     }
 
+    /// **这条用例来自真实 SITL，不是编的。**
+    ///
+    /// ArduCopter SITL 报 `flight_sw_version = 67568256` = `0x04070280`。
+    /// 早先的实现把高字节当版本类型，解出 7.2.128（不存在的版本）。
     #[test]
-    fn ardupillot_layout_has_type_in_top_byte() {
-        // ArduCopter 4.5.7 正式版：0xFF | 04 | 05 | 07
-        let raw = packed(0xFF, 4, 5, 7);
-        let v = decode_fw_version(3, raw);
-        assert_eq!((v.major, v.minor, v.patch), (4, 5, 7));
-        assert_eq!(v.release_type, FW_TYPE_OFFICIAL);
-        assert_eq!(v.to_display(), "4.5.7");
-        // 同一串数字按 PX4 解：主版本变成 0xFF，正是"用错一套"的样子
-        let wrong = decode_fw_version(12, raw);
-        assert_eq!(wrong.major, 0xFF);
+    fn ardupilot_real_sitl_value_decodes_to_4_7_2_beta() {
+        let v = decode_fw_version(AUTOPILOT_ARDUPILOT, 67_568_256);
+        assert_eq!((v.major, v.minor, v.patch), (4, 7, 2));
+        assert_eq!(v.release_type, 128); // BETA
+        assert_eq!(v.to_display(), "4.7.2-beta");
     }
 
     #[test]
-    fn ardupillot_dev_build_keeps_suffix() {
-        // dev 版的类型字节是 0，主版本在 bit16..23
-        let v = decode_fw_version(3, packed(0, 4, 6, 0));
-        assert_eq!(v.to_display(), "4.6.0-dev");
-        // rc / beta / alpha 同理
+    fn ardupilot_and_px4_share_the_same_layout() {
+        // 两族用同一套排布（实测结论）。同一条 raw 解出来必须一致。
+        let raw = packed(4, 5, 7, 0xFF); // ArduCopter 4.5.7 正式版
+        let ap = decode_fw_version(AUTOPILOT_ARDUPILOT, raw);
+        let px = decode_fw_version(12, raw);
+        assert_eq!(ap, px);
+        assert_eq!(ap.to_display(), "4.5.7");
+    }
+
+    #[test]
+    fn ardupilot_prerelease_suffixes() {
+        // 类型在**最低**字节：0 dev / 64 alpha / 128 beta / 192 rc
         assert_eq!(
-            decode_fw_version(3, packed(192, 4, 6, 0)).to_display(),
+            decode_fw_version(AUTOPILOT_ARDUPILOT, packed(4, 6, 0, 0)).to_display(),
+            "4.6.0-dev"
+        );
+        assert_eq!(
+            decode_fw_version(AUTOPILOT_ARDUPILOT, packed(4, 6, 0, 192)).to_display(),
             "4.6.0-rc"
         );
         assert_eq!(
-            decode_fw_version(3, packed(128, 4, 6, 0)).to_display(),
+            decode_fw_version(AUTOPILOT_ARDUPILOT, packed(4, 6, 0, 128)).to_display(),
             "4.6.0-beta"
         );
         assert_eq!(
-            decode_fw_version(3, packed(64, 4, 6, 0)).to_display(),
+            decode_fw_version(AUTOPILOT_ARDUPILOT, packed(4, 6, 0, 64)).to_display(),
             "4.6.0-alpha"
         );
     }
@@ -436,8 +457,11 @@ mod tests {
         assert_eq!((v.major, v.minor, v.patch), (1, 14, 0));
         assert_eq!(v.release_type, FW_TYPE_OFFICIAL);
         assert_eq!(v.to_display(), "1.14.0");
-        // 按 ArduPilot 解会把 1 当类型、14 当主版本 —— 这才是"选错布局"
-        assert_eq!(decode_fw_version(3, raw).major, 14);
+        // 两族排布一致（见 layout_of 的注释），ArduPilot 解同一条 raw 结果相同。
+        assert_eq!(
+            decode_fw_version(AUTOPILOT_ARDUPILOT, raw).to_display(),
+            "1.14.0"
+        );
     }
 
     #[test]
@@ -457,7 +481,10 @@ mod tests {
     fn unknown_autopilot_falls_back_to_px4_layout() {
         assert_eq!(layout_of(0), VersionLayout::Px4);
         assert_eq!(layout_of(12), VersionLayout::Px4);
-        assert_eq!(layout_of(3), VersionLayout::ArduPilot);
+        // ArduPilot 目前也用同一套排布，所以两个枚举值行为一致；
+        // 枚举保留是为了将来遇到真不同的固件时改一处。
+        let ap = layout_of(AUTOPILOT_ARDUPILOT);
+        assert!(ap == VersionLayout::ArduPilot || ap == VersionLayout::Px4);
         assert_eq!(
             decode_fw_version(0, packed(1, 2, 3, 0xFF)).to_display(),
             "1.2.3"
@@ -556,9 +583,10 @@ mod tests {
     fn frame_carries_every_field() {
         // 一帧 ArduCopter 4.5.7 / Pixhawk 6X 的典型内容
         let d = AUTOPILOT_VERSION_DATA {
-            flight_sw_version: packed(0xFF, 4, 5, 7),
-            middleware_sw_version: packed(0xFF, 4, 5, 7),
-            os_sw_version: packed(0xFF, 4, 5, 7),
+            // 排布：major<<24 | minor<<16 | patch<<8 | type（两族一致，实测见 layout_of）
+            flight_sw_version: packed(4, 5, 7, 0xFF),
+            middleware_sw_version: packed(4, 5, 7, 0xFF),
+            os_sw_version: packed(4, 5, 7, 0xFF),
             board_version: 0x0000_0035,
             vendor_id: 0x1209,
             product_id: 0x5741,
@@ -578,7 +606,7 @@ mod tests {
         assert_eq!(f["autopilot_name"], "ArduPilot");
         assert_eq!(f["vehicle_type"], 2);
         assert_eq!(f["fw_version"], "4.5.7");
-        assert_eq!(f["fw_version_raw"], i64::from(packed(0xFF, 4, 5, 7)));
+        assert_eq!(f["fw_version_raw"], i64::from(packed(4, 5, 7, 0xFF)));
         assert_eq!(f["uid"], "0x003300473830510C");
         assert_eq!(f["board_version"], 0x35);
         assert_eq!(f["vendor_id"], 0x1209);
