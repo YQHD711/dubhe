@@ -30,20 +30,95 @@
     rows: Row[];
   }
 
-  const AXES = [
-    { title: '横滚 (Roll)', pre: 'ATC_RAT_RLL' },
-    { title: '俯仰 (Pitch)', pre: 'ATC_RAT_PIT' },
-    { title: '偏航 (Yaw)', pre: 'ATC_RAT_YAW' }
+  /**
+   * 参数按**控制环**分四层，而不是一锅端。
+   *
+   * 为什么要分层：ArduCopter 的控制是级联的——
+   * 位置环算速度、速度环算角度、姿态环算角速度、速率环算电机输出。
+   * 调参的因果方向也是这个顺序：**先让内环干净，调外环才有意义**。
+   * 一锅端会让人从位置环开始调，然后在外环振荡里永远找不到原因。
+   *
+   * 每层给一句「什么时候该调这一层」，比只列参数有用。
+   */
+  interface Layer {
+    key: string;
+    title: string;
+    /** 什么时候该调这一层 */
+    when: string;
+    axes: { title: string; pre: string }[];
+    fields: { suffix: string; label: string; hint: string }[];
+  }
+
+  const LAYERS: Layer[] = [
+    {
+      key: 'rate',
+      title: '① 速率环（内环，最先调）',
+      when: '机身高频抖动、过冲、跟随迟钝。**所有其他环都依赖这个**——内环不干净，外面怎么调都是白调。',
+      axes: [
+        { title: '横滚 (Roll)', pre: 'ATC_RAT_RLL' },
+        { title: '俯仰 (Pitch)', pre: 'ATC_RAT_PIT' },
+        { title: '偏航 (Yaw)', pre: 'ATC_RAT_YAW' }
+      ],
+      fields: [
+        { suffix: 'P', label: 'P', hint: '主要增益。振荡先降它' },
+        { suffix: 'I', label: 'I', hint: '消除稳态误差。过低会漂移，过高会慢振荡' },
+        { suffix: 'D', label: 'D', hint: '抑制超调。过高会放大噪声与振动' },
+        { suffix: 'FF', label: 'FF', hint: '前馈：按角速度指令直接给输出，减小跟随误差（4.0+）' },
+        { suffix: 'FLTD', label: 'D 滤波', hint: 'D 项低通截止频率（Hz）。振动大就往下调' }
+      ]
+    },
+    {
+      key: 'angle',
+      title: '② 姿态环（角度）',
+      when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**——ArduPilot 的姿态环只有比例项。',
+      axes: [
+        { title: '横滚 (Roll)', pre: 'ATC_ANG_RLL' },
+        { title: '俯仰 (Pitch)', pre: 'ATC_ANG_PIT' },
+        { title: '偏航 (Yaw)', pre: 'ATC_ANG_YAW' }
+      ],
+      fields: [{ suffix: 'P', label: '角度 P', hint: '越大越快地追角度指令，过大会在速率环上振荡' }]
+    },
+    {
+      key: 'pos',
+      title: '③ 位置环 / 速度环（外环）',
+      when: '悬停漂移、刹车过冲、定点不够硬。**这层调坏了表现为「飘」，不是「抖」**。',
+      axes: [
+        { title: '水平 (XY)', pre: 'PSC_POSXY' },
+        { title: '水平速度 (XY)', pre: 'PSC_VELXY' },
+        { title: '高度 (Z)', pre: 'PSC_POSZ' },
+        { title: '垂直速度 (Z)', pre: 'PSC_VELZ' }
+      ],
+      fields: [
+        { suffix: 'P', label: 'P', hint: '位置/速度误差到目标速度/加速度的增益' },
+        { suffix: 'I', label: 'I', hint: '只有速度环有。消除持续风下的稳态偏差' },
+        { suffix: 'D', label: 'D', hint: '只有水平速度环有。抑制刹车过冲' },
+        { suffix: '_IMAX', label: 'I 上限', hint: 'I 项累积上限，防止大偏差后长时间恢复不过来' },
+        { suffix: '_FILT', label: '滤波', hint: '该环的低通截止频率（Hz）' }
+      ]
+    },
+    {
+      key: 'nav',
+      title: '④ 导航（自动模式的速度/角度上限）',
+      when: '自动任务飞得太猛或太慢、转弯半径不合适。**这层不是 PID**，是限幅。',
+      axes: [{ title: '航点', pre: 'WPNAV' }],
+      fields: [
+        { suffix: '_SPEED', label: '水平速度', hint: '自动模式水平速度上限（cm/s）' },
+        { suffix: '_SPEED_UP', label: '上升速度', hint: '自动模式爬升速度上限（cm/s）' },
+        { suffix: '_SPEED_DN', label: '下降速度', hint: '自动模式下降速度上限（cm/s）' }
+      ]
+    }
   ];
 
-  /** 每轴要显示的项：参数后缀 + 人话标签 + 说明 */
-  const FIELDS: { suffix: string; label: string; hint: string }[] = [
-    { suffix: 'P', label: '速率 P', hint: '主要增益。振荡先降它' },
-    { suffix: 'I', label: '速率 I', hint: '消除稳态误差。过低会漂移，过高会慢振荡' },
-    { suffix: 'D', label: '速率 D', hint: '抑制超调。过高会放大噪声与振动' },
-    { suffix: 'FF', label: '前馈 FF', hint: '按角速度指令直接给输出，减小跟随误差（4.0+）' },
-    { suffix: 'FLTD', label: 'D 滤波', hint: 'D 项低通截止频率（Hz）。振动大就往下调' }
-  ];
+  /** 当前看哪一层。默认速率环——按因果顺序，用户应该从里往外调 */
+  let layerKey = $state('rate');
+  const layer = $derived(LAYERS.find((l) => l.key === layerKey) ?? LAYERS[0]!);
+
+  // 换层要重建 rows（不同层的参数完全不同）
+  $effect(() => {
+    // 读一次 layerKey 建立依赖（它唯一的用途就是当变更信号）
+    const k = layerKey;
+    if (k !== '' && loaded) build();
+  });
 
   let axes = $state<Axis[]>([]);
   let loaded = $state(false);
@@ -66,10 +141,11 @@
   }
 
   function build(): void {
+    const L = layer;
     const out: Axis[] = [];
-    for (const ax of AXES) {
+    for (const ax of L.axes) {
       const rows: Row[] = [];
-      for (const f of FIELDS) {
+      for (const f of L.fields) {
         const param = ax.pre + '_' + f.suffix;
         const meta = getParamMeta(param);
         // 参数不存在时**不显示**这一行，而不是显示一个永远写不进去的空壳
@@ -124,6 +200,20 @@
     <b>PID 调参</b>
     <span class="dim">范围与步进取自 pdef；松手才写入</span>
   </div>
+
+  <!--
+    层切换。**按控制环的因果顺序排**，默认打开内环——
+    调参必须从里往外：内环不干净，外面怎么调都是白调。
+  -->
+  <div class="layers">
+    {#each LAYERS as l (l.key)}
+      <button class="lay" class:on={layerKey === l.key} onclick={() => (layerKey = l.key)}>
+        {l.title}
+      </button>
+    {/each}
+  </div>
+
+  <div class="when"><strong>什么时候调这层：</strong>{layer.when}</div>
 
   <div class="warn">
     每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
@@ -194,6 +284,42 @@
   .dim {
     color: #5d7486;
     font-size: 11px;
+  }
+  .layers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0 8px 4px;
+  }
+  .lay {
+    background: #12202c;
+    color: #8aa4bb;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 10px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
+  .lay:hover {
+    background: #182838;
+  }
+  .lay.on {
+    background: #1b3550;
+    color: #cfe3f5;
+    border-color: #2f557f;
+  }
+  .when {
+    margin: 0 8px 6px;
+    padding: 5px 8px;
+    background: #0d1a22;
+    border-left: 3px solid #4aa3ff;
+    border-radius: 3px;
+    font-size: 10px;
+    color: #9fb4c7;
+    line-height: 1.65;
+  }
+  .when strong {
+    color: #cfe3f5;
   }
   .warn {
     font-size: 11px;

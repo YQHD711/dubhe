@@ -195,6 +195,15 @@
   /** 当前动作是否读经纬度/高度（RTL/LAND/JUMP 不读，TAKEOFF 只读高度） */
   const coordUse = $derived(coordsUsed(selectedItem?.command ?? 16));
 
+  /**
+   * 给「无坐标」的行一个说明。光显示 `—` 用户会以为是数据没到，
+   * 得说清楚这类动作本来就不用坐标。
+   */
+  function coordTooltip(command: number): string {
+    const name = CMD_NAMES[command] ?? String(command);
+    return name + ' 不使用经纬度——它在当前位置执行，或者只是流程控制';
+  }
+
   function pushMission(): void {
     if (map === null) return;
     const n = missionState.local.length;
@@ -519,8 +528,20 @@
             <span class="wl-cmd" title={CMD_NAMES[it.command] ?? String(it.command)}>
               {CMD_NAMES[it.command] ?? it.command}
             </span>
-            <span class="wl-alt">{it.alt.toFixed(0)}m</span>
-            <span class="wl-ll">{it.lat.toFixed(5)}<br />{it.lon.toFixed(5)}</span>
+            <!--
+              **不带坐标的命令不显示经纬度**。
+              DO_ 系（改变速/延时/设舵机…）的 mission item 里 lat/lon 是 0，
+              照原样打出来就是 `0.00000 / 0.00000`——
+              用户会以为这一项在大西洋上，而且会疑惑「为什么它不飞过去」。
+              显示 `—` 并在 title 里说明原因。
+            -->
+            {#if coordsUsed(it.command).lat}
+              <span class="wl-alt">{it.alt.toFixed(0)}m</span>
+              <span class="wl-ll">{it.lat.toFixed(5)}<br />{it.lon.toFixed(5)}</span>
+            {:else}
+              <span class="wl-alt dimmed" title={coordTooltip(it.command)}>—</span>
+              <span class="wl-ll dimmed">无坐标</span>
+            {/if}
           </div>
         {/each}
         {#if snap.items.length === 0}
@@ -777,6 +798,10 @@
   .wl-row.sel {
     background: #16283a;
     border-left-color: #4aa3ff;
+  }
+  .dimmed {
+    color: #3d4f5e;
+    font-style: italic;
   }
   .wl-seq {
     grid-row: span 2;

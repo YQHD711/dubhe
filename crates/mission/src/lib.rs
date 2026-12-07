@@ -87,6 +87,34 @@ pub struct Mission {
     pub items: Vec<Waypoint>,
 }
 
+///
+/// 两个 `MAV_FRAME` 是不是「同一个意思」。
+///
+/// **必须放宽这一条**：我们上传用 `MISSION_ITEM_INT` + frame 6
+/// （`GLOBAL_RELATIVE_ALT_INT`），ArduPilot 内部按非 INT 表示存储，
+/// **下载回来会变成 frame 3**（`GLOBAL_RELATIVE_ALT`）。
+///
+/// 实测过：上传 frame=6，SITL 回 frame=3，alt 不变（50m）。
+/// 如果严格比较，上传后自动核对会**每次都说坐标系不一致**，
+/// 而实际上高度基准完全一样——这种假警报会让人不再看核对结果。
+///
+/// 等价组：
+///   0 GLOBAL           ≡ 5 GLOBAL_INT
+///   3 GLOBAL_RELATIVE  ≡ 6 GLOBAL_RELATIVE_ALT_INT
+///   10 GLOBAL_TERRAIN_ALT ≡ 11 GLOBAL_TERRAIN_ALT_INT
+pub fn frames_equivalent(a: u8, b: u8) -> bool {
+    if a == b {
+        return true;
+    }
+    let norm = |f: u8| match f {
+        5 => 0,   // GLOBAL_INT      -> GLOBAL
+        6 => 3,   // RELATIVE_ALT_INT -> RELATIVE_ALT
+        11 => 10, // TERRAIN_ALT_INT -> TERRAIN_ALT
+        other => other,
+    };
+    norm(a) == norm(b)
+}
+
 impl Mission {
     pub fn new() -> Self {
         Self { items: Vec::new() }
@@ -119,7 +147,7 @@ impl Mission {
                     ),
                 ));
             }
-            if a.command != b.command || a.frame != b.frame {
+            if a.command != b.command || !frames_equivalent(a.frame, b.frame) {
                 return Some((
                     i,
                     format!(
@@ -138,6 +166,19 @@ impl Mission {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frame_6_and_3_are_equivalent() {
+        // 实测：上传 frame=6，ArduPilot 存成 3，语义一样（都是相对 home 高度）
+        assert!(super::frames_equivalent(6, 3));
+        assert!(super::frames_equivalent(3, 6));
+        // INT 与非 INT 的 GLOBAL 也等价
+        assert!(super::frames_equivalent(5, 0));
+        // 但相对高度与绝对高度**绝不等价**——混了就是飞错高度
+        assert!(!super::frames_equivalent(3, 0));
+        assert!(!super::frames_equivalent(6, 5));
+        // 相同值当然等价
+        assert!(super::frames_equivalent(3, 3));
+    }
     use super::*;
 
     #[test]
