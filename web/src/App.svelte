@@ -163,7 +163,9 @@
     },
     changeType(id, type) {
       const cfg = getPanel(type)?.defaultConfig ?? {};
-      changePanelType(layout.root, id, type, cfg);
+      // **接返回值**：changePanelType 现在返回新对象（不可变更新），
+      // 原地改不会让 Svelte 知道变了——那正是"切换失败"的根因。
+      layout.root = changePanelType(layout.root, id, type, cfg);
       persist();
     },
     changeConfig(id, patch) {

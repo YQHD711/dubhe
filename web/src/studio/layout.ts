@@ -133,18 +133,37 @@ export function splitPanel(
   return replaceNode(root, id, wrapper);
 }
 
-/** 换面板类型：保留位置，config 换成新类型的默认值 */
+/**
+ * 换面板类型：保留位置，config 换成新类型的默认值。
+ *
+ * **必须返回新对象，不能原地改。**
+ *
+ * 原来写的是 `findNode(root,id); target.type = type; return root;` ——
+ * 看着没问题，但 `App.svelte` 里其他地方（split / close）都是
+ * `layout.root = next` 整体替换。只有这一个函数是原地改，结果：
+ * **下拉的 value 变了、面板内容不变**（用户看到的就是"切换失败"）。
+ *
+ * 改成结构共享的不可变更新后，`layout.root = changePanelType(...)` 拿到的是新引用，
+ * Svelte 才会认为它变了。
+ */
 export function changePanelType(
   root: LayoutNode,
   id: string,
   type: string,
   config: Record<string, unknown>
 ): LayoutNode {
-  const target = findNode(root, id);
-  if (target === null || target.kind !== 'panel') return root;
-  target.type = type;
-  target.config = { ...config };
-  return root;
+  if (root.kind === 'panel') {
+    if (root.id !== id) return root;
+    return { ...root, type, config: { ...config } };
+  }
+  let changed = false;
+  const children = root.children.map((c) => {
+    const next = changePanelType(c, id, type, config);
+    if (next !== c) changed = true;
+    return next;
+  });
+  // 没命中就返回原引用，避免无谓的重渲染
+  return changed ? { ...root, children } : root;
 }
 
 /** 相邻两格的边界拖动。delta 是"占容器的比例"，会被夹到最小 0.12 */

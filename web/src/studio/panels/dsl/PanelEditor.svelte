@@ -8,7 +8,7 @@
    * 写入路径（§6）：params.set → 服务端串行队列 → params.ack(id, status, value, error)。
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
-  import { onMount, untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
   import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
   import {
@@ -52,11 +52,19 @@
    */
   const lockedDef = $derived(panelType.startsWith('def-'));
 
-  // 只读一次 config（之后真相是组件状态 + updateConfig 回写），untrack 明确表达这个意图
-  const initialDefId = untrack(() =>
+  /**
+   * 当前显示哪个定义。**必须是 `$derived`，不能是 `$state`**。
+   *
+   * 原来写的是 `untrack(() => 从 config.def 读)` + `$state` —— 只在组件**首次创建**时读一次。
+   * 而所有 `def-*` 面板共用同一个 `PanelEditor` 组件：从「电机测试」切到「电池监控」时，
+   * Svelte **复用了组件实例**，`config.def` 变了但内部 `defId` 没变，
+   * 表现就是**下拉的 value 变了、面板内容不变**（用户看到的"切换失败"）。
+   *
+   * 改成 `$derived` 后，`config.def` 是唯一真相；`pickDef` 只写回 config，不再改内部状态。
+   */
+  const defId = $derived(
     typeof config.def === 'string' && DEF_BY_ID.has(config.def) ? config.def : (ALL_DEFS[0]?.id ?? '')
   );
-  let defId = $state(initialDefId);
   const def = $derived(DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
 
   /** number 输入框的草稿（param → 文本）；有草稿时显示草稿，否则显示服务器的值 */
@@ -198,7 +206,8 @@
   });
 
   function pickDef(id: string): void {
-    defId = id;
+    // **只写回 config**，不再改内部状态 —— defId 是 $derived，跟着 config 走。
+    // 同时清掉草稿类状态，避免上一个定义的编辑残留带过来。
     draft = {};
     invalid = {};
     bitDraft = {};
