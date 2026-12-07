@@ -33,11 +33,43 @@ pub const ALLOWED: &[u16] = &[
     22,    // NAV_TAKEOFF
     200,   // DO_DIGICAM_CONTROL   触发拍照（相机快门）
     205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw）
+    183,   // DO_SET_SERVO         临时设置某个舵机通道的 PWM（执行器测试）
+    181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
 ];
 
 fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     // 重启/关机：只允许"重启飞控"（param1=1）与"啥也不做"（param1=0），
     // 不允许关机、不允许重启外设（param2..4 != 0 会重启传感器/IO 板）
+    // DO_SET_SERVO：param1 = 通道号（ArduPilot 是 1 基），param2 = PWM 微秒。
+    // **范围收窄**：只允许 800..2200 —— 超出这个区间电调/舵机会堵转或烧毁，
+    // 而地面站没有理由需要发更极端的值（行程两端已经够用）。
+    if command == 183 {
+        let ch = params[0];
+        if !(1.0..=32.0).contains(&ch) || ch.fract() != 0.0 {
+            return Err(format!(
+                "DO_SET_SERVO 通道号必须在 1..32 的整数范围内，收到 {ch}"
+            ));
+        }
+        let pwm = params[1];
+        if !(800.0..=2200.0).contains(&pwm) {
+            return Err(format!(
+                "DO_SET_SERVO 的 PWM 必须在 800..2200 之间，收到 {pwm}"
+            ));
+        }
+    }
+    // DO_SET_RELAY：param1 = relay 号（ArduPilot 是 0 基），param2 = 0/1
+    if command == 181 {
+        let n = params[0];
+        if !(0.0..=15.0).contains(&n) || n.fract() != 0.0 {
+            return Err(format!(
+                "DO_SET_RELAY 的 relay 号必须在 0..15 的整数范围内，收到 {n}"
+            ));
+        }
+        let on = params[1];
+        if on != 0.0 && on != 1.0 {
+            return Err(format!("DO_SET_RELAY 的通断必须是 0 或 1，收到 {on}"));
+        }
+    }
     // 云台角度：pitch/roll/yaw 限在 ±180°，避免把云台拧到机械限位后堵转。
     // param7 = MAV_MOUNT_MODE（0=retract 1=neutral 2=MAVLINK_TARGETING 3=RC_TARGETING ...），
     // 只允许 2（MAVLINK_TARGETING），其余模式依赖遥控输入或预置位，地面站发了也没用。

@@ -28,6 +28,7 @@ import FencePanel from './panels/FencePanel.svelte';
 import CameraPanel from './panels/CameraPanel.svelte';
 import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
+import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -133,6 +134,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '传感器与调校',
     description: 'RC1..8 实时 PWM 与中位偏移（订阅 RC_CHANNELS，不占遥测契约）'
+  },
+  {
+    type: 'actuators',
+    title: '执行器',
+    defaultConfig: {},
+    component: ActuatorsPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '传感器与调校',
+    description: 'SERVO1..32 + Relay 一起测；DO_SET_SERVO / DO_SET_RELAY'
   },
   {
     type: 'motortest',
