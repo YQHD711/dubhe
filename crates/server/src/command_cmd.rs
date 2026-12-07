@@ -36,6 +36,7 @@ pub const ALLOWED: &[u16] = &[
     183,   // DO_SET_SERVO         临时设置某个舵机通道的 PWM（执行器测试）
     181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
     511,   // SET_MESSAGE_INTERVAL 按条设置某条消息的频率（振动分析要拉高频 IMU）
+    42429, // ACCELCAL_VEHICLE_POS 加速度计校准确认「这一面摆好了」
 ];
 
 fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
@@ -171,6 +172,22 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             return Err(format!(
                 "custom_mode 既不是 ArduPilot 的 0..27（param2），也不是 PX4 的 main 1..11（param2）+ sub 0..19（param3），收到 param2={m} param3={}",
                 params[2]
+            ));
+        }
+    }
+    //
+    // `ACCELCAL_VEHICLE_POS`(42429)：param1 = 面编号 1..6。
+    //
+    // 只有校准进行中才有意义，但**地面站无法判断飞控是否在校准**——
+    // 那条状态在飞控内部。所以只校验取值范围，越界直接拒（发 7 或 0 没有意义）。
+    //
+    // 风险很低：飞控不在校准状态时收到这条会直接忽略或回 DENIED，
+    // **不会**因此启动校准（启动要显式发 241）。
+    if command == 42429 {
+        let pos = params[0];
+        if !(1.0..=6.0).contains(&pos) || pos.fract() != 0.0 {
+            return Err(format!(
+                "ACCELCAL_VEHICLE_POS 的面编号必须是 1..6 的整数，收到 {pos}"
             ));
         }
     }

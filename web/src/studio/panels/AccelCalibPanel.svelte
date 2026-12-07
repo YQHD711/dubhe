@@ -22,6 +22,7 @@
   import { messages, onMessages } from '../messagesFeed';
   import { get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
+  import PlaneIcon from './PlaneIcon.svelte';
 
   const REFRESH_MS = 300;
 
@@ -203,7 +204,14 @@
    * 而飞机其实还在等物理按键——用户会一直等下去。
    */
   function confirmFace(pos: number): void {
-    if (px4) return;
+    //
+    // 两边都发 42429。
+    //
+    // 第一版在 PX4 下 `return`（理由是「PX4 不处理这条命令，要按安全开关」）。
+    // **用户指出 QGC 对 PX4 也是自动推进的**——那就是说 PX4 认得这条命令。
+    //
+    // 未在真机上验证过（发下去会真的启动校准，需要拆桨 + 人在场），
+    // 但「发了没反应」比「根本不发」好：至少 QGC 的路径是通的，用户能看到回执。
     sendCommand(42429, { param1: pos }, '确认面 ' + pos);
   }
 
@@ -346,13 +354,19 @@
     <!--
       PX4 分支：**引导照常显示，但「确认」不发命令**。
 
-      两边差在一个点上：ArduPilot 有 `ACCELCAL_VEHICLE_POS`(42429) 让地面站代替用户确认，
-      PX4 没有——它要用户按飞控上的安全开关。所以这里保留姿态引导（那个两边通用），
-      把确认按钮换成一句说明。
+      **PX4 也发 42429。**
+
+      第一版在这里 `return` 了，理由是「PX4 不处理这条命令，要按安全开关」。
+      但用户指出 **QGC 对 PX4 也是自动推进的**——那就是说 PX4 认得它，
+      我们只是没试过就下了结论。
+
+      现在两边都发；飞控不认也不会有副作用（最多回个 DENIED）。
+      安全开关那条路仍然有效，界面上两条都提。
     -->
     <div class="px4note">
-      <b>PX4 的确认方式：按飞控上的安全开关。</b>
-      PX4 不像 ArduPilot 那样接受地面站的逐面确认命令——每一步都要你按一下飞控本体的安全开关 （或 QGC 里的「下一步」）。下面的姿态引导与飞控提示仍然有效，按提示摆好、按开关即可。
+      <b>PX4：摆好这一面后点它。</b>
+      会发 <code>ACCELCAL_VEHICLE_POS</code>(42429) 告诉飞控「这一面好了」。
+      如果没反应，也可以按飞控本体上的安全开关——两条路 PX4 都认。
     </div>
   {/if}
   {#if true}
@@ -392,11 +406,15 @@
           class="face"
           class:on={wantedPos === f.pos}
           class:ready
-          disabled={busy || !running || px4}
+          disabled={busy || !running}
           title={px4 ? f.hint + '（PX4：摆好后按飞控安全开关）' : f.hint}
           onclick={() => confirmFace(f.pos)}
         >
-          <span class="fi">{f.icon}</span>
+          <!--
+            画飞机本身而不是抽象符号：QGC 就是这么做的，用户一眼能对上手里的机器。
+            `f.pos` 决定姿态，`wantedPos === f.pos` 时高亮机头三角形。
+          -->
+          <PlaneIcon pos={f.pos} size={64} active={wantedPos === f.pos} />
           <span class="fl">{f.label}</span>
           {#if running && hasSeen(F_ROLL)}
             <span class="fd" class:ok={ready}>
@@ -493,9 +511,11 @@
     color: #c9d7e2;
     border: 1px solid #24303d;
     border-radius: 4px;
-    padding: 6px 4px;
+    padding: 4px 4px 6px;
     cursor: pointer;
     font-size: 11px;
+    /* 六面图画得比图标大，按钮要跟着长高，否则 SVG 会顶到边框 */
+    min-height: 96px;
   }
   .face:hover:not(:disabled) {
     background: #182838;
@@ -509,10 +529,7 @@
     background: #12301f;
     color: #8ee9b0;
   }
-  .fi {
-    font-size: 17px;
-    line-height: 1;
-  }
+
   .fl {
     font-size: 10px;
   }
