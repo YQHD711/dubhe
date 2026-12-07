@@ -117,16 +117,44 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             }
         }
     }
+    //
     // 切模式：只接受 MAV_MODE_FLAG_CUSTOM_MODE_ENABLED(1)，
-    // 且 custom_mode 必须是我们认识的值 —— ArduCopter 的 0..27。
-    // 允许任意数值等于把"切到未定义模式"放开，飞控对未知 mode 的行为随版本变。
+    // 且 custom_mode 必须是**两种固件里的一种合法编码**。
+    //
+    // ## 为什么不能只认 0..27
+    //
+    // 第一版按 ArduCopter 写的 `0..=27`，接 PX4 后直接卡死：
+    // 用户在动作面板点「AUTO.MISSION」，PX4 发来 `0x04040000 = 67371010`，
+    // 被拒成「custom_mode 必须在 0..27 的整数范围内」——
+    // **界面上所有 PX4 模式按钮全部不可用**。
+    //
+    // ## 两种编码的形状
+    //
+    //   ArduPilot  `custom_mode` = 模式编号（0..27）
+    //   PX4        `custom_mode` = `sub_mode << 24 | main_mode << 16`
+    //              低 16 位恒为 0（那是 union 里的 `reserved`）
+    //              main 1..11，sub 0..19
+    //
+    // 这里**按形状分别校验**，不依赖当前固件号——`check_extra` 拿不到它，
+    // 而两套规则互不重叠（PX4 的值都 > 65536，ArduPilot 都 ≤ 27），
+    // 所以同时接受不会放宽成「任意值」。
     if command == 176 {
         if params[0] != 1.0 {
             return Err("DO_SET_MODE 只允许 base_mode=1（CUSTOM_MODE_ENABLED）".into());
         }
         let m = params[1];
-        if !(0.0..=27.0).contains(&m) || m.fract() != 0.0 {
-            return Err(format!("custom_mode 必须在 0..27 的整数范围内，收到 {m}"));
+        if m.fract() != 0.0 || m < 0.0 || m > u32::MAX as f32 {
+            return Err(format!("custom_mode 必须是非负整数，收到 {m}"));
+        }
+        let u = m as u32;
+        let is_ardupilot = u <= 27;
+        let px4_main = (u >> 16) & 0xff;
+        let px4_sub = (u >> 24) & 0xff;
+        let is_px4 = u & 0xffff == 0 && (1..=11).contains(&px4_main) && px4_sub <= 19;
+        if !is_ardupilot && !is_px4 {
+            return Err(format!(
+                "custom_mode 既不是 ArduPilot 的 0..27，也不是 PX4 的 main<<16|sub<<24（低 16 位为 0），收到 {m}"
+            ));
         }
     }
     if command == 246 {
@@ -165,6 +193,58 @@ pub fn parse(v: &Value) -> Result<(u16, [f32; 7]), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::check_extra;
+
+    fn set_mode(m: f32) -> Result<(), String> {
+        check_extra(176, &[1.0, m, 0.0, 0.0, 0.0, 0.0, 0.0])
+    }
+
+    #[test]
+    fn accepts_ardupilot_modes() {
+        for m in [0.0, 4.0, 6.0, 27.0] {
+            assert!(set_mode(m).is_ok(), "ArduPilot 模式 {m} 应通过");
+        }
+        assert!(set_mode(28.0).is_err(), "28 超出 ArduPilot 范围");
+    }
+
+    #[test]
+    fn accepts_px4_modes() {
+        // 真机值：AUTO.LOITER = sub3<<24 | main4<<16 = 0x03040000
+        assert!(set_mode(50_593_792.0).is_ok(), "PX4 AUTO.LOITER 应通过");
+        // AUTO.MISSION = sub4<<24 | main4<<16 = 0x04040000（用户截图里被拒的那个）
+        assert!(set_mode(67_371_010.0).is_ok(), "PX4 AUTO.MISSION 应通过");
+        // OFFBOARD = main6<<16 = 393216
+        assert!(set_mode(393_216.0).is_ok(), "PX4 OFFBOARD 应通过");
+    }
+
+    ///
+    /// **注意 f32 的精度限制**（这条测试本身就撞上了）。
+    ///
+    /// `DO_SET_MODE.param2` 是 float32，只有 24 位尾数；而 PX4 的编码要到 bit31。
+    /// 好在这不是问题：**合法的 PX4 编码低 16 位恒为 0**，
+    /// 所以它的有效位永远不超过 16 位，f32 能精确表示。
+    ///
+    /// 反过来说：凡是 f32 能精确表示、且低 16 位不为 0 的值，都不是合法 PX4 编码。
+    /// 第一版测试用了 `50_593_793 = 0x03040001`——它需要 26 位精度，
+    /// 传进来就被舍入成 `0x03040000`（合法值），所以那条断言不成立。
+    /// **这恰恰说明了「低 16 位为 0」这个判据是稳健的。**
+    #[test]
+    fn rejects_malformed_px4_mode() {
+        // main = 0：PX4 里 0 表示未设置
+        assert!(set_mode(0x0300_0000u32 as f32).is_err());
+        // main = 12：超出 PX4 的 1..11
+        assert!(set_mode(0x030C_0000u32 as f32).is_err());
+        // sub = 20：超出 PX4 的 0..19（0x14 << 24）
+        assert!(set_mode(0x1404_0000u32 as f32).is_err());
+        // 低 16 位不为 0，且值小到 f32 能精确表示（65537 = 0x00010001）
+        assert!(set_mode(65_537.0).is_err());
+    }
+
+    #[test]
+    fn rejects_non_integer() {
+        assert!(set_mode(4.5).is_err());
+        assert!(set_mode(-1.0).is_err());
+    }
     use super::*;
     use serde_json::json;
 
