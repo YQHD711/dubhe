@@ -18,6 +18,12 @@ use std::sync::{Arc, Mutex};
 use crate::meta::{ParamIndex, ParamMeta};
 use crate::service::{IncomingParam, ParamStage, ParamType};
 
+/// [`PdefCoverage`] 里每个采样列表最多给几个参数名。
+///
+/// 5 个足够让界面说清「是哪些参数」（例如全是 `WPNAV_*` 或全是 `PSC_NE_*`），
+/// 又不至于把这条 1 Hz 的帧撑大。要全量清单可以走 `params.search`。
+const COVERAGE_SAMPLES: usize = 5;
+
 /// 一条参数的当前值（= `PARAM_VALUE` 的内容）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamValue {
@@ -57,6 +63,59 @@ impl ParamsProgress {
             ParamStage::Retrying => "retrying",
             ParamStage::Done => "done",
         }
+    }
+}
+
+/// pdef 元数据与**飞控实际参数表**的匹配度。
+///
+/// # 为什么需要这个统计
+///
+/// 仓库里的 `data/apm.pdef.xml` 来自某个具体固件版本的参数文档（实测是 ArduCopter 4.5
+/// 一代，4691 条）。而飞控可能是更新的固件：SITL 实测 ArduCopter 4.7.2 只有 1351 条参数，
+/// `PSC_POSXY_P` / `PSC_VELXY_*` 这套旧名被 `PSC_NE_*` / `PSC_D_*` 取代，`WPNAV_*` 整组移除
+/// 换成 `LOIT_*`。结果是参数面板上：
+///
+/// * 旧固件有、新固件没有的参数 -> 面板显示但写不进去（飞控不认识这个名字）；
+/// * 新固件新增的参数 -> 面板只能显示裸名字（没有人类名/单位/范围/枚举）。
+///
+/// **我们无法凭空造出新固件的 pdef**（那是要重新生成的官方文档，猜不出来），
+/// 所以这里不去「修」它，而是把**匹配程度**如实算出来交给界面：
+/// 界面据此告诉用户「元数据是旧版」，而不是假装一切都好。
+///
+/// 字段里飞控（fw）与 pdef 两个视角的分母不同，容易混，所以两个都给出：
+///
+/// * `fw_count` = 飞控实际参数条数（收到多少个不同名字的 `PARAM_VALUE`）；
+/// * `matched` = 其中在 pdef 里查得到元数据的条数；
+/// * `missing_meta` = 飞控有、pdef 没有（新固件新增参数）；
+/// * `pdef_total` = pdef 里有多少条；
+/// * `pdef_stale` = pdef 有、飞控没有（旧版残留，等于 `pdef_total - matched`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdefCoverage {
+    /// 飞控实际参数条数（一个都没拉到时是 0，此时 `ratio` 无意义）
+    pub fw_count: usize,
+    /// 其中在 pdef 里有元数据的条数
+    pub matched: usize,
+    /// 飞控有、pdef 没有的条数（缺人类名/单位/范围/枚举）
+    pub missing_meta: usize,
+    /// pdef 元数据总条数
+    pub pdef_total: usize,
+    /// pdef 有、飞控没有的条数（旧版残留）
+    pub pdef_stale: usize,
+    /// `matched / fw_count`，范围 0..=1；`fw_count == 0` 时为 0.0
+    pub ratio: f32,
+    /// 缺元数据的参数名（按字典序取前 `COVERAGE_SAMPLES` 个，界面举例用）
+    pub missing_samples: Vec<String>,
+    /// 旧版残留的参数名（按字典序取前 `COVERAGE_SAMPLES` 个）
+    pub stale_samples: Vec<String>,
+}
+
+impl PdefCoverage {
+    /// 覆盖率是否低到该提示用户（阈值由调用方给，界面用 0.8）。
+    ///
+    /// **`fw_count == 0` 一律返回 false**：一个参数都没拉到时谈不上覆盖率，
+    /// 这时候报「覆盖率 0%」是假的——真实情况是「还不知道」。
+    pub fn is_below(&self, threshold: f32) -> bool {
+        self.fw_count > 0 && self.ratio < threshold
     }
 }
 
@@ -260,5 +319,175 @@ impl ParamsHandle {
     /// pdef 元数据条数（`params.list` 分页时用）。
     pub fn meta_len(&self) -> usize {
         self.inner.meta.len()
+    }
+
+    /// pdef 与飞控实际参数表的匹配度（见 [`PdefCoverage`] 的说明）。
+    ///
+    /// **计算成本**：一次 ≈ `fw_count` 次哈希查找 + `pdef_total` 次哈希查找
+    /// （实测规模 1351 + 4691 ≈ 6k 次查找，微秒级），所以不做缓存，
+    /// 调用方（server 的 1 Hz 参数进度 + 每次 params.list）直接调即可。
+    /// 缓存反而会引入「参数还在陆续到达时覆盖率卡在旧值」的假象。
+    ///
+    /// **锁的粒度**：只在这一瞬间拿 `values` 的读锁，算完立刻释放；
+    /// 采样列表按名字排序后取，同一份数据每次输出完全一致（可复现）。
+    pub fn coverage(&self) -> PdefCoverage {
+        let meta = &self.inner.meta;
+        let guard = match self.inner.values.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+
+        let fw_count = guard.len();
+        let mut matched = 0usize;
+        let mut missing_meta = 0usize;
+        let mut missing_samples: Vec<String> = Vec::new();
+        // HashMap 的遍历顺序每次都可能不同：先排序再采样，保证界面看到的示例稳定。
+        let mut names: Vec<&str> = guard.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        for name in names {
+            if meta.get(name).is_some() {
+                matched += 1;
+            } else {
+                missing_meta += 1;
+                if missing_samples.len() < COVERAGE_SAMPLES {
+                    missing_samples.push(name.to_string());
+                }
+            }
+        }
+
+        let pdef_total = meta.len();
+        // matched 的每个名字都在 pdef 里且互不相同，所以这个减法不会下溢；
+        // 仍然用 saturating_sub 兜底，免得将来加别的统计口径时悄悄崩掉。
+        let pdef_stale = pdef_total.saturating_sub(matched);
+        let mut stale_samples: Vec<String> = Vec::new();
+        if pdef_stale > 0 {
+            // meta.iter() 已按名字字典序，直接取前几个即稳定。
+            for m in meta.iter() {
+                if !guard.contains_key(m.name.as_str()) {
+                    stale_samples.push(m.name.clone());
+                    if stale_samples.len() >= COVERAGE_SAMPLES {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let ratio = if fw_count == 0 {
+            0.0
+        } else {
+            matched as f32 / fw_count as f32
+        };
+        PdefCoverage {
+            fw_count,
+            matched,
+            missing_meta,
+            pdef_total,
+            pdef_stale,
+            ratio,
+            missing_samples,
+            stale_samples,
+        }
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use crate::pdef::parse_pdef_str;
+
+    /// 一份**故意与飞控不匹配**的 pdef：三个旧名，飞控只报其中两个，另报一个新的。
+    ///
+    /// 这就是旧 pdef + 新固件的真实形状（旧有名的元数据、新名没有、旧名里还有一些
+    /// 已经被删掉），只是把 `WPNAV_*` / `PSC_*` 换成了小样本。
+    const PDEF: &str = r#"<?xml version="1.0"?>
+<paramfile>
+  <vehicles>
+    <parameters name="ArduCopter">
+      <param humanName="Old XY P" name="ArduCopter:PSC_POSXY_P" documentation="d" user="Standard"><field name="Range">0 5</field></param>
+      <param humanName="Old Z P" name="ArduCopter:PSC_POSZ_P" documentation="d" user="Standard"><field name="Range">0 5</field></param>
+      <param humanName="Old WPNAV speed" name="ArduCopter:WPNAV_SPEED" documentation="d" user="Standard"><field name="Units">cm/s</field></param>
+    </parameters>
+  </vehicles>
+</paramfile>"#;
+
+    fn handle_with_pdef() -> ParamsHandle {
+        let idx = parse_pdef_str(PDEF).expect("合成 pdef 解析失败");
+        ParamsHandle::new(Arc::new(idx))
+    }
+
+    fn push(h: &ParamsHandle, name: &str, i: u16) {
+        h.publish(IncomingParam {
+            name: name.to_string(),
+            value: i as f32,
+            param_type: ParamType::Real32,
+            index: i,
+            count: 3,
+        });
+    }
+
+    #[test]
+    fn no_params_yet_means_no_coverage_claim() {
+        let h = handle_with_pdef();
+        let c = h.coverage();
+        assert_eq!(c.fw_count, 0);
+        assert_eq!(c.matched, 0);
+        assert_eq!(c.pdef_total, 3);
+        // 一条参数都没有时 pdef_stale 不应等于全部：那是「还没拉到」，不是「全是残留」
+        // —— 但数字上确实算成 3，界面靠 fw_count == 0 区分这两种情况。
+        assert!(!c.is_below(0.8), "没拉到参数时不该报覆盖率低");
+    }
+
+    #[test]
+    fn counts_matched_missing_and_stale() {
+        let h = handle_with_pdef();
+        push(&h, "PSC_POSXY_P", 0); // 旧名字，pdef 里有
+        push(&h, "PSC_POSZ_P", 1); // 旧名字，pdef 里有
+        push(&h, "PSC_NE_POS_P", 2); // 新固件新增，pdef 里没有
+        let c = h.coverage();
+        assert_eq!(c.fw_count, 3);
+        assert_eq!(c.matched, 2);
+        assert_eq!(c.missing_meta, 1);
+        assert_eq!(c.pdef_total, 3);
+        assert_eq!(c.pdef_stale, 1); // WPNAV_SPEED：pdef 有、飞控没有
+        assert!((c.ratio - 2.0 / 3.0).abs() < 1e-6);
+        assert!(c.is_below(0.8));
+        assert!(!c.is_below(0.5));
+        assert_eq!(c.missing_samples, vec!["PSC_NE_POS_P".to_string()]);
+        assert_eq!(c.stale_samples, vec!["WPNAV_SPEED".to_string()]);
+    }
+
+    #[test]
+    fn perfect_match_has_no_warning() {
+        let h = handle_with_pdef();
+        push(&h, "PSC_POSXY_P", 0);
+        push(&h, "PSC_POSZ_P", 1);
+        push(&h, "WPNAV_SPEED", 2);
+        let c = h.coverage();
+        assert_eq!(c.matched, 3);
+        assert_eq!(c.missing_meta, 0);
+        assert_eq!(c.pdef_stale, 0);
+        assert!((c.ratio - 1.0).abs() < 1e-6);
+        assert!(!c.is_below(0.8));
+    }
+
+    #[test]
+    fn samples_are_capped_and_sorted() {
+        let h = handle_with_pdef();
+        // 造 12 个 pdef 里都没有的名字，采样应当只取字典序前 5 个
+        for i in 0..12u16 {
+            push(&h, &format!("NEW_PARAM_{i:02}"), i);
+        }
+        let c = h.coverage();
+        assert_eq!(c.fw_count, 12);
+        assert_eq!(c.missing_meta, 12);
+        assert_eq!(c.matched, 0);
+        assert_eq!(c.ratio, 0.0);
+        assert_eq!(c.missing_samples.len(), COVERAGE_SAMPLES);
+        assert_eq!(
+            c.missing_samples,
+            (0..5)
+                .map(|i| format!("NEW_PARAM_{i:02}"))
+                .collect::<Vec<_>>()
+        );
     }
 }

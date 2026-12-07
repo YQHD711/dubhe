@@ -181,3 +181,27 @@ fn service_shares_index_without_network() {
     assert_eq!(exported.len(), 3);
     println!("service 无网络冒烟: {svc:?}");
 }
+
+/// 仓库里这份 pdef 的**数据实况**，也是覆盖率提示的基准。
+///
+/// 实测（2026-12，`data/apm.pdef.xml`，Mission Planner 转出）：它**跨版本合并**——
+/// 同时含 `PSC_POSXY_P`(旧) 与 `PSC_NE_POS_P`(4.6+)、`WPNAV_*`(11 条) 与 `LOIT_*`(16 条)。
+/// 所以「这份 pdef 是哪一版」无从判断，本仓库**不做代次推断**，只如实统计覆盖率
+/// （见 `PdefCoverage`）。这条用例把上述事实钉住：将来换 pdef 时会失败，
+/// 提醒我们复核界面文案，而不是让文案悄悄失去依据。
+#[test]
+fn real_pdef_mixes_param_generations() {
+    let idx = load_pdef_file(pdef_path()).expect("真实 pdef 解析失败");
+    for name in ["PSC_POSXY_P", "PSC_VELXY_P", "WPNAV_SPEED", "PSC_NE_POS_P"] {
+        println!("  {name} 是否在 pdef 里: {}", idx.get(name).is_some());
+    }
+    // 两代命名同时存在 => 不能推断代次，覆盖率的两个分母必须分开报
+    assert!(
+        idx.get("WPNAV_SPEED").is_some(),
+        "本仓 pdef 含 WPNAV_*（4.6 起飞控已移除，属旧版残留）"
+    );
+    assert!(
+        idx.get("PSC_NE_POS_P").is_some(),
+        "本仓 pdef 也含 4.6+ 的 PSC_NE_POS_P —— 说明它不是单一版本的参数表"
+    );
+}

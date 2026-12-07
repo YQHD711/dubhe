@@ -728,6 +728,15 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                 if params_subscribed && let Some(handle) = st.params.as_ref() {
                     let prog = params_ws::progress_frame(&handle.progress());
                     if send_text(&mut socket, &prog.to_string()).await.is_err() { break }
+                    // 覆盖率（pdef VS 飞控实际参数表）搭同一班车：
+                    // 参数是分批到达的，只在 params.list 收尾时算一次会让数字停在
+                    // 「参数还没拉全」的那一刻；跟着 1 Hz 进度一起刷，界面上看到的就是
+                    // 当前的匹配度。每秒一次、每次约 6k 次哈希查找（见 ParamsHandle::coverage），
+                    // 相对这条 20–50 Hz 的遥测流可以忽略。
+                    //
+                    // 只在**订阅过参数**的连接上发：不关心参数的页面不该为它付带宽。
+                    let cov = params_ws::coverage_frame(&handle.coverage());
+                    if send_text(&mut socket, &cov.to_string()).await.is_err() { break }
                 }
             }
         }

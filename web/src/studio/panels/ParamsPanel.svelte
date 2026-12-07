@@ -293,7 +293,9 @@
       fw,
       matched: localCov.matched,
       missing: localCov.missing,
-      pdefTotal: stat.metaCount,
+      // 注意用 `totalWithMeta`（rebuild 刚算出来的）而不是 `stat.metaCount`：
+      // stat 在 refresh 里是先清零、再在本函数之后才回填的，读它会拿到上一轮的 0。
+      pdefTotal: totalWithMeta,
       stale: localCov.stale,
       ratio: fw > 0 ? localCov.matched / fw : 0,
       missingSamples: localCov.missingSamples,
@@ -448,15 +450,18 @@
   /**
    * 「人类名」列在没有元数据时说什么。
    *
-   * 两种"没有"必须分开说：
-   *   * ArduPilot 里飞控报了一个 pdef 里没有的名字 → "该固件无此参数"（是飞控的边角参数）
-   *   * PX4 → "无 PX4 元数据"（我们手上根本没有这份 pdef，参数本身完全正常）
-   * 把后者写成前者，等于告诉用户"飞控不认这个参数"，是错的。
+   * 两种「没有」必须分开说：
+   *   * PX4 → 「无 PX4 元数据」（我们手上根本没有这份 pdef，参数本身完全正常）；
+   *   * ArduPilot → 「pdef 里没有这个名字」：这一行是因为**飞控报了它**才存在的，
+   *     所以真相是「我们的元数据里没有它」，而**不是**「飞控没有这个参数」。
+   *
+   * 曾经这里写的是「该固件无此参数」—— 在 pdef 是旧版的场景下（飞控 4.7.2、pdef 更老）
+   * 那句话把因果关系说反了：飞控明明有这个参数，反而是我们的文档落后。
    */
   function humanNameOf(e: ParamEntry): string {
     if (e.meta !== null) return e.meta.human_name ?? '';
     if (px4) return '（无 PX4 元数据）';
-    return stat.stage === 'done' ? '该固件无此参数' : '元数据加载中…';
+    return stat.stage === 'done' ? '（pdef 里没有这个名字）' : '元数据加载中…';
   }
 
   /** 详情面板的说明文字，同 [`humanNameOf`] 的理由 */

@@ -1513,7 +1513,8 @@ mod guided_ws_tests {
             }
         }
 
-        async fn send_text(&mut self, text: &str) {
+        // pub(super)：`params_coverage_ws_tests` 也要发控制帧，不重复抄一份掩码编码
+        pub(super) async fn send_text(&mut self, text: &str) {
             let payload = text.as_bytes();
             assert!(payload.len() < 126, "测试帧过长，需要扩展长度编码");
             let mask = [0x12u8, 0x34, 0x56, 0x78];
@@ -2169,5 +2170,110 @@ mod vehicle_info_link_tests {
             "hello 里没有 vehicle 字段（后连的客户端就看不到飞控身份了）：{hello}"
         );
         assert!(hello.contains("ArduCopter 4.5.7"), "{hello}");
+    }
+}
+
+/// `params.coverage` 的端到端接线：帧真的从 WS 出去，不只是「函数能编出这个形状」。
+///
+/// 为什么要在这一层再测一遍：`params_ws::coverage_frame` 的单测只钉住帧的**字段**，
+/// 钉不住它有没有被挂进 `params.list` 的推送序列。接线漏了的话前端警告条永远不出现，
+/// 而且**不报错** —— 正是本仓库反复踩的那类「看起来正常其实没做事」。
+#[cfg(test)]
+mod params_coverage_ws_tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+
+    /// 三条 pdef 元数据：两条旧名 + 一条飞控上不存在的旧名（`WPNAV_SPEED`）。
+    /// 飞控侧只报「两条旧名 + 一条 pdef 里没有的新名」，于是覆盖率 = 2/3。
+    const PDEF: &str = r#"<?xml version="1.0"?>
+<paramfile>
+  <vehicles>
+    <parameters name="ArduCopter">
+      <param humanName="Old XY P" name="ArduCopter:PSC_POSXY_P" documentation="d" user="Standard"><field name="Range">0 5</field></param>
+      <param humanName="Old Z P" name="ArduCopter:PSC_POSZ_P" documentation="d" user="Standard"><field name="Range">0 5</field></param>
+      <param humanName="Old WPNAV speed" name="ArduCopter:WPNAV_SPEED" documentation="d" user="Standard"><field name="Units">cm/s</field></param>
+    </parameters>
+  </vehicles>
+</paramfile>"#;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn params_list_ends_with_coverage_frame() {
+        let idx = params::parse_pdef_str(PDEF).expect("合成 pdef 解析失败");
+        let handle = params::ParamsHandle::new(Arc::new(idx));
+        // 飞控视角的三个参数：两个在 pdef 里有、一个没有
+        for (i, name) in ["PSC_POSXY_P", "PSC_POSZ_P", "PSC_NE_POS_P"]
+            .iter()
+            .enumerate()
+        {
+            handle.publish(params::IncomingParam {
+                name: (*name).to_string(),
+                value: i as f32,
+                param_type: params::ParamType::Real32,
+                index: i as u16,
+                count: 3,
+            });
+        }
+
+        let hub = Hub::new(512);
+        let http = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("HTTP 绑定失败");
+        let addr = http.local_addr().expect("有地址");
+        let h2 = hub.clone();
+        tokio::spawn(async move {
+            let cfg = server::ServerConfig {
+                listen: addr,
+                token: None,
+                web_dir: None,
+                push_hz: 20.0,
+                params: Some(handle),
+                log_dir: None,
+                shutdown: None,
+            };
+            let _ = server::serve_on(cfg, h2, http).await;
+        });
+
+        let mut ws = super::guided_ws_tests::WsClient::connect(addr.port()).await;
+        ws.send_text(r#"{"type":"params.list"}"#).await;
+        let frame = ws
+            .recv_until("\"params.coverage\"", Duration::from_secs(3))
+            .await
+            .expect("params.list 之后没收到 params.coverage 帧");
+        // 具体数字都要对上：宽度错了前端会算出一个假百分比
+        for needle in [
+            "\"fw_count\":3",
+            "\"matched\":2",
+            "\"missing_meta\":1",
+            "\"pdef_total\":3",
+            "\"pdef_stale\":1",
+            "\"PSC_NE_POS_P\"",
+            "\"WPNAV_SPEED\"",
+        ] {
+            assert!(frame.contains(needle), "覆盖率帧缺少 {needle}：{frame}");
+        }
+
+        // 还要证明它是**周期性**的：参数是分批到达的，只在 params.list 收尾时算一次的话，
+        // 数字会永远停在「参数还没拉全」的那一刻。订阅期间 1 Hz 应当再推一条。
+        //
+        // 注意：紧接着的那一条可能**立刻**就到 —— WS 循环里 `tokio interval` 的首个 tick
+        // 是立即就绪的，客户端订阅完它就会补发一轮（`params.progress` 一直也是这样，
+        // 多一条无害）。所以这里要等的是「与上一条间隔 ≥400 ms 的那一条」。
+        let mut last = std::time::Instant::now();
+        let mut periodic = false;
+        for _ in 0..4 {
+            ws.recv_until("\"params.coverage\"", Duration::from_secs(3))
+                .await
+                .expect("订阅期间没有周期性的 params.coverage（界面上的数字会僵在旧值）");
+            if last.elapsed() >= Duration::from_millis(400) {
+                periodic = true;
+                break;
+            }
+            last = std::time::Instant::now();
+        }
+        assert!(
+            periodic,
+            "连续几条覆盖率帧都是瞬时连发：1 Hz 周期推送没接上"
+        );
     }
 }

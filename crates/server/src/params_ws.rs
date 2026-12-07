@@ -12,7 +12,7 @@
 //! 5855 条 pdef 元数据 ≈ 1.5 MB JSON，一次性推给 iPad 会明显拖慢首屏。
 
 use axum::extract::ws::{Message, WebSocket};
-use params::{ParamIndex, ParamMeta, ParamValue, ParamsHandle, ParamsProgress};
+use params::{ParamIndex, ParamMeta, ParamValue, ParamsHandle, ParamsProgress, PdefCoverage};
 use serde_json::{Value, json};
 
 /// 每页元数据条数上限（契约 §2）
@@ -195,6 +195,42 @@ pub fn progress_frame(p: &ParamsProgress) -> Value {
     })
 }
 
+/// `params.coverage` 帧：pdef 元数据与飞控实际参数表的匹配度。
+///
+/// # 为什么是独立帧，而不是塞进 `params.progress` 或 `vehicle.info`
+///
+/// * **不塞进 `vehicle.info`**：那条帧是 `AUTOPILOT_VERSION` 的解码结果，
+///   由 gcsd 在收到版本消息时算一次、广播一次并存进 hub（每条链路只请求一次）。
+///   而覆盖率依赖的是**异步分批到达的参数表**（`PARAM_VALUE` 流，可能中途重连重来），
+///   它每秒都在变。让一个「身份」帧去承载一个「每秒变化的统计」，
+///   等于强迫 vehicle.info 变成周期性广播，并且要让纯解码模块 `vehicle_info.rs`
+///   持有参数通道的状态——两件都不划算。
+/// * **不塞进 `params.progress`**：那条帧的语义是「拉取进度」，前后端都按它做
+///   「还要不要继续拉」的判断（见 `ParamsHandle::requires_all`）。把统计口径混进去，
+///   将来改统计就得动进度逻辑。
+/// * **独立帧 + 搭同一班车**：跟 `params.progress` 一起发（`params.list` 收尾一次、
+///   订阅期间 1 Hz 一次），前端 `paramsFeed` 里也放在一起 ingest。
+///
+/// 字段全是**观测值**，不含任何推断：`fw_count` 是飞控报了多少个参数，
+/// `matched` 是其中多少个在 pdef 里能查到元数据。
+pub fn coverage_frame(c: &PdefCoverage) -> Value {
+    json!({
+        "type": "params.coverage",
+        // 飞控视角
+        "fw_count": c.fw_count,
+        "matched": c.matched,
+        "missing_meta": c.missing_meta,
+        // pdef 视角
+        "pdef_total": c.pdef_total,
+        "pdef_stale": c.pdef_stale,
+        // matched / fw_count；fw_count == 0 时为 0（此时前端不该显示百分比）
+        "ratio": c.ratio,
+        // 举例用的名字（各 ≤5 个），让界面能说清「是哪些参数」
+        "missing_samples": c.missing_samples,
+        "stale_samples": c.stale_samples,
+    })
+}
+
 /// `params.error` 帧。
 pub fn error_frame(code: &str, message: &str) -> Value {
     json!({"type": "params.error", "code": code, "message": message})
@@ -241,6 +277,11 @@ pub async fn stream_list(socket: &mut WebSocket, handle: &ParamsHandle) -> Resul
         send_json(socket, &frame).await?;
         tokio::task::yield_now().await;
     }
+
+    // 覆盖率放在最后：它统计的是「飞控实际参数表」，把 values 先发完，
+    // 这一帧里的 fw_count 才和客户端**刚收到的值**是同一批数据的口径。
+    // （参数还在陆续到达时这里会是部分统计，随后由 1 Hz 的进度帧持续刷新。）
+    send_json(socket, &coverage_frame(&handle.coverage())).await?;
 
     send_json(socket, &progress_frame(&handle.progress())).await?;
     Ok(())
@@ -405,6 +446,31 @@ mod tests {
         assert_eq!(v["increment"], Value::Null);
         assert_eq!(v["vehicle"], Value::Null);
         assert_eq!(v["user"], "Standard");
+    }
+
+    /// `params.coverage` 帧的形状（前端 `decode.ts` 的 `ParamsCoverageFrame` 按这个解析）。
+    #[test]
+    fn coverage_frame_shape() {
+        let c = params::PdefCoverage {
+            fw_count: 1351,
+            matched: 900,
+            missing_meta: 451,
+            pdef_total: 4691,
+            pdef_stale: 3791,
+            ratio: 900.0 / 1351.0,
+            missing_samples: vec!["PSC_NE_POS_P".into()],
+            stale_samples: vec!["WPNAV_SPEED".into()],
+        };
+        let f = coverage_frame(&c);
+        assert_eq!(f["type"], "params.coverage");
+        assert_eq!(f["fw_count"], 1351);
+        assert_eq!(f["matched"], 900);
+        assert_eq!(f["missing_meta"], 451);
+        assert_eq!(f["pdef_total"], 4691);
+        assert_eq!(f["pdef_stale"], 3791);
+        assert!((f["ratio"].as_f64().unwrap() - 900.0 / 1351.0).abs() < 1e-6);
+        assert_eq!(f["missing_samples"][0], "PSC_NE_POS_P");
+        assert_eq!(f["stale_samples"][0], "WPNAV_SPEED");
     }
 
     #[test]

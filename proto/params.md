@@ -89,6 +89,34 @@
 - 校验失败（超范围 / 未知参数 / 枚举外）会在 `queued` 后紧跟一条 `failed`，
   `error` 里是具体原因（实测文案：`ATC_RAT_RLL_P=9999 超出范围 [0.01, 0.5]`）
 
+### `params.coverage` —— pdef 与飞控参数的匹配度（1 Hz）
+
+```json
+{
+  "type": "params.coverage",
+  "fw_count": 1351,          // 飞控实际报上来的参数条数
+  "matched": 1200,           // 其中有 pdef 元数据的
+  "missing_meta": 151,       // 飞控有、pdef 没有（-> 裸名字）
+  "pdef_total": 4695,        // pdef 里唯一条数
+  "pdef_stale": 3495,        // pdef 有、飞控没有（-> 写不进去）
+  "ratio": 0.888,            // matched / fw_count
+  "missing_samples": ["EKF3_...", ...],   // 最多 5 个，字典序
+  "stale_samples":   ["PSC_POSXY_P", ...]
+}
+```
+
+**为什么单独一帧而不是塞进 `vehicle.info`**：
+`vehicle.info` 是 `AUTOPILOT_VERSION` 的**一次性**解码结果，而覆盖率依赖
+**异步分批到达的参数流**，每秒都在变。塞进去就得让"身份帧"变成周期广播，
+还要让纯解码模块持有参数通道状态。
+
+`params.progress` 也不行——它的语义是"还要不要继续拉"，前后端都按它做判断。
+
+**`fw_count == 0` 时不该报「覆盖率 0%」**：还没拉到不等于覆盖率为零。
+客户端看到 `fw_count == 0` 应视为「未知」。
+
+---
+
 ### `params.error`
 ```json
 { "type": "params.error", "code": "forbidden|timeout|bad_request", "message": "..." }

@@ -27,7 +27,7 @@ mod pdef;
 mod service;
 mod value;
 
-pub use handle::{ParamValue, ParamsHandle, ParamsProgress};
+pub use handle::{ParamValue, ParamsHandle, ParamsProgress, PdefCoverage};
 pub use meta::{IndexStats, ParamIndex, ParamMeta, ParamRange, UserLevel};
 pub use pdef::{load_pdef_file, parse_pdef_str};
 pub use service::{
