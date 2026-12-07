@@ -27,5 +27,29 @@
       "title": "其他",
       "items": [{ "param": "NTF_DISPLAY_TYPE", "type": "enum", "help": "OLED 显示屏驱动类型" }]
     }
+  ],
+  "px4Note": "PX4 **没有 NTF_LED_ / NTF_BUZZ_ 这组参数**：LED 类型、灯珠数量、亮度、蜂鸣器音量与引脚都由**板卡定义（board config）在编译期决定**，没有运行期参数可调，也就没有 NTF_LED_OVERRIDE 这种「接管灯效」的开关。参数清单里与「通知硬件」相关的只有两项：CBRK_BUZZER（蜂鸣器线路开关）和 SYS_RGB_MAXBRT（RGB LED 最大亮度）——所以这个面板在 PX4 下能改的只有这两件事，不是没接上。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "蜂鸣器",
+      "items": [
+        {
+          "param": "CBRK_BUZZER",
+          "type": "number",
+          "help": "蜂鸣器线路开关（circuit breaker）：0 = 正常发声，非 0 = 断开发声（排查故障时别关，否则听不到解锁 / 告警提示音）"
+        }
+      ]
+    },
+    {
+      "title": "LED",
+      "items": [
+        {
+          "param": "SYS_RGB_MAXBRT",
+          "type": "number",
+          "unit": "%",
+          "help": "RGB LED 最大亮度；0 = 关灯。灯珠类型与数量由板卡定义，改不了"
+        }
+      ]
+    }
   ]
 }

@@ -27,5 +27,127 @@
         "instances": [2, 3]
       }
     }
+  ],
+  "px4Note": "PX4 用 **CAL_MAG0_ 那组**描述第 0 路磁力计（CAL_MAG1_ 是第二路）。以下 ArduPilot 概念在 PX4 上**不存在或换了形状**：**COMPASS_USE**——没有这个开关，用 CAL_MAG0_PRIO = 0 表示「不用这一路」；**COMPASS_ORIENT**——拆成 CAL_MAG0_ROT（旋转枚举）+ CAL_MAG0_ROLL/PITCH/YAW（欧拉角）两套；**COMPASS_OFS_X/Y/Z** 只是 PX4 校准结果的一部分——PX4 是三分量 offset + 三轴 scale + 三个 off-diagonal（ODIAG）+ 三个补偿项（COMP）组成的 3×3 矩阵，**只改 offset 不等于校准好了**；**COMPASS_DEC**——地磁偏角在 PX4 上归 EKF2（EKF2_MAG_DECL，单位**度**；ArduPilot 的 COMPASS_DEC 是弧度），填错会让返航方向整体偏。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "罗盘 0（CAL_MAG0）",
+      "items": [
+        {
+          "param": "CAL_MAG0_ID",
+          "type": "readonly",
+          "help": "设备 ID：固件识别出来的，不是手填项"
+        },
+        {
+          "param": "CAL_MAG0_PRIO",
+          "type": "number",
+          "help": "优先级：-1 = 未初始化，0 = 不用这一路，1 / 25 / 50 / 75 / 100 = 最低…最高（默认 50）"
+        },
+        {
+          "param": "CAL_MAG0_ROT",
+          "type": "number",
+          "help": "安装朝向的旋转枚举编号（0 = 不旋转）；与下面三个欧拉角是两套表达，一般只用其中一套。编号对照见 QGC 下拉"
+        }
+      ]
+    },
+    {
+      "title": "安装朝向（欧拉角）",
+      "items": [
+        {
+          "param": "CAL_MAG0_ROLL",
+          "type": "number",
+          "unit": "deg",
+          "help": "绕 X 轴的安装偏角"
+        },
+        {
+          "param": "CAL_MAG0_PITCH",
+          "type": "number",
+          "unit": "deg",
+          "help": "绕 Y 轴的安装偏角"
+        },
+        {
+          "param": "CAL_MAG0_YAW",
+          "type": "number",
+          "unit": "deg",
+          "help": "绕 Z 轴的安装偏角（航向）"
+        }
+      ]
+    },
+    {
+      "title": "校准结果（硬铁 / 软铁矩阵）",
+      "items": [
+        {
+          "param": "CAL_MAG0_XOFF",
+          "type": "number",
+          "help": "硬铁偏移 X（校准流程写入）"
+        },
+        {
+          "param": "CAL_MAG0_YOFF",
+          "type": "number",
+          "help": "硬铁偏移 Y"
+        },
+        {
+          "param": "CAL_MAG0_ZOFF",
+          "type": "number",
+          "help": "硬铁偏移 Z"
+        },
+        {
+          "param": "CAL_MAG0_XSCALE",
+          "type": "number",
+          "help": "软铁比例 X"
+        },
+        {
+          "param": "CAL_MAG0_YSCALE",
+          "type": "number",
+          "help": "软铁比例 Y"
+        },
+        {
+          "param": "CAL_MAG0_ZSCALE",
+          "type": "number",
+          "help": "软铁比例 Z"
+        },
+        {
+          "param": "CAL_MAG0_XODIAG",
+          "type": "number",
+          "help": "软铁矩阵 off-diagonal 项（X）"
+        },
+        {
+          "param": "CAL_MAG0_YODIAG",
+          "type": "number",
+          "help": "软铁矩阵 off-diagonal 项（Y）"
+        },
+        {
+          "param": "CAL_MAG0_ZODIAG",
+          "type": "number",
+          "help": "软铁矩阵 off-diagonal 项（Z）"
+        }
+      ]
+    },
+    {
+      "title": "偏角与融合（在 EKF 里）",
+      "items": [
+        {
+          "param": "EKF2_MAG_DECL",
+          "type": "number",
+          "unit": "deg",
+          "help": "地磁偏角（**度**；ArduPilot 的 COMPASS_DEC 是弧度）"
+        },
+        {
+          "param": "EKF2_MAG_TYPE",
+          "type": "number",
+          "help": "磁力计融合方式的编号；以 QGC 下拉里的标签为准"
+        },
+        {
+          "param": "EKF2_MAG_CHECK",
+          "type": "number",
+          "help": "磁场强度检查：超范围就拒绝融合（防止带着错校准起飞）"
+        },
+        {
+          "param": "SENS_MAG_MODE",
+          "type": "number",
+          "help": "磁力计使用方式的编号；以 QGC 下拉里的标签为准"
+        }
+      ]
+    }
   ]
 }

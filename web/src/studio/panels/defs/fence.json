@@ -92,5 +92,35 @@
         }
       ]
     }
+  ],
+  "px4Note": "PX4 的围栏就是 **GF_ 四个参数**，和 ArduPilot 形状不同：**没有 FENCE_ENABLE 总开关**——两个最大距离填 0 就是「不限制」，这就是 PX4 关围栏的方式。**也没有 FENCE_MARGIN / FENCE_ALT_MIN / 多边形 / 排除区**：PX4 只认「以 Home 为圆心的水平最大距离 + 相对 Home 的垂直最大距离」，没有容差、没有高度下限。GF_ACTION 把「警告/悬停/返航/降落/终止」都放在同一个枚举里，而 ArduPilot 把它们摊在 FENCE_ACTION 与 FS_OPTIONS 上，两边编号不能互抄。编号类参数在面板上直接填数字：PX4 没有 pdef 那套枚举文本，编号对照看 QGC 的下拉框。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "围栏限制（GF）",
+      "items": [
+        {
+          "param": "GF_MAX_HOR_DIST",
+          "type": "number",
+          "unit": "m",
+          "help": "相对 Home 的水平最大距离；**0 = 不限制**（这就是 PX4 的「关围栏」）"
+        },
+        {
+          "param": "GF_MAX_VER_DIST",
+          "type": "number",
+          "unit": "m",
+          "help": "相对 Home 的垂直最大距离；0 = 不限制。PX4 只有高度**上限**，没有 FENCE_ALT_MIN 那种下限"
+        },
+        {
+          "param": "GF_ACTION",
+          "type": "number",
+          "help": "越界动作的编号：0 = 不动作、1 = 只警告、2 = 悬停、3 = 返航、4 = 终止、5 = 降落（按 PX4 的 GeofenceResult 定义）。**终止也在同一个枚举里**；ArduPilot 的 FENCE_ACTION 编号与之不同，不能照抄。固件更新后若出现新编号，以 QGC 里显示的标签为准"
+        },
+        {
+          "param": "GF_SOURCE",
+          "type": "number",
+          "help": "围栏距离用哪份位置数据：0 = GPS 原始位置，1 = 估计的 Home。填错会让围栏圈的位置整体偏"
+        }
+      ]
+    }
   ]
 }

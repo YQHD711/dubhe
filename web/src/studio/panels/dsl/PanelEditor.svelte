@@ -418,6 +418,13 @@
       case 'absent':
         return '该固件没有此参数';
       case 'bare':
+        //
+        // 「裸参数」只该在**我们以为有元数据但其实没有**的时候出现。
+        // PX4 下这是常态（没有 pdef），但那不是缺陷——
+        // 面板定义里的 `help` 就是给这种情况写的中文说明。
+        // 一直显示「有值但无文档」等于把「我们自己没有那份文档」
+        // 说成「这个参数没文档」，对用户没有帮助。
+        if (px4 && it.help !== undefined && it.help !== '') return '';
         return '有值但无文档（裸参数）';
       default:
         return '';
@@ -870,6 +877,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /*
+      **必须给中文字体回退。**
+      这几列是中文文案（def 的 help / 元数据的人类名），
+      不指定时浏览器会退到衬线体（宋体风格的 Times 中文替身），
+      与等宽的参数名列并排看着像两个世界的字。
+    */
+    font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
   .cond {
     color: #ffb020;

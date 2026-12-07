@@ -58,5 +58,84 @@
         { "param": "RTL_OPTIONS", "type": "bitmask", "help": "0=默认 1=忽略 mission 里的 RTL 高度" }
       ]
     }
+  ],
+  "px4Note": "PX4 的返航参数是 **RTL_ 一组**，单位一律是**米 / 秒 / 度**——不像 ArduPilot 的 RTL_ALT 是厘米，数值不能照抄。以下 ArduPilot 概念在 PX4 上**不存在**：**RTL_ALT_FINAL**（PX4 返航最后一定切 Land 模式，落点高度由 MPC_LAND_ 那组决定，见「降落」面板）、**RTL_SPEED / RTL_CLIMB_MIN**（返航速度与爬升率由导航层和 MPC_XY_CRUISE / MPC_Z_VEL_MAX_UP 决定，没有单独的 RTL 速度参数）、**RTL_OPTIONS 位掩码**（PX4 把这些行为拆成 RTL_TYPE / RTL_APPR_FORCE 等独立项）。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "返航高度与锥体",
+      "items": [
+        {
+          "param": "RTL_RETURN_ALT",
+          "type": "number",
+          "unit": "m",
+          "help": "返航时相对 Home 的巡航高度（米）"
+        },
+        {
+          "param": "RTL_CONE_ANG",
+          "type": "number",
+          "unit": "deg",
+          "help": "返航锥角：0 = 不用锥体，任何情况都先爬升到 RTL_RETURN_ALT；45 = 默认。改大改小会改变「先爬升还是直接返航」的判断"
+        },
+        {
+          "param": "RTL_DESCEND_ALT",
+          "type": "number",
+          "unit": "m",
+          "help": "到 Home 上方后，从巡航高度开始下降的高度门限"
+        },
+        {
+          "param": "RTL_MIN_DIST",
+          "type": "number",
+          "unit": "m",
+          "help": "离 Home 小于这个距离时**不返航**，直接原地降落"
+        }
+      ]
+    },
+    {
+      "title": "返航过程",
+      "items": [
+        {
+          "param": "RTL_LOITER_RAD",
+          "type": "number",
+          "unit": "m",
+          "help": "在 Home 上方盘旋等待的半径"
+        },
+        {
+          "param": "RTL_LAND_DELAY",
+          "type": "number",
+          "unit": "s",
+          "help": "到达后等多久再降落；-1 = 一直悬停不降落，0 = 立刻降落"
+        },
+        {
+          "param": "RTL_TYPE",
+          "type": "number",
+          "help": "返航目标：0 = 回 Home、1 = 任务里的降落点、2 = 最近的降落点（以 QGC 下拉里的标签为准）。ArduPilot 的 RTL_ALT_TYPE 是另一回事"
+        },
+        {
+          "param": "RTL_APPR_FORCE",
+          "type": "number",
+          "help": "强制使用已定义的进场（approach）点：0 = 关闭，只有定义了 approach 才考虑它；没定义时这一项不起作用"
+        },
+        {
+          "param": "RTL_PLD_MD",
+          "type": "number",
+          "help": "返航时的载荷（payload）行为编号；以 QGC 下拉里的标签为准"
+        }
+      ]
+    },
+    {
+      "title": "电量与时间预估",
+      "items": [
+        {
+          "param": "RTL_TIME_FACTOR",
+          "type": "number",
+          "help": "返航时间预估的放大系数（飞控用它判断电池够不够返航）"
+        },
+        {
+          "param": "RTL_TIME_MARGIN",
+          "type": "number",
+          "help": "返航时间预估的安全余量；越大越保守"
+        }
+      ]
+    }
   ]
 }

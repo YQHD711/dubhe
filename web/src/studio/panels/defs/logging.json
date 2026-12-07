@@ -35,5 +35,71 @@
         }
       ]
     }
+  ],
+  "px4Note": "PX4 用 **SDLOG_ 一组**，关日志就是 SDLOG_MODE = -1（**没有单独的开关参数**）。以下 ArduPilot 概念在 PX4 上**不存在**：**LOG_BITMASK**（记哪些消息由 SDLOG_PROFILE 的预设组合决定，不是任意位掩码）、**LOG_FILE_BUFSIZE / LOG_MAV_BUFSIZE**（写盘与 mavlink 流的缓冲由 logger 自己管，没有可调的缓冲大小参数）、**LOG_REPLAY**（EKF 重放是离线工具的事，不是飞控参数）。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "总开关与模式",
+      "items": [
+        {
+          "param": "SDLOG_MODE",
+          "type": "number",
+          "help": "-1 = 关闭；0 = 解锁开始到上锁结束（默认）；1 / 2 = 从开机开始，分别到上锁 / 关机；3 = 由 RC AUX 通道控制；4 = 首次解锁到关机。其余编号以 QGC 下拉里的标签为准"
+        },
+        {
+          "param": "SDLOG_BACKEND",
+          "type": "number",
+          "help": "日志后端：-1 = 关闭、0 = 写 SD 卡文件、1 = 走 MAVLink 流、2 = 两者都要（以 QGC 下拉里的标签为准）"
+        },
+        {
+          "param": "SDLOG_PROFILE",
+          "type": "number",
+          "help": "要记录的消息集合，是个位掩码：每一个位打开一组消息（估计器、遥控、避障……）。位含义与默认组合见 QGC 的 Logging 页；不确定就别动"
+        },
+        {
+          "param": "SDLOG_MISSION",
+          "type": "bool",
+          "help": "额外记录任务（mission）相关日志"
+        },
+        {
+          "param": "SDLOG_BOOT_BAT",
+          "type": "bool",
+          "help": "开机（未解锁）阶段是否也写日志；默认关，省 SD 卡与电量"
+        },
+        {
+          "param": "SDLOG_UUID",
+          "type": "bool",
+          "help": "把机体 UUID 写进日志，便于把日志归到具体一架飞机"
+        }
+      ]
+    },
+    {
+      "title": "文件与轮换",
+      "items": [
+        {
+          "param": "SDLOG_MAX_SIZE",
+          "type": "number",
+          "unit": "MB",
+          "help": "单个日志文件的最大体积；写满就换新文件并清理旧日志"
+        },
+        {
+          "param": "SDLOG_ROTATE",
+          "type": "number",
+          "unit": "%",
+          "help": "磁盘占用上限（默认 90）：超出就删最旧的日志，保证始终留着 100 减去该值那么多比例的空闲"
+        },
+        {
+          "param": "SDLOG_DIRS_MAX",
+          "type": "number",
+          "help": "最多保留多少个日志目录，超过就删最旧的"
+        },
+        {
+          "param": "SDLOG_UTC_OFFSET",
+          "type": "number",
+          "unit": "min",
+          "help": "日志文件命名时叠加的 UTC 偏移（分钟）"
+        }
+      ]
+    }
   ]
 }

@@ -164,5 +164,58 @@
       "title": "通道",
       "items": [{ "param": "FLTMODE_CH", "type": "enum", "help": "遥控器上承载模式开关的通道号；0 = 禁用手动切模式" }]
     }
+  ],
+  "px4Note": "PX4 的模式槽 COM_FLTMODE1..6 里填的是**飞控内部的 nav_state 编号**，不是 ArduPilot 的 FLTMODE 枚举；这 6 个槽是给**遥控模式开关**用的：开关有 6 个档位，第 n 档进入 COM_FLTMODEn 里写的模式（-1 = 该档不用）。**FLTMODE_CH 在 PX4 上不存在**：模式开关用哪个通道由 RC_MAP_FLTMODE 映射（下面单独给了）。nav_state 编号的含义由固件定义（0 = Manual、1 = Altitude、2 = Position、3 = Mission、5 = Return、10 = Takeoff、11 = Land、100 起是外部模式 …），**面板不写死编号**：直接填数字（PX4 的 nav_state 会随固件增加，写死下拉反而会把新编号挡在外面），编号对照见 QGC 的下拉框。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "六个档位",
+      "items": [
+        {
+          "param": "COM_FLTMODE1",
+          "type": "number",
+          "help": "第 1 档的模式，填 PX4 的 nav_state 编号；-1 = 这一档不用"
+        },
+        {
+          "param": "COM_FLTMODE2",
+          "type": "number",
+          "help": "第 2 档的模式，填 PX4 的 nav_state 编号；-1 = 这一档不用"
+        },
+        {
+          "param": "COM_FLTMODE3",
+          "type": "number",
+          "help": "第 3 档的模式，填 PX4 的 nav_state 编号；-1 = 这一档不用"
+        },
+        {
+          "param": "COM_FLTMODE4",
+          "type": "number",
+          "help": "第 4 档的模式，填 PX4 的 nav_state 编号；-1 = 这一档不用"
+        },
+        {
+          "param": "COM_FLTMODE5",
+          "type": "number",
+          "help": "第 5 档的模式，填 PX4 的 nav_state 编号；-1 = 这一档不用"
+        },
+        {
+          "param": "COM_FLTMODE6",
+          "type": "number",
+          "help": "第 6 档的模式，填 PX4 的 nav_state 编号；-1 = 这一档不用"
+        }
+      ]
+    },
+    {
+      "title": "启动与通道",
+      "items": [
+        {
+          "param": "COM_FLTMODE_BOOT",
+          "type": "number",
+          "help": "上电默认进入的模式，填 nav_state 编号；-1 = 用机型默认。常用编号见本面板顶部的说明"
+        },
+        {
+          "param": "RC_MAP_FLTMODE",
+          "type": "number",
+          "help": "把哪个遥控通道映射成「模式开关」——PX4 里 FLTMODE_CH 的位置就是这一项。填通道号（例如 5），不是模式编号"
+        }
+      ]
+    }
   ]
 }

@@ -38,5 +38,59 @@
       "title": "行为",
       "items": [{ "param": "LAND_REPOSITION", "type": "enum", "help": "降落中允许遥控修正位置吗" }]
     }
+  ],
+  "px4Note": "PX4 的降落由 **MPC_LAND_ 那组**控制，单位是**米 / 米每秒**——ArduPilot 的 LAND_SPEED 是厘米/秒，数值不能照抄（ArduPilot 里 50 表示 0.5 m/s，同样的数字填进 PX4 就变成 50 m/s）。**LAND_REPOSITION 在 PX4 上不存在**：PX4 里「降落时允不允许水平修正」是降落模式的行为，由 MPC_LAND_RADIUS（用户辅助降落的水平修正半径）间接决定，没有同名开关参数。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "下降速度",
+      "items": [
+        {
+          "param": "MPC_LAND_SPEED",
+          "type": "number",
+          "unit": "m/s",
+          "help": "降落最后一段的下降速度（米/秒）；设大着陆冲击大，设小耗电"
+        },
+        {
+          "param": "MPC_LAND_CRWL",
+          "type": "number",
+          "unit": "m/s",
+          "help": "贴地那一段的爬行下降速度（crawl），比 MPC_LAND_SPEED 更慢"
+        }
+      ]
+    },
+    {
+      "title": "分段减速高度",
+      "items": [
+        {
+          "param": "MPC_LAND_ALT1",
+          "type": "number",
+          "unit": "m",
+          "help": "低于这个高度进入第 1 段慢速下降（相对地面）"
+        },
+        {
+          "param": "MPC_LAND_ALT2",
+          "type": "number",
+          "unit": "m",
+          "help": "第 2 段慢速下降的高度；一般比 ALT1 更低"
+        },
+        {
+          "param": "MPC_LAND_ALT3",
+          "type": "number",
+          "unit": "m",
+          "help": "第 3 段（恒定下降速度）的高度"
+        }
+      ]
+    },
+    {
+      "title": "水平修正",
+      "items": [
+        {
+          "param": "MPC_LAND_RADIUS",
+          "type": "number",
+          "unit": "m",
+          "help": "用户辅助降落的水平修正半径：离目标点超出这个距离就不再修正位置"
+        }
+      ]
+    }
   ]
 }

@@ -34,5 +34,109 @@
         { "param": "SERIAL6_PROTOCOL", "type": "enum" }
       ]
     }
+  ],
+  "px4Note": "PX4 **没有 SERIALn_PROTOCOL / SERIALn_BAUD 这种「任意口跑任意协议」的参数**：每个物理口干什么由**专用参数**决定（MAV_n_CONFIG 指定第 n 个 MAVLink 实例接哪个口，GPS_n_CONFIG 指定 GPS 口），波特率参数只有板卡实际用到的那几个——本机参数清单里只有 SER_TEL1_BAUD 与 SER_GPS1_BAUD，这是固件按板卡裁剪的结果，**不是写错了**。USB 口在 PX4 上固定是 MAVLink，没有可配参数。SEP_PORT1/2_CFG 是 Septentrio 接收机自己的串口配置，不是飞控端口。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "MAVLink 实例",
+      "items": [
+        {
+          "param": "MAV_0_CONFIG",
+          "type": "number",
+          "help": "第 0 个 MAVLink 实例接哪个串口：填串口枚举编号（QGC 里是下拉，能看到编号对应哪个口）；0 或 -1 = 不用该实例"
+        },
+        {
+          "param": "MAV_1_CONFIG",
+          "type": "number",
+          "help": "第 1 个 MAVLink 实例接哪个串口（通常是数传）；0 或 -1 = 不用该实例"
+        },
+        {
+          "param": "MAV_2_CONFIG",
+          "type": "number",
+          "help": "第 2 个 MAVLink 实例接哪个串口；0 或 -1 = 不用该实例"
+        },
+        {
+          "param": "MAV_PROTO_VER",
+          "type": "number",
+          "help": "MAVLink 协议版本（1 / 2）"
+        },
+        {
+          "param": "MAV_RADIO_TOUT",
+          "type": "number",
+          "unit": "s",
+          "help": "电台超时时间"
+        }
+      ]
+    },
+    {
+      "title": "数传与 GPS 口",
+      "items": [
+        {
+          "param": "SER_TEL1_BAUD",
+          "type": "number",
+          "help": "TELEM1 口的波特率枚举编号（QGC 下拉里能看到每个编号对应多少 bps）。本机固件只暴露这一路的 SER_ 参数，别的口没有可配波特率"
+        },
+        {
+          "param": "SER_GPS1_BAUD",
+          "type": "number",
+          "help": "GPS 1 口的波特率枚举编号（QGC 下拉里能看到对应关系）。改错会让 GPS 直接掉线"
+        },
+        {
+          "param": "GPS_1_CONFIG",
+          "type": "number",
+          "help": "GPS 1 接哪个串口：串口枚举编号；0 或 -1 = 不用"
+        },
+        {
+          "param": "GPS_1_PROTOCOL",
+          "type": "number",
+          "help": "GPS 1 用的接收机协议编号（u-blox / Septentrio / Trimble … 里的一个），编号对照见 QGC 下拉"
+        },
+        {
+          "param": "GPS_1_GNSS",
+          "type": "number",
+          "help": "GPS 1 启用哪套星座组合（GPS + GLONASS / 仅 GPS …）的编号；编号对照见 QGC 下拉"
+        },
+        {
+          "param": "GPS_2_CONFIG",
+          "type": "number",
+          "help": "GPS 2 接哪个串口；0 或 -1 = 不用"
+        }
+      ]
+    },
+    {
+      "title": "其他链路",
+      "items": [
+        {
+          "param": "TEL_FRSKY_CONFIG",
+          "type": "number",
+          "help": "FrSky 遥测接哪个串口"
+        },
+        {
+          "param": "TEL_HOTT_CONFIG",
+          "type": "number",
+          "help": "HoTT 遥测接哪个串口"
+        },
+        {
+          "param": "TEL_BST_EN",
+          "type": "bool",
+          "help": "Black Sheep 数传使能（只有对应板卡有意义）"
+        },
+        {
+          "param": "UXRCE_DDS_CFG",
+          "type": "number",
+          "help": "uXRCE-DDS（ROS 2 桥）接哪个串口；0 = 关闭"
+        },
+        {
+          "param": "SEP_PORT1_CFG",
+          "type": "number",
+          "help": "Septentrio GPS 主口的串口配置（接收机侧，不是飞控串口）"
+        },
+        {
+          "param": "SEP_PORT2_CFG",
+          "type": "number",
+          "help": "Septentrio GPS 副口的串口配置"
+        }
+      ]
+    }
   ]
 }

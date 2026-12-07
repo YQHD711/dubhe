@@ -110,5 +110,140 @@
         { "param": "MOT_BAT_VOLT_MIN", "type": "number", "unit": "V", "min": 0, "max": 60, "step": 0.1 }
       ]
     }
+  ],
+  "px4Note": "PX4 的电机输出是**每个通道一组 PWM_ 参数**（不像 ArduPilot 用全局 MOT_PWM_MIN/MAX 一对值）；哪些通道是电机由 PWM 输出的 FUNC 参数与机型混控决定，**没有固定的 1..4 号电机语义**。以下 ArduPilot 概念在 PX4 上**不存在**：**MOT_SPIN_MIN / MOT_SPIN_ARM**（怠速在混控与电调里；DShot 用 DSHOT_MIN）、**MOT_SPOOL_TIME**（对应项是 COM_SPOOLUP_TIME）、**MOT_THST_HOVER / MOT_HOVER_LEARN**（悬停油门由 MPC_THR_HOVER 表达，且自动学习）、**MOT_BAT_VOLT_MAX / MIN**（电压保护由电池参数 BAT1_ 那组表达）。MOT_THST_EXPO 的对应项是 THR_MDL_FAC，但**模型不同**：PX4 是 rel_thrust = f·s² + (1−f)·s，ArduPilot 是另一条指数曲线。（参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验。）",
+  "px4Groups": [
+    {
+      "title": "PWM 行程（MAIN 输出 1..4）",
+      "items": [
+        {
+          "param": "PWM_MAIN_MIN1",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 1 的最低 PWM（电调行程下限）"
+        },
+        {
+          "param": "PWM_MAIN_MAX1",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 1 的最高 PWM"
+        },
+        {
+          "param": "PWM_MAIN_MIN2",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 2 的最低 PWM"
+        },
+        {
+          "param": "PWM_MAIN_MAX2",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 2 的最高 PWM"
+        },
+        {
+          "param": "PWM_MAIN_MIN3",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 3 的最低 PWM"
+        },
+        {
+          "param": "PWM_MAIN_MAX3",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 3 的最高 PWM"
+        },
+        {
+          "param": "PWM_MAIN_MIN4",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 4 的最低 PWM"
+        },
+        {
+          "param": "PWM_MAIN_MAX4",
+          "type": "number",
+          "unit": "µs",
+          "help": "主输出 4 的最高 PWM"
+        }
+      ]
+    },
+    {
+      "title": "通道行为",
+      "items": [
+        {
+          "param": "PWM_MAIN_DIS1",
+          "type": "number",
+          "unit": "µs",
+          "help": "未解锁时主输出 1 的电平；-1 = 用该板卡的默认值"
+        },
+        {
+          "param": "PWM_MAIN_FUNC1",
+          "type": "number",
+          "help": "主输出 1 的功能（Disabled / Motor n / Offboard Actuator n …）：**电机号是这张表给的**，不是插头顺序"
+        }
+      ]
+    },
+    {
+      "title": "推力模型与 DShot",
+      "items": [
+        {
+          "param": "THR_MDL_FAC",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "推力模型系数：rel_thrust = f·s² + (1−f)·s。对应 ArduPilot 的 MOT_THST_EXPO，但**两条曲线不是同一个模型**，数值不能照抄"
+        },
+        {
+          "param": "DSHOT_MIN",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "DShot 最小输出（0..1 归一化）；要保证解锁后电机持续转动，太低会抖或停转"
+        },
+        {
+          "param": "DSHOT_BIDIR_EDT",
+          "type": "bool",
+          "help": "双向 DShot：ESC 通过回传线反馈转速/电流"
+        },
+        {
+          "param": "DSHOT_3D_ENABLE",
+          "type": "bool",
+          "help": "3D 模式（可正反转的电调行程），普通多旋翼不要开"
+        },
+        {
+          "param": "DSHOT_TEL_CFG",
+          "type": "number",
+          "help": "ESC 遥测回传配置的编号；以 QGC 下拉里的标签为准"
+        }
+      ]
+    },
+    {
+      "title": "启动与电机失效检测",
+      "items": [
+        {
+          "param": "COM_SPOOLUP_TIME",
+          "type": "number",
+          "unit": "s",
+          "help": "解锁后从零推到满油门的爬升时间（对应 MOT_SPOOL_TIME）"
+        },
+        {
+          "param": "MOTFAIL_TIME",
+          "type": "number",
+          "unit": "s",
+          "help": "电流异常持续多久判定为电机失效"
+        },
+        {
+          "param": "MOTFAIL_OFF",
+          "type": "bool",
+          "help": "关闭电机失效检测"
+        },
+        {
+          "param": "MOTFAIL_C2T",
+          "type": "number",
+          "help": "归一化电机指令与预期稳态电流之间的斜率（A/%），失效检测用它算期望电流"
+        }
+      ]
+    }
   ]
 }
