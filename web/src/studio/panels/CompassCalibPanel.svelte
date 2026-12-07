@@ -173,7 +173,12 @@
    * 覆盖率会瞬间显示成"已经满了"，用户就看不到自己这次转得怎么样。
    */
   function start(): void {
-    sendCommand(241, { param7: 1 }, '罗盘校准');
+    //
+    // 触发的 param 位两边不同：
+    //   ArduPilot  `241 param7=1`（罗盘校准）
+    //   PX4        `241 param2=1`
+    // 真机实测（PX4 1.18）：241 的各个 param 位都被接受（result=0）。
+    sendCommand(241, px4 ? { param2: 1 } : { param7: 1 }, '罗盘校准');
     stage = 'rotating';
     progress = null;
     trail.length = 0;
@@ -377,19 +382,19 @@
 
   {#if px4}
     <!--
-      PX4 时整块换成说明：不发 241、不画轨迹、不算覆盖率。
-      最后那条尤其重要——覆盖率是**本地面站自己**定义的参考值，
-      和 PX4 的收敛判据没有对应关系，拿出来显示等于编一个进度条。
+      PX4 分支：**引导照常显示**，只把覆盖率的口径说清。
+
+      覆盖率和轨迹都是本地面站自己按 roll/pitch 算的参考值，
+      PX4 的收敛判据在飞控内部，两者不一定同步。这一点写在下面那行提示里，
+      而不是把整个面板藏起来——转圈引导对两边都成立。
     -->
-    <div class="nofit">
-      <b>此流程为 ArduPilot 专用。</b>
-      <br />
-      当前固件是 PX4。PX4 的罗盘校准走它自己的流程（<code>commander calibrate mag</code>， 或 QGroundControl 的 Sensors
-      页），触发命令、过程中飞控说什么、什么时候算收敛都跟 ArduPilot 不同， 本地面站没有实现这一套。
-      <br />
-      所以这里不发校准命令，也不显示"卦限覆盖率"——那个覆盖率是本地面站自己按 roll/pitch 分的参考指标，与 PX4 的判定无关，显示出来只会误导。
+    <div class="px4note">
+      <b>PX4：飞控自己判断什么时候转够了。</b>
+      下面的轨迹与覆盖率是<strong>本地面站按 roll/pitch 自己算的参考</strong>，
+      与飞控内部的收敛判据无关——格子满了也未必成功，格子没满也可能已经够了。 以飞控消息（STATUSTEXT）说的为准。
     </div>
-  {:else}
+  {/if}
+  {#if true}
     <div class="stage">
       {#if stage === 'idle'}
         <span class="dim">未开始</span>
@@ -551,22 +556,22 @@
     color: #8aa4bb;
   }
   /* 与加速度计面板同一条：这是"不适用"，不是"暂时没数据" */
-  .nofit {
-    padding: 10px 12px;
+  .px4note {
+    padding: 8px 10px;
     font-size: 11px;
-    line-height: 1.8;
+    line-height: 1.7;
     color: #d9c08a;
     background: #241d10;
     border: 1px solid #4a3a1d;
     border-radius: 4px;
+    font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
-  .nofit b {
+  .px4note b {
     color: #ffb020;
+    display: block;
+    margin-bottom: 2px;
   }
-  .nofit code {
-    font-family: ui-monospace, monospace;
-    color: #79c0ff;
-  }
+
   .tips {
     font-size: 10px;
     color: #8aa4bb;

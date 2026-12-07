@@ -42,6 +42,59 @@
   let stage = $state<'idle' | 'wait-throttle' | 'placing' | 'done' | 'failed'>('idle');
   /** 飞控要求的当前面（null = 没说） */
   let wantedPos = $state<number | null>(null);
+  /** 当前姿态（度）。用来算「离目标面还差多少」 */
+  let curRoll = $state(0);
+  let curPitch = $state(0);
+  /** 遥测里 roll/pitch 的字段下标（见 `state/telemetry.ts` 的帧布局） */
+  const F_ROLL = 1;
+  const F_PITCH = 2;
+  const RAD2DEG = 180 / Math.PI;
+
+  /**
+   * 每一面要求的 (roll, pitch)（度）。
+   *
+   * 用两个欧拉角而不是姿态矩阵：六面校准的目标姿态都是「某个轴竖直」，
+   * 在 roll/pitch 上就是这六个组合，比较起来直观、也不用引入四元数。
+   * **副作用**是 yaw 不参与——这是对的，校准不关心机头朝哪。
+   */
+  const FACE_TARGET: Record<number, { roll: number; pitch: number }> = {
+    1: { roll: 0, pitch: 0 }, // 水平
+    2: { roll: -90, pitch: 0 }, // 左侧朝下
+    3: { roll: 90, pitch: 0 }, // 右侧朝下
+    4: { roll: 0, pitch: 90 }, // 机头朝下
+    5: { roll: 0, pitch: -90 }, // 机头朝上
+    6: { roll: 180, pitch: 0 } // 倒扣（等价于 pitch=180，取 roll 那一支）
+  };
+
+  /** 角度归一化到 [-180, 180] */
+  function wrap180(a: number): number {
+    let x = ((((a + 180) % 360) + 360) % 360) - 180;
+    return x;
+  }
+
+  /**
+   * 当前姿态与某个目标面的**最大轴偏差**（度）。
+   *
+   * 取两轴的较大值而不是欧氏距离：用户摆的时候是两个轴各自归位，
+   * 「还差 12°」比「欧氏距离 17°」更能指导他往哪边转。
+   */
+  function deviationTo(pos: number): number {
+    const t = FACE_TARGET[pos];
+    if (t === undefined) return 999;
+    const dr = Math.abs(wrap180(curRoll - t.roll));
+    const dp = Math.abs(wrap180(curPitch - t.pitch));
+    // 倒扣那面 roll=180 与 roll=-180 等价，取小的
+    const dr2 = Math.min(dr, Math.abs(wrap180(curRoll + t.roll)));
+    return Math.max(Math.min(dr, dr2), dp);
+  }
+
+  /**
+   * 「摆好了」的阈值。
+   *
+   * 5° 的依据：加速度计校准的容差通常在 3–10°（飞控内部会做平均），
+   * 而人手摆放的重复精度大约就是 2–3°。取 5° 既能真正判定，又不会永远判不过。
+   */
+  const READY_DEG = 5;
   let busy = $state(false);
   let note = $state('');
   /**
@@ -99,8 +152,24 @@
   function tick(): void {
     px4 = isPx4(readAutopilot());
     busy = isBusy();
+    //
+    // 实时姿态：用来算「离目标面还差多少度」。
+    //
+    // 用 `get()` 读遥测的 roll/pitch 字段（度数）。没收到遥测时返回 0，
+    // 此时偏差会算成「朝目标」，所以下面用 `hasSeen` 挡住未连接的情况。
+    if (hasSeen(F_ROLL)) {
+      const v = get();
+      // 遥测里是弧度，这里换度数（界面上「还差 12°」比「还差 0.21 rad」好读）
+      curRoll = (v[F_ROLL] ?? 0) * RAD2DEG;
+      curPitch = (v[F_PITCH] ?? 0) * RAD2DEG;
+    }
     const l = commandState.last;
-    if (l !== null && l.command === 241) {
+    //
+    // 两条命令的回执都显示：
+    //   241  = 开始校准
+    //   42429 = 逐面确认（只有 ArduPilot 会发）
+    // 只认 241 的话，用户点了「确认这一面」看不到任何回执，像是没生效。
+    if (l !== null && (l.command === 241 || l.command === 42429)) {
       note =
         l.error !== ''
           ? '失败：' + l.error
@@ -109,14 +178,32 @@
   }
 
   function start(): void {
-    sendCommand(241, { param5: 1 }, '加速度计校准');
+    //
+    // 触发的 param 位两边不同：
+    //   ArduPilot  `241 param5=1`（六面加速度计校准）
+    //   PX4        `241 param6=1`
+    // 真机实测（PX4 1.18）：发 `241 param6=1` 被接受（result=0）。
+    sendCommand(241, px4 ? { param6: 1 } : { param5: 1 }, '加速度计校准');
     stage = 'placing';
     wantedPos = null;
     running = true;
   }
 
-  /** 确认"这一面摆好了"——发 ACCELCAL_VEHICLE_POS(42429) */
+  /**
+   * 确认「这一面摆好了」。
+   *
+   * ## 只有 ArduPilot 会发命令
+   *
+   * `ACCELCAL_VEHICLE_POS`(42429) 是 ArduPilot 的逐面确认命令，**PX4 不处理它**——
+   * PX4 的加速度计校准是 `commander` 自己的一套状态机，每一步要用户**按飞控上的
+   * 安全开关**（或 QGC 里的「下一步」按钮）来确认，没有对应的 MAVLink 命令。
+   *
+   * 所以 PX4 下这个按钮**不发任何东西**，只把话说明白。
+   * 发一条飞控根本不看的命令比不发更糟：界面显示「命令已接受」，
+   * 而飞机其实还在等物理按键——用户会一直等下去。
+   */
   function confirmFace(pos: number): void {
+    if (px4) return;
     sendCommand(42429, { param1: pos }, '确认面 ' + pos);
   }
 
@@ -257,22 +344,18 @@
 
   {#if px4}
     <!--
-      PX4 时**不显示**六面按钮，也不发任何命令。
-      理由不是"懒得做"，而是这套流程的每一步都绑在 ArduPilot 上：
-      命令 241(param5=1) 的语义、42429 逐面确认、STATUSTEXT 的措辞，PX4 全不一样。
-      发出去只会拿到一个看不懂的回执，或者更糟——沉默，让用户以为在等。
+      PX4 分支：**引导照常显示，但「确认」不发命令**。
+
+      两边差在一个点上：ArduPilot 有 `ACCELCAL_VEHICLE_POS`(42429) 让地面站代替用户确认，
+      PX4 没有——它要用户按飞控上的安全开关。所以这里保留姿态引导（那个两边通用），
+      把确认按钮换成一句说明。
     -->
-    <div class="nofit">
-      <b>此流程为 ArduPilot 专用。</b>
-      <br />
-      当前固件是 PX4。PX4 的加速度计校准由飞控自己的一套流程完成（<code>commander calibrate accel</code>， 或
-      QGroundControl 的 Sensors 页），命令与状态机都和 ArduPilot 不同，本地面站没有实现 PX4 这一套，
-      因此这里不会发送任何校准命令，也没有可显示的进度。
-      <br />
-      要校准 PX4，请用 QGC 的 Sensors 页，或在飞控控制台上跑 <code>commander calibrate accel</code>
-      （具体子命令随 PX4 版本略有差异）。
+    <div class="px4note">
+      <b>PX4 的确认方式：按飞控上的安全开关。</b>
+      PX4 不像 ArduPilot 那样接受地面站的逐面确认命令——每一步都要你按一下飞控本体的安全开关 （或 QGC 里的「下一步」）。下面的姿态引导与飞控提示仍然有效，按提示摆好、按开关即可。
     </div>
-  {:else}
+  {/if}
+  {#if true}
     <div class="stage">
       {#if stage === 'idle'}
         <span class="dim">未开始</span>
@@ -292,15 +375,34 @@
 
     <div class="faces">
       {#each FACES as f (f.pos)}
+        <!--
+          PX4 下这些只是**姿态图例**（disabled），不是可点的确认按钮。
+          原因见 `confirmFace` 的注释：PX4 没有逐面确认命令，要按物理安全开关。
+        -->
+        {@const dev = deviationTo(f.pos)}
+        {@const ready = hasSeen(F_ROLL) && dev <= READY_DEG}
+        <!--
+          **比 QGC 多的那一栏：「还差 N°」。**
+
+          QGC 只高亮「现在该摆这一面」，用户得自己判断摆没摆到位。
+          这里实时算当前姿态与该面的最大轴偏差，摆到位时按钮变绿并显示「已到位」。
+          阈值 5°（见 `READY_DEG` 的说明）。
+        -->
         <button
           class="face"
           class:on={wantedPos === f.pos}
-          disabled={busy || !running}
-          title={f.hint}
+          class:ready
+          disabled={busy || !running || px4}
+          title={px4 ? f.hint + '（PX4：摆好后按飞控安全开关）' : f.hint}
           onclick={() => confirmFace(f.pos)}
         >
           <span class="fi">{f.icon}</span>
           <span class="fl">{f.label}</span>
+          {#if running && hasSeen(F_ROLL)}
+            <span class="fd" class:ok={ready}>
+              {ready ? '已到位' : '差 ' + dev.toFixed(0) + '°'}
+            </span>
+          {/if}
         </button>
       {/each}
     </div>
@@ -440,22 +542,35 @@
     color: #8aa4bb;
   }
   /* "此流程为 ArduPilot 专用"——用警告底色，别让人以为是暂时没数据 */
-  .nofit {
-    padding: 10px 12px;
+  /* 摆到位时变绿——这是「可以按了」的视觉信号，比读度数快 */
+  .face.ready {
+    background: #12301f;
+    border-color: #1f5a35;
+  }
+  .face .fd {
+    font-size: 9px;
+    color: #5d7486;
+    font-family: ui-monospace, monospace;
+  }
+  .face .fd.ok {
+    color: #35d07f;
+  }
+  .px4note {
+    padding: 8px 10px;
     font-size: 11px;
-    line-height: 1.8;
+    line-height: 1.7;
     color: #d9c08a;
     background: #241d10;
     border: 1px solid #4a3a1d;
     border-radius: 4px;
+    font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
-  .nofit b {
+  .px4note b {
     color: #ffb020;
+    display: block;
+    margin-bottom: 2px;
   }
-  .nofit code {
-    font-family: ui-monospace, monospace;
-    color: #79c0ff;
-  }
+
   .tips {
     font-size: 10px;
     color: #8aa4bb;

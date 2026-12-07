@@ -166,6 +166,15 @@
    * 用户来这里是先看「哪些没校准」，只有要动手的那一项才需要引导。
    */
   let guide = $state<'' | 'accel' | 'compass'>('');
+  /**
+   * 最近一次触发的是**哪一项**（`Item.key`）。
+   *
+   * **必须按项匹配回执，不能按命令号**：这个面板里四项用的都是
+   * `PREFLIGHT_CALIBRATION`(241)，只靠 `lastCmd === 241` 判断的话，
+   * 点一项会让四项底下都显示同一条「命令 241 → 已接受」。
+   * 那不是显示 bug，是**误导**——用户会以为四个传感器同时在校准。
+   */
+  let lastTriggered = $state('');
 
   function refresh(): void {
     px4 = isPx4(readAutopilot());
@@ -207,6 +216,7 @@
   function trigger(it: Item): void {
     const src = px4 ? it.px4 : it;
     if (src === undefined) return;
+    lastTriggered = it.key;
     sendCommand(src.cmd, src.params, '校准：' + it.name);
   }
 
@@ -268,7 +278,7 @@
         {/if}
       </div>
       <div class="phys">⚠ {src === undefined ? it.physical : src.physical}</div>
-      {#if src !== undefined && lastCmd === src.cmd && lastText !== ''}
+      {#if src !== undefined && lastTriggered === it.key && lastCmd === src.cmd && lastText !== ''}
         <div class="res">{lastText}</div>
       {/if}
       {#if guide === it.key && it.key === 'accel'}
