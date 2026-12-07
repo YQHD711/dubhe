@@ -128,6 +128,14 @@
   let fwLabel = $state('未知（还没收到 vehicle.info）');
 
   /** 覆盖率低于这个比例就在面板顶部报警（0.8 —— 五分之一以上的参数没有元数据就算「明显不匹配」） */
+  /**
+   * pdef 里「飞控没有」的比例超过这个值就提示。
+   *
+   * 0.5 的依据：这份 pdef 跨了多个固件代次，实测 74% 是陈旧的。
+   * 低于一半还算正常（不同编译配置的参数本来就互斥），超过一半说明
+   * 整份表与当前固件不是一代。
+   */
+  const STALE_HIGH = 0.5;
   const LOW_COVERAGE = 0.8;
 
   let refreshTimer = 0;
@@ -310,9 +318,23 @@
    *   1. 拉取已完成 —— 拉到一半时覆盖率天然偏低，那时报警是在冤枉 pdef；
    *   2. 不是 PX4 —— PX4 有自己的横幅（那边是「完全另一套参数体系」，不是「版本不匹配」）；
    *   3. 已知至少一个飞控参数 —— 一个参数都没有时谈不上覆盖率。
+   *
+   * **除了覆盖率，还要看 pdef 里的陈旧比例。**
+   *
+   * 实测（ArduCopter 4.7.2 SITL + 仓库这份 pdef）：
+   *   飞控 1351 个参数，1207 个有元数据 -> 覆盖率 **89.3%**，不触发覆盖率告警
+   *   但 pdef 4691 条里有 **3484 条飞控根本没有**（74%）
+   *
+   * 也就是说只看覆盖率会漏掉真正的问题：**参数列表里七成是幽灵**——
+   * 它们挂在列表里，用户改了却被飞控拒绝，很容易以为是自己操作错了。
+   * 所以任一条件成立就提示：覆盖率低，**或** 陈旧比例高。
    */
   function coverageLow(): boolean {
-    return !px4 && stat.stage === 'done' && cov.fw > 0 && cov.ratio < LOW_COVERAGE;
+    if (px4 || stat.stage !== 'done' || cov.fw <= 0) return false;
+    if (cov.ratio < LOW_COVERAGE) return true;
+    // 陈旧比例：pdef 有、飞控没有的那批占 pdef 的比例
+    const staleRatio = cov.pdefTotal > 0 ? cov.stale / cov.pdefTotal : 0;
+    return staleRatio > STALE_HIGH;
   }
 
   /** 覆盖率百分比（整数，界面文案用） */
@@ -527,9 +549,21 @@
   -->
   {#if coverageLow()}
     <div class="nometa cov">
-      <b>参数元数据与固件不匹配：覆盖 {cov.matched} / {cov.fw} 个参数（{coveragePct()}%）</b>
+      {#if cov.ratio < LOW_COVERAGE}
+        <b>参数元数据与固件不匹配：覆盖 {cov.matched} / {cov.fw} 个参数（{coveragePct()}%）</b>
+      {:else}
+        <!--
+          覆盖率够高但陈旧比例高 —— 实测就是这么个情况（89.3% / 74% 陈旧）。
+          这时说「覆盖率低」是错的，真正的问题是**列表里大半是幽灵参数**。
+        -->
+        <b>
+          参数列表里 {((cov.stale * 100) / Math.max(1, cov.pdefTotal)).toFixed(0)}% 是当前固件没有的参数（{cov.stale} / {cov.pdefTotal}）
+        </b>
+      {/if}
       <span>
-        当前固件 <b>{fwLabel}</b>。pdef 里共 {cov.pdefTotal} 条，其中飞控上<b>不存在</b>的有 {cov.stale} 条{#if cov.staleSamples.length > 0}（如
+        当前固件 <b>{fwLabel}</b>。参数覆盖率 {coveragePct()}%（{cov.matched} / {cov.fw}）。 pdef 里共 {cov.pdefTotal} 条，其中飞控上<b>
+          不存在
+        </b>的有 {cov.stale} 条{#if cov.staleSamples.length > 0}（如
           <code>{sampleText(cov.staleSamples)}</code>）{/if}；飞控上有、pdef 里<b>没有</b>的有 {cov.missing} 条{#if cov.missingSamples.length > 0}（如
           <code>{sampleText(cov.missingSamples)}</code>）{/if}。
       </span>
