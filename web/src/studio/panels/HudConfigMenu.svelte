@@ -1,0 +1,216 @@
+<script lang="ts">
+  /**
+   * HUD 显示配置浮层。
+   *
+   * 只在**编辑布局**时出现（跟拆分/关闭按钮一起）。理由是：
+   * 飞行时不该有东西能在画布上方弹出来抢注意力。
+   *
+   * 配置写进 `node.config`（走 updateConfig），与预设一起被持久化——
+   * 所以"我的 HUD 布局"是可以导出/分享的。
+   */
+  import { FIELDS } from '../../lib/fields';
+  import { HUD_CONFIG_DEFAULT, type HudConfig } from '../../render/hud';
+
+  interface Props {
+    config: Record<string, unknown>;
+    update: (patch: Record<string, unknown>) => void;
+    close: () => void;
+  }
+  let { config, update, close }: Props = $props();
+
+  /** 把 node.config 里的值读成 HudConfig（缺的用默认） */
+  const cur = $derived.by((): HudConfig => {
+    const out = { ...HUD_CONFIG_DEFAULT };
+    for (const k of Object.keys(HUD_CONFIG_DEFAULT) as (keyof HudConfig)[]) {
+      if (k === 'customFields') {
+        const v = config[k];
+        if (Array.isArray(v)) out.customFields = v.filter((x) => typeof x === 'number').slice(0, 4);
+      } else if (typeof config[k] === 'boolean') {
+        (out as unknown as Record<string, boolean>)[k] = config[k] as boolean;
+      }
+    }
+    return out;
+  });
+
+  /** 分组：把 10 个开关按"画面区域"排，而不是按字母序 */
+  const BOOLS: { key: keyof HudConfig; label: string; hint: string }[][] = [
+    [
+      { key: 'headingTape', label: '航向带', hint: '顶部' },
+      { key: 'speedTape', label: '速度带', hint: '左侧，含垂直速度' },
+      { key: 'altTape', label: '高度带', hint: '右侧' },
+      { key: 'centerBadge', label: '锁定徽标', hint: '地平仪上方的小标签' }
+    ],
+    [
+      { key: 'statusBattery', label: '电池', hint: '底部右侧' },
+      { key: 'statusGps', label: 'GPS', hint: 'fix/星数/精度' },
+      { key: 'statusEkf', label: 'EKF', hint: '位置方差' },
+      { key: 'statusVibe', label: '振动', hint: '三轴峰值' },
+      { key: 'statusLink', label: '链路', hint: 'seq/Hz/drop' }
+    ]
+  ];
+
+  function toggle(key: keyof HudConfig, on: boolean): void {
+    update({ [key]: on });
+  }
+
+  function toggleField(id: number): void {
+    const list = cur.customFields;
+    const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id].slice(0, 4);
+    update({ customFields: next });
+  }
+</script>
+
+<div class="menu" role="dialog" aria-label="HUD 显示设置">
+  <div class="mh">
+    <b>HUD 显示</b>
+    <span class="dim">改动立即生效，随预设一起保存</span>
+    <span class="grow"></span>
+    <button class="x" onclick={close} title="关闭">×</button>
+  </div>
+
+  {#each BOOLS as group, gi (gi)}
+    {#if gi > 0}<div class="sep"></div>{/if}
+    <div class="grid">
+      {#each group as b (b.key)}
+        <label class="row">
+          <input
+            type="checkbox"
+            checked={cur[b.key] === true}
+            onchange={(e) => toggle(b.key, e.currentTarget.checked)}
+          />
+          <span class="lbl">{b.label}</span>
+          <span class="hint">{b.hint}</span>
+        </label>
+      {/each}
+    </div>
+  {/each}
+
+  <div class="sep"></div>
+  <div class="fh">
+    自定义字段 <span class="dim">最多 4 个，显示在底部中间</span>
+    {#if cur.customFields.length > 0}
+      <button class="clear" onclick={() => update({ customFields: [] })}>清空</button>
+    {/if}
+  </div>
+  <div class="chips">
+    {#each FIELDS as f (f.id)}
+      <button
+        class="chip"
+        class:on={cur.customFields.includes(f.id)}
+        title={f.name + ' (' + f.unit + ')'}
+        onclick={() => toggleField(f.id)}
+      >
+        {f.id}
+        {f.name}
+      </button>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 30;
+    width: 380px;
+    max-height: 70vh;
+    overflow-y: auto;
+    background: #0b131a;
+    border: 1px solid #24303d;
+    border-radius: 4px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    padding: 8px;
+    font-size: 11px;
+    font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  }
+  .mh {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .dim {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .x {
+    background: none;
+    border: none;
+    color: #8aa4bb;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+  }
+  .x:hover {
+    color: #ff6b6b;
+  }
+  .grid {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    cursor: pointer;
+  }
+  .lbl {
+    color: #c9d7e2;
+  }
+  .hint {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .sep {
+    height: 1px;
+    background: #16222d;
+    margin: 6px 0;
+  }
+  .fh {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-bottom: 5px;
+    color: #c9d7e2;
+  }
+  .clear {
+    margin-left: auto;
+    background: none;
+    border: 1px solid #24303d;
+    color: #8aa4bb;
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .chip {
+    background: #0a1218;
+    border: 1px solid #24303d;
+    color: #8aa4bb;
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-size: 10px;
+    cursor: pointer;
+    font-family: ui-monospace, monospace;
+  }
+  .chip.on {
+    background: #12301f;
+    border-color: #1f6b43;
+    color: #8ee9b0;
+  }
+  .chip:hover {
+    border-color: #35507a;
+  }
+</style>

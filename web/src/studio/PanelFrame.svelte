@@ -9,6 +9,7 @@
   import type { PanelNode } from './types';
   import { getPanel, PANELS, PANEL_GROUPS, type PanelSpec } from './registry';
   import { readPanelFps } from './fpsBus';
+  import HudConfigMenu from './panels/HudConfigMenu.svelte';
 
   export interface PanelActions {
     split(id: string, direction: 'row' | 'column'): void;
@@ -20,6 +21,9 @@
   }
 
   let { node, editing, actions }: { node: PanelNode; editing: boolean; actions: PanelActions } = $props();
+
+  /** HUD 配置浮层是否展开（只在编辑模式出现） */
+  let hudMenuOpen = $state(false);
 
   const spec = $derived(getPanel(node.type));
 
@@ -87,6 +91,10 @@
     {/if}
 
     {#if editing}
+      {#if node.type === 'hud'}
+        <!-- HUD 的显示开关：齿轮在编辑模式才出现，飞行时不该有东西能弹出来 -->
+        <button class="ic" title="HUD 显示设置" onclick={() => (hudMenuOpen = !hudMenuOpen)}>⚙</button>
+      {/if}
       <select
         class="mini"
         title="换面板类型"
@@ -108,6 +116,14 @@
       <button class="ic" title="左右拆分" onclick={() => actions.split(node.id, 'row')}>◫</button>
       <button class="ic" title="上下拆分" onclick={() => actions.split(node.id, 'column')}>⊟</button>
       <button class="ic danger" title="关闭面板" onclick={() => actions.close(node.id)}>×</button>
+    {/if}
+
+    {#if editing && node.type === 'hud' && hudMenuOpen}
+      <HudConfigMenu
+        config={node.config}
+        update={(patch) => actions.changeConfig(node.id, patch)}
+        close={() => (hudMenuOpen = false)}
+      />
     {/if}
   </header>
 
@@ -145,6 +161,7 @@
     overflow: hidden;
   }
   .head {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
