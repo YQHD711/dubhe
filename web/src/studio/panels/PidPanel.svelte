@@ -40,13 +40,25 @@
    *
    * 每层给一句「什么时候该调这一层」，比只列参数有用。
    */
+  /**
+   * 一层参数。**两种给法**：
+   *
+   *   axes + fields  —— 名字由 `pre + '_' + suffix` 拼出来（速率环/姿态环是这种规整命名）
+   *   params         —— 直接给完整参数名
+   *
+   * 为什么允许两种：位置环与导航层的命名**不规整**——
+   * `PSC_VELXY_IMAX` 的后缀是 `IMAX` 不是 `_IMAX`，
+   * 硬用拼接模型会拼出 `PSC_VELXY__IMAX`（双下划线）全部查不到，
+   * 界面上就是一片空白。
+   */
   interface Layer {
     key: string;
     title: string;
     /** 什么时候该调这一层 */
     when: string;
-    axes: { title: string; pre: string }[];
-    fields: { suffix: string; label: string; hint: string }[];
+    axes?: { title: string; pre: string }[];
+    fields?: { suffix: string; label: string; hint: string }[];
+    params?: { name: string; label: string; hint: string }[];
   }
 
   const LAYERS: Layer[] = [
@@ -82,29 +94,44 @@
       key: 'pos',
       title: '③ 位置环 / 速度环（外环）',
       when: '悬停漂移、刹车过冲、定点不够硬。**这层调坏了表现为「飘」，不是「抖」**。',
-      axes: [
-        { title: '水平 (XY)', pre: 'PSC_POSXY' },
-        { title: '水平速度 (XY)', pre: 'PSC_VELXY' },
-        { title: '高度 (Z)', pre: 'PSC_POSZ' },
-        { title: '垂直速度 (Z)', pre: 'PSC_VELZ' }
-      ],
-      fields: [
-        { suffix: 'P', label: 'P', hint: '位置/速度误差到目标速度/加速度的增益' },
-        { suffix: 'I', label: 'I', hint: '只有速度环有。消除持续风下的稳态偏差' },
-        { suffix: 'D', label: 'D', hint: '只有水平速度环有。抑制刹车过冲' },
-        { suffix: '_IMAX', label: 'I 上限', hint: 'I 项累积上限，防止大偏差后长时间恢复不过来' },
-        { suffix: '_FILT', label: '滤波', hint: '该环的低通截止频率（Hz）' }
+      // **直接给完整参数名，不做拼接**。
+      // 上一版用 `pre + '_' + suffix` 拼，而这里 suffix 自己带下划线
+      // （`_IMAX`/`_SPEED`），拼出来是 `PSC_VELXY__IMAX`（双下划线）——
+      // 全部查不到，界面上一片空白。这一层的命名规则和速率环不一样，
+      // 拼接模型在这里不成立。
+      // **参数名来自 ArduCopter 4.6+ 的实际命名**，与 4.5 及更早完全不同：
+      //   旧：PSC_POSXY_P / PSC_VELXY_* / PSC_POSZ_P / PSC_VELZ_*
+      //   新：PSC_NE_*（North-East，水平两轴合一）/ PSC_D_*（Down，垂直）
+      //
+      // 这不是猜的：用 SITL 4.7.2 拉了一遍参数表，PSC_ 下确实只有这 32 个，
+      // 旧的 PSC_POSXY_P 一个都没有，WPNAV_* 整组消失。
+      params: [
+        { name: 'PSC_NE_POS_P', label: '水平位置 P', hint: '水平位置误差到目标速度的增益' },
+        { name: 'PSC_NE_VEL_P', label: '水平速度 P', hint: '速度误差到目标加速度的增益' },
+        { name: 'PSC_NE_VEL_I', label: '水平速度 I', hint: '消除持续风下的稳态偏差' },
+        { name: 'PSC_NE_VEL_IMAX', label: '水平速度 I 上限', hint: 'I 项累积上限' },
+        { name: 'PSC_NE_VEL_D', label: '水平速度 D', hint: '抑制刹车过冲' },
+        { name: 'PSC_NE_VEL_FLTD', label: '水平速度 D 滤波', hint: 'D 项低通截止频率（Hz）' },
+        { name: 'PSC_D_POS_P', label: '垂直位置 P', hint: '高度误差到爬升率的增益' },
+        { name: 'PSC_D_VEL_P', label: '垂直速度 P', hint: '爬升率误差到加速度的增益' },
+        { name: 'PSC_D_VEL_I', label: '垂直速度 I', hint: '消除定高时的稳态误差' },
+        { name: 'PSC_D_ACC_P', label: '垂直加速度 P', hint: '4.6+ 新增的内层（加速度环）' },
+        { name: 'PSC_ANGLE_MAX', label: '最大倾角', hint: '位置环允许的最大机身倾角（度）' }
       ]
     },
     {
       key: 'nav',
-      title: '④ 导航（自动模式的速度/角度上限）',
-      when: '自动任务飞得太猛或太慢、转弯半径不合适。**这层不是 PID**，是限幅。',
-      axes: [{ title: '航点', pre: 'WPNAV' }],
-      fields: [
-        { suffix: '_SPEED', label: '水平速度', hint: '自动模式水平速度上限（cm/s）' },
-        { suffix: '_SPEED_UP', label: '上升速度', hint: '自动模式爬升速度上限（cm/s）' },
-        { suffix: '_SPEED_DN', label: '下降速度', hint: '自动模式下降速度上限（cm/s）' }
+      title: '④ 限幅（留待/自动的速度与角度上限）',
+      when: '悬停或自动飞行时觉得太猛/太肉。**这层不是 PID**，是限幅值。',
+      //
+      // **`WPNAV_*` 在 ArduCopter 4.6+ 已被移除**（实测 SITL 4.7.2 拉参数：WPNAV_ 前缀 0 个）。
+      // 现在的对应物是 LOIT_*（留待模式）与 PSC_ANGLE_MAX（倾角限制）。
+      params: [
+        { name: 'LOIT_ACC_MAX_M', label: '留待最大加速度', hint: '留待模式水平加速度上限（cm/s²）' },
+        { name: 'LOIT_ANG_MAX', label: '留待最大倾角', hint: '留待模式倾角上限（度，0=用 ANGLE_MAX）' },
+        { name: 'LOIT_BRK_ACC_M', label: '刹车加速度', hint: '松杆刹车的减速度上限（cm/s²）' },
+        { name: 'LOIT_BRK_DELAY', label: '刹车延时', hint: '松杆到开始刹车的时间（秒）' },
+        { name: 'LOIT_BRK_JRK_M', label: '刹车 jerk', hint: '刹车的加加速度上限，越小越平滑' }
       ]
     }
   ];
@@ -140,30 +167,49 @@
     return isFilter ? { min: 0, max: 100, step: 1, fromPdef: false } : { min: 0, max: 1, step: 0.001, fromPdef: false };
   }
 
+  /** 造一行；参数不在 pdef 里就返回 null（不显示空壳） */
+  function makeRow(param: string, label: string, hint: string): Row | null {
+    if (getParamMeta(param) === null) return null;
+    const r = rangeOf(param);
+    const w = writeStateOf(param);
+    return {
+      param,
+      label,
+      hint,
+      value: getParamValue(param),
+      min: r.min,
+      max: r.max,
+      step: r.step,
+      draft: null,
+      write: w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败：' + w.error : 'OK'
+    };
+  }
+
   function build(): void {
     const L = layer;
     const out: Axis[] = [];
-    for (const ax of L.axes) {
+
+    // 形式一：完整参数名（位置环/导航层）
+    if (L.params !== undefined) {
       const rows: Row[] = [];
-      for (const f of L.fields) {
-        const param = ax.pre + '_' + f.suffix;
-        const meta = getParamMeta(param);
-        // 参数不存在时**不显示**这一行，而不是显示一个永远写不进去的空壳
-        if (meta === null) continue;
-        const r = rangeOf(param);
-        const w = writeStateOf(param);
-        rows.push({
-          param,
-          label: f.label,
-          hint: f.hint,
-          value: getParamValue(param),
-          min: r.min,
-          max: r.max,
-          step: r.step,
-          draft: null,
-          write:
-            w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败：' + w.error : 'OK'
-        });
+      for (const p of L.params) {
+        const row = makeRow(p.name, p.label, p.hint);
+        if (row !== null) rows.push(row);
+      }
+      out.push({ title: L.title, rows });
+      axes = out;
+      loaded = out.some((a) => a.rows.length > 0);
+      const all = out.flatMap((a) => a.rows);
+      valueMissing = loaded && all.length > 0 && all.every((r) => r.value === null);
+      return;
+    }
+
+    // 形式二：pre + suffix 拼接（速率环/姿态环）
+    for (const ax of L.axes ?? []) {
+      const rows: Row[] = [];
+      for (const f of L.fields ?? []) {
+        const row = makeRow(ax.pre + '_' + f.suffix, f.label, f.hint);
+        if (row !== null) rows.push(row);
       }
       out.push({ title: ax.title, rows });
     }
