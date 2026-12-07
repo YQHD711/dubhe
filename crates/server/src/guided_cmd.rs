@@ -76,12 +76,34 @@ pub struct GotoTarget {
 }
 
 ///
-/// 当前是否处在 GUIDED 模式。
+/// 当前是否处在「接受位置目标」的模式。
 ///
-/// 用容差比较：`custom_mode` 经遥测走的是 `f32` 字段，整数编号的等值比较
-/// 在转换链路上看似安全，但容差写法不会让人再想一遍"到底是 4.0 还是 4"。
+/// **两种固件的模式编号完全不是一个体系**：
+///
+///   ArduPilot(Copter)   GUIDED   = 4
+///   PX4                 OFFBOARD = 6 << 16 = 393216
+///                       （PX4 的 custom_mode 是 main_mode<<16 | sub_mode）
+///
+/// 只认 ArduPilot 的 4 会让 PX4 用户永远收到 `not_guided`——
+/// 他们明明在 OFFBOARD，地面站却说「请先切到 GUIDED」，而且**说的方法也不对**：
+/// PX4 里根本没有叫 GUIDED 的模式。
+///
+/// 用容差比较：`custom_mode` 经遥测走的是 `f32` 字段。
 pub fn is_guided(custom_mode: f32) -> bool {
-    (custom_mode - CUST_MODE_GUIDED).abs() < 0.5
+    const APS: f32 = 4.0; // ArduPilot Copter GUIDED
+    const PX4_OFFBOARD: f32 = 393_216.0; // 6 << 16
+    (custom_mode - APS).abs() < 0.5 || (custom_mode - PX4_OFFBOARD).abs() < 0.5
+}
+
+/// 给用户看的「你该切到哪个模式」——**两种固件的话术不同**。
+///
+/// 统一说「切到 GUIDED」对 PX4 用户是错的指引，PX4 里没有这个模式名。
+pub fn guided_mode_hint(autopilot: u8) -> &'static str {
+    if autopilot == 12 {
+        "请先切换到 OFFBOARD 模式"
+    } else {
+        "请先切换到 GUIDED 模式"
+    }
 }
 
 ///
@@ -174,10 +196,25 @@ mod tests {
 
     #[test]
     fn mode_check() {
+        // ArduPilot Copter 的 GUIDED
         assert!(is_guided(4.0));
         assert!(!is_guided(0.0)); // STABILIZE
         assert!(!is_guided(3.0)); // AUTO
         assert!(!is_guided(9.0)); // LAND
+
+        // PX4 的 OFFBOARD = main_mode 6 << 16。
+        // **这条不加的话，PX4 用户永远收到 not_guided**——
+        // 他们明明在 OFFBOARD，地面站却让他们切一个 PX4 里不存在的模式。
+        assert!(is_guided(393_216.0));
+        // PX4 的 AUTO.MISSION (4<<16|4) 不是位置目标模式
+        assert!(!is_guided(262_148.0));
+    }
+
+    #[test]
+    fn mode_hint_speaks_the_right_language() {
+        // 统一说「切到 GUIDED」对 PX4 用户是错误指引——PX4 里没有这个模式名
+        assert_eq!(guided_mode_hint(3), "请先切换到 GUIDED 模式");
+        assert_eq!(guided_mode_hint(12), "请先切换到 OFFBOARD 模式");
     }
 
     #[test]

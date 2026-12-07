@@ -513,9 +513,19 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     None => json!({"type":"guided.error","code":"no_telemetry",
                                         "message":"还没收到飞控心跳，无法确认飞行模式"}),
                                     Some(m) if !crate::guided_cmd::is_guided(m) => {
+                                        // vehicle_info 是同步的、返回 Arc<Value>；
+                                        // 没收到 AUTOPILOT_VERSION 时按 ArduPilot 措辞（多数用户）
+                                        let ap = st.hub.vehicle_info()
+                                            .and_then(|v| {
+                                                v.get("autopilot")
+                                                    .and_then(|x| x.as_u64())
+                                                    .map(|x| x as u8)
+                                            })
+                                            .unwrap_or(3);
                                         json!({"type":"guided.error","code":"not_guided",
                                             "message":format!(
-                                                "请先切换到 GUIDED 模式（当前 custom_mode={m:.0}）")})
+                                                "{}（当前 custom_mode={m:.0}）",
+                                                crate::guided_cmd::guided_mode_hint(ap))})
                                     }
                                     Some(_) => match crate::guided_cmd::validate(&v) {
                                         Err(e) => json!({"type":"guided.error","code":"bad_request",
