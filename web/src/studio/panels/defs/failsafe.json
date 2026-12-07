@@ -7,13 +7,19 @@
     {
       "title": "遥控失效",
       "items": [
-        { "param": "FS_THR_ENABLE", "type": "enum" },
+        {
+          "param": "FS_THR_ENABLE",
+          "type": "enum"
+        },
         {
           "param": "FS_THR_VALUE",
           "type": "number",
           "min": 800,
           "max": 2200,
-          "cond": { "param": "FS_THR_ENABLE", "neq": 0 },
+          "cond": {
+            "param": "FS_THR_ENABLE",
+            "neq": 0
+          },
           "requires": [
             {
               "param": "FS_THR_ENABLE",
@@ -26,18 +32,133 @@
     },
     {
       "title": "数传失效",
-      "items": [{ "param": "FS_GCS_ENABLE", "type": "enum" }]
+      "items": [
+        {
+          "param": "FS_GCS_ENABLE",
+          "type": "enum"
+        }
+      ]
     },
     {
       "title": "高级选项",
       "items": [
-        { "param": "FS_OPTIONS", "type": "bitmask", "help": "按位勾选；提交时合成整数（PITFALLS D2）" },
-        { "param": "FS_CRASH_CHECK", "type": "enum" }
+        {
+          "param": "FS_OPTIONS",
+          "type": "bitmask",
+          "help": "按位勾选；提交时合成整数（PITFALLS D2）"
+        },
+        {
+          "param": "FS_CRASH_CHECK",
+          "type": "enum"
+        }
       ]
     },
     {
       "title": "诊断",
-      "items": [{ "param": "LOG_DISARMED", "type": "bool", "help": "解锁前也写日志，排查失效保护时有用" }]
+      "items": [
+        {
+          "param": "LOG_DISARMED",
+          "type": "bool",
+          "help": "解锁前也写日志，排查失效保护时有用"
+        }
+      ]
+    }
+  ],
+  "px4Note": "PX4 的失效保护是**动作编号**而不是开关：0 表示没有动作。NAV_RCL_ACT 管丢遥控、NAV_DLL_ACT 管丢数传，两个都留 0 等于没有兜底。 （PX4 参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验）",
+  "px4Groups": [
+    {
+      "title": "遥控失效",
+      "items": [
+        {
+          "param": "NAV_RCL_ACT",
+          "type": "number",
+          "help": "0=无动作 1=留待 2=返航 3=降落 4=终止"
+        },
+        {
+          "param": "COM_RC_LOSS_T",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 60,
+          "step": 0.1,
+          "help": "多久没有遥控算丢失"
+        },
+        {
+          "param": "RC_FAILS_THR",
+          "type": "number",
+          "unit": "µs",
+          "min": 0,
+          "max": 2000,
+          "cond": {
+            "param": "NAV_RCL_ACT",
+            "neq": 0
+          },
+          "requires": [
+            {
+              "param": "NAV_RCL_ACT",
+              "neq": 0,
+              "reason": "遥控失效动作是 0（无动作），PWM 阈值写下去不会生效。先把上面那项改成返航或降落。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "数传失效",
+      "items": [
+        {
+          "param": "NAV_DLL_ACT",
+          "type": "number",
+          "help": "0=无动作 1=留待 2=返航 3=降落 4=终止"
+        },
+        {
+          "param": "COM_DL_LOSS_T",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 60,
+          "step": 0.1
+        },
+        {
+          "param": "COM_DLL_EXCEPT",
+          "type": "number",
+          "help": "在哪些情况下不触发数传失效动作（按编号选）"
+        }
+      ]
+    },
+    {
+      "title": "公共与其它失效",
+      "items": [
+        {
+          "param": "COM_FAIL_ACT_T",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 60,
+          "step": 0.1,
+          "help": "判定失效后再等多久执行动作"
+        },
+        {
+          "param": "COM_OBL_RC_ACT",
+          "type": "number",
+          "help": "失控保护动作编号"
+        },
+        {
+          "param": "COM_ACT_FAIL_ACT",
+          "type": "number",
+          "help": "某个执行器失效时的动作编号"
+        },
+        {
+          "param": "COM_POS_LOW_ACT",
+          "type": "number",
+          "help": "位置精度掉到阈值以下时的动作编号"
+        },
+        {
+          "param": "COM_GNSSLOSS_ACT",
+          "type": "number",
+          "help": "GPS 丢失时的动作编号"
+        }
+      ]
     }
   ]
 }

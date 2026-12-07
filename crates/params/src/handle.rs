@@ -260,11 +260,16 @@ impl ParamsHandle {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
+        //
+        // **必须用 `decoded_value()` 而不是 `p.value`**：
+        // 整数参数（PX4 上大量存在）的 f32 载荷其实是整数位模式，
+        // 直接存 f32 会让界面显示 `5.6e-43`（实测 IMU_INTEG_RATE=500 变成这样）。
+        let decoded = p.decoded_value();
         guard.insert(
             p.name.clone(),
             ParamValue {
                 name: p.name,
-                value: p.value,
+                value: decoded,
                 param_type: p.param_type,
                 index: p.index,
                 count: p.count,

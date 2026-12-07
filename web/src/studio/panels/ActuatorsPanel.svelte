@@ -13,13 +13,21 @@
   import { onMount } from 'svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState } from '../paramsFeed';
   import { commandState, isBusy, sendCommand } from '../commandFeed';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  import { PX4_OUTPUT_CHANNELS } from '../../lib/paramNames';
 
   const REFRESH_MS = 500;
   /** 显示多少个通道。ArduCopter 支持到 32，但多数装机只有前 8 个 */
   const MAX_CH = 32;
 
+  /** 当前是不是 PX4：两边的参数名、通道数、功能编号语义**全都不一样** */
+  const px4 = $derived(isPx4Now());
+
   interface ChRow {
+    /** DO_SET_SERVO 的 param1 */
     ch: number;
+    /** 显示名：ArduPilot 用 CH1..32，PX4 用 MAIN1..8 / AUX1..8 */
+    label: string;
     fn: number | null;
     fnText: string;
     min: number | null;
@@ -67,6 +75,22 @@
     return map[v] ?? 'Fn ' + v;
   }
 
+  /**
+   * PX4 的功能编号（PWM_MAIN_FUNCn 的值）。
+   *
+   * **两边的编号语义完全不同**：PX4 的 101..108 是 Motor1..8、201..208 是 Servo1..8，
+   * 而 ArduPilot 的 33..40 才是 Motor1..8、51..54 是 RCIN1..4。
+   * 面板只翻译这两段（这是 PX4 输出功能的约定编号，不是参数名，
+   * 参数名本身来自 data/px4-params-1.18.txt）；
+   * 其余取值显示原始数字 —— 完整编号表不在参数清单里，面板不猜。
+   */
+  function px4FnName(v: number | null): string {
+    if (v === null) return '—';
+    if (v >= 101 && v <= 108) return 'Motor' + (v - 100);
+    if (v >= 201 && v <= 208) return 'Servo' + (v - 200);
+    return '函数 ' + v + '（含义见 QGC 的 Actuators 页）';
+  }
+
   function build(): void {
     busy = isBusy();
     const l = commandState.last;
@@ -78,6 +102,35 @@
     }
 
     const out: ChRow[] = [];
+
+    if (px4) {
+      // ---- PX4：8 路 MAIN + 8 路 AUX，参数名 PWM_MAIN_FUNCn / PWM_AUX_FUNCn 等 ----
+      // 注意判据是「pdef 里有 或 飞控里有值」：PX4 的参数不在我们的 pdef 里
+      // （pdef 是 ArduPilot 的），只按 pdef 过滤会让 PX4 上一个通道都不显示。
+      for (const c of PX4_OUTPUT_CHANNELS) {
+        const fn = getParamValue(c.fn);
+        const min = getParamValue(c.min);
+        const max = getParamValue(c.max);
+        const hasMeta = getParamMeta(c.fn) !== null;
+        if (!hasMeta && fn === null && min === null && max === null && !showAll) continue;
+        const prev = rows.find((r) => r.ch === c.channel);
+        out.push({
+          ch: c.channel,
+          label: c.group + c.index,
+          fn: fn ?? null,
+          fnText: px4FnName(fn ?? null),
+          min: min ?? null,
+          max: max ?? null,
+          live: prev?.live ?? null
+        });
+      }
+      rows = out;
+      // PX4 没有 RELAY_PIN 这套参数（1.18 的 1200 个参数名里一个 RELAY_* 都没有），
+      // 物理继电器在 PX4 上要么走 PWM 输出、要么走 DroneCAN，都在这份参数清单之外。
+      relayCount = 0;
+      return;
+    }
+
     for (let ch = 1; ch <= MAX_CH; ch++) {
       const fn = getParamValue('SERVO' + ch + '_FUNCTION');
       const min = getParamValue('SERVO' + ch + '_MIN');
@@ -88,6 +141,7 @@
       const prev = rows.find((r) => r.ch === ch);
       out.push({
         ch,
+        label: 'CH' + ch,
         fn: fn ?? null,
         fnText: fnName(fn ?? null),
         min: min ?? null,
@@ -154,75 +208,91 @@
       release();
     };
   });
-  import ArduPilotOnly from './ArduPilotOnly.svelte';
-  import { isPx4Now } from '../autopilotStore.svelte';
-  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
-  const px4 = $derived(isPx4Now());
 </script>
 
-{#if px4}
-  <ArduPilotOnly
-    what="SERVOn_FUNCTION / SERVOn_MIN/MAX"
-    alt="PX4 的输出映射在 QGC 的 Actuators 页（PWM_* / ACTUATOR_* 参数），流程与 ArduPilot 完全不同。"
-  />
-{:else}
-  <div class="actuators">
-    <div class="hdr">
-      <b>执行器</b>
-      <span class="dim">舵机 / 电机 / Relay</span>
-      <span class="grow"></span>
-      <label class="chk" title="显示 pdef 里存在的全部通道">
-        <input type="checkbox" bind:checked={showAll} />全部通道
-      </label>
-    </div>
+<div class="actuators">
+  <div class="hdr">
+    <b>执行器</b>
+    <span class="dim">{px4 ? 'MAIN 1..8 + AUX 1..8（PWM_*）' : '舵机 / 电机 / Relay'}</span>
+    <span class="grow"></span>
+    <label class="chk" title="显示 pdef 里存在的全部通道">
+      <input type="checkbox" bind:checked={showAll} />全部通道
+    </label>
+  </div>
 
+  <div class="warn">
+    <strong>测试会让执行器真的动。</strong>
+    舵机接在舵盘上、电机接在桨上时，点低/中/高就会立刻输出对应 PWM。 请先确认：<strong>
+      桨已拆除
+    </strong>、机体周围无人、飞控已上锁。
+    <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />桨已拆除</label>
+  </div>
+
+  {#if px4}
+    <!-- 不是"不适用"，而是把两边的对应关系与差异说清楚 -->
     <div class="warn">
-      <strong>测试会让执行器真的动。</strong>
-      舵机接在舵盘上、电机接在桨上时，点低/中/高就会立刻输出对应 PWM。 请先确认：<strong>
-        桨已拆除
-      </strong>、机体周围无人、飞控已上锁。
-      <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />桨已拆除</label>
+      当前飞控是 <strong>PX4</strong>：这里读的是 <code>PWM_MAIN_FUNCn</code> /
+      <code>PWM_AUX_FUNCn</code> 等参数（名字来自 data/px4-params-1.18.txt），
+      <strong>通道数是 8 + 8</strong>，不是 ArduPilot 的 32。功能编号的语义也不同（PX4 的 101..108 是
+      Motor1..8、201..208 是 Servo1..8）。<br />
+      测试沿用 <code>DO_SET_SERVO</code>：<strong>param1 是输出通道号</strong>（MAIN 1..8 / AUX 9..16）。 这条路径<strong>
+        还没在真机上验证过
+      </strong>，第一次用请拆桨。
     </div>
+  {/if}
 
-    {#if paramsState.stage === 'idle' && rows.length === 0}
-      <div class="empty">未连接飞控 —— 执行器参数需要从飞控读取。</div>
-    {:else if rows.length === 0}
-      <div class="empty">参数正在拉取（{paramsState.received} / {paramsState.total || '?'}）…</div>
-    {:else}
-      <div class="list">
-        {#each rows as r (r.ch)}
-          <div class="row">
-            <span class="chn">CH{r.ch}</span>
-            <span class="fn" title={r.fnText}>{r.fnText}</span>
-            <span class="range">{r.min ?? '—'}–{r.max ?? '—'}</span>
-            <div class="btns">
-              <button class="tb lo" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 1)}>低</button>
-              <button class="tb mid" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 2)}>中</button>
-              <button class="tb hi" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 3)}>高</button>
-              <button class="tb stop" disabled={!propsRemoved || busy} onclick={() => stop(r.ch)}>停</button>
-            </div>
-            <!--
+  {#if paramsState.stage === 'idle' && rows.length === 0}
+    <div class="empty">未连接飞控 —— 执行器参数需要从飞控读取。</div>
+  {:else if rows.length === 0}
+    <div class="empty">参数正在拉取（{paramsState.received} / {paramsState.total || '?'}）…</div>
+  {:else}
+    <div class="list">
+      {#each rows as r (r.ch)}
+        <div class="row">
+          <span class="chn">{r.label}</span>
+          <span class="fn" title={r.fnText}>{r.fnText}</span>
+          <span class="range">{r.min ?? '—'}–{r.max ?? '—'}</span>
+          <div class="btns">
+            <button class="tb lo" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 1)}>低</button>
+            <button class="tb mid" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 2)}>中</button>
+            <button class="tb hi" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 3)}>高</button>
+            <button class="tb stop" disabled={!propsRemoved || busy} onclick={() => stop(r.ch)}>停</button>
+          </div>
+          <!--
             滑块：拖动时**不发命令**（DO_SET_SERVO 是串行队列，拖一次会塞几十条）；
             松手（onchange）才发一次。拖动过程中只更新本地预览值。
           -->
-            <input
-              class="sld"
-              type="range"
-              min={Math.round(r.min ?? 1100)}
-              max={Math.round(r.max ?? 1900)}
-              step="5"
-              value={r.live ?? Math.round(r.min ?? 1100)}
-              disabled={!propsRemoved || busy}
-              oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
-              onchange={(e) => applySlider(r.ch, Number(e.currentTarget.value))}
-            />
-            <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
-          </div>
-        {/each}
-      </div>
-    {/if}
+          <input
+            class="sld"
+            type="range"
+            min={Math.round(r.min ?? 1100)}
+            max={Math.round(r.max ?? 1900)}
+            step="5"
+            value={r.live ?? Math.round(r.min ?? 1100)}
+            disabled={!propsRemoved || busy}
+            oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
+            onchange={(e) => applySlider(r.ch, Number(e.currentTarget.value))}
+          />
+          <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
 
-    <div class="sep"></div>
+  <div class="sep"></div>
+  {#if px4}
+    <!--
+        PX4 的继电器不在这里做，理由不是"懒得做"，而是**参数清单里没有**：
+        data/px4-params-1.18.txt 里一个 RELAY_* 都没有（ArduPilot 才有 RELAY_PIN / PIN2..4）。
+        PX4 上拉继电器要么占用一个 PWM 输出（PWM_x_FUNCn 里选对应功能），
+        要么走 DroneCAN 的 uavcan 参数 —— 两者都不在这份参数表里，面板不编。
+      -->
+    <div class="sub">Relay <span class="dim">（PX4 没有 RELAY_* 参数）</span></div>
+    <div class="dim small">
+      PX4 上的继电器/开关：在 QGC 的 Actuators 页把一个 PWM 输出设成对应功能，或用 DroneCAN 的 UAVCAN_* 参数。这份 PX4
+      参数清单里没有任何 RELAY_*，所以这里不做开关。
+    </div>
+  {:else}
     <div class="sub">
       Relay <span class="dim">
         {relayCount > 0 ? '（已配置 ' + relayCount + ' 路）' : '（未配置：RELAY_PIN 全为 -1）'}
@@ -241,10 +311,10 @@
     {:else}
       <div class="dim small">在参数面板设 RELAY_PIN（对应 GPIO 编号）后这里会出现开关。</div>
     {/if}
+  {/if}
 
-    {#if lastText !== ''}<div class="note">{lastText}</div>{/if}
-  </div>
-{/if}
+  {#if lastText !== ''}<div class="note">{lastText}</div>{/if}
+</div>
 
 <style>
   .actuators {

@@ -8,15 +8,35 @@
     {
       "title": "主电池",
       "items": [
-        { "param": "BATT_MONITOR", "type": "enum", "help": "0 = 关闭监测（下面几项随即失效）" },
-        { "param": "BATT_CAPACITY", "type": "number", "unit": "mAh", "min": 0, "max": 100000 },
-        { "param": "BATT_SERIAL_NUM", "type": "number", "min": -1, "max": 127, "help": "-1 = 自动" }
+        {
+          "param": "BATT_MONITOR",
+          "type": "enum",
+          "help": "0 = 关闭监测（下面几项随即失效）"
+        },
+        {
+          "param": "BATT_CAPACITY",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "param": "BATT_SERIAL_NUM",
+          "type": "number",
+          "min": -1,
+          "max": 127,
+          "help": "-1 = 自动"
+        }
       ]
     },
     {
       "title": "电压与电流校准",
       "items": [
-        { "param": "BATT_VOLT_PIN", "type": "enum", "help": "电压检测引脚；-1 = 用默认（pdef 给了完整引脚列表）" },
+        {
+          "param": "BATT_VOLT_PIN",
+          "type": "enum",
+          "help": "电压检测引脚；-1 = 用默认（pdef 给了完整引脚列表）"
+        },
         {
           "param": "BATT_VOLT_MULT",
           "type": "number",
@@ -25,7 +45,11 @@
           "step": 0.01,
           "help": "**校准值**：万用表读数 ÷ 飞控读数 × 当前值"
         },
-        { "param": "BATT_CURR_PIN", "type": "enum", "help": "电流检测引脚；-1 = 用默认" },
+        {
+          "param": "BATT_CURR_PIN",
+          "type": "enum",
+          "help": "电流检测引脚；-1 = 用默认"
+        },
         {
           "param": "BATT_AMP_PERVLT",
           "type": "number",
@@ -34,7 +58,14 @@
           "step": 0.01,
           "help": "每伏对应多少安；0 = 不测电流"
         },
-        { "param": "BATT_AMP_OFFSET", "type": "number", "min": -1, "max": 1, "step": 0.001, "help": "零电流时的偏移" }
+        {
+          "param": "BATT_AMP_OFFSET",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.001,
+          "help": "零电流时的偏移"
+        }
       ]
     },
     {
@@ -49,7 +80,13 @@
           "step": 0.1,
           "help": "低于此值不允许解锁"
         },
-        { "param": "BATT_ARM_MAH", "type": "number", "unit": "mAh", "min": 0, "max": 100000 },
+        {
+          "param": "BATT_ARM_MAH",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000
+        },
         {
           "param": "BATT_LOW_VOLT",
           "type": "number",
@@ -59,7 +96,13 @@
           "step": 0.1,
           "help": "低压告警门限"
         },
-        { "param": "BATT_LOW_MAH", "type": "number", "unit": "mAh", "min": 0, "max": 100000 },
+        {
+          "param": "BATT_LOW_MAH",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000
+        },
         {
           "param": "BATT_CRT_VOLT",
           "type": "number",
@@ -69,15 +112,175 @@
           "step": 0.1,
           "help": "严重低压门限，触发失效保护"
         },
-        { "param": "BATT_CRT_MAH", "type": "number", "unit": "mAh", "min": 0, "max": 100000 }
+        {
+          "param": "BATT_CRT_MAH",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000
+        }
       ]
     },
     {
       "title": "失效保护动作",
       "items": [
-        { "param": "BATT_FS_LOW_ACT", "type": "enum", "help": "0=无 1=Land 2=RTL 3=SmartRTL 4=SmartRTL或RTL 5=终止" },
-        { "param": "BATT_FS_CRT_ACT", "type": "enum", "help": "严重低压时的动作，通常比低压缩短" },
-        { "param": "BATT_FS_VOLTSRC", "type": "enum", "help": "0=原始电压 1=滤波后电压" }
+        {
+          "param": "BATT_FS_LOW_ACT",
+          "type": "enum",
+          "help": "0=无 1=Land 2=RTL 3=SmartRTL 4=SmartRTL或RTL 5=终止"
+        },
+        {
+          "param": "BATT_FS_CRT_ACT",
+          "type": "enum",
+          "help": "严重低压时的动作，通常比低压缩短"
+        },
+        {
+          "param": "BATT_FS_VOLTSRC",
+          "type": "enum",
+          "help": "0=原始电压 1=滤波后电压"
+        }
+      ]
+    }
+  ],
+  "px4Note": "PX4 用 BAT1_* 描述第一路电池。注意 **BAT1_V_CHARGED / BAT1_V_EMPTY 是每节电压**，整包电压要乘 BAT1_N_CELLS —— 这和 ArduPilot 的 BATT_ARM_VOLT（整包）不是同一个量。 （PX4 参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验）",
+  "px4Groups": [
+    {
+      "title": "主电池（BAT1）",
+      "items": [
+        {
+          "param": "BAT1_SOURCE",
+          "type": "number",
+          "min": -1,
+          "max": 15,
+          "help": "0 = 不用这一路；其余取值按板卡/机型定义（参数清单里没有枚举）"
+        },
+        {
+          "param": "BAT1_N_CELLS",
+          "type": "number",
+          "min": 1,
+          "max": 16,
+          "help": "几串；用于把每节电压换算成整包电压"
+        },
+        {
+          "param": "BAT1_CAPACITY",
+          "type": "number",
+          "unit": "mAh",
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "param": "BAT1_V_CHARGED",
+          "type": "number",
+          "unit": "V/节",
+          "min": 3,
+          "max": 5,
+          "step": 0.01,
+          "help": "每节满电电压，用于剩余量估算"
+        },
+        {
+          "param": "BAT1_V_EMPTY",
+          "type": "number",
+          "unit": "V/节",
+          "min": 2.5,
+          "max": 4.5,
+          "step": 0.01,
+          "help": "每节空电电压，放到这里算 0%"
+        }
+      ]
+    },
+    {
+      "title": "电压与电流校准",
+      "items": [
+        {
+          "param": "BAT1_V_DIV",
+          "type": "number",
+          "min": 0,
+          "max": 100000,
+          "step": 0.1,
+          "help": "校准值：万用表读数 ÷ 飞控读数 × 当前值"
+        },
+        {
+          "param": "BAT1_A_PER_V",
+          "type": "number",
+          "min": 0,
+          "max": 1000,
+          "step": 0.1,
+          "help": "每伏对应多少安；0 = 不测电流"
+        },
+        {
+          "param": "BAT1_R_INTERNAL",
+          "type": "number",
+          "unit": "Ω",
+          "min": 0,
+          "max": 1,
+          "step": 0.001,
+          "help": "电池内阻，用于负载下的电压补偿"
+        },
+        {
+          "param": "BAT1_V_FILT",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 10,
+          "step": 0.01,
+          "help": "电压读数低通时间常数"
+        },
+        {
+          "param": "BAT1_I_FILT",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 10,
+          "step": 0.01
+        }
+      ]
+    },
+    {
+      "title": "告警门限（剩余比例，不是电压）",
+      "items": [
+        {
+          "param": "BAT_LOW_THR",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "低电量门限，0..1 的剩余比例"
+        },
+        {
+          "param": "BAT_CRIT_THR",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "严重低电门限，比 LOW 更低"
+        },
+        {
+          "param": "BAT_EMERGEN_THR",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "紧急门限"
+        },
+        {
+          "param": "BAT_AVRG_CURRENT",
+          "type": "number",
+          "unit": "A",
+          "min": 0,
+          "max": 200,
+          "step": 0.1,
+          "help": "没有电流计时的平均电流估计，参与剩余量计算"
+        }
+      ]
+    },
+    {
+      "title": "低电动作",
+      "items": [
+        {
+          "param": "COM_LOW_BAT_ACT",
+          "type": "number",
+          "help": "PX4 的低电保底动作编号（具体取值见 QGC 的 Safety 页；参数清单里没有枚举）"
+        }
       ]
     }
   ]

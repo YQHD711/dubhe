@@ -144,4 +144,18 @@ export interface PanelDef {
   /** §6：每个面板都必须有危险提示 */
   danger: string;
   groups: GroupDef[];
+  /**
+   * **PX4 上的参数分组**（结构同 groups，参数名换成 PX4 的）。
+   *
+   * 为什么是「可选字段」而不是「改 groups」：19 个 JSON 里全是 ArduPilot 的参数名，
+   * 而两边的对应关系**只有部分面板查得清**。有对应关系的面板写这一份，
+   * PX4 下就用它渲染；没写的继续显示「ArduPilot 专用」提示 ——
+   * 编一份不存在的对应关系比说「这里做不到」更危险。
+   *
+   * 铁律：这里的每个 param 都必须出现在 data/px4-params-1.18.txt 里，
+   * 由 scripts/check-px4-params.mjs 逐条校验（包括 cond / requires / conflicts 里的参数名）。
+   */
+  px4Groups?: GroupDef[];
+  /** PX4 下的面板说明（替代 note；用于讲清两边的差异，例如 GF_* 没有总开关） */
+  px4Note?: string;
 }

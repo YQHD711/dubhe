@@ -11,8 +11,18 @@
   import { onMount } from 'svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import InlineMd from '../InlineMd.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  import { PX4_PID_ANGLE, PX4_PID_LIMIT, PX4_PID_POS, PX4_PID_RATE } from '../../lib/paramNames';
 
   const REFRESH_MS = 300;
+
+  /**
+   * 当前是不是 PX4。
+   *
+   * 固件号本身不是 $state，读一次不会跟随变化 —— 用 autopilotStore 的响应式落点。
+   * 两套参数**层结构一样、参数名完全不一样**，所以下面每层都有两份说法。
+   */
+  const px4 = $derived(isPx4Now());
 
   interface Row {
     param: string;
@@ -63,9 +73,17 @@
     axes?: { title: string; pre: string }[];
     fields?: { suffix: string; label: string; hint: string }[];
     params?: { name: string; label: string; hint: string }[];
+    /**
+     * **第三种给法：分节 + 完整参数名**（PX4 用这个）。
+     *
+     * 为什么需要：PX4 的速率环按轴分组（横滚/俯仰/偏航各 5 项），
+     * 但组内名字不规整（MC_ROLLRATE_P 与 MPC_XY_VEL_P_ACC 是两种形状），
+     * 拼接模型不成立；用 params 铺平又会丢掉「哪几行是同一个轴」这层信息。
+     */
+    sections?: { title: string; params: readonly { name: string; label: string; hint: string }[] }[];
   }
 
-  const LAYERS: Layer[] = [
+  const ARD_LAYERS: Layer[] = [
     {
       key: 'rate',
       title: '① 速率环（内环，最先调）',
@@ -144,9 +162,54 @@
     }
   ];
 
+  /**
+   * PX4 的四层。**参数名一个都不是猜的**，全部来自 src/lib/paramNames.ts，
+   * 而那里的每个名字都由 scripts/check-px4-params.mjs 对照
+   * data/px4-params-1.18.txt（真机 PX4 1.18.0-rc 导出的 1200 个参数名）逐条校验过。
+   *
+   * 与 ArduPilot 的**结构性差异**（不是名字差异，调法也不一样）：
+   *   * 速率环多一个 K（总增益缩放，乘在 P/I/D/FF 上）；
+   *   * 速率环**没有** FLTD 这种 D 项低通参数；
+   *   * 姿态环每轴只有一个 P（MC_ROLL_P / MC_PITCH_P / MC_YAW_P）；
+   *   * 位置环叫 MPC_*，加速度环增益写成 *_P_ACC 这种形状。
+   */
+  const PX4_LAYERS: Layer[] = [
+    {
+      key: 'rate',
+      title: '① 速率环（内环，最先调）',
+      short: '速率环',
+      when: '机身高频抖动、过冲、跟随迟钝。**先调 P，再用 K 整体缩放**——K 是 PX4 独有的总增益乘子，改它等于同时改 P/I/D/FF。',
+      sections: PX4_PID_RATE.map((g) => ({ title: g.axis, params: g.params }))
+    },
+    {
+      key: 'angle',
+      title: '② 姿态环（角度）',
+      short: '姿态环',
+      when: '机身姿态到指令角度的响应偏慢或偏硬。**PX4 每轴也只有一个 P**（MC_ROLL_P / MC_PITCH_P / MC_YAW_P）。',
+      sections: [{ title: '姿态环（每轴一个 P）', params: PX4_PID_ANGLE }]
+    },
+    {
+      key: 'pos',
+      title: '③ 位置环 / 速度环（外环）',
+      short: '位置环',
+      when: '悬停漂移、刹车过冲、定点不够硬。**这层调坏了表现为「飘」，不是「抖」**。',
+      sections: [{ title: '位置 / 速度环（MPC_*）', params: PX4_PID_POS }]
+    },
+    {
+      key: 'nav',
+      title: '④ 限幅（速度与角度上限）',
+      short: '限幅',
+      when: '悬停或自动飞行时觉得太猛/太肉。**这层不是 PID**，是限幅值。',
+      sections: [{ title: '限幅（MC_* / MPC_*）', params: PX4_PID_LIMIT }]
+    }
+  ];
+
+  /** 当前固件用哪一套层定义 */
+  const layers = $derived(px4 ? PX4_LAYERS : ARD_LAYERS);
+
   /** 当前看哪一层。默认速率环——按因果顺序，用户应该从里往外调 */
   let layerKey = $state('rate');
-  const layer = $derived(LAYERS.find((l) => l.key === layerKey) ?? LAYERS[0]!);
+  const layer = $derived(layers.find((l) => l.key === layerKey) ?? layers[0]!);
 
   // 换层要重建 rows（不同层的参数完全不同）
   $effect(() => {
@@ -163,21 +226,47 @@
    */
   let valueMissing = $state(false);
 
-  /** 从 pdef 取范围；取不到就给一个保守区间并标出来 */
+  /**
+   * 从 pdef 取范围；取不到就给一个保守区间并标出来。
+   *
+   * **PX4 参数永远取不到 pdef 范围**：我们的 pdef 是 ArduPilot 的 data/apm.pdef.xml，
+   * 里面不可能有 MC_* / MPC_*。所以 PX4 下这里走的是按量纲分类的兜底区间 ——
+   * 它们是"能拖到一个合理范围"的保证，不是飞控里的真实上下限（面板上也不声称是）。
+   */
   function rangeOf(param: string): { min: number; max: number; step: number; fromPdef: boolean } {
     const m = getParamMeta(param);
     if (m?.range !== undefined && m.range.length === 2) {
       const step = typeof m.increment === 'number' && m.increment > 0 ? m.increment : (m.range[1] - m.range[0]) / 200;
       return { min: m.range[0], max: m.range[1], step, fromPdef: true };
     }
-    // pdef 里没有范围时按 ArduPilot 的常见量级给个兜底（PID 一般 0..1，滤波 0..100）
+    // pdef 里没有范围时按常见量级给个兜底
+    //   ArduPilot：PID 一般 0..1，滤波 0..100 Hz
+    //   PX4      ：角速率上限是度/秒、速度/加速度是米制、油门是 0..1
     const isFilter = param.endsWith('FLTD') || param.endsWith('FLTE');
-    return isFilter ? { min: 0, max: 100, step: 1, fromPdef: false } : { min: 0, max: 1, step: 0.001, fromPdef: false };
+    if (isFilter) return { min: 0, max: 100, step: 1, fromPdef: false };
+    if (/RATE_MAX$/.test(param)) return { min: 0, max: 1500, step: 5, fromPdef: false };
+    if (/THR_HOVER$/.test(param)) return { min: 0, max: 1, step: 0.01, fromPdef: false };
+    if (
+      /^(MPC_XY_VEL_MAX|MPC_Z_VEL_MAX_UP|MPC_Z_VEL_MAX_DN|MPC_XY_CRUISE|MPC_ACC_HOR|MPC_TILTMAX|MPC_MAN_TILT_MAX)/.test(
+        param
+      )
+    ) {
+      return { min: 0, max: 50, step: 0.5, fromPdef: false };
+    }
+    return { min: 0, max: 1, step: 0.001, fromPdef: false };
   }
 
-  /** 造一行；参数不在 pdef 里就返回 null（不显示空壳） */
+  /**
+   * 造一行。**判据是「pdef 里有定义 或 飞控里有值」**，不是「pdef 里有定义」。
+   *
+   * 为什么要改：PX4 的参数不在我们的 pdef 里（pdef 是 ArduPilot 的），
+   * 原来的 makeRow 会把它们**全部过滤掉**，于是 PX4 上一个滑块都不显示 ——
+   * 看起来就是"面板坏了"。而飞控上这些参数是实打实存在的，值也读得到。
+   * 只要读得到值，就给一行（范围走 rangeOf 的兜底区间）。
+   * 两头都没有（既无定义又无值）才返回 null，不画空壳。
+   */
   function makeRow(param: string, label: string, hint: string): Row | null {
-    if (getParamMeta(param) === null) return null;
+    if (getParamMeta(param) === null && getParamValue(param) === null) return null;
     const r = rangeOf(param);
     const w = writeStateOf(param);
     return {
@@ -196,6 +285,24 @@
   function build(): void {
     const L = layer;
     const out: Axis[] = [];
+
+    // 形式三：分节 + 完整参数名（PX4 的四层）
+    if (L.sections !== undefined) {
+      const secOut: Axis[] = [];
+      for (const s of L.sections) {
+        const rows: Row[] = [];
+        for (const p of s.params) {
+          const row = makeRow(p.name, p.label, p.hint);
+          if (row !== null) rows.push(row);
+        }
+        secOut.push({ title: s.title, rows });
+      }
+      axes = secOut;
+      loaded = secOut.some((a) => a.rows.length > 0);
+      const allSec = secOut.flatMap((a) => a.rows);
+      valueMissing = loaded && allSec.length > 0 && allSec.every((r) => r.value === null);
+      return;
+    }
 
     // 形式一：完整参数名（位置环/导航层）
     if (L.params !== undefined) {
@@ -247,100 +354,97 @@
       release();
     };
   });
-  import ArduPilotOnly from './ArduPilotOnly.svelte';
-  import { isPx4Now } from '../autopilotStore.svelte';
-  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
-  const px4 = $derived(isPx4Now());
 </script>
 
-{#if px4}
-  <ArduPilotOnly
-    what="PID 参数（ATC_RAT_*）"
-    alt="PX4 的调参在 QGC 的 PID Tuning 页（MPC_* 参数）。我们的参数面板能看到这些参数，但只是裸名字。"
-  />
-{:else}
-  <div class="pid">
-    <div class="hdr">
-      <b>PID 调参</b>
-      <span class="dim">范围与步进取自 pdef；松手才写入</span>
-    </div>
+<div class="pid">
+  <div class="hdr">
+    <b>PID 调参</b>
+    <span class="dim">{px4 ? 'PX4：范围是保守兜底（pdef 里没有 PX4 参数）' : '范围与步进取自 pdef'}；松手才写入</span>
+  </div>
 
-    <!--
+  <!--
     层切换。**按控制环的因果顺序排**，默认打开内环——
     调参必须从里往外：内环不干净，外面怎么调都是白调。
   -->
-    <!--
+  <!--
     层按钮用**短标签**。完整标题（「① 速率环（内环，最先调）」）在窄面板里
     会折成三行，四个按钮就吃掉半个面板。完整说明放 title 与下方 when 区。
   -->
-    <div class="layers">
-      {#each LAYERS as l, i (l.key)}
-        <button
-          class="lay"
-          class:on={layerKey === l.key}
-          title={l.title + '\n\n' + l.when}
-          onclick={() => (layerKey = l.key)}
-        >
-          <span class="num">{i + 1}</span>{l.short}
-        </button>
-      {/each}
-    </div>
+  <div class="layers">
+    {#each layers as l, i (l.key)}
+      <button
+        class="lay"
+        class:on={layerKey === l.key}
+        title={l.title + '\n\n' + l.when}
+        onclick={() => (layerKey = l.key)}
+      >
+        <span class="num">{i + 1}</span>{l.short}
+      </button>
+    {/each}
+  </div>
 
-    <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
-    <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
+  <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
+  <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
 
+  <div class="warn">
+    每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
+  </div>
+
+  {#if px4}
+    <!-- PX4 提示条：不是"不适用"，而是把两边的结构性差异说清楚，免得按 ArduPilot 的经验调 -->
     <div class="warn">
-      每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
+      当前飞控是 <strong>PX4</strong>，这里用的是 <code>MC_*</code> / <code>MPC_*</code> 参数（名字逐个来自
+      data/px4-params-1.18.txt）。与 ArduPilot 的差别：速率环多一个 <strong>K</strong>（总增益缩放，乘在 P/I/D/FF
+      上）、没有 FLTD 这类 D 项滤波参数，姿态环每轴只有一个 P。
     </div>
+  {/if}
 
-    {#if valueMissing}
-      <div class="warn">
-        参数定义已就绪，但<strong>还没从飞控读到值</strong>（滑块位置不代表当前值）。
-        检查链路是否连通，或等参数推完再拖。
-      </div>
-    {/if}
+  {#if valueMissing}
+    <div class="warn">
+      参数定义已就绪，但<strong>还没从飞控读到值</strong>（滑块位置不代表当前值）。 检查链路是否连通，或等参数推完再拖。
+    </div>
+  {/if}
 
-    {#if !loaded}
-      <!-- 与围栏面板同理：loaded 的判断是「pdef 里有 ATC_RAT_* 就算 loaded」，
+  {#if !loaded}
+    <!-- 与围栏面板同理：loaded 的判断是「pdef 里有 ATC_RAT_* 就算 loaded」，
          所以在没连飞控时也会渲染滑块（值显示 —）。
          走到这里只可能是 pdef 里没有这些参数。 -->
-      <div class="empty">
-        {#if paramsState.stage === 'idle'}
-          未连接飞控，且这份 pdef 里也没有 ATC_RAT_* 参数 —— 无法显示。
-        {:else}
-          参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有 PID 参数。
-        {/if}
-      </div>
-    {:else}
-      {#each axes as ax (ax.title)}
-        {#if ax.rows.length > 0}
-          <div class="axis">
-            <div class="atitle">{ax.title}</div>
-            {#each ax.rows as r (r.param)}
-              <div class="row">
-                <span class="lbl" title={r.hint}>{r.label}</span>
-                <input
-                  class="slider"
-                  type="range"
-                  min={r.min}
-                  max={r.max}
-                  step={r.step}
-                  value={r.draft ?? r.value ?? r.min}
-                  oninput={(e) => onSlide(r, Number((e.currentTarget as HTMLInputElement).value))}
-                  onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
-                />
-                <span class="num" class:changing={r.draft !== null}>
-                  {(r.draft ?? r.value ?? 0).toFixed(r.step < 0.01 ? 4 : 2)}
-                </span>
-                <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
-      {/each}
-    {/if}
-  </div>
-{/if}
+    <div class="empty">
+      {#if paramsState.stage === 'idle'}
+        未连接飞控，且这份 pdef 里也没有 {px4 ? 'MC_*' : 'ATC_RAT_*'} 参数 —— 无法显示。
+      {:else}
+        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件里没有对应的 PID 参数。
+      {/if}
+    </div>
+  {:else}
+    {#each axes as ax (ax.title)}
+      {#if ax.rows.length > 0}
+        <div class="axis">
+          <div class="atitle">{ax.title}</div>
+          {#each ax.rows as r (r.param)}
+            <div class="row">
+              <span class="lbl" title={r.hint}>{r.label}</span>
+              <input
+                class="slider"
+                type="range"
+                min={r.min}
+                max={r.max}
+                step={r.step}
+                value={r.draft ?? r.value ?? r.min}
+                oninput={(e) => onSlide(r, Number((e.currentTarget as HTMLInputElement).value))}
+                onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
+              />
+              <span class="num" class:changing={r.draft !== null}>
+                {(r.draft ?? r.value ?? 0).toFixed(r.step < 0.01 ? 4 : 2)}
+              </span>
+              <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  {/if}
+</div>
 
 <style>
   .pid {
@@ -360,6 +464,13 @@
   .dim {
     color: #5d7486;
     font-size: 11px;
+  }
+  code {
+    font-family: ui-monospace, monospace;
+    background: #1a1408;
+    color: #ffb020;
+    padding: 0 3px;
+    border-radius: 2px;
   }
   .layers {
     display: flex;

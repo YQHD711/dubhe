@@ -8,10 +8,120 @@
     {
       "title": "传感器",
       "items": [
-        { "param": "ARSPD_TYPE", "type": "enum", "help": "0 = 未安装；此时下面几项全部失效" },
-        { "param": "ARSPD_USE", "type": "enum", "cond": { "param": "ARSPD_TYPE", "neq": 0 } },
-        { "param": "ARSPD_RATIO", "type": "number", "cond": { "param": "ARSPD_TYPE", "neq": 0 } },
-        { "param": "ARSPD_TUBE_ORDER", "type": "enum", "cond": { "param": "ARSPD_TYPE", "neq": 0 } }
+        {
+          "param": "ARSPD_TYPE",
+          "type": "enum",
+          "help": "0 = 未安装；此时下面几项全部失效"
+        },
+        {
+          "param": "ARSPD_USE",
+          "type": "enum",
+          "cond": {
+            "param": "ARSPD_TYPE",
+            "neq": 0
+          }
+        },
+        {
+          "param": "ARSPD_RATIO",
+          "type": "number",
+          "cond": {
+            "param": "ARSPD_TYPE",
+            "neq": 0
+          }
+        },
+        {
+          "param": "ARSPD_TUBE_ORDER",
+          "type": "enum",
+          "cond": {
+            "param": "ARSPD_TYPE",
+            "neq": 0
+          }
+        }
+      ]
+    }
+  ],
+  "px4Note": "PX4 没有 ARSPD_TYPE / ARSPD_RATIO 这套名字（这份 1.18 参数清单里空速只与 CAL_AIR_* / SENS_EN_* / ASPD_SCALE_1 有关）：先用 SENS_EN_* 使能硬件驱动，再用 CAL_AIR_* 描述管型、用 ASPD_SCALE_1 做系数标定。 （PX4 参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验）",
+  "px4Groups": [
+    {
+      "title": "硬件驱动",
+      "items": [
+        {
+          "param": "SENS_EN_MS4525DO",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "help": "0 = 不启用这个芯片驱动"
+        },
+        {
+          "param": "SENS_EN_MS5525DS",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "param": "SENS_EN_SDP3X",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "title": "管型与标定",
+      "items": [
+        {
+          "param": "CAL_AIR_CMODEL",
+          "type": "number",
+          "help": "管型补偿模型编号"
+        },
+        {
+          "param": "CAL_AIR_TUBELEN",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "help": "皮托管长度，影响动态补偿"
+        },
+        {
+          "param": "CAL_AIR_TUBED_MM",
+          "type": "number",
+          "unit": "mm",
+          "min": 0,
+          "max": 20,
+          "step": 0.1,
+          "help": "管内径"
+        },
+        {
+          "param": "ASPD_SCALE_1",
+          "type": "number",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "help": "标定系数：实际空速 ÷ 读数"
+        },
+        {
+          "param": "SENS_DPRES_OFF",
+          "type": "number",
+          "unit": "Pa",
+          "min": -500,
+          "max": 500,
+          "help": "压差零点，无风时应接近 0"
+        }
+      ]
+    },
+    {
+      "title": "融合到 EKF",
+      "items": [
+        {
+          "param": "EKF2_ARSP_THR",
+          "type": "number",
+          "unit": "m/s",
+          "min": 0,
+          "max": 30,
+          "step": 0.1,
+          "help": "低于这个空速不把读数喂给 EKF"
+        }
       ]
     }
   ]

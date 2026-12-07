@@ -123,6 +123,60 @@ pub struct IncomingParam {
 }
 
 impl IncomingParam {
+    ///
+    /// **把 MAVLink 的 f32 载荷按声明类型解码成真实数值。**
+    ///
+    /// ## 为什么非做不可
+    ///
+    /// `PARAM_VALUE.param_value` 永远是 float32，但**整数参数是把整数的位模式
+    /// 塞进这个 float 里**（MAVLink 的电线格式限制）。直接当 float 读会得到
+    /// denormal 垃圾值。
+    ///
+    /// 真机上抓到的（PX4 1.18）：
+    /// ```text
+    /// IMU_INTEG_RATE    5.605193857299268e-43   <- 位模式 0x000001F4 = 500
+    /// IMU_GYRO_RATEMAX  1.1210387714598537e-42  <- 位模式 0x000003E8 = 1000
+    /// ```
+    /// 两个都是 int32。界面上一片 `5.6e-43` 这种数字，用户完全无法判断
+    /// 「这是 1000 还是 0」，更别说改。
+    ///
+    /// ArduPilot 用 REAL32 居多所以一直没暴露；**PX4 大量用 INT32**
+    /// （IMU_*、SYS_*、COM_* 的枚举位都是），所以接 PX4 时才显形。
+    ///
+    /// ## 返回 f32 而不是 i64
+    /// 调用方（快照、JSON 帧）统一用 f32。整数值在 ±2^24 内 f32 能精确表示，
+    /// 而参数值基本都在这个范围内（位掩码最大 32 位会有精度损失，但那种参数
+    /// 本来就该按位显示——见 `is_integer_like` 的用途）。
+    pub fn decoded_value(&self) -> f32 {
+        let bits = self.value.to_bits();
+        match self.param_type {
+            ParamType::U8 => (bits & 0xff) as f32,
+            ParamType::I8 => ((bits & 0xff) as u8 as i8) as f32,
+            ParamType::U16 => (bits & 0xffff) as f32,
+            ParamType::I16 => ((bits & 0xffff) as u16 as i16) as f32,
+            ParamType::U32 => bits as f32,
+            ParamType::I32 => (bits as i32) as f32,
+            // 64 位类型在 f32 载荷里放不下，MAVLink 也没法表达；原样返回
+            ParamType::U64 | ParamType::I64 => self.value,
+            ParamType::Real32 | ParamType::Real64 | ParamType::Other(_) => self.value,
+        }
+    }
+
+    /// 这个参数是不是整数语义（位掩码、枚举、计数）。UI 据此决定用不用小数。
+    pub fn is_integer_like(&self) -> bool {
+        matches!(
+            self.param_type,
+            ParamType::U8
+                | ParamType::I8
+                | ParamType::U16
+                | ParamType::I16
+                | ParamType::U32
+                | ParamType::I32
+                | ParamType::U64
+                | ParamType::I64
+        )
+    }
+
     /// 测试/适配层便捷构造：默认 REAL32，index/count 置零。
     pub fn new(name: impl Into<String>, value: f32) -> Self {
         Self {
@@ -590,5 +644,73 @@ impl std::fmt::Debug for ParamService {
             .field("inflight", &self.inflight.len())
             .field("attempts_mean", &self.attempts.len())
             .finish()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 真机实测：PX4 的 int32 参数把 500 的位模式塞进 f32 载荷，
+    /// 直接读会得到 5.6e-43。解码后必须回到 500。
+    #[test]
+    fn decodes_px4_int32_param() {
+        let p = IncomingParam {
+            name: "IMU_INTEG_RATE".into(),
+            value: f32::from_bits(500),
+            param_type: ParamType::I32,
+            index: 0,
+            count: 1,
+        };
+        assert_eq!(p.decoded_value(), 500.0);
+        assert!(p.is_integer_like());
+    }
+
+    #[test]
+    fn decodes_gyro_ratemax() {
+        let p = IncomingParam {
+            name: "IMU_GYRO_RATEMAX".into(),
+            value: f32::from_bits(1000),
+            param_type: ParamType::I32,
+            index: 0,
+            count: 1,
+        };
+        assert_eq!(p.decoded_value(), 1000.0);
+    }
+
+    #[test]
+    fn real32_passes_through() {
+        let p = IncomingParam {
+            name: "MC_ROLLRATE_P".into(),
+            value: 0.15,
+            param_type: ParamType::Real32,
+            index: 0,
+            count: 1,
+        };
+        assert!((p.decoded_value() - 0.15).abs() < 1e-6);
+        assert!(!p.is_integer_like());
+    }
+
+    #[test]
+    fn negative_int16_decodes_with_sign() {
+        let p = IncomingParam {
+            name: "TRIMM".into(),
+            value: f32::from_bits((-100i32 as u32) & 0xffff),
+            param_type: ParamType::I16,
+            index: 0,
+            count: 1,
+        };
+        assert_eq!(p.decoded_value(), -100.0);
+    }
+
+    #[test]
+    fn uint8_masks_high_bits() {
+        let p = IncomingParam {
+            name: "X".into(),
+            value: f32::from_bits(0x1234_5678),
+            param_type: ParamType::U8,
+            index: 0,
+            count: 1,
+        };
+        assert_eq!(p.decoded_value(), 0x78 as f32);
     }
 }

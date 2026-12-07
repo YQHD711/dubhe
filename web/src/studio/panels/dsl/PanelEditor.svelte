@@ -56,11 +56,12 @@
   const lockedDef = $derived(panelType.startsWith('def-'));
 
   /**
-   * 当前飞控是不是 PX4。是的话整个面板换成「ArduPilot 专用」提示。
+   * 当前飞控是不是 PX4。
    *
-   * DSL 定义的 19 个面板全部按 ArduPilot 参数名写死，PX4 上一个都不存在；
-   * 照常渲染会得到**一排「—」和写不进去的输入框**，比空白更糟——
-   * 它会让人以为飞控坏了，或者以为参数本来就是这样。
+   * 它决定两件事：
+   *   1. 渲染哪一组参数（有 px4Groups 就用 PX4 那份，见下面的 groups）；
+   *   2. 没有 px4Groups 的定义仍然显示「这里做不到」的提示 ——
+   *      因为这些 JSON 的参数名全是 ArduPilot 的，照常渲染只会得到一排「—」。
    */
   const px4 = $derived(isPx4Now());
 
@@ -72,15 +73,6 @@
     if (items === undefined || items.length === 0) return '—';
     return items[0]?.param ?? '—';
   }
-
-  /**
-   * 当前飞控是不是 PX4。是的话整个面板换成「ArduPilot 专用」提示。
-   *
-   * DSL 定义的 19 个面板全部按 ArduPilot 参数名写死，PX4 上一个都不存在；
-   * 照常渲染会得到**一排「—」和写不进去的输入框**，比空白更糟。
-   */
-
-  /** 当前飞控是不是 PX4。是的话整个面板换成「ArduPilot 专用」提示。 */
 
   /**
    * 当前显示哪个定义。**必须是 `$derived`，不能是 `$state`**。
@@ -96,6 +88,18 @@
     typeof config.def === 'string' && DEF_BY_ID.has(config.def) ? config.def : (ALL_DEFS[0]?.id ?? '')
   );
   const def = $derived(DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
+
+  /**
+   * 当前该渲染哪一组参数。
+   *
+   * 规则只有一句：**PX4 且定义了 px4Groups 就用 px4Groups，否则用 groups**。
+   * 之所以在渲染器里写成一行，而不是在 19 个 JSON 里各写一遍可用性判断：
+   * 「有没有 PX4 版本」是定义自己的属性，渲染器只需要尊重它。
+   */
+  const groups = $derived(px4 && def?.px4Groups !== undefined ? def.px4Groups : (def?.groups ?? []));
+
+  /** 面板说明：PX4 且有 px4Note 时用它替代 note（两边的差异只有这里讲得清） */
+  const noteText = $derived(px4 ? (def?.px4Note ?? def?.note) : def?.note);
 
   /** number 输入框的草稿（param → 文本）；有草稿时显示草稿，否则显示服务器的值 */
   let draft = $state<Record<string, string>>({});
@@ -210,10 +214,12 @@
     const refresh = () => {
       const d = def;
       if (d === null) return;
+      // PX4 且这个定义有 px4Groups 时，值必须从 **PX4 的参数名**上取
+      const gs = px4 && d.px4Groups !== undefined ? d.px4Groups : d.groups;
       const nextValues: Record<string, number | null> = {};
       const nextMetas: Record<string, ReturnType<typeof getParamMeta>> = {};
       const nextWrites: Record<string, WriteState | undefined> = {};
-      for (const g of d.groups) {
+      for (const g of gs) {
         for (const it of groupItems(g)) {
           nextValues[it.param] = getParamValue(it.param);
           nextMetas[it.param] = getParamMeta(it.param);
@@ -429,7 +435,7 @@
   function valueMissing(): boolean {
     let total = 0;
     let withValue = 0;
-    for (const g of def?.groups ?? []) {
+    for (const g of groups) {
       for (const it of g.items ?? []) {
         if (!PARAM_TYPES.has(it.type)) continue;
         if (metas[it.param] == null) continue;
@@ -476,19 +482,23 @@
 
 {#if def === null}
   <div class="empty">没有可用的面板定义（web/src/studio/panels/defs/*.json）</div>
-{:else if px4}
+{:else if px4 && def.px4Groups === undefined}
   <!--
-    **PX4 时整块不渲染。**
+    **PX4 下仍走守卫的，只有「没有 px4Groups 的定义」。**
 
-    DSL 定义的 19 个面板全部按 ArduPilot 参数名写死（ATC_RAT_* / SERVOn_* /
-    BATT_* / FENCE_* …），PX4 上一个都不存在。照常渲染的结果是
-    **一排「—」和写不进去的输入框**——比空白更糟，会让人以为飞控坏了。
+    groups 里全是 ArduPilot 的参数名（ATC_RAT_* / SERVOn_* / BATT_* / FENCE_* …），
+    PX4 上一个都不存在，照常渲染会得到**一排「—」和写不进去的输入框**——
+    比空白更糟，会让人以为飞控坏了。
 
-    在前面统一拦截，比在 19 个 JSON 里各写一遍可用性判断干净得多。
+    所以做法是：能查清对应关系的面板在 JSON 里补一份 px4Groups（参数名必须存在于
+    data/px4-params-1.18.txt，由 scripts/check-px4-params.mjs 校验），
+    查不清的继续在这里拦。**编一份不存在的对应关系比说「这里做不到」更危险。**
   -->
   <ArduPilotOnly
     what={'ArduPilot 的参数（' + firstParamName(def) + ' 等）'}
-    alt="用 QGC 或 PX4 自己的工具改；我们的参数面板能看能改 PX4 的原始参数，只是没有人类名/单位/枚举。"
+    alt={'这个面板还没有 PX4 的参数对应表（defs/' +
+      def.id +
+      '.json 里没有 px4Groups）。PX4 的原始参数仍可在「参数」面板里看和改，只是没有人类名/单位/枚举。'}
   />
 {:else}
   <div class="editor">
@@ -504,7 +514,7 @@
           {/each}
         </select>
       {/if}
-      <span class="tag">{def.vehicle ?? '通用'}</span>
+      <span class="tag">{px4 && def.px4Groups !== undefined ? 'PX4' : (def.vehicle ?? '通用')}</span>
       <span class="grow"></span>
       <span class="dim">{def.id}.json · 声明式渲染，无一次性界面代码</span>
     </div>
@@ -516,12 +526,13 @@
         参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
       </div>
     {/if}
-    {#if def.note !== undefined}
-      <div class="pnote"><InlineMd text={def.note} /></div>
+    <!-- PX4 且有 px4Note 时用它替代 note：两边的差异（例如围栏没有总开关）只能这么讲清楚 -->
+    {#if noteText !== undefined}
+      <div class="pnote"><InlineMd text={noteText} /></div>
     {/if}
 
     <div class="body">
-      {#each def.groups as g (g.title)}
+      {#each groups as g (g.title)}
         <section class="group">
           <h3>{g.title}</h3>
           {#each groupItems(g) as it (it.param)}

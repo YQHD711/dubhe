@@ -8,7 +8,11 @@
     {
       "title": "核心开关",
       "items": [
-        { "param": "EK3_ENABLE", "type": "bool", "help": "EKF3 总开关。关掉基本等于放弃定点" },
+        {
+          "param": "EK3_ENABLE",
+          "type": "bool",
+          "help": "EKF3 总开关。关掉基本等于放弃定点"
+        },
         {
           "param": "EK3_PRIMARY",
           "type": "number",
@@ -16,44 +20,351 @@
           "max": 2,
           "help": "主 EKF 实例（0=第一个 1=第二个 2=第三个）；pdef 只给了 Range 0-2，所以用 number 不是 enum"
         },
-        { "param": "EK3_IMU_MASK", "type": "bitmask", "help": "用哪几个 IMU 跑 EKF，通常全开" },
-        { "param": "EK3_AFFINITY", "type": "bitmask", "help": "把 EKF 实例绑到指定 CPU 核（高级，一般不改）" }
+        {
+          "param": "EK3_IMU_MASK",
+          "type": "bitmask",
+          "help": "用哪几个 IMU 跑 EKF，通常全开"
+        },
+        {
+          "param": "EK3_AFFINITY",
+          "type": "bitmask",
+          "help": "把 EKF 实例绑到指定 CPU 核（高级，一般不改）"
+        }
       ]
     },
     {
       "title": "数据源（SRC1/2/3）",
       "items": [
-        { "param": "EK3_SRC1_POSXY", "type": "enum", "help": "位置源：3=GPS 4=Beacon 6=ExternalNav" },
-        { "param": "EK3_SRC1_VELXY", "type": "enum", "help": "速度源：3=GPS" },
-        { "param": "EK3_SRC1_POSZ", "type": "enum", "help": "高度源：1=气压 2=测距仪 3=GPS" },
-        { "param": "EK3_SRC1_YAW", "type": "enum", "help": "航向源：1=罗盘 2=GPS 3=GPS+罗盘" }
+        {
+          "param": "EK3_SRC1_POSXY",
+          "type": "enum",
+          "help": "位置源：3=GPS 4=Beacon 6=ExternalNav"
+        },
+        {
+          "param": "EK3_SRC1_VELXY",
+          "type": "enum",
+          "help": "速度源：3=GPS"
+        },
+        {
+          "param": "EK3_SRC1_POSZ",
+          "type": "enum",
+          "help": "高度源：1=气压 2=测距仪 3=GPS"
+        },
+        {
+          "param": "EK3_SRC1_YAW",
+          "type": "enum",
+          "help": "航向源：1=罗盘 2=GPS 3=GPS+罗盘"
+        }
       ]
     },
     {
       "title": "GPS 置信",
       "items": [
-        { "param": "EK3_GPS_CHECK", "type": "bitmask", "help": "解锁前的 GPS 检查项，全开最严格" },
-        { "param": "EK3_GPS_TYPE", "type": "enum", "help": "0=3D 速度 1=3D 2=2D 3=不用 GPS" },
-        { "param": "EK3_GPS_VACC_MAX", "type": "number", "unit": "m", "min": 0, "max": 10, "help": "速度精度门限" },
-        { "param": "EK3_POSNE_M_NSE", "type": "number", "min": 0.1, "max": 5, "help": "水平位置噪声，调大更信任 GPS" }
+        {
+          "param": "EK3_GPS_CHECK",
+          "type": "bitmask",
+          "help": "解锁前的 GPS 检查项，全开最严格"
+        },
+        {
+          "param": "EK3_GPS_TYPE",
+          "type": "enum",
+          "help": "0=3D 速度 1=3D 2=2D 3=不用 GPS"
+        },
+        {
+          "param": "EK3_GPS_VACC_MAX",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 10,
+          "help": "速度精度门限"
+        },
+        {
+          "param": "EK3_POSNE_M_NSE",
+          "type": "number",
+          "min": 0.1,
+          "max": 5,
+          "help": "水平位置噪声，调大更信任 GPS"
+        }
       ]
     },
     {
       "title": "误差门限",
       "items": [
-        { "param": "EK3_ERR_THRESH", "type": "number", "min": 0.1, "max": 5, "help": "创新误差超这个值就切降级模式" },
-        { "param": "EK3_VELNE_M_NSE", "type": "number", "min": 0.1, "max": 5 },
-        { "param": "EK3_VELD_M_NSE", "type": "number", "min": 0.1, "max": 5 },
-        { "param": "EK3_ALT_M_NSE", "type": "number", "min": 0.1, "max": 50 },
-        { "param": "EK3_MAG_M_NSE", "type": "number", "min": 0.01, "max": 1 }
+        {
+          "param": "EK3_ERR_THRESH",
+          "type": "number",
+          "min": 0.1,
+          "max": 5,
+          "help": "创新误差超这个值就切降级模式"
+        },
+        {
+          "param": "EK3_VELNE_M_NSE",
+          "type": "number",
+          "min": 0.1,
+          "max": 5
+        },
+        {
+          "param": "EK3_VELD_M_NSE",
+          "type": "number",
+          "min": 0.1,
+          "max": 5
+        },
+        {
+          "param": "EK3_ALT_M_NSE",
+          "type": "number",
+          "min": 0.1,
+          "max": 50
+        },
+        {
+          "param": "EK3_MAG_M_NSE",
+          "type": "number",
+          "min": 0.01,
+          "max": 1
+        }
       ]
     },
     {
       "title": "航向",
       "items": [
-        { "param": "EK3_YAW_M_NSE", "type": "number", "min": 0.01, "max": 1, "help": "航向噪声，罗盘受扰时调大" },
-        { "param": "EK3_MAG_CAL", "type": "enum", "help": "罗盘校准模式，3=改航向后有时需要重置" },
-        { "param": "EK3_MAG_MASK", "type": "bitmask", "help": "用哪几个罗盘" }
+        {
+          "param": "EK3_YAW_M_NSE",
+          "type": "number",
+          "min": 0.01,
+          "max": 1,
+          "help": "航向噪声，罗盘受扰时调大"
+        },
+        {
+          "param": "EK3_MAG_CAL",
+          "type": "enum",
+          "help": "罗盘校准模式，3=改航向后有时需要重置"
+        },
+        {
+          "param": "EK3_MAG_MASK",
+          "type": "bitmask",
+          "help": "用哪几个罗盘"
+        }
+      ]
+    }
+  ],
+  "px4Note": "PX4 的状态估计参数前缀是 **EKF2_**（ArduPilot 是 EK3_）——这不是版本号，是两边不同的模块命名。这里只列常用的二十多个；多数情况不该动，默认值是调过的。 （PX4 参数名来自 data/px4-params-1.18.txt，逐条由 scripts/check-px4-params.mjs 校验）",
+  "px4Groups": [
+    {
+      "title": "核心开关",
+      "items": [
+        {
+          "param": "EKF2_EN",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "help": "0 = 不用 EKF；定点/自动模式基本等于失效"
+        },
+        {
+          "param": "EKF2_IMU_CTRL",
+          "type": "number",
+          "help": "哪些 IMU 参与融合（位掩码，位定义见 QGC）"
+        },
+        {
+          "param": "EKF2_HGT_REF",
+          "type": "number",
+          "help": "高度参考：气压 / 测距 / GPS / 视觉，按编号选"
+        },
+        {
+          "param": "EKF2_GPS_CTRL",
+          "type": "number",
+          "help": "用 GPS 的位置/速度/航向哪几项（位掩码）"
+        },
+        {
+          "param": "EKF2_MAG_TYPE",
+          "type": "number",
+          "help": "罗盘融合方式，按编号选"
+        }
+      ]
+    },
+    {
+      "title": "数据源",
+      "items": [
+        {
+          "param": "EKF2_BARO_CTRL",
+          "type": "number",
+          "help": "气压计作为高度源的方式"
+        },
+        {
+          "param": "EKF2_EV_CTRL",
+          "type": "number",
+          "help": "视觉/外部定位用在哪些量上"
+        },
+        {
+          "param": "EKF2_OF_CTRL",
+          "type": "number",
+          "help": "光流用在哪些量上"
+        }
+      ]
+    },
+    {
+      "title": "解锁前 GPS 要求",
+      "items": [
+        {
+          "param": "EKF2_GPS_CHECK",
+          "type": "number",
+          "help": "解锁前的 GPS 检查项（位掩码，全开最严格）"
+        },
+        {
+          "param": "EKF2_REQ_NSATS",
+          "type": "number",
+          "unit": "颗",
+          "min": 0,
+          "max": 30,
+          "step": 1
+        },
+        {
+          "param": "EKF2_REQ_EPH",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "help": "水平精度要求"
+        },
+        {
+          "param": "EKF2_REQ_EPV",
+          "type": "number",
+          "unit": "m",
+          "min": 0,
+          "max": 10,
+          "step": 0.1
+        },
+        {
+          "param": "EKF2_REQ_SACC",
+          "type": "number",
+          "unit": "m/s",
+          "min": 0,
+          "max": 5,
+          "step": 0.1
+        },
+        {
+          "param": "EKF2_REQ_PDOP",
+          "type": "number",
+          "min": 0,
+          "max": 10,
+          "step": 0.1
+        },
+        {
+          "param": "EKF2_REQ_GPS_H",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 60,
+          "step": 1,
+          "help": "GPS 要稳定这么久才允许解锁"
+        }
+      ]
+    },
+    {
+      "title": "噪声与门限",
+      "items": [
+        {
+          "param": "EKF2_GPS_P_NOISE",
+          "type": "number",
+          "unit": "m",
+          "min": 0.01,
+          "max": 10,
+          "step": 0.01
+        },
+        {
+          "param": "EKF2_GPS_V_NOISE",
+          "type": "number",
+          "unit": "m/s",
+          "min": 0.01,
+          "max": 10,
+          "step": 0.01
+        },
+        {
+          "param": "EKF2_BARO_NOISE",
+          "type": "number",
+          "unit": "m",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.01
+        },
+        {
+          "param": "EKF2_MAG_NOISE",
+          "type": "number",
+          "min": 0.001,
+          "max": 1,
+          "step": 0.001
+        },
+        {
+          "param": "EKF2_GYR_NOISE",
+          "type": "number",
+          "min": 0.0001,
+          "max": 0.1,
+          "step": 0.0001
+        },
+        {
+          "param": "EKF2_ACC_NOISE",
+          "type": "number",
+          "min": 0.01,
+          "max": 5,
+          "step": 0.01
+        },
+        {
+          "param": "EKF2_GPS_P_GATE",
+          "type": "number",
+          "min": 1,
+          "max": 10,
+          "step": 0.5
+        },
+        {
+          "param": "EKF2_GPS_V_GATE",
+          "type": "number",
+          "min": 1,
+          "max": 10,
+          "step": 0.5
+        },
+        {
+          "param": "EKF2_MAG_GATE",
+          "type": "number",
+          "min": 1,
+          "max": 10,
+          "step": 0.5
+        },
+        {
+          "param": "EKF2_HDG_GATE",
+          "type": "number",
+          "min": 1,
+          "max": 10,
+          "step": 0.5
+        }
+      ]
+    },
+    {
+      "title": "航向",
+      "items": [
+        {
+          "param": "EKF2_MAG_ACCLIM",
+          "type": "number",
+          "min": 0,
+          "max": 5,
+          "step": 1,
+          "help": "罗盘校准计数，换磁环境后可能需要重置"
+        },
+        {
+          "param": "EKF2_MAG_DECL",
+          "type": "number",
+          "unit": "°",
+          "min": -30,
+          "max": 30,
+          "step": 0.1,
+          "help": "磁偏角；PX4 也可以自动取"
+        },
+        {
+          "param": "EKF2_HEAD_NOISE",
+          "type": "number",
+          "unit": "rad",
+          "min": 0.001,
+          "max": 1,
+          "step": 0.001
+        }
       ]
     }
   ]
