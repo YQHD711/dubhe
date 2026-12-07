@@ -10,6 +10,8 @@
    */
   import { onMount } from 'svelte';
   import InlineMd from '../../InlineMd.svelte';
+  import ArduPilotOnly from '../ArduPilotOnly.svelte';
+  import { isPx4Now } from '../../autopilotStore.svelte';
   import type { PanelDef, ItemDef, CondDef, GroupDef, ActionInputDef } from '../dsl/types';
   import { commandState, RESULT_NAMES, sendCommand } from '../../commandFeed';
   import {
@@ -52,6 +54,33 @@
    * 现在内部那个下拉只在通用 `panel` 类型下出现。
    */
   const lockedDef = $derived(panelType.startsWith('def-'));
+
+  /**
+   * 当前飞控是不是 PX4。是的话整个面板换成「ArduPilot 专用」提示。
+   *
+   * DSL 定义的 19 个面板全部按 ArduPilot 参数名写死，PX4 上一个都不存在；
+   * 照常渲染会得到**一排「—」和写不进去的输入框**，比空白更糟——
+   * 它会让人以为飞控坏了，或者以为参数本来就是这样。
+   */
+  const px4 = $derived(isPx4Now());
+
+  /** 取第一个参数名做例子，说清「这个面板依赖的是哪一类参数」 */
+  function firstParamName(d: PanelDef): string {
+    const g = d.groups[0];
+    if (g === undefined) return '—';
+    const items = g.items;
+    if (items === undefined || items.length === 0) return '—';
+    return items[0]?.param ?? '—';
+  }
+
+  /**
+   * 当前飞控是不是 PX4。是的话整个面板换成「ArduPilot 专用」提示。
+   *
+   * DSL 定义的 19 个面板全部按 ArduPilot 参数名写死，PX4 上一个都不存在；
+   * 照常渲染会得到**一排「—」和写不进去的输入框**，比空白更糟。
+   */
+
+  /** 当前飞控是不是 PX4。是的话整个面板换成「ArduPilot 专用」提示。 */
 
   /**
    * 当前显示哪个定义。**必须是 `$derived`，不能是 `$state`**。
@@ -447,6 +476,20 @@
 
 {#if def === null}
   <div class="empty">没有可用的面板定义（web/src/studio/panels/defs/*.json）</div>
+{:else if px4}
+  <!--
+    **PX4 时整块不渲染。**
+
+    DSL 定义的 19 个面板全部按 ArduPilot 参数名写死（ATC_RAT_* / SERVOn_* /
+    BATT_* / FENCE_* …），PX4 上一个都不存在。照常渲染的结果是
+    **一排「—」和写不进去的输入框**——比空白更糟，会让人以为飞控坏了。
+
+    在前面统一拦截，比在 19 个 JSON 里各写一遍可用性判断干净得多。
+  -->
+  <ArduPilotOnly
+    what={'ArduPilot 的参数（' + firstParamName(def) + ' 等）'}
+    alt="用 QGC 或 PX4 自己的工具改；我们的参数面板能看能改 PX4 的原始参数，只是没有人类名/单位/枚举。"
+  />
 {:else}
   <div class="editor">
     <div class="tools">

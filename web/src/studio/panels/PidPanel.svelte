@@ -247,88 +247,100 @@
       release();
     };
   });
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="pid">
-  <div class="hdr">
-    <b>PID 调参</b>
-    <span class="dim">范围与步进取自 pdef；松手才写入</span>
-  </div>
+{#if px4}
+  <ArduPilotOnly
+    what="PID 参数（ATC_RAT_*）"
+    alt="PX4 的调参在 QGC 的 PID Tuning 页（MPC_* 参数）。我们的参数面板能看到这些参数，但只是裸名字。"
+  />
+{:else}
+  <div class="pid">
+    <div class="hdr">
+      <b>PID 调参</b>
+      <span class="dim">范围与步进取自 pdef；松手才写入</span>
+    </div>
 
-  <!--
+    <!--
     层切换。**按控制环的因果顺序排**，默认打开内环——
     调参必须从里往外：内环不干净，外面怎么调都是白调。
   -->
-  <!--
+    <!--
     层按钮用**短标签**。完整标题（「① 速率环（内环，最先调）」）在窄面板里
     会折成三行，四个按钮就吃掉半个面板。完整说明放 title 与下方 when 区。
   -->
-  <div class="layers">
-    {#each LAYERS as l, i (l.key)}
-      <button
-        class="lay"
-        class:on={layerKey === l.key}
-        title={l.title + '\n\n' + l.when}
-        onclick={() => (layerKey = l.key)}
-      >
-        <span class="num">{i + 1}</span>{l.short}
-      </button>
-    {/each}
-  </div>
-
-  <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
-  <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
-
-  <div class="warn">
-    每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
-  </div>
-
-  {#if valueMissing}
-    <div class="warn">
-      参数定义已就绪，但<strong>还没从飞控读到值</strong>（滑块位置不代表当前值）。 检查链路是否连通，或等参数推完再拖。
+    <div class="layers">
+      {#each LAYERS as l, i (l.key)}
+        <button
+          class="lay"
+          class:on={layerKey === l.key}
+          title={l.title + '\n\n' + l.when}
+          onclick={() => (layerKey = l.key)}
+        >
+          <span class="num">{i + 1}</span>{l.short}
+        </button>
+      {/each}
     </div>
-  {/if}
 
-  {#if !loaded}
-    <!-- 与围栏面板同理：loaded 的判断是「pdef 里有 ATC_RAT_* 就算 loaded」，
+    <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
+    <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
+
+    <div class="warn">
+      每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
+    </div>
+
+    {#if valueMissing}
+      <div class="warn">
+        参数定义已就绪，但<strong>还没从飞控读到值</strong>（滑块位置不代表当前值）。
+        检查链路是否连通，或等参数推完再拖。
+      </div>
+    {/if}
+
+    {#if !loaded}
+      <!-- 与围栏面板同理：loaded 的判断是「pdef 里有 ATC_RAT_* 就算 loaded」，
          所以在没连飞控时也会渲染滑块（值显示 —）。
          走到这里只可能是 pdef 里没有这些参数。 -->
-    <div class="empty">
-      {#if paramsState.stage === 'idle'}
-        未连接飞控，且这份 pdef 里也没有 ATC_RAT_* 参数 —— 无法显示。
-      {:else}
-        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有 PID 参数。
-      {/if}
-    </div>
-  {:else}
-    {#each axes as ax (ax.title)}
-      {#if ax.rows.length > 0}
-        <div class="axis">
-          <div class="atitle">{ax.title}</div>
-          {#each ax.rows as r (r.param)}
-            <div class="row">
-              <span class="lbl" title={r.hint}>{r.label}</span>
-              <input
-                class="slider"
-                type="range"
-                min={r.min}
-                max={r.max}
-                step={r.step}
-                value={r.draft ?? r.value ?? r.min}
-                oninput={(e) => onSlide(r, Number((e.currentTarget as HTMLInputElement).value))}
-                onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
-              />
-              <span class="num" class:changing={r.draft !== null}>
-                {(r.draft ?? r.value ?? 0).toFixed(r.step < 0.01 ? 4 : 2)}
-              </span>
-              <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    {/each}
-  {/if}
-</div>
+      <div class="empty">
+        {#if paramsState.stage === 'idle'}
+          未连接飞控，且这份 pdef 里也没有 ATC_RAT_* 参数 —— 无法显示。
+        {:else}
+          参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有 PID 参数。
+        {/if}
+      </div>
+    {:else}
+      {#each axes as ax (ax.title)}
+        {#if ax.rows.length > 0}
+          <div class="axis">
+            <div class="atitle">{ax.title}</div>
+            {#each ax.rows as r (r.param)}
+              <div class="row">
+                <span class="lbl" title={r.hint}>{r.label}</span>
+                <input
+                  class="slider"
+                  type="range"
+                  min={r.min}
+                  max={r.max}
+                  step={r.step}
+                  value={r.draft ?? r.value ?? r.min}
+                  oninput={(e) => onSlide(r, Number((e.currentTarget as HTMLInputElement).value))}
+                  onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
+                />
+                <span class="num" class:changing={r.draft !== null}>
+                  {(r.draft ?? r.value ?? 0).toFixed(r.step < 0.01 ? 4 : 2)}
+                </span>
+                <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {/each}
+    {/if}
+  </div>
+{/if}
 
 <style>
   .pid {

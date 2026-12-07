@@ -514,6 +514,12 @@ export interface LogMessageInfo {
   fields: string[];
 }
 
+/** 本机串口列表（数据源表单用）。 */
+export interface SerialPortsFrame {
+  type: 'serial.ports';
+  ports: { name: string; desc: string }[];
+}
+
 /** 删除结果。**部分失败不整体失败**：删 100 个成功 99 个时要报出那 1 个。 */
 export interface LogDeletedFrame {
   type: 'log.deleted';
@@ -625,6 +631,7 @@ export type ControlFrame =
   | MissionItemsFrame
   | MissionErrorFrame
   | LogFilesFrame
+  | SerialPortsFrame
   | LogDeletedFrame
   | LogOpenedFrame
   | LogSeriesFrame
@@ -898,6 +905,16 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'command.ack', id: num(o, 'id', 0), command: num(o, 'command', 0), result: num(o, 'result', 0) };
     case 'command.error':
       return { type: 'command.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'serial.ports': {
+      const raw = Array.isArray(o.ports) ? o.ports : [];
+      const ports: { name: string; desc: string }[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        ports.push({ name: str(r, 'name', ''), desc: str(r, 'desc', '') });
+      }
+      return { type: 'serial.ports', ports };
+    }
     case 'log.deleted': {
       const rm = Array.isArray(o.removed) ? o.removed.filter((x): x is string => typeof x === 'string') : [];
       const fl = Array.isArray(o.failed) ? o.failed : [];

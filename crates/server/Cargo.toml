@@ -23,5 +23,7 @@ mav-core = { workspace = true }
 num-traits = { workspace = true }
 mission = { workspace = true }
 logparse = { workspace = true }
+# 串口枚举（数据源表单要列出本机 COM 口 / tty）
+transport = { workspace = true }
 # 参数通道（proto/params.md）：元数据索引与 PARAM_VALUE 快照都在这个 crate 里
 params = { workspace = true }

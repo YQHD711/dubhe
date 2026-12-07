@@ -99,6 +99,32 @@ impl FromStr for Endpoint {
     }
 }
 
+///
+/// 枚举本机串口。
+///
+/// **为什么由后端做而不是前端**：浏览器的 Web Serial API 只能在用户手势里
+/// 弹选择框，拿不到「系统上有哪些串口」的列表；而 `/dev/tty*` 或 `COM*`
+/// 这种信息本来就在操作系统里。Tauri 与浏览器两种宿主都能从这条 WS 帧拿到。
+///
+/// 返回 `(端口名, 描述)`。描述在很多平台上为空，界面要能容错。
+pub fn list_serial_ports() -> Vec<(String, String)> {
+    match tokio_serial::available_ports() {
+        Ok(list) => list
+            .into_iter()
+            .map(|p| match p.port_type {
+                tokio_serial::SerialPortType::UsbPort(info) => (
+                    p.port_name,
+                    format!("USB {:04x}:{:04x}", info.vid, info.pid),
+                ),
+                tokio_serial::SerialPortType::BluetoothPort => (p.port_name, "蓝牙".to_string()),
+                tokio_serial::SerialPortType::PciPort => (p.port_name, "PCI".to_string()),
+                tokio_serial::SerialPortType::Unknown => (p.port_name, String::new()),
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// 双向字节流。含 `Unpin` 是为了能被 `AsyncMavlinkReader` 直接吃下。
 pub trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}

@@ -212,45 +212,56 @@
   function icon(l: Level): string {
     return l === 'pass' ? '✓' : l === 'fail' ? '✗' : l === 'warn' ? '!' : '?';
   }
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="pf">
-  <div class="hdr">
-    <b>起飞前检查</b>
-    {#if counts.fail > 0}
-      <span class="bad">{counts.fail} 项不通过</span>
-    {:else if counts.unk === checks.length}
-      <span class="dim">等待数据…</span>
-    {:else}
-      <span class="ok">无明显阻塞</span>
-    {/if}
-    <span class="grow"></span>
-    <span class="dim">{counts.pass} 通过 · {counts.warn} 警告 · {counts.fail} 失败</span>
-  </div>
-
-  {#if fcMessages.length > 0}
-    <div class="fcbox">
-      <div class="fctitle">飞控自己说的（最新在前）</div>
-      {#each fcMessages as m, i (i)}
-        <div class="fcmsg" class:crit={m.sev <= 3}>• {m.text}</div>
-      {/each}
-      <div class="fchint">这些是 STATUSTEXT 里的原文——比我们的推测更权威。</div>
-    </div>
-  {/if}
-
-  {#each checks as c (c.key)}
-    <div class="item" class:ok={c.level === 'pass'} class:bad={c.level === 'fail'} class:warn={c.level === 'warn'}>
-      <div class="ih">
-        <span class="ic">{icon(c.level)}</span>
-        <span class="tt">{c.title}</span>
-        <span class="dt">{c.detail}</span>
-      </div>
-      {#if c.level === 'fail' || c.level === 'warn'}
-        <div class="fix">→ {c.fix}</div>
+{#if px4}
+  <ArduPilotOnly
+    what="BATT_ARM_VOLT / INS_ACCOFFS_* / COMPASS_DEV_ID"
+    alt="PX4 的解锁前检查在 QGC 的 Analyze 页；参数前缀是 EKF2_* / BAT1_*。"
+  />
+{:else}
+  <div class="pf">
+    <div class="hdr">
+      <b>起飞前检查</b>
+      {#if counts.fail > 0}
+        <span class="bad">{counts.fail} 项不通过</span>
+      {:else if counts.unk === checks.length}
+        <span class="dim">等待数据…</span>
+      {:else}
+        <span class="ok">无明显阻塞</span>
       {/if}
+      <span class="grow"></span>
+      <span class="dim">{counts.pass} 通过 · {counts.warn} 警告 · {counts.fail} 失败</span>
     </div>
-  {/each}
-</div>
+
+    {#if fcMessages.length > 0}
+      <div class="fcbox">
+        <div class="fctitle">飞控自己说的（最新在前）</div>
+        {#each fcMessages as m, i (i)}
+          <div class="fcmsg" class:crit={m.sev <= 3}>• {m.text}</div>
+        {/each}
+        <div class="fchint">这些是 STATUSTEXT 里的原文——比我们的推测更权威。</div>
+      </div>
+    {/if}
+
+    {#each checks as c (c.key)}
+      <div class="item" class:ok={c.level === 'pass'} class:bad={c.level === 'fail'} class:warn={c.level === 'warn'}>
+        <div class="ih">
+          <span class="ic">{icon(c.level)}</span>
+          <span class="tt">{c.title}</span>
+          <span class="dt">{c.detail}</span>
+        </div>
+        {#if c.level === 'fail' || c.level === 'warn'}
+          <div class="fix">→ {c.fix}</div>
+        {/if}
+      </div>
+    {/each}
+  </div>
+{/if}
 
 <style>
   .pf {

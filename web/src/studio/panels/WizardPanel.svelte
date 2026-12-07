@@ -169,41 +169,52 @@
   function icon(s: Status): string {
     return s === 'pass' ? '✓' : s === 'fail' ? '✗' : s === 'na' ? '·' : '?';
   }
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="wiz">
-  <div class="hdr">
-    <b>装机检查</b>
-    <span class="cnt" class:allok={failed === 0 && required > 0}>
-      {passed} / {required} 通过
-    </span>
-    {#if failed > 0}<span class="bad">{failed} 项未通过</span>{/if}
-  </div>
-
-  {#if valueMissing}
-    <div class="warn">
-      参数定义已就绪，但<strong>还没从飞控读到值</strong> —— 下面六项都判断不了。 检查链路是否连通，或等参数推完。
+{#if px4}
+  <ArduPilotOnly
+    what="INS_ACCOFFS_* / COMPASS_OFS_*"
+    alt="PX4 的传感器校准在 QGC 的 Sensors 页，或 commander calibrate accel|mag。"
+  />
+{:else}
+  <div class="wiz">
+    <div class="hdr">
+      <b>装机检查</b>
+      <span class="cnt" class:allok={failed === 0 && required > 0}>
+        {passed} / {required} 通过
+      </span>
+      {#if failed > 0}<span class="bad">{failed} 项未通过</span>{/if}
     </div>
-  {/if}
 
-  {#if steps.length === 0}
-    <div class="empty">没有可检查的项（这不应该发生，检查代码）</div>
-  {:else}
-    {#each steps as s (s.key)}
-      <div class="step" class:ok={s.status === 'pass'} class:bad={s.status === 'fail'} class:na={s.status === 'na'}>
-        <div class="sh">
-          <span class="ic">{icon(s.status)}</span>
-          <span class="tt">{s.title}</span>
-        </div>
-        <div class="detail">{s.detail}</div>
-        {#if s.status === 'fail'}
-          <div class="fix">→ {s.fix}</div>
-        {/if}
-        <div class="why">{s.why}</div>
+    {#if valueMissing}
+      <div class="warn">
+        参数定义已就绪，但<strong>还没从飞控读到值</strong> —— 下面六项都判断不了。 检查链路是否连通，或等参数推完。
       </div>
-    {/each}
-  {/if}
-</div>
+    {/if}
+
+    {#if steps.length === 0}
+      <div class="empty">没有可检查的项（这不应该发生，检查代码）</div>
+    {:else}
+      {#each steps as s (s.key)}
+        <div class="step" class:ok={s.status === 'pass'} class:bad={s.status === 'fail'} class:na={s.status === 'na'}>
+          <div class="sh">
+            <span class="ic">{icon(s.status)}</span>
+            <span class="tt">{s.title}</span>
+          </div>
+          <div class="detail">{s.detail}</div>
+          {#if s.status === 'fail'}
+            <div class="fix">→ {s.fix}</div>
+          {/if}
+          <div class="why">{s.why}</div>
+        </div>
+      {/each}
+    {/if}
+  </div>
+{/if}
 
 <style>
   .wiz {

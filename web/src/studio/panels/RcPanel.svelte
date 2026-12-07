@@ -74,43 +74,51 @@
 
   /** 超过 2 秒没更新就算断开（飞控停止发 RC_CHANNELS 通常意味着遥控丢了） */
   const stale = $derived(lastSeenMs > 0 && now - lastSeenMs > 2000);
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="rc">
-  <div class="hdr">
-    <b>遥控通道</b>
-    {#if lastSeenMs === 0}
-      <span class="dim">还没有 RC_CHANNELS 数据</span>
-    {:else if stale}
-      <span class="warn">超过 2 秒没有遥控数据（遥控丢失？）</span>
+{#if px4}
+  <ArduPilotOnly what="RC*_* 参数与 ArduPilot 的 PWM 范围" alt="PX4 的遥控配置在 QGC 的 Radio 页。" />
+{:else}
+  <div class="rc">
+    <div class="hdr">
+      <b>遥控通道</b>
+      {#if lastSeenMs === 0}
+        <span class="dim">还没有 RC_CHANNELS 数据</span>
+      {:else if stale}
+        <span class="warn">超过 2 秒没有遥控数据（遥控丢失？）</span>
+      {:else}
+        <span class="dim">{chans.length} 个通道{rssi !== null ? ' · RSSI ' + rssi + '%' : ''}</span>
+      {/if}
+    </div>
+
+    {#if chans.length === 0}
+      <div class="empty">
+        没有通道数据。可能原因：<br />
+        ① 飞控没有连接遥控接收机（SITL 默认就没有）；<br />
+        ② RC_CHANNELS 消息被飞控的流速率关掉了（SERIALx_OPTIONS / SRx_EXTRA1）。
+      </div>
     {:else}
-      <span class="dim">{chans.length} 个通道{rssi !== null ? ' · RSSI ' + rssi + '%' : ''}</span>
+      {#each chans as c (c.index)}
+        <div class="row">
+          <span class="idx">CH{c.index}</span>
+          <div class="bar">
+            <div
+              class="fill"
+              style:left={c.pct < 0 ? 50 + c.pct * 50 + '%' : '50%'}
+              style:width={Math.abs(c.pct) * 50 + '%'}
+            ></div>
+            <div class="mid"></div>
+          </div>
+          <span class="pwm">{c.raw}</span>
+        </div>
+      {/each}
     {/if}
   </div>
-
-  {#if chans.length === 0}
-    <div class="empty">
-      没有通道数据。可能原因：<br />
-      ① 飞控没有连接遥控接收机（SITL 默认就没有）；<br />
-      ② RC_CHANNELS 消息被飞控的流速率关掉了（SERIALx_OPTIONS / SRx_EXTRA1）。
-    </div>
-  {:else}
-    {#each chans as c (c.index)}
-      <div class="row">
-        <span class="idx">CH{c.index}</span>
-        <div class="bar">
-          <div
-            class="fill"
-            style:left={c.pct < 0 ? 50 + c.pct * 50 + '%' : '50%'}
-            style:width={Math.abs(c.pct) * 50 + '%'}
-          ></div>
-          <div class="mid"></div>
-        </div>
-        <span class="pwm">{c.raw}</span>
-      </div>
-    {/each}
-  {/if}
-</div>
+{/if}
 
 <style>
   .rc {

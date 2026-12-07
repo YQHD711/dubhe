@@ -139,19 +139,45 @@ export function copterModeName(m: number): string {
  * ========================================================================== */
 
 /**
- * PX4 的 `custom_mode` 编码：`main_mode << 16 | sub_mode`。
+ * PX4 的 `custom_mode` 编码。**这是真机上量出来的，和最初写的正好反了。**
  *
- * 来源：QGroundControl `src/FirmwarePlugin/PX4/px4_custom_mode.h`（PX4 侧同名结构
- * `px4_custom_mode`）。**不是猜的**：同一份源码里 `AUTO_MISSION = main 4 / sub 4`
- * 也就是 `0x00040004 = 262148`，与本仓库后端 `guided_cmd::is_guided` 认的
- * `OFFBOARD = 6 << 16 = 393216` 互相印证。
+ * ## 编码
  *
- * 用除法而不是 `>> 16` / `>>> 16` 拆：`custom_mode` 经遥测走的是 f32 字段，
- * 虽然当前取值范围（< 0x0C0000）远小于 2^24、f32 能精确表示，但用算术拆分
- * 不依赖"这个数一定小于 2^31"这种隐含假设，读代码的人也更容易看懂。
+ * PX4 的 `px4_custom_mode` 是个 union：
+ * ```c
+ * union px4_custom_mode {
+ *     struct {
+ *         uint16_t reserved;   // bit 0..15
+ *         uint8_t  main_mode;  // bit 16..23
+ *         uint8_t  sub_mode;   // bit 24..31
+ *     } bits;
+ *     uint32_t data;
+ * };
+ * ```
+ *
+ * 所以 **`data = sub_mode << 24 | main_mode << 16`**，sub 在高字节。
+ *
+ * ## 最初写错了
+ *
+ * 第一版按 `main << 16 | sub` 写（把 sub 放在低 16 位）。
+ * 真机（PX4 1.18.0-rc，串口 COM14）一验就露了：
+ * ```
+ * HEARTBEAT.custom_mode = 50593792 = 0x03040000
+ *   按错的编码解 -> main = 50593792 / 65536 = 772   <- main_mode 是 uint8，772 非法
+ *   按正确的解 -> main = (0x03040000 >> 16) & 0xFF = 4 (AUTO)
+ *                 sub  = (0x03040000 >> 24) & 0xFF = 3 (LOITER)
+ *   -> AUTO.LOITER   <- 当时飞控确实在留待模式，对上了
+ * ```
+ *
+ * `MAIN_MODE_(x) = x << 16` 那句（QGC 头文件里确实这么写）是对的——
+ * 它只说明 main 在 bit16，没说 sub 在哪。我当初把"sub 在低位"当成了默认。
+ *
+ * ## 为什么用乘法而不是 `>>`
+ * `custom_mode` 经遥测走的是 f32 字段；取值范围 < 2^32 时 f32 已经不精确，
+ * 但算术拆分不依赖"这个数一定小于 2^31"这种隐含假设，读代码的人也更容易看懂。
  */
 export function px4CustomMode(main: number, sub = 0): number {
-  return main * 65536 + sub;
+  return sub * 16_777_216 + main * 65_536;
 }
 
 /** PX4 MAIN_MODE。0 不是合法值（0 = 未设置），所以表里没有 */
@@ -218,10 +244,25 @@ const PX4_AUTO_ZH: Record<number, string> = {
   19: '引导航线'
 };
 
-/** 把 custom_mode 拆成 (main, sub) */
+/**
+ * 把 custom_mode 拆成 (main, sub)。
+ *
+ * **两个字段都必须掩码成 8 位。**
+ *
+ * 第一版是 `const main = Math.floor(m / 65536)`（没掩码）——
+ * 真机上 `custom_mode = 0x03040000` 时它算出 `main = 772`，
+ * 而 main_mode 是 uint8，772 非法，于是整个模式名退化成 `mode 50593792`。
+ *
+ * 正确拆法（结构体是 `reserved(16) | main(8) | sub(8)`）：
+ *   main = (m / 65536) & 0xFF   ->  0x04 = AUTO
+ *   sub  = (m / 16777216) & 0xFF -> 0x03 = LOITER
+ *   -> AUTO.LOITER
+ */
 function px4Split(m: number): { main: number; sub: number } {
-  const main = Math.floor(m / 65536);
-  return { main, sub: m - main * 65536 };
+  return {
+    main: Math.floor(m / 65_536) & 0xff,
+    sub: Math.floor(m / 16_777_216) & 0xff
+  };
 }
 
 /** AUTO 的子模式名；sub = 0 表示"没给子模式"，不是错误 */

@@ -57,65 +57,76 @@
       '电机 ' + n + ' 测试 ' + throttle + '% / ' + durationS + 's'
     );
   }
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="mt">
-  <div class="hdr"><b>电机测试</b><span class="dim">DO_MOTOR_TEST (209)</span></div>
+{#if px4}
+  <ArduPilotOnly
+    what="ArduCopter 的电机编号顺序"
+    alt="PX4 的电机测试在 QGC 的 Actuators 页；DO_MOTOR_TEST 的电机编号两边语义不同。"
+  />
+{:else}
+  <div class="mt">
+    <div class="hdr"><b>电机测试</b><span class="dim">DO_MOTOR_TEST (209)</span></div>
 
-  <label class="safety" class:ok={propsOff}>
-    <input type="checkbox" bind:checked={propsOff} />
-    <b>桨已拆除</b>
-    <span class="dim">—— 不勾选则所有测试按钮禁用</span>
-  </label>
-
-  <div class="row">
-    <label class="fld">
-      <span>油门</span>
-      <input type="range" min="5" max="50" step="1" bind:value={throttle} disabled={!propsOff} />
-      <b>{throttle}%</b>
+    <label class="safety" class:ok={propsOff}>
+      <input type="checkbox" bind:checked={propsOff} />
+      <b>桨已拆除</b>
+      <span class="dim">—— 不勾选则所有测试按钮禁用</span>
     </label>
-    <label class="fld">
-      <span>时长</span>
-      <input type="range" min="1" max="5" step="1" bind:value={durationS} disabled={!propsOff} />
-      <b>{durationS}s</b>
-    </label>
-  </div>
 
-  <div class="grid">
-    {#each MOTORS as m (m.letter)}
+    <div class="row">
+      <label class="fld">
+        <span>油门</span>
+        <input type="range" min="5" max="50" step="1" bind:value={throttle} disabled={!propsOff} />
+        <b>{throttle}%</b>
+      </label>
+      <label class="fld">
+        <span>时长</span>
+        <input type="range" min="1" max="5" step="1" bind:value={durationS} disabled={!propsOff} />
+        <b>{durationS}s</b>
+      </label>
+    </div>
+
+    <div class="grid">
+      {#each MOTORS as m (m.letter)}
+        <button
+          class="mb"
+          disabled={!propsOff || busy}
+          onclick={() => testMotor(m.testMotor)}
+          title={m.label + '（test motor ' + m.testMotor + '）'}
+        >
+          <span class="lt">{m.letter}</span>
+          <span class="lb">{m.label}</span>
+        </button>
+      {/each}
+    </div>
+
+    <div class="row">
       <button
-        class="mb"
+        class="big"
         disabled={!propsOff || busy}
-        onclick={() => testMotor(m.testMotor)}
-        title={m.label + '（test motor ' + m.testMotor + '）'}
+        onclick={() => [1, 2, 3, 4].forEach((n) => setTimeout(() => testMotor(n), (n - 1) * 3000))}
       >
-        <span class="lt">{m.letter}</span>
-        <span class="lb">{m.label}</span>
+        顺序测试 A→D（每个 3 秒间隔）
       </button>
-    {/each}
-  </div>
+    </div>
 
-  <div class="row">
-    <button
-      class="big"
-      disabled={!propsOff || busy}
-      onclick={() => [1, 2, 3, 4].forEach((n) => setTimeout(() => testMotor(n), (n - 1) * 3000))}
-    >
-      顺序测试 A→D（每个 3 秒间隔）
-    </button>
-  </div>
+    {#if busy}
+      <div class="note run">命令在途…（一次只允许一条，顺序测试会排队）</div>
+    {:else if lastText !== ''}
+      <div class="note">{lastText}</div>
+    {/if}
 
-  {#if busy}
-    <div class="note run">命令在途…（一次只允许一条，顺序测试会排队）</div>
-  {:else if lastText !== ''}
-    <div class="note">{lastText}</div>
-  {/if}
-
-  <div class="note warn">
-    顺序测试用的是 setTimeout 间隔发送，但命令通道<strong>一次只允许一条在途</strong>；
-    如果上一条还没回执，后面几条会被拒。看到"上一条命令还没回执"就再点一次。
+    <div class="note warn">
+      顺序测试用的是 setTimeout 间隔发送，但命令通道<strong>一次只允许一条在途</strong>；
+      如果上一条还没回执，后面几条会被拒。看到"上一条命令还没回执"就再点一次。
+    </div>
   </div>
-</div>
+{/if}
 
 <style>
   .mt {

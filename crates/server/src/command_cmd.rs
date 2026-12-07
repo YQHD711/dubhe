@@ -35,9 +35,39 @@ pub const ALLOWED: &[u16] = &[
     205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw）
     183,   // DO_SET_SERVO         临时设置某个舵机通道的 PWM（执行器测试）
     181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
+    511,   // SET_MESSAGE_INTERVAL 按条设置某条消息的频率（振动分析要拉高频 IMU）
 ];
 
 fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
+    //
+    // `SET_MESSAGE_INTERVAL` (511)：param1 = msgid，param2 = interval_us。
+    //
+    // **只放行振动分析真正需要的那几条**。这条命令能改任何消息的频率，
+    // 全放行等于给了「把链路打满」的能力——那不是地面站该随便做的事。
+    //
+    // 频率范围 1..400 Hz：不高于 400 是因为 ArduPilot 的 `cap_message_interval()`
+    // 自己也会夹到 400；不给 0 是因为 0 在部分固件里表示「恢复默认」而不是「停发」，
+    // 语义不一致的东西不该从界面发出去。
+    if command == 511 {
+        const ALLOWED_MSG: [f32; 3] = [
+            27.0,  // RAW_IMU   原始 IMU（振动分析的频谱源）
+            26.0,  // SCALED_IMU
+            105.0, // HIGHRES_IMU
+        ];
+        let msgid = params[0];
+        if !ALLOWED_MSG.iter().any(|&m| (m - msgid).abs() < 0.5) {
+            return Err(format!(
+                "SET_MESSAGE_INTERVAL 只允许调 IMU 类消息（27/26/105），收到 msgid={msgid}"
+            ));
+        }
+        // param2 是间隔微秒：1 Hz -> 1_000_000us，400 Hz -> 2500us
+        let interval_us = params[1];
+        if !(2_500.0..=1_000_000.0).contains(&interval_us) {
+            return Err(format!(
+                "SET_MESSAGE_INTERVAL 的间隔必须在 2500..1000000 微秒（1..400 Hz）之间，收到 {interval_us}"
+            ));
+        }
+    }
     // 重启/关机：只允许"重启飞控"（param1=1）与"啥也不做"（param1=0），
     // 不允许关机、不允许重启外设（param2..4 != 0 会重启传感器/IO 板）
     // DO_SET_SERVO：param1 = 通道号（ArduPilot 是 1 基），param2 = PWM 微秒。

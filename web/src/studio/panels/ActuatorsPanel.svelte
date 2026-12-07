@@ -154,86 +154,97 @@
       release();
     };
   });
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="actuators">
-  <div class="hdr">
-    <b>执行器</b>
-    <span class="dim">舵机 / 电机 / Relay</span>
-    <span class="grow"></span>
-    <label class="chk" title="显示 pdef 里存在的全部通道">
-      <input type="checkbox" bind:checked={showAll} />全部通道
-    </label>
-  </div>
+{#if px4}
+  <ArduPilotOnly
+    what="SERVOn_FUNCTION / SERVOn_MIN/MAX"
+    alt="PX4 的输出映射在 QGC 的 Actuators 页（PWM_* / ACTUATOR_* 参数），流程与 ArduPilot 完全不同。"
+  />
+{:else}
+  <div class="actuators">
+    <div class="hdr">
+      <b>执行器</b>
+      <span class="dim">舵机 / 电机 / Relay</span>
+      <span class="grow"></span>
+      <label class="chk" title="显示 pdef 里存在的全部通道">
+        <input type="checkbox" bind:checked={showAll} />全部通道
+      </label>
+    </div>
 
-  <div class="warn">
-    <strong>测试会让执行器真的动。</strong>
-    舵机接在舵盘上、电机接在桨上时，点低/中/高就会立刻输出对应 PWM。 请先确认：<strong>
-      桨已拆除
-    </strong>、机体周围无人、飞控已上锁。
-    <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />桨已拆除</label>
-  </div>
+    <div class="warn">
+      <strong>测试会让执行器真的动。</strong>
+      舵机接在舵盘上、电机接在桨上时，点低/中/高就会立刻输出对应 PWM。 请先确认：<strong>
+        桨已拆除
+      </strong>、机体周围无人、飞控已上锁。
+      <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />桨已拆除</label>
+    </div>
 
-  {#if paramsState.stage === 'idle' && rows.length === 0}
-    <div class="empty">未连接飞控 —— 执行器参数需要从飞控读取。</div>
-  {:else if rows.length === 0}
-    <div class="empty">参数正在拉取（{paramsState.received} / {paramsState.total || '?'}）…</div>
-  {:else}
-    <div class="list">
-      {#each rows as r (r.ch)}
-        <div class="row">
-          <span class="chn">CH{r.ch}</span>
-          <span class="fn" title={r.fnText}>{r.fnText}</span>
-          <span class="range">{r.min ?? '—'}–{r.max ?? '—'}</span>
-          <div class="btns">
-            <button class="tb lo" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 1)}>低</button>
-            <button class="tb mid" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 2)}>中</button>
-            <button class="tb hi" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 3)}>高</button>
-            <button class="tb stop" disabled={!propsRemoved || busy} onclick={() => stop(r.ch)}>停</button>
-          </div>
-          <!--
+    {#if paramsState.stage === 'idle' && rows.length === 0}
+      <div class="empty">未连接飞控 —— 执行器参数需要从飞控读取。</div>
+    {:else if rows.length === 0}
+      <div class="empty">参数正在拉取（{paramsState.received} / {paramsState.total || '?'}）…</div>
+    {:else}
+      <div class="list">
+        {#each rows as r (r.ch)}
+          <div class="row">
+            <span class="chn">CH{r.ch}</span>
+            <span class="fn" title={r.fnText}>{r.fnText}</span>
+            <span class="range">{r.min ?? '—'}–{r.max ?? '—'}</span>
+            <div class="btns">
+              <button class="tb lo" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 1)}>低</button>
+              <button class="tb mid" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 2)}>中</button>
+              <button class="tb hi" disabled={!propsRemoved || busy} onclick={() => test(r.ch, 3)}>高</button>
+              <button class="tb stop" disabled={!propsRemoved || busy} onclick={() => stop(r.ch)}>停</button>
+            </div>
+            <!--
             滑块：拖动时**不发命令**（DO_SET_SERVO 是串行队列，拖一次会塞几十条）；
             松手（onchange）才发一次。拖动过程中只更新本地预览值。
           -->
-          <input
-            class="sld"
-            type="range"
-            min={Math.round(r.min ?? 1100)}
-            max={Math.round(r.max ?? 1900)}
-            step="5"
-            value={r.live ?? Math.round(r.min ?? 1100)}
-            disabled={!propsRemoved || busy}
-            oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
-            onchange={(e) => applySlider(r.ch, Number(e.currentTarget.value))}
-          />
-          <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
-        </div>
-      {/each}
-    </div>
-  {/if}
+            <input
+              class="sld"
+              type="range"
+              min={Math.round(r.min ?? 1100)}
+              max={Math.round(r.max ?? 1900)}
+              step="5"
+              value={r.live ?? Math.round(r.min ?? 1100)}
+              disabled={!propsRemoved || busy}
+              oninput={(e) => preview(r.ch, Number(e.currentTarget.value))}
+              onchange={(e) => applySlider(r.ch, Number(e.currentTarget.value))}
+            />
+            <span class="live">{r.live === null ? '' : r.live + ' µs'}</span>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
-  <div class="sep"></div>
-  <div class="sub">
-    Relay <span class="dim">
-      {relayCount > 0 ? '（已配置 ' + relayCount + ' 路）' : '（未配置：RELAY_PIN 全为 -1）'}
-    </span>
+    <div class="sep"></div>
+    <div class="sub">
+      Relay <span class="dim">
+        {relayCount > 0 ? '（已配置 ' + relayCount + ' 路）' : '（未配置：RELAY_PIN 全为 -1）'}
+      </span>
+    </div>
+    {#if relayCount > 0}
+      <div class="relays">
+        {#each relays as i (i)}
+          <div class="relay">
+            <span class="rn">Relay {i + 1}</span>
+            <button class="tb" disabled={busy} onclick={() => toggleRelay(i, true)}>合</button>
+            <button class="tb" disabled={busy} onclick={() => toggleRelay(i, false)}>断</button>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div class="dim small">在参数面板设 RELAY_PIN（对应 GPIO 编号）后这里会出现开关。</div>
+    {/if}
+
+    {#if lastText !== ''}<div class="note">{lastText}</div>{/if}
   </div>
-  {#if relayCount > 0}
-    <div class="relays">
-      {#each relays as i (i)}
-        <div class="relay">
-          <span class="rn">Relay {i + 1}</span>
-          <button class="tb" disabled={busy} onclick={() => toggleRelay(i, true)}>合</button>
-          <button class="tb" disabled={busy} onclick={() => toggleRelay(i, false)}>断</button>
-        </div>
-      {/each}
-    </div>
-  {:else}
-    <div class="dim small">在参数面板设 RELAY_PIN（对应 GPIO 编号）后这里会出现开关。</div>
-  {/if}
-
-  {#if lastText !== ''}<div class="note">{lastText}</div>{/if}
-</div>
+{/if}
 
 <style>
   .actuators {

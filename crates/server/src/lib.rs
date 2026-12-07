@@ -569,6 +569,18 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 };
                                 if send_text(&mut socket, &reply.to_string()).await.is_err() { break }
                             }
+                            // ---- 枚举本机串口（数据源表单用）----
+                            // 无副作用、无阻塞（available_ports 是本机调用，微秒级），
+                            // 但**不要求 authed**：它只暴露端口名，不含任何飞控数据。
+                            "serial.list" => {
+                                let ports: Vec<serde_json::Value> =
+                                    transport::list_serial_ports()
+                                        .into_iter()
+                                        .map(|(name, desc)| json!({"name": name, "desc": desc}))
+                                        .collect();
+                                let out = json!({"type":"serial.ports","ports":ports});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             // ---- 日志分析（阶段 4，proto/log.md）----
                             "log.list" => {
                                 if !authed { continue }

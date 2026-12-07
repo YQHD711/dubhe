@@ -147,7 +147,41 @@
     saveCustomLinks([s, ...linkCustom].slice(0, 20));
   }
   let linkOpen = $state(false);
-  let linkDraft = $state('');
+
+  // ---- 结构化连接表单 ----
+  //
+  // 为什么做成表单而不是让用户手打 `serial:COM14:57600`：
+  // 那个格式有三种冒号、顺序还不同（`udpin:0.0.0.0:14550` vs `serial:COM:BAUD`），
+  // 现场手打极易出错，而**错一个字符的表现是「连不上」，看不出错在哪**。
+  type LinkKind = 'serial' | 'tcp' | 'udpin' | 'udpout';
+  let formKind = $state<LinkKind>('serial');
+  let formPort = $state('COM14');
+  let formBaud = $state(57600);
+  let formHost = $state('127.0.0.1');
+  let formNetPort = $state(5760);
+
+  /** 本机串口（来自 serial.list） */
+  let serialPorts = $state<{ name: string; desc: string }[]>([]);
+
+  const BAUD_RATES = [57600, 115200, 921600, 460800, 230400, 38400] as const;
+
+  /** 按当前表单拼出 source 字符串。**拼法必须与后端 Endpoint::from_str 一致**。 */
+  const formSource = $derived.by(() => {
+    switch (formKind) {
+      case 'serial':
+        return 'serial:' + formPort + ':' + formBaud;
+      case 'tcp':
+        return 'tcp:' + formHost + ':' + formNetPort;
+      case 'udpin':
+        return 'udpin:0.0.0.0:' + formNetPort;
+      case 'udpout':
+        return 'udpout:' + formHost + ':' + formNetPort;
+    }
+  });
+
+  function refreshSerialPorts(): void {
+    controlSink?.(JSON.stringify({ type: 'serial.list' }));
+  }
   /** 切换请求提交后的短暂反馈 */
   let linkNote = $state('');
   /**
@@ -387,6 +421,13 @@
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
+          } else if (frame.type === 'serial.ports') {
+            serialPorts = frame.ports;
+            // 第一次拿到列表时，如果当前值不在列表里就自动选中第一个——
+            // 让用户少点一次
+            if (frame.ports.length > 0 && !frame.ports.some((p) => p.name === formPort)) {
+              formPort = frame.ports[0]!.name;
+            }
           } else if (frame.type === 'vehicle.info') {
             ui.vehicle = frame;
             noteVehicleInfo(frame);
@@ -556,22 +597,65 @@
             </div>
           {/each}
         {/if}
-        <div class="lprow">
-          <input
-            class="lpin"
-            placeholder="自定义，如 tcp:192.168.1.20:5760"
-            bind:value={linkDraft}
-            onkeydown={(e) => {
-              if (e.key === 'Enter') switchLink(linkDraft);
-              if (e.key === 'Escape') linkOpen = false;
-            }}
-          />
-          <button class="mini" onclick={() => switchLink(linkDraft)}>切换</button>
+        <div class="lpsep">新建连接</div>
+        <div class="form">
+          <label class="frow2">
+            <span>方式</span>
+            <select class="lpin" bind:value={formKind}>
+              <option value="serial">串口</option>
+              <option value="tcp">TCP</option>
+              <option value="udpin">UDP 监听（飞控主动发给我们）</option>
+              <option value="udpout">UDP 输出（我们发给飞控）</option>
+            </select>
+          </label>
+
+          {#if formKind === 'serial'}
+            <label class="frow2">
+              <span>串口</span>
+              <select class="lpin" bind:value={formPort} onclick={refreshSerialPorts}>
+                {#if !serialPorts.some((p) => p.name === formPort)}
+                  <option value={formPort}>{formPort}</option>
+                {/if}
+                {#each serialPorts as sp (sp.name)}
+                  <option value={sp.name}>{sp.name}{sp.desc ? ' · ' + sp.desc : ''}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="frow2">
+              <span>波特率</span>
+              <select class="lpin" bind:value={formBaud}>
+                {#each BAUD_RATES as b (b)}
+                  <option value={b}>{b}</option>
+                {/each}
+              </select>
+            </label>
+          {:else if formKind === 'udpin'}
+            <label class="frow2">
+              <span>端口</span>
+              <input class="lpin" type="number" bind:value={formNetPort} />
+            </label>
+            <div class="fnote">监听本机所有网卡的该端口，常见 <code>14550</code>（QGC 约定）。</div>
+          {:else}
+            <label class="frow2">
+              <span>主机</span>
+              <input class="lpin" bind:value={formHost} />
+            </label>
+            <label class="frow2">
+              <span>端口</span>
+              <input class="lpin" type="number" bind:value={formNetPort} />
+            </label>
+          {/if}
+
+          <div class="frow2">
+            <span>将连接</span>
+            <code class="fout">{formSource}</code>
+          </div>
+          <div class="frow2">
+            <span></span>
+            <button class="mini wide" onclick={() => switchLink(formSource)}>连接</button>
+          </div>
         </div>
-        <div class="lpn">
-          切换会断开当前链路并重建。串口格式 <code>serial:COM7:57600</code>， UDP 监听
-          <code>udpin:0.0.0.0:14550</code>。
-        </div>
+        <div class="lpn">切换会断开当前链路并重建。也可以直接手输完整串（格式见上）用回车确认。</div>
       </div>
     {/if}
     {#if ui.server}
@@ -707,6 +791,45 @@
     color: #35d07f;
     font-family: ui-monospace, monospace;
   }
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 2px 0 4px;
+  }
+  .frow2 {
+    display: grid;
+    grid-template-columns: 4.2rem 1fr;
+    align-items: center;
+    gap: 6px;
+  }
+  .frow2 > span {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .fout {
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    color: #8ee9b0;
+    background: #0a1218;
+    border: 1px solid #16222d;
+    border-radius: 3px;
+    padding: 2px 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fnote {
+    font-size: 9px;
+    color: #5d7486;
+    line-height: 1.5;
+    padding-left: 4.2rem;
+  }
+  .fnote code {
+    color: #9ab8d4;
+  }
+  .mini.wide {
+    width: 100%;
+  }
   .lpsep {
     font-size: 10px;
     color: #5d7486;
@@ -775,7 +898,7 @@
     padding: 6px 4px 2px;
     line-height: 1.45;
   }
-  .lpn code {
+  .lpn :global(code) {
     color: #9ab8d4;
   }
 

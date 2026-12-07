@@ -104,95 +104,103 @@
 
   const enabled = $derived((getParamValue('FENCE_ENABLE') ?? 0) > 0.5);
   const radius = $derived(getParamValue('FENCE_RADIUS') ?? 0);
+  import ArduPilotOnly from './ArduPilotOnly.svelte';
+  import { isPx4Now } from '../autopilotStore.svelte';
+  // 固件号不是 $state，读一次不会跟随变化——用响应式 store
+  const px4 = $derived(isPx4Now());
 </script>
 
-<div class="gf">
-  <div class="hdr">
-    <b>地理围栏</b>
-    <span class="tag" class:on={enabled}>{enabled ? '已启用' : '未启用'}</span>
-    {#if enabled && radius > 0}<span class="dim">半径 {radius.toFixed(0)} m</span>{/if}
-  </div>
-
-  {#if valueMissing}
-    <div class="warn">
-      参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完。
+{#if px4}
+  <ArduPilotOnly what="FENCE_ENABLE / FENCE_*" alt="PX4 的围栏在 QGC 的 Safety 页（GF_* 几何围栏参数）。" />
+{:else}
+  <div class="gf">
+    <div class="hdr">
+      <b>地理围栏</b>
+      <span class="tag" class:on={enabled}>{enabled ? '已启用' : '未启用'}</span>
+      {#if enabled && radius > 0}<span class="dim">半径 {radius.toFixed(0)} m</span>{/if}
     </div>
-  {/if}
 
-  {#if !enabled && !valueMissing}
-    <div class="warn">
-      围栏<strong>未启用</strong>。设了半径/高度也不会生效——必须把「总开关」改成 1。
-      很多人以为填完参数就自动生效，实际上 FENCE_ENABLE=0 时飞控完全不看这些值。
-    </div>
-  {/if}
+    {#if valueMissing}
+      <div class="warn">
+        参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完。
+      </div>
+    {/if}
 
-  {#if !ready}
-    <!-- 这一段几乎不会出现：ready 的判断是「pdef 里有这些参数就算 ready」，
+    {#if !enabled && !valueMissing}
+      <div class="warn">
+        围栏<strong>未启用</strong>。设了半径/高度也不会生效——必须把「总开关」改成 1。
+        很多人以为填完参数就自动生效，实际上 FENCE_ENABLE=0 时飞控完全不看这些值。
+      </div>
+    {/if}
+
+    {#if !ready}
+      <!-- 这一段几乎不会出现：ready 的判断是「pdef 里有这些参数就算 ready」，
          而 FENCE_* 在 ArduCopter 的 pdef 里是有的，所以即使没连飞控
          也会渲染出完整表单（只是值显示 —）。
          真正会走到这里的只有「pdef 里完全没有这些参数」——比如换了个
          没有围栏功能的固件。保留它是为了那种情况不说假话。 -->
-    <div class="empty">
-      {#if paramsState.stage === 'idle'}
-        未连接飞控，且这份 pdef 里也没有围栏参数 —— 两处都拿不到，无法显示。
-      {:else}
-        参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有围栏参数。
-      {/if}
-    </div>
-  {:else}
-    {#each rows as r (r.param)}
-      <div class="item">
-        <div class="ih">
-          <span class="lbl" title={r.hint}>{r.label}</span>
-          <span class="pn">{r.param}</span>
-          <span class="grow"></span>
-          <span class="st" class:ok={r.write === 'OK'} class:bad={r.write === '失败'}>{r.write}</span>
-        </div>
-
-        {#if r.kind === 'bitmask'}
-          <div class="bits">
-            {#each r.options ?? [] as o (o.v)}
-              <label class="bit">
-                <input
-                  type="checkbox"
-                  checked={((r.value ?? 0) & o.v) !== 0}
-                  onchange={() => toggleBit(r, Math.log2(o.v))}
-                />
-                {o.text}
-              </label>
-            {/each}
-          </div>
-          <div class="cur">当前值：{r.value ?? '—'}</div>
-        {:else if r.kind === 'enum' && r.options && r.options.length > 0}
-          <select value={String(r.value ?? '')} onchange={(e) => commit(r, e.currentTarget.value)}>
-            {#each r.options as o (o.v)}
-              <option value={String(o.v)}>{o.v} · {o.text}</option>
-            {/each}
-          </select>
+      <div class="empty">
+        {#if paramsState.stage === 'idle'}
+          未连接飞控，且这份 pdef 里也没有围栏参数 —— 两处都拿不到，无法显示。
         {:else}
-          <div class="numrow">
-            <input
-              type="text"
-              inputmode="decimal"
-              bind:value={r.draft}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') commit(r, r.draft);
-              }}
-            />
-            <span class="unit">m</span>
-            <button class="tb" onclick={() => commit(r, r.draft)}>应用</button>
-          </div>
+          参数正在拉取（{paramsState.received} / {paramsState.total || '?'}），但这个固件的 pdef 里没有围栏参数。
         {/if}
-        <div class="hint">{r.hint}</div>
       </div>
-    {/each}
-  {/if}
+    {:else}
+      {#each rows as r (r.param)}
+        <div class="item">
+          <div class="ih">
+            <span class="lbl" title={r.hint}>{r.label}</span>
+            <span class="pn">{r.param}</span>
+            <span class="grow"></span>
+            <span class="st" class:ok={r.write === 'OK'} class:bad={r.write === '失败'}>{r.write}</span>
+          </div>
 
-  <div class="note">
-    <b>没做的部分</b>：多边形围栏（FENCE_TYPE bit1）需要上传点集，走的是 MAVLink FENCE_POINT 协议，
-    那是独立的状态机。本面板只覆盖圆形 + 高度围栏——它们只靠参数就生效。
+          {#if r.kind === 'bitmask'}
+            <div class="bits">
+              {#each r.options ?? [] as o (o.v)}
+                <label class="bit">
+                  <input
+                    type="checkbox"
+                    checked={((r.value ?? 0) & o.v) !== 0}
+                    onchange={() => toggleBit(r, Math.log2(o.v))}
+                  />
+                  {o.text}
+                </label>
+              {/each}
+            </div>
+            <div class="cur">当前值：{r.value ?? '—'}</div>
+          {:else if r.kind === 'enum' && r.options && r.options.length > 0}
+            <select value={String(r.value ?? '')} onchange={(e) => commit(r, e.currentTarget.value)}>
+              {#each r.options as o (o.v)}
+                <option value={String(o.v)}>{o.v} · {o.text}</option>
+              {/each}
+            </select>
+          {:else}
+            <div class="numrow">
+              <input
+                type="text"
+                inputmode="decimal"
+                bind:value={r.draft}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') commit(r, r.draft);
+                }}
+              />
+              <span class="unit">m</span>
+              <button class="tb" onclick={() => commit(r, r.draft)}>应用</button>
+            </div>
+          {/if}
+          <div class="hint">{r.hint}</div>
+        </div>
+      {/each}
+    {/if}
+
+    <div class="note">
+      <b>没做的部分</b>：多边形围栏（FENCE_TYPE bit1）需要上传点集，走的是 MAVLink FENCE_POINT 协议，
+      那是独立的状态机。本面板只覆盖圆形 + 高度围栏——它们只靠参数就生效。
+    </div>
   </div>
-</div>
+{/if}
 
 <style>
   .gf {
