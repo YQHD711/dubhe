@@ -396,7 +396,7 @@
         仓库只带 <code>data/apm.pdef.xml</code>（ArduPilot 的参数定义）。PX4 的参数名（<code>EKF2_*</code> /
         <code>BAT1_*</code>
         / <code>SYS_AUTOSTART</code> / <code>MAV_PROTO_VER</code>）与 ArduPilot 完全不重叠，一条也匹配不上。
-        缺的是：人类名、单位、取值范围、步进、枚举、位掩码、官方说明。
+        缺的是：说明文字、单位、取值范围、步进、枚举、位掩码、官方说明。
         所以本面板默认不显示参数表——全是没有元数据的裸数字，看上去像"参数就是这样"，其实我们不知道它是什么。
       </span>
       <span class="dim">
@@ -482,7 +482,7 @@
           <span class="c-name">参数名</span>
           <span class="c-val">值</span>
           <span class="c-unit">单位</span>
-          <span class="c-human">人类名</span>
+          <span class="c-human">说明</span>
         </div>
         <div class="list" bind:this={listEl} onscroll={onScroll}>
           {#if rows.length === 0}
@@ -525,7 +525,8 @@
                   </button>
                 {/if}
                 <span class="c-unit">{e.meta?.units ?? ''}</span>
-                <span class="c-human">{humanNameOf(e)}</span>
+                <!-- 说明列也加 title：列宽有上限，hover 要看得到全文 -->
+                <span class="c-human" title={humanNameOf(e)}>{humanNameOf(e)}</span>
               </div>
             {/each}
             <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
@@ -575,6 +576,10 @@
     height: 100%;
     min-height: 0;
     font-size: 11px;
+    /* 让下面的 @container 能按**面板自身**宽度判断，而不是窗口宽度——
+       面板可以被拆成任意宽窄，窗口宽不代表面板宽。 */
+    container-type: inline-size;
+    container-name: paramspanel;
   }
   .tools {
     display: flex;
@@ -759,10 +764,16 @@
   }
   .thead {
     display: grid;
-    /* 参数名列要能给到 260px：最长的一批名字（ATC_RAT_PIT_FLTD 16 字符）
-       在 200px 里会被截成 `..._FLTD`，用户分不清是 FLTD 还是 FLTE。
-       单位/值列保持固定，说明列吃剩下的。 */
-    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(60px, 1fr);
+    /*
+      四列的最小宽度都是有依据的：
+        参数名 260px  最长的一批（ATC_RAT_PIT_FLTD 16 字符）在更窄处会被截成 `..._FLTD`
+        值      90px  够放 -0.30000001192
+        单位    46px  % / deg/s / Hz
+        说明   180px  比这更窄就只剩 `Throttle ...`，等于没信息
+      总最小宽约 600px；面板比这还窄时整体横向滚动，而不是把每列都挤扁。
+      **不能靠 ellipsis 解决问题**——截断的说明文字和没有说明等价。
+    */
+    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(180px, 1fr);
     gap: 6px;
     padding: 2px 6px;
     color: #4d6373;
@@ -773,12 +784,13 @@
   .list {
     flex: 1 1 auto;
     min-height: 0;
-    overflow-y: auto;
+    /* 面板窄到放不下四列最小宽时横向滚动，而不是把说明列挤没 */
+    overflow: auto;
     contain: strict;
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(60px, 1fr);
+    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(180px, 1fr);
     gap: 6px;
     align-items: center;
     padding: 0 6px;
@@ -845,6 +857,22 @@
     cursor: not-allowed;
     font-variant-numeric: tabular-nums;
   }
+  /*
+    窄面板（<640px）：**把单位列去掉**，空间让给说明列。
+
+    为什么砍单位而不是砍说明：单位在详情页还能看到，
+    而「Throttle ac...」这种截断说明等于没有信息。
+    也不砍参数名——那是用户唯一能拿去搜的东西。
+  */
+  @container paramspanel (max-width: 640px) {
+    .thead,
+    .row {
+      grid-template-columns: minmax(150px, 1.1fr) 80px minmax(130px, 1fr);
+    }
+    .c-unit {
+      display: none;
+    }
+  }
   .c-unit {
     color: #4d6373;
     font-size: 10px;
@@ -873,9 +901,11 @@
   }
   .dhead {
     display: flex;
-    gap: 10px;
+    /* 窄面板里 human_name 很长，允许换行而不是把「关闭」按钮挤出去 */
+    flex-wrap: wrap;
+    gap: 4px 10px;
     align-items: center;
-    padding: 2px 6px;
+    padding: 3px 6px;
     color: #5d7486;
     font-size: 10px;
     border-bottom: 1px solid #101a24;
@@ -910,6 +940,8 @@
     color: #8ea4b5;
     font-size: 10px;
     line-height: 1.5;
+    /* 官方说明里有换行，保留；窄面板里靠 wrap 折行 */
     white-space: pre-wrap;
+    word-break: break-word;
   }
 </style>

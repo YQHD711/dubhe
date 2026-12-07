@@ -7,7 +7,7 @@
    */
   import { onMount } from 'svelte';
   import type { PanelNode } from './types';
-  import { getPanel, PANELS, PANEL_GROUPS, type PanelSpec } from './registry';
+  import { aliasOf, getPanel, PANELS, PANEL_GROUPS, type PanelSpec } from './registry';
   import { readPanelFps } from './fpsBus';
   import HudConfigMenu from './panels/HudConfigMenu.svelte';
 
@@ -26,6 +26,8 @@
   let hudMenuOpen = $state(false);
 
   const spec = $derived(getPanel(node.type));
+  /** 这个类型是不是已废弃、被别名接住的（旧存档会走到这里） */
+  const aliasedTo = $derived(aliasOf(node.type));
 
   /**
    * 合并 defaultConfig 与 node.config，**并处理 `def-*` 面板的冲突**。
@@ -70,6 +72,16 @@
     <span class="title">{title}</span>
     {#if spec?.placeholder}
       <span class="tag">未实现</span>
+    {/if}
+    {#if aliasedTo !== undefined}
+      <!--
+        旧布局里存的是已废弃的类型名。**不能只静默接住**——
+        用户会疑惑「我的调参面板怎么变成 PID 调参了」，
+        而且下次保存布局时类型会被顺手改掉，得有解释。
+      -->
+      <span class="tag merged" title="这个面板类型已合并到「{spec?.title ?? aliasedTo}」，旧布局自动接住">
+        已合并
+      </span>
     {/if}
     {#if spec?.highFrequency}
       <span class="fps">{fps === null ? '—' : fps} fps</span>
@@ -179,6 +191,11 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .tag.merged {
+    background: #2a2113;
+    color: #d9a441;
+    border-color: #4a3a1d;
   }
   .tag {
     color: #ffb020;

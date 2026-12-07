@@ -95,6 +95,23 @@ export const PANEL_GROUPS: readonly PanelGroup[] = [
   '声明式面板'
 ];
 
+/**
+ * 已废弃的面板类型 → 现在该用哪个。
+ *
+ * **为什么必须有**：用户的布局存在 localStorage 里，
+ * 我们把 `def-tuning` 删掉之后，他们的存档里还是 `def-tuning`，
+ * 打开就是「未知面板类型」——面板是空的，数据在但用不了。
+ *
+ * 别名让我们能在**不改用户存档**的前提下把旧类型接住。
+ * 表里的每一项都应该有理由（不是"以防万一"），否则会越积越多。
+ */
+export const PANEL_ALIASES: Record<string, string> = {
+  // 2026-12：`def-tuning` 与 `pid` 完全重复（都是 ATC_RAT_* 的 P/I/D），
+  // 而且更弱（没有 FF/FLTD、没有分层、没有滑块、值带浮点噪声）。
+  // 调参统一到 `pid`，旧存档里的 `def-tuning` 自动归并过去。
+  'def-tuning': 'pid'
+};
+
 export const PANELS: readonly PanelSpec[] = [
   {
     type: 'hud',
@@ -520,11 +537,24 @@ export const PANELS: readonly PanelSpec[] = [
 const BY_TYPE = new Map<string, PanelSpec>(PANELS.map((p) => [p.type, p]));
 
 export function getPanel(type: string): PanelSpec | undefined {
-  return BY_TYPE.get(type);
+  const direct = BY_TYPE.get(type);
+  if (direct !== undefined) return direct;
+  // 旧存档里的类型名：查别名再试一次
+  const alias = PANEL_ALIASES[type];
+  return alias === undefined ? undefined : BY_TYPE.get(alias);
+}
+
+/**
+ * 这个类型是不是「已废弃但能自动接住」的。
+ * 面板头部用它提示一句「已合并到 PID 调参」，
+ * 让用户知道自己的布局被改过、为什么。
+ */
+export function aliasOf(type: string): string | undefined {
+  return PANEL_ALIASES[type];
 }
 
 export function panelTitle(type: string): string {
-  return BY_TYPE.get(type)?.title ?? type;
+  return BY_TYPE.get(type)?.title ?? BY_TYPE.get(PANEL_ALIASES[type] ?? '')?.title ?? type;
 }
 
 /** 未知类型降级成第一个面板，避免导入一个别人写的布局后整页白屏 */

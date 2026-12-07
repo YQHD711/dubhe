@@ -10,6 +10,7 @@
    */
   import { onMount } from 'svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
+  import InlineMd from '../InlineMd.svelte';
 
   const REFRESH_MS = 300;
 
@@ -53,7 +54,10 @@
    */
   interface Layer {
     key: string;
+    /** 完整标题（title 属性 + when 区用） */
     title: string;
+    /** 按钮上的短标签（窄面板里必须短） */
+    short: string;
     /** 什么时候该调这一层 */
     when: string;
     axes?: { title: string; pre: string }[];
@@ -65,6 +69,7 @@
     {
       key: 'rate',
       title: '① 速率环（内环，最先调）',
+      short: '速率环',
       when: '机身高频抖动、过冲、跟随迟钝。**所有其他环都依赖这个**——内环不干净，外面怎么调都是白调。',
       axes: [
         { title: '横滚 (Roll)', pre: 'ATC_RAT_RLL' },
@@ -82,6 +87,7 @@
     {
       key: 'angle',
       title: '② 姿态环（角度）',
+      short: '姿态环',
       when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**——ArduPilot 的姿态环只有比例项。',
       axes: [
         { title: '横滚 (Roll)', pre: 'ATC_ANG_RLL' },
@@ -93,6 +99,7 @@
     {
       key: 'pos',
       title: '③ 位置环 / 速度环（外环）',
+      short: '位置环',
       when: '悬停漂移、刹车过冲、定点不够硬。**这层调坏了表现为「飘」，不是「抖」**。',
       // **直接给完整参数名，不做拼接**。
       // 上一版用 `pre + '_' + suffix` 拼，而这里 suffix 自己带下划线
@@ -122,6 +129,7 @@
     {
       key: 'nav',
       title: '④ 限幅（留待/自动的速度与角度上限）',
+      short: '限幅',
       when: '悬停或自动飞行时觉得太猛/太肉。**这层不是 PID**，是限幅值。',
       //
       // **`WPNAV_*` 在 ArduCopter 4.6+ 已被移除**（实测 SITL 4.7.2 拉参数：WPNAV_ 前缀 0 个）。
@@ -251,15 +259,25 @@
     层切换。**按控制环的因果顺序排**，默认打开内环——
     调参必须从里往外：内环不干净，外面怎么调都是白调。
   -->
+  <!--
+    层按钮用**短标签**。完整标题（「① 速率环（内环，最先调）」）在窄面板里
+    会折成三行，四个按钮就吃掉半个面板。完整说明放 title 与下方 when 区。
+  -->
   <div class="layers">
-    {#each LAYERS as l (l.key)}
-      <button class="lay" class:on={layerKey === l.key} onclick={() => (layerKey = l.key)}>
-        {l.title}
+    {#each LAYERS as l, i (l.key)}
+      <button
+        class="lay"
+        class:on={layerKey === l.key}
+        title={l.title + '\n\n' + l.when}
+        onclick={() => (layerKey = l.key)}
+      >
+        <span class="num">{i + 1}</span>{l.short}
       </button>
     {/each}
   </div>
 
-  <div class="when"><strong>什么时候调这层：</strong>{layer.when}</div>
+  <!-- when 里有 `**重点**` 标记，必须走 InlineMd，否则星号原样显示 -->
+  <div class="when"><strong>什么时候调这层：</strong><InlineMd text={layer.when} /></div>
 
   <div class="warn">
     每次只改<strong>一个</strong>轴、<strong>一项</strong>，改完在悬停下观察。振荡先降 P，超调先看 D，漂移先看 I。
@@ -338,13 +356,25 @@
     padding: 0 8px 4px;
   }
   .lay {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
     background: #12202c;
     color: #8aa4bb;
     border: 1px solid #24303d;
     border-radius: 3px;
     font-size: 10px;
-    padding: 2px 8px;
+    padding: 2px 7px;
     cursor: pointer;
+    white-space: nowrap;
+  }
+  .lay .num {
+    color: #4aa3ff;
+    font-family: ui-monospace, monospace;
+    font-weight: 600;
+  }
+  .lay.on .num {
+    color: #8ee9b0;
   }
   .lay:hover {
     background: #182838;
