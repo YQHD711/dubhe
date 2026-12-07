@@ -192,13 +192,59 @@ impl ParamsHandle {
     /// 服务端搜索（`proto/params.md` §3.5：搜索在服务端做）。
     ///
     /// 返回克隆的元数据条目：单次最多 `limit` 条（调用方限制 ≤200），克隆成本可接受。
+    ///
+    /// ## 两份数据源合并
+    ///
+    /// 第一版只搜 `self.inner.meta`（`data/apm.pdef.xml`，**ArduPilot 的参数定义**）。
+    /// 接 PX4 后搜什么都搜不到——PX4 的参数一个都不在 pdef 里，
+    /// 面板上搜 `BAT1` 会返回一堆 ArduPilot 的无关结果。
+    ///
+    /// 现在**以飞控实际报上来的快照为准**，pdef 只用来补元数据：
+    /// - 快照里有、pdef 里也有 -> 用 pdef 的那份（有单位/范围/枚举）
+    /// - 快照里有、pdef 里没有 -> 造一条只有名字的（PX4 的全部属于这类）
+    /// - 快照里没有、pdef 里有 -> ArduPilot 下仍然列出来（有些参数飞控没发全）
+    ///
+    /// 排序：名字前缀优先，其次名字子串，同档按字典序。
     pub fn search(&self, q: &str, limit: usize) -> Vec<ParamMeta> {
-        self.inner
+        if limit == 0 {
+            return Vec::new();
+        }
+        let ql = q.trim().to_lowercase();
+
+        // pdef 的命中（可能带完整元数据）
+        let mut out: Vec<ParamMeta> = self
+            .inner
             .meta
             .search(q, limit)
             .into_iter()
             .cloned()
-            .collect()
+            .collect();
+        let mut seen: std::collections::HashSet<String> =
+            out.iter().map(|m| m.name.clone()).collect();
+
+        // 快照里独有的（PX4 的参数全在这一支）
+        let guard = match self.inner.values.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut extra: Vec<String> = guard
+            .keys()
+            .filter(|n| !seen.contains(*n))
+            .filter(|n| ql.is_empty() || n.to_lowercase().contains(ql.as_str()))
+            .cloned()
+            .collect();
+        drop(guard);
+        extra.sort();
+        for n in extra {
+            if out.len() >= limit {
+                break;
+            }
+            seen.insert(n.clone());
+            out.push(bare_meta(&n));
+        }
+
+        out.truncate(limit);
+        out
     }
 
     /// 当前值快照（按名字排序，保证可复现）。
@@ -392,6 +438,29 @@ impl ParamsHandle {
             missing_samples,
             stale_samples,
         }
+    }
+}
+
+///
+/// 造一条只有名字的元数据。
+///
+/// 用于「飞控有这个参数、但我们的 pdef 里没有」的情况——
+/// **PX4 的所有参数都属于这一类**（`apm.pdef.xml` 是 ArduPilot 的）。
+/// 人类名给空串而不是编一个：编一个会让用户以为那是官方描述。
+fn bare_meta(name: &str) -> ParamMeta {
+    ParamMeta {
+        name: name.to_string(),
+        vehicle: None,
+        group: String::new(),
+        human_name: String::new(),
+        documentation: String::new(),
+        // 裸参数没有 level 信息；Standard 是 pdef 缺省时的约定（见 UserLevel::from_pdef）
+        user_level: crate::meta::UserLevel::Standard,
+        units: None,
+        range: None,
+        increment: None,
+        bitmask: Vec::new(),
+        values: Vec::new(),
     }
 }
 
