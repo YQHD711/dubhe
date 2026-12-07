@@ -29,6 +29,7 @@ import CameraPanel from './panels/CameraPanel.svelte';
 import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
 import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
+import PreflightPanel from './panels/PreflightPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -171,6 +172,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '飞行操作',
     description: 'STATUSTEXT（解锁失败/EKF 异常/模式切换）；不需要订阅 raw 就能收到'
+  },
+  {
+    type: 'preflight',
+    title: '起飞前检查',
+    defaultConfig: {},
+    component: PreflightPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '飞行操作',
+    description: '9 项自动检查 + 飞控自己报的 PreArm 原因（两张对照）'
   },
   {
     type: 'wizard',
