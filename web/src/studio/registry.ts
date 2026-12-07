@@ -33,6 +33,7 @@ import PreflightPanel from './panels/PreflightPanel.svelte';
 import AccelCalibPanel from './panels/AccelCalibPanel.svelte';
 import CompassCalibPanel from './panels/CompassCalibPanel.svelte';
 import JoystickPanel from './panels/JoystickPanel.svelte';
+import StreamRatesPanel from './panels/StreamRatesPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -166,6 +167,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '传感器与执行器',
     description: '加速度计/罗盘/水平：显示是否已校准 + 触发；物理步骤必须人做'
+  },
+  {
+    type: 'streamrates',
+    title: '流速率（目标/实际）',
+    defaultConfig: {},
+    component: StreamRatesPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '调校',
+    description: 'SRx_* 目标值与实际 RX 帧率并排；调高后能立刻看出链路有没有打满'
   },
   {
     type: 'pid',

@@ -34,6 +34,7 @@
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
   import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
+  import { setStreams } from './studio/streamFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
@@ -372,6 +373,8 @@
               ui.vehicle = frame.vehicle;
               noteVehicleInfo(frame.vehicle);
             }
+            // 数据流表：目标 vs 实际的「目标」那一半
+            if (frame.streams !== undefined) setStreams(frame.streams);
           } else if (frame.type === 'status') {
             noteEndpoint(frame.endpoint);
             ui.endpoint = frame.endpoint;

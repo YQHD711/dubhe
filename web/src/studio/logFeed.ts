@@ -17,6 +17,7 @@ import {
   encodeLogSeries,
   parseControlFrame,
   type ControlFrame,
+  type LogDeletedFrame,
   type LogFileInfo,
   type LogMessageInfo,
   type LogOpenedFrame,
@@ -36,6 +37,8 @@ export interface LogSeries {
 }
 
 export const logState = {
+  /** 上一次删除成功的条数（给 UI 一句「已删除 N 个」的反馈） */
+  lastDeleted: 0,
   /** 通道是否可用（有连接即可；日志分析不需要飞控） */
   available: false,
   files: [] as LogFileInfo[],
@@ -109,6 +112,18 @@ export function openFile(path: string): void {
   send(encodeLogOpen(path));
 }
 
+/**
+ * 删除一批日志文件。
+ *
+ * **多一步确认在调用方做**（这里只管发）。删除是不可逆的，
+ * 但也没有垃圾桶——所以 UI 上必须让用户看清要删什么、多大。
+ */
+export function requestDelete(names: string[]): void {
+  if (names.length === 0) return;
+  logState.error = '';
+  send(JSON.stringify({ type: 'log.delete', names }));
+}
+
 export function requestSeries(msg: string, fields: string[], maxPoints = 2000): void {
   if (msg === '' || fields.length === 0) {
     logState.series = [];
@@ -165,6 +180,27 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       logState.files = frame.files;
       logState.error = '';
       return true;
+    case 'log.deleted': {
+      const f = frame as LogDeletedFrame;
+      // 部分失败要说出来：删 100 个成功 99 个时，那 1 个的原因才是用户要看的
+      if (f.failed.length > 0) {
+        logState.error =
+          '有 ' +
+          f.failed.length +
+          ' 个没删掉：' +
+          f.failed
+            .slice(0, 3)
+            .map((x: { name: string; reason: string }) => x.name + '（' + x.reason + '）')
+            .join('；') +
+          (f.failed.length > 3 ? ' 等' : '');
+      } else {
+        logState.error = '';
+      }
+      logState.lastDeleted = f.removed.length;
+      // 删完重新列一次，别让界面留着已经不存在的文件
+      requestList();
+      return true;
+    }
     case 'log.opened': {
       const f = frame as LogOpenedFrame;
       logState.loading = false;

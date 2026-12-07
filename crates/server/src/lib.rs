@@ -575,6 +575,31 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 let out = crate::log_ws::list_files(&st.log);
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            // 删除日志文件。**这是唯一会真的删用户文件的帧**，
+                            // 所以参数校验与扩展名白名单都在 log_ws::delete_files 里写死。
+                            // 删除本身是 i/o，放阻塞线程（和 open 一样，别卡住遥测推送）。
+                            "log.delete" => {
+                                if !authed { continue }
+                                let names: Vec<String> = v
+                                    .get("names")
+                                    .and_then(|x| x.as_array())
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(|x| x.as_str().map(str::to_owned))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                let log = st.log.clone();
+                                let out = tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::delete_files(&log, &names)
+                                })
+                                .await
+                                .unwrap_or_else(|_| {
+                                    serde_json::json!({"type":"log.error","code":"internal",
+                                        "message":"删除任务失败"})
+                                });
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             "log.open" => {
                                 if !authed { continue }
                                 let path = v.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -792,11 +817,23 @@ impl RawGate {
 async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
     // 飞控身份（vehicle.info）随 hello 带一份：AUTOPILOT_VERSION 每条链路只请求一次，
     // 只在收到时广播的话，刷新页面重连的客户端会一直看不到那行信息。
+    //
+    // `streams` 是我们**请求**的数据流表（msgid / 名字 / 期望 Hz）。
+    // 前端拿它和实际收到的频率对比——这是「改完流速率有没有把链路打满」的唯一可算依据。
+    //
+    // **不能用 `SRn_*` 参数**：ArduCopter 4.6+ 已经把那些参数移除了（实测 4.7.2 里
+    // `SRn_*` 一个都没有，只剩 `SRTL_*` 那是 SmartRTL 的）。我们本来就用
+    // `MAV_CMD_SET_MESSAGE_INTERVAL` 逐条请求，所以真值是这张表而不是参数。
+    let streams: Vec<Value> = mav_core::streams::stream_table()
+        .into_iter()
+        .map(|(id, name, hz)| json!({"id": id, "name": name, "hz": hz}))
+        .collect();
     let mut hello = json!({
         "type": "hello",
         "proto": 1,
         "server": SERVER_ID,
         "fields": hub.field_meta(),
+        "streams": streams,
     });
     if let Some(v) = hub.vehicle_info()
         && let Some(o) = hello.as_object_mut()

@@ -20,6 +20,9 @@ pub struct LogState {
 
 struct Loaded {
     log: logparse::LogFile,
+    /// 打开时的文件名。删除时要用它判断「这个文件正被解析」，
+    /// 所以存在这里而不是从 log 里反查（LogFile 不记路径）。
+    name: String,
 }
 
 impl LogState {
@@ -80,6 +83,75 @@ pub fn list_files(state: &LogState) -> Value {
     json!({"type":"log.files","files":out})
 }
 
+///
+/// 删除一批日志文件。
+///
+/// **这是整个后端唯一会真的删用户文件的地方**，所以限制写死、不做成可配置：
+///
+///   1. 每个名字都走 `resolve`（与读取同一条路径校验：拒绝绝对路径与 `..`）
+///   2. **只允许删除这三种扩展名**——即使目录里混进了别的东西也不会被误删
+///   3. 必须是普通文件（不是目录、不是符号链接指向的外部文件）
+///
+/// 返回成功与失败两份清单。**部分失败不整体失败**：
+/// 删 100 个成功 99 个时，把失败的那个名字与原因告诉用户，比返回一个 bool 有用得多。
+///
+/// 正在被解析的文件不允许删除：Windows 上会因为文件被占用而失败，
+/// 但与其让用户看到一句莫名其妙的「拒绝访问」，不如直接说清原因。
+pub fn delete_files(state: &LogState, names: &[String]) -> Value {
+    const ALLOWED_EXT: [&str; 3] = ["bin", "tlog", "mcap"];
+    let mut removed: Vec<String> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+
+    // 正在打开的那个文件不能删
+    let open_name = {
+        let cur = state.current.lock().expect("current lock");
+        cur.as_ref().map(|l| l.name.clone())
+    };
+
+    for name in names {
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("");
+        if !ALLOWED_EXT.contains(&ext) {
+            failed.push(json!({"name":name,"reason":format!("不允许删除 .{ext} 文件")}));
+            continue;
+        }
+        let path = match resolve(state.dir(), name) {
+            Ok(p) => p,
+            Err(code) => {
+                failed.push(json!({"name":name,"reason":format!("路径不在日志目录内（{code}）")}));
+                continue;
+            }
+        };
+        // 必须是普通文件：目录删不掉也不该删
+        match std::fs::symlink_metadata(&path) {
+            Ok(md) if md.file_type().is_file() => {}
+            Ok(_) => {
+                failed.push(json!({"name":name,"reason":"不是普通文件"}));
+                continue;
+            }
+            Err(e) => {
+                failed.push(json!({"name":name,"reason":format!("stat 失败：{e}")}));
+                continue;
+            }
+        }
+        if open_name.as_deref() == Some(name.as_str()) {
+            failed.push(json!({"name":name,"reason":"文件正在被解析，先关掉它再删"}));
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                tracing::info!(name, "已删除日志文件");
+                removed.push(name.clone());
+            }
+            Err(e) => failed.push(json!({"name":name,"reason":format!("删除失败：{e}")})),
+        }
+    }
+
+    json!({"type":"log.deleted","removed":removed,"failed":failed})
+}
+
 /// 解析并缓存。**在 spawn_blocking 里调用**。
 pub fn open(state: &LogState, rel: &str) -> Value {
     let path = match resolve(state.dir(), rel) {
@@ -125,7 +197,10 @@ pub fn open(state: &LogState, rel: &str) -> Value {
         "truncated_tail": log.stats.first_desync_at.is_some(),
     });
 
-    *state.current.lock().expect("log lock") = Some(Loaded { log });
+    *state.current.lock().expect("log lock") = Some(Loaded {
+        log,
+        name: rel.to_string(),
+    });
     out
 }
 

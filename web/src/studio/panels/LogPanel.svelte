@@ -8,10 +8,20 @@
    * 不报错、不变红——把它当错误会让人以为日志文件坏了。
    */
   import { onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { createLogPlot, type LogPlotHandle, type LogPlotStats } from '../../render/logPlot';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
-  import { closeLog, defaultFields, formatBytes, logState, openFile, requestList, requestSeries } from '../logFeed';
+  import {
+    closeLog,
+    defaultFields,
+    formatBytes,
+    logState,
+    openFile,
+    requestDelete,
+    requestList,
+    requestSeries
+  } from '../logFeed';
 
   let { panelId }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
@@ -26,6 +36,61 @@
    * 找"最近那次飞行"或"最大的那个"都要翻。
    */
   let sortBy = $state<'mtime' | 'size' | 'name'>('mtime');
+
+  /**
+   * 勾选的文件名集合。**删除是不可逆的**（没有垃圾桶），
+   * 所以要有选择 + 二次确认，不能让用户在一个按钮上误触。
+   */
+  //
+  // **必须用 SvelteSet 而不是 $state(new Set())**：
+  // 后者只有整体替换才触发更新，`picked.add()` 改的是同一个对象，界面不会动。
+  // SvelteSet 直接代理 add/delete/clear。
+  // SvelteSet 本身已经是响应式的，**不要**再套 $state（lint 会报 no-unnecessary-state-wrap）
+  const picked = new SvelteSet<string>();
+  /** 确认弹层是否展开 */
+  let confirmDel = $state(false);
+
+  function togglePick(name: string): void {
+    if (picked.has(name)) picked.delete(name);
+    else picked.add(name);
+  }
+
+  function doDelete(): void {
+    const names = [...picked];
+    requestDelete(names);
+    picked.clear();
+    confirmDel = false;
+  }
+
+  /**
+   * 按日期分组（YYYY-MM-DD）。
+   *
+   * 为什么按日期而不是按时间逐条排：日志目录跑久了会有几十上百个文件，
+   * 用户脑子里的索引是「昨天那次飞行」，不是「mtime 降序第 7 个」。
+   */
+  const byDay = $derived.by(() => {
+    // 用数组 + 线性查找而不是 Map：
+    // 文件数量级是几十上百，线性查找比 Map 的开销差别可以忽略；
+    // 而在 `$derived` 里用 `new Map` 会被 lint 判为「应该用 SvelteMap」——
+    // 这里根本不需要响应式，是局部累加。
+    const groups: [string, { name: string; size: number; mtime: number }[]][] = [];
+    const find = (k: string) => groups.find((g) => g[0] === k);
+    for (const f of sortedFiles) {
+      const d = new Date(f.mtime * 1000);
+      const key =
+        sortBy === 'mtime'
+          ? d.getFullYear() +
+            '-' +
+            String(d.getMonth() + 1).padStart(2, '0') +
+            '-' +
+            String(d.getDate()).padStart(2, '0')
+          : '';
+      const hit = find(key);
+      if (hit === undefined) groups.push([key, [f]]);
+      else hit[1].push(f);
+    }
+    return groups;
+  });
 
   /** mtime 是 Unix 秒；显示成 MM-DD HH:MM 就够了（日志不会跨年） */
   function fmtDate(t: number): string {
@@ -61,6 +126,9 @@
   });
 
   const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
+
+  /** 勾选的文件总大小——确认时要让用户看到「即将删掉 12.4 MB」 */
+  const pickedBytes = $derived(snap.files.filter((f) => picked.has(f.name)).reduce((s, f) => s + f.size, 0));
 
   const sortedFiles = $derived.by(() => {
     const arr = [...snap.files];
@@ -197,24 +265,58 @@
         <div class="sortbar">
           <span class="dim">共 {snap.files.length} 个 · {formatBytes(totalBytes)}</span>
           <span class="grow"></span>
-          <button class="tb" class:on={sortBy === 'mtime'} onclick={() => (sortBy = 'mtime')}>按时间</button>
-          <button class="tb" class:on={sortBy === 'size'} onclick={() => (sortBy = 'size')}>按大小</button>
-          <button class="tb" class:on={sortBy === 'name'} onclick={() => (sortBy = 'name')}>按名字</button>
-        </div>
-        {#each sortedFiles as f (f.name)}
-          <button
-            class="item"
-            class:on={snap.path === f.name}
-            onclick={() => {
-              openFile(f.name);
-              refresh();
-            }}
-          >
-            <span class="nm">{f.name}</span>
-            <span class="meta">{fmtDate(f.mtime)}</span>
-            <span class="sub">{formatBytes(f.size)}</span>
+          <!-- 单字标签：三列按钮在 240px 里放不下「按时间/按大小/按名字」 -->
+          <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
+            时
           </button>
+          <button class="tb" class:on={sortBy === 'size'} title="按文件大小" onclick={() => (sortBy = 'size')}>
+            大
+          </button>
+          <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>名</button>
+        </div>
+        {#if picked.size > 0}
+          <div class="delbar">
+            <span>已选 {picked.size} 个 · {formatBytes(pickedBytes)}</span>
+            <span class="grow"></span>
+            <button class="tb" onclick={() => picked.clear()}>清空选择</button>
+            <button class="tb danger" onclick={() => (confirmDel = true)}>删除</button>
+          </div>
+        {/if}
+        {#each byDay as [day, list] (day)}
+          {#if day !== ''}<div class="day">{day}（{list.length}）</div>{/if}
+          {#each list as f (f.name)}
+            <div class="frow" class:on={snap.path === f.name}>
+              <input
+                type="checkbox"
+                checked={picked.has(f.name)}
+                title="选中以批量删除"
+                onchange={() => togglePick(f.name)}
+              />
+              <button
+                class="item"
+                onclick={() => {
+                  openFile(f.name);
+                  refresh();
+                }}
+              >
+                <span class="nm">{f.name}</span>
+                <span class="meta">{fmtDate(f.mtime)}</span>
+                <span class="sub">{formatBytes(f.size)}</span>
+              </button>
+            </div>
+          {/each}
         {/each}
+
+        {#if confirmDel}
+          <div class="confirm">
+            <b>删除 {picked.size} 个文件，共 {formatBytes(pickedBytes)}？</b>
+            <span class="dim">**没有垃圾桶，删了就没了。** 只允许删 .bin / .tlog / .mcap。</span>
+            <div class="cbtn">
+              <button class="tb danger" onclick={doDelete}>确认删除</button>
+              <button class="tb" onclick={() => (confirmDel = false)}>取消</button>
+            </div>
+          </div>
+        {/if}
       {:else}
         {#if snap.messages.length === 0}
           <div class="empty">先打开一个日志文件</div>
@@ -307,10 +409,18 @@
     display: flex;
   }
   .side {
-    width: 168px;
+    /*
+      240px 是量出来的最小值：
+        勾选框 16 + 文件名（`bad-truncated.bin` 这种 17 字符约 110px）
+        + 日期 44 + 大小 40 + 间隙 ≈ 220。
+      168px 时文件名被截成 `bad-empty_...`，而文件名恰恰是用户唯一能辨认的东西。
+    */
+    width: 240px;
+    min-width: 240px;
     flex: 0 0 auto;
     border-right: 1px solid #101a24;
     overflow-y: auto;
+    overflow-x: hidden;
     display: flex;
     flex-direction: column;
   }
@@ -364,6 +474,70 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .delbar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    background: #2a1414;
+    border-bottom: 1px solid #4a2020;
+    font-size: 10px;
+    color: #ff9b9b;
+  }
+  .delbar .grow {
+    flex: 1;
+  }
+  .tb.danger {
+    background: #3a1515;
+    color: #ff8c8c;
+    border-color: #5a2020;
+  }
+  .day {
+    font-size: 9px;
+    color: #4d6373;
+    padding: 3px 6px 1px;
+    border-bottom: 1px solid #101a24;
+  }
+  .frow {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 4px;
+    min-width: 0;
+  }
+  /*
+    `min-width: 0` 是关键：flex 子项的默认 min-width 是 auto，
+    内容（长文件名）撑不下时不会收缩，而是把整行撑宽——
+    表现就是左侧面板被挤成一条、排序按钮竖排。
+  */
+  .frow .item {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .frow .item .nm {
+    min-width: 0;
+  }
+  .confirm {
+    padding: 6px;
+    background: #2a1414;
+    border-top: 1px solid #4a2020;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .confirm b {
+    color: #ff8c8c;
+  }
+  .confirm .dim {
+    font-size: 10px;
+    color: #8a6a6a;
+    line-height: 1.5;
+  }
+  .cbtn {
+    display: flex;
+    gap: 6px;
+  }
   .sortbar {
     display: flex;
     align-items: center;
@@ -378,6 +552,7 @@
     flex: 1;
   }
   .tb {
+    white-space: nowrap;
     background: #12202c;
     color: #8aa4bb;
     border: 1px solid #24303d;

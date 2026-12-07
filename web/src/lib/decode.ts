@@ -175,6 +175,13 @@ export interface HelloFrame {
    * 只广播不存的话，用户刷新页面就永远看不到自己连的是什么飞控。
    */
   vehicle?: VehicleInfoFrame;
+  /**
+   * 我们**请求**的数据流（msgid / 名字 / 期望 Hz）。
+   *
+   * 不用 `SRn_*` 参数：ArduCopter 4.6+ 已移除那些参数，
+   * 后端本来就用 `MAV_CMD_SET_MESSAGE_INTERVAL` 逐条请求，这张表才是真值。
+   */
+  streams?: { id: number; name: string; hz: number }[];
 }
 
 /** §2.1 status：链路状态变化时。mode 见 §3 字段 43 的说明（字符串走控制帧） */
@@ -507,6 +514,13 @@ export interface LogMessageInfo {
   fields: string[];
 }
 
+/** 删除结果。**部分失败不整体失败**：删 100 个成功 99 个时要报出那 1 个。 */
+export interface LogDeletedFrame {
+  type: 'log.deleted';
+  removed: string[];
+  failed: { name: string; reason: string }[];
+}
+
 export interface LogFilesFrame {
   type: 'log.files';
   files: LogFileInfo[];
@@ -611,6 +625,7 @@ export type ControlFrame =
   | MissionItemsFrame
   | MissionErrorFrame
   | LogFilesFrame
+  | LogDeletedFrame
   | LogOpenedFrame
   | LogSeriesFrame
   | LogErrorFrame
@@ -689,6 +704,16 @@ export function parseControlFrame(text: string): ControlFrame | null {
         server: str(o, 'server', ''),
         fields
       };
+      const rawStreams = o.streams;
+      if (Array.isArray(rawStreams)) {
+        const st: { id: number; name: string; hz: number }[] = [];
+        for (const it of rawStreams) {
+          if (it === null || typeof it !== 'object') continue;
+          const r = it as Record<string, unknown>;
+          st.push({ id: num(r, 'id', 0), name: str(r, 'name', ''), hz: num(r, 'hz', 0) });
+        }
+        frame.streams = st;
+      }
       const veh = o.vehicle;
       if (veh !== null && typeof veh === 'object' && !Array.isArray(veh)) {
         frame.vehicle = parseVehicleInfo(veh as Record<string, unknown>);
@@ -873,6 +898,17 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'command.ack', id: num(o, 'id', 0), command: num(o, 'command', 0), result: num(o, 'result', 0) };
     case 'command.error':
       return { type: 'command.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'log.deleted': {
+      const rm = Array.isArray(o.removed) ? o.removed.filter((x): x is string => typeof x === 'string') : [];
+      const fl = Array.isArray(o.failed) ? o.failed : [];
+      const failed: { name: string; reason: string }[] = [];
+      for (const it of fl) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        failed.push({ name: str(r, 'name', ''), reason: str(r, 'reason', '') });
+      }
+      return { type: 'log.deleted', removed: rm, failed };
+    }
     case 'log.files': {
       const raw = Array.isArray(o.files) ? o.files : [];
       const files: LogFileInfo[] = [];

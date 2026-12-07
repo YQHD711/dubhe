@@ -31,6 +31,37 @@ pub const STREAM_RATES: &[(u32, f32)] = &[
     (0, 1.0),   // HEARTBEAT（飞控自己的心跳，不需要高频）
 ];
 
+///
+/// 消息编号 → MAVLink 消息名。
+///
+/// **为什么要这张表**：`STREAM_RATES` 只存 msgid，而界面要显示「ATTITUDE 50 Hz」
+/// 而不是「30 50 Hz」。前端拿不到 mavlink crate 的编号表，只能后端给。
+///
+/// 只列 `STREAM_RATES` 里那几个——多列会变成一份需要维护的重复数据，
+/// 而这张表唯一的用途就是翻译我们自己请求的那几条。
+pub fn msg_name(id: u32) -> &'static str {
+    match id {
+        0 => "HEARTBEAT",
+        1 => "SYS_STATUS",
+        24 => "GPS_RAW_INT",
+        30 => "ATTITUDE",
+        33 => "GLOBAL_POSITION_INT",
+        74 => "VFR_HUD",
+        _ => "MSG",
+    }
+}
+
+///
+/// 一行「请求的数据流」：编号 + 名字 + 期望频率。
+///
+/// 供 frontend 显示「目标 vs 实际」（`proto/streams.md`）。
+pub fn stream_table() -> Vec<(u32, &'static str, f32)> {
+    STREAM_RATES
+        .iter()
+        .map(|&(id, hz)| (id, msg_name(id), hz))
+        .collect()
+}
+
 /// 生成"请求数据流"的命令列表。
 ///
 /// `target_system` 必须是飞控的 sysid（从它的 HEARTBEAT 里读到的），
