@@ -499,7 +499,9 @@
             <div style="height:{startIndex * ROW_H}px"></div>
             {#each visible as e (e.name)}
               <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
-                <button class="c-name" onclick={() => (selected = e)}>{e.name}</button>
+                <!-- title 给完整名：列宽有限，长参数名（ATC_RAT_PIT_FLTD 之类）会被截断，
+             hover 至少要能看到全名，否则无从判断是哪个参数 -->
+                <button class="c-name" title={e.name} onclick={() => (selected = e)}>{e.name}</button>
                 {#if editing === e.name}
                   <input
                     class="c-val edit"
@@ -757,7 +759,10 @@
   }
   .thead {
     display: grid;
-    grid-template-columns: 200px 90px 46px 1fr;
+    /* 参数名列要能给到 260px：最长的一批名字（ATC_RAT_PIT_FLTD 16 字符）
+       在 200px 里会被截成 `..._FLTD`，用户分不清是 FLTD 还是 FLTE。
+       单位/值列保持固定，说明列吃剩下的。 */
+    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(60px, 1fr);
     gap: 6px;
     padding: 2px 6px;
     color: #4d6373;
@@ -773,7 +778,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 200px 90px 46px 1fr;
+    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(60px, 1fr);
     gap: 6px;
     align-items: center;
     padding: 0 6px;

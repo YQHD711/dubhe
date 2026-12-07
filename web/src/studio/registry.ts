@@ -72,15 +72,26 @@ export interface PanelSpec {
   group: PanelGroup;
 }
 
-export type PanelGroup = '飞行操作' | '传感器与调校' | '调试' | '规划与载荷' | '日志与备份' | '声明式面板';
+/**
+ * 分组。**按"什么时候用"排，不按"是什么类型"排**——
+ * 用户找面板时想的是「我现在要干什么」，不是「这个面板属于哪个抽象类别」。
+ *
+ * 所以：
+ *   - `曲线`/`3D`/`数值表` 从「飞行操作」挪到「数据与日志」——它们是看数据的工具，不是飞行操作
+ *   - `PID 调参` 独占「调校」——它是一整块工作，不该和校准挤在一起
+ *   - `声明式面板` 拆成「参数配置」与「机型配置」——19 个挤一个 optgroup 翻不动
+ */
+export type PanelGroup =
+  '飞行操作' | '规划与导航' | '数据与日志' | '调校' | '传感器与执行器' | '参数与机型配置' | '声明式面板';
 
 /** 分组的显示顺序（数组顺序 = 下拉里的顺序） */
 export const PANEL_GROUPS: readonly PanelGroup[] = [
   '飞行操作',
-  '传感器与调校',
-  '调试',
-  '规划与载荷',
-  '日志与备份',
+  '规划与导航',
+  '数据与日志',
+  '调校',
+  '传感器与执行器',
+  '参数与机型配置',
   '声明式面板'
 ];
 
@@ -100,7 +111,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: CameraPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '规划与载荷',
+    group: '规划与导航',
     description: '触发拍照 + 云台指向（MAVLINK_TARGETING）；配置项只读'
   },
   {
@@ -109,7 +120,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: FencePanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '规划与载荷',
+    group: '规划与导航',
     description: 'FENCE_ENABLE/TYPE/ACTION/RADIUS/ALT_MAX/MARGIN（圆形+高度，不含多边形）'
   },
   {
@@ -118,7 +129,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: AccelCalibPanel as unknown as Component<PanelProps>,
     highFrequency: true,
-    group: '传感器与调校',
+    group: '传感器与执行器',
     description: '六面引导 + 立方体姿态可视化；从 STATUSTEXT 解析飞控当前要求'
   },
   {
@@ -127,7 +138,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: CompassCalibPanel as unknown as Component<PanelProps>,
     highFrequency: true,
-    group: '传感器与调校',
+    group: '传感器与执行器',
     description: '半球轨迹图 + 8 卦限覆盖率；STATUSTEXT 解析飞控阶段'
   },
   {
@@ -136,7 +147,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: CalibPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '传感器与调校',
+    group: '传感器与执行器',
     description: '加速度计/罗盘/水平：显示是否已校准 + 触发；物理步骤必须人做'
   },
   {
@@ -145,7 +156,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: PidPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '传感器与调校',
+    group: '调校',
     description: 'Roll/Pitch/Yaw 的 P/I/D/FF/滤波，滑块范围取自 pdef，松手才写入'
   },
   {
@@ -154,7 +165,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: RcPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '传感器与调校',
+    group: '传感器与执行器',
     description: 'RC1..8 实时 PWM 与中位偏移（订阅 RC_CHANNELS，不占遥测契约）'
   },
   {
@@ -173,7 +184,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: ActuatorsPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '传感器与调校',
+    group: '传感器与执行器',
     description: 'SERVO1..32 + Relay 一起测；DO_SET_SERVO / DO_SET_RELAY'
   },
   {
@@ -182,7 +193,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: MotorTestPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '传感器与调校',
+    group: '传感器与执行器',
     description: 'A/B/C/D 单电机与顺序测试（DO_MOTOR_TEST，需勾选"桨已拆除"）'
   },
   {
@@ -201,7 +212,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: MessagesPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '飞行操作',
+    group: '数据与日志',
     description: 'STATUSTEXT（解锁失败/EKF 异常/模式切换）；不需要订阅 raw 就能收到'
   },
   {
@@ -219,7 +230,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: WizardPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '飞行操作',
+    group: '参数与机型配置',
     description: '六项装机前检查（机架/加速度计/罗盘/失效保护/飞行模式/围栏），判断依据是真实参数'
   },
   {
@@ -239,7 +250,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: { provider: 'amap-road' },
     component: MapPanel,
     highFrequency: true,
-    group: '飞行操作',
+    group: '规划与导航',
     description: '瓦片地图 + 飞机 + 轨迹 + 航点；坐标系按 provider 表处理'
   },
   {
@@ -257,7 +268,7 @@ export const PANELS: readonly PanelSpec[] = [
     },
     component: PlotPanel,
     highFrequency: true,
-    group: '飞行操作',
+    group: '数据与日志',
     description: '时序曲线：双 Y 轴、抽稀不丢尖峰、光标读数'
   },
   {
@@ -268,7 +279,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: RawPanel as unknown as Component<PanelProps>,
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
-    group: '调试',
+    group: '数据与日志',
     description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
   },
   {
@@ -277,7 +288,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: ParamBackupPanel as unknown as Component<PanelProps>,
     highFrequency: false,
-    group: '日志与备份',
+    group: '参数与机型配置',
     description: '导出/导入全量参数：先预览差异，再串行逐条写入'
   },
   {
@@ -287,7 +298,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: LogPanel as unknown as Component<PanelProps>,
     // 打开一次 3.7 MB 日志只解析 38 ms，之后是静态数据，低频
     highFrequency: false,
-    group: '日志与备份',
+    group: '数据与日志',
     description: 'DataFlash 日志：文件列表 / 消息类型 / 字段曲线（缩放平移）'
   },
   // ---- 声明式面板：每份 defs/*.json 提升成一个独立面板类型 ----
@@ -363,16 +374,9 @@ export const PANELS: readonly PanelSpec[] = [
     group: '声明式面板',
     description: '声明式面板：airspeed（defs/airspeed.json）'
   },
-  {
-    type: 'def-tuning',
-    title: '调参',
-    defaultConfig: { def: 'tuning' },
-    // 全部走同一个声明式渲染器：差异只在 defs/tuning.json
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    description: '声明式面板：tuning（defs/tuning.json）'
-  },
+  // `def-tuning` 已删除：它与 `pid` 面板完全重复（都是 ATC_RAT_* 的 P/I/D），
+  // 而且更弱——没有 FF/FLTD、没有按控制环分层、没有滑块、值还带浮点噪声
+  // （`0.10499999672`）。调参只留 `pid` 一个入口，避免「两个地方都能改同一批参数」。
   {
     type: 'def-motor-test',
     title: '电机测试(DSL)',
@@ -482,7 +486,7 @@ export const PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     component: Scene3DPanel as unknown as Component<PanelProps>,
     highFrequency: true,
-    group: '飞行操作',
+    group: '规划与导航',
     description: 'ENU 三维视图：飞机姿态/轨迹/航点/地面网格'
   },
   {
@@ -493,7 +497,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: ParamsPanel as unknown as Component<PanelProps>,
     // 5855 行虚拟滚动 + 10 Hz 轮询，低频面板
     highFrequency: false,
-    group: '调试',
+    group: '参数与机型配置',
     // 等于「全部参数」面板：不需要单独的配置面板，全量列表 + 搜索就是它
     description: '全部参数（等同于参数面板）：虚拟滚动、服务端搜索、分组'
   },
@@ -508,7 +512,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: TablePanel as unknown as Component<PanelProps>,
     // 5 Hz 的纯文本面板，允许走响应式（与 PITFALLS F2 不冲突：低频）
     highFrequency: false,
-    group: '飞行操作',
+    group: '数据与日志',
     description: '字段表（5 Hz）'
   }
 ];
