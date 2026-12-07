@@ -57,6 +57,12 @@ pub struct Hub {
     manual_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>>,
     /// GUIDED 位置目标队列（"点击飞到此处"）。同样**不排队等 ACK**，理由见 `set_guided`。
     guided_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>>>,
+    /// 最后一次识别出的飞控身份（`vehicle.info` 帧）。
+    ///
+    /// 为什么要存：AUTOPILOT_VERSION 每条链路只请求一次，而前端随时可能刷新页面
+    /// 重连。只广播不存，后连的客户端就永远看不到这行信息，只能等下次重连飞控。
+    /// 存的是**已经组装好的 JSON**：新连接直接抄走，不需要重新解析。
+    vehicle_info: std::sync::Mutex<Option<Arc<serde_json::Value>>>,
     command_seq: AtomicU64,
     /// 写入请求号分配器
     write_seq: AtomicU64,
@@ -89,6 +95,7 @@ impl Hub {
             command_tx: std::sync::Mutex::new(None),
             manual_tx: std::sync::Mutex::new(None),
             guided_tx: std::sync::Mutex::new(None),
+            vehicle_info: std::sync::Mutex::new(None),
             command_seq: AtomicU64::new(1),
             write_seq: AtomicU64::new(1),
             seq: AtomicU32::new(0),
@@ -296,6 +303,23 @@ impl Hub {
         } else {
             None
         }
+    }
+
+    /// 记录并广播一次飞控身份（`vehicle.info`，见 [`crate::vehicle_info`]）。
+    ///
+    /// 两件事一起做：存一份给后连的客户端（见字段注释），并广播给当前在线的人。
+    /// 内容由 gcsd 在收到 AUTOPILOT_VERSION 后组装——这里不解析 MAVLink。
+    pub fn set_vehicle_info(&self, frame: serde_json::Value) {
+        let text = frame.to_string();
+        *self.vehicle_info.lock().expect("vehicle_info lock") = Some(Arc::new(frame));
+        let _ = self.control.send(Arc::new(text));
+    }
+
+    /// 最后一次识别出的飞控身份；`None` = 还没收到 AUTOPILOT_VERSION。
+    ///
+    /// 给新连接用（`hello` 里带一份），前端不必等到下一次广播。
+    pub fn vehicle_info(&self) -> Option<Arc<serde_json::Value>> {
+        self.vehicle_info.lock().expect("vehicle_info lock").clone()
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {

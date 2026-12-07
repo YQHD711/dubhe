@@ -1757,6 +1757,7 @@ dependencies = [
  "logparse",
  "mav-core",
  "mission",
+ "num-traits",
  "params",
  "serde",
  "serde_json",

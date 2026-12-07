@@ -14,6 +14,7 @@ pub mod param_write;
 pub mod params_ws;
 pub mod protocol;
 pub mod replay_ctl;
+pub mod vehicle_info;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -770,12 +771,19 @@ impl RawGate {
 }
 
 async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
-    let hello = json!({
+    // 飞控身份（vehicle.info）随 hello 带一份：AUTOPILOT_VERSION 每条链路只请求一次，
+    // 只在收到时广播的话，刷新页面重连的客户端会一直看不到那行信息。
+    let mut hello = json!({
         "type": "hello",
         "proto": 1,
         "server": SERVER_ID,
         "fields": hub.field_meta(),
     });
+    if let Some(v) = hub.vehicle_info()
+        && let Some(o) = hello.as_object_mut()
+    {
+        o.insert("vehicle".into(), (*v).clone());
+    }
     if send_text(socket, &hello.to_string()).await.is_err() {
         return false;
     }
