@@ -23,7 +23,15 @@
   import { get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
   import PlaneIcon from './PlaneIcon.svelte';
-  import { parseCalText, SIDE_HINT, SIDE_LABEL, suggestNext, type CalSide } from '../../lib/calibProtocol';
+  import {
+    deviation,
+    parseCalText,
+    READY_DEG,
+    SIDE_HINT,
+    SIDE_LABEL,
+    suggestNext,
+    type CalSide
+  } from '../../lib/calibProtocol';
 
   const REFRESH_MS = 300;
 
@@ -68,53 +76,6 @@
   const F_ROLL = 1;
   const F_PITCH = 2;
   const RAD2DEG = 180 / Math.PI;
-
-  /**
-   * 每一面要求的 (roll, pitch)（度）。
-   *
-   * 用两个欧拉角而不是姿态矩阵：六面校准的目标姿态都是「某个轴竖直」，
-   * 在 roll/pitch 上就是这六个组合，比较起来直观、也不用引入四元数。
-   * **副作用**是 yaw 不参与——这是对的，校准不关心机头朝哪。
-   */
-  const FACE_TARGET: Record<number, { roll: number; pitch: number }> = {
-    1: { roll: 0, pitch: 0 }, // 水平
-    2: { roll: -90, pitch: 0 }, // 左侧朝下
-    3: { roll: 90, pitch: 0 }, // 右侧朝下
-    4: { roll: 0, pitch: 90 }, // 机头朝下
-    5: { roll: 0, pitch: -90 }, // 机头朝上
-    6: { roll: 180, pitch: 0 } // 倒扣（等价于 pitch=180，取 roll 那一支）
-  };
-
-  /** 角度归一化到 [-180, 180] */
-  function wrap180(a: number): number {
-    let x = ((((a + 180) % 360) + 360) % 360) - 180;
-    return x;
-  }
-
-  /**
-   * 当前姿态与某个目标面的**最大轴偏差**（度）。
-   *
-   * 取两轴的较大值而不是欧氏距离：用户摆的时候是两个轴各自归位，
-   * 「还差 12°」比「欧氏距离 17°」更能指导他往哪边转。
-   */
-  function deviationTo(pos: number): number {
-    const t = FACE_TARGET[pos];
-    if (t === undefined) return 999;
-    const dr = Math.abs(wrap180(curRoll - t.roll));
-    const dp = Math.abs(wrap180(curPitch - t.pitch));
-    // 倒扣那面 roll=180 与 roll=-180 等价，取小的
-    const dr2 = Math.min(dr, Math.abs(wrap180(curRoll + t.roll)));
-    return Math.max(Math.min(dr, dr2), dp);
-  }
-
-  /**
-   * 「摆好了」的阈值。
-   *
-   * 5° 的依据：加速度计校准的容差通常在 3–10°（飞控内部会做平均），
-   * 而人手摆放的重复精度大约就是 2–3°。取 5° 既能真正判定，又不会永远判不过。
-   */
-  const READY_DEG = 5;
-
   /**
    * 建议下一步摆哪一面。
    *
@@ -237,10 +198,22 @@
     //   42429 = 逐面确认（只有 ArduPilot 会发）
     // 只认 241 的话，用户点了「确认这一面」看不到任何回执，像是没生效。
     if (l !== null && (l.command === 241 || l.command === 42429)) {
-      note =
-        l.error !== ''
-          ? '失败：' + l.error
-          : '命令已' + (RESULT_NAMES[l.result] ?? String(l.result)) + ' · ' + Math.round(l.elapsedMs) + ' ms';
+      //
+      // **超时不算失败。**
+      //
+      // PX4 对 `PREFLIGHT_CALIBRATION` 经常**不回 COMMAND_ACK**，
+      // 它用 STATUSTEXT（`[cal] calibration started: ...`）告诉大家校准开始了。
+      // 把超时显示成「失败：timeout」会让用户以为没启动，从而反复点，
+      // 而实际上飞控已经在校准了——重复发 241 还可能打断它。
+      //
+      // 所以超时时改成中性提示，把用户引到上面的飞控消息。
+      if (l.error !== '' && /timeout|超时/i.test(l.error)) {
+        note = '飞控没回回执（PX4 校准通常不回 ACK）。看上方飞控消息确认是否已开始。';
+      } else if (l.error !== '') {
+        note = '失败：' + l.error;
+      } else {
+        note = '命令已' + (RESULT_NAMES[l.result] ?? String(l.result)) + ' · ' + Math.round(l.elapsedMs) + ' ms';
+      }
     }
   }
 
@@ -466,7 +439,7 @@
           PX4 下这些只是**姿态图例**（disabled），不是可点的确认按钮。
           原因见 `confirmFace` 的注释：PX4 没有逐面确认命令，要按物理安全开关。
         -->
-        {@const dev = deviationTo(f.pos)}
+        {@const dev = deviation(f.side, curRoll, curPitch)}
         {@const ready = hasSeen(F_ROLL) && dev <= READY_DEG}
         <!--
           **比 QGC 多的那一栏：「还差 N°」。**

@@ -166,3 +166,48 @@ export const SIDE_HINT: Record<CalSide, string> = {
   right: '往右翻 90°',
   flipped: '机身翻转 180°（最难摆，留到最后）'
 };
+/**
+ * 每个面的目标姿态（度）。
+ *
+ * **pitch 的符号：正 = 机头抬起**（航空/MAVLink 的通行约定，`ATTITUDE.pitch` 正值抬头）。
+ * 第一版把「机头朝下」写成 pitch:+90 是反的——用户截图里机头/机尾两项判定互换。
+ *
+ * 倒扣用 roll=180；`wrap180` 之后 +180 与 -180 是同一个姿态，由 `deviation` 处理。
+ */
+export const SIDE_TARGET: Record<CalSide, { roll: number; pitch: number }> = {
+  level: { roll: 0, pitch: 0 },
+  left: { roll: -90, pitch: 0 },
+  right: { roll: 90, pitch: 0 },
+  nose: { roll: 0, pitch: -90 }, // 机头朝下
+  tail: { roll: 0, pitch: 90 }, // 机尾朝下（机头抬起）
+  flipped: { roll: 180, pitch: 0 }
+};
+
+/** 角度归一化到 [-180, 180] */
+export function wrap180(a: number): number {
+  return ((((a + 180) % 360) + 360) % 360) - 180;
+}
+
+/**
+ * 当前姿态（度）与某个面的**最大轴偏差**（度）。
+ *
+ * 取两轴的较大值而不是欧氏距离：用户摆的时候是两个轴各自归位，
+ * 「还差 12°」比「欧氏距离 17°」更能指导他往哪边转。
+ *
+ * **只有 180° 的目标才处理「正负等价」**（倒扣时 roll=+180 与 -180 是同一姿态）。
+ * 第一版对所有目标都加了 `|curRoll + t.roll|` 这一支，结果 pos(roll=-90) 在
+ * curRoll=+90 时算出 |90 + (-90)| = 0 —— **左倾和右倾同时判「已到位」**。
+ * 90° 和 -90° 是不同姿态，不能互相抵消。
+ */
+export function deviation(side: CalSide, curRoll: number, curPitch: number): number {
+  const t = SIDE_TARGET[side];
+  const dr = Math.abs(wrap180(curRoll - t.roll));
+  const dp = Math.abs(wrap180(curPitch - t.pitch));
+  const isHalfTurn = Math.abs(t.roll) === 180 || Math.abs(t.pitch) === 180;
+  const r = isHalfTurn ? Math.min(dr, Math.abs(wrap180(curRoll + t.roll))) : dr;
+  const p = isHalfTurn ? Math.min(dp, Math.abs(wrap180(curPitch + t.pitch))) : dp;
+  return Math.max(r, p);
+}
+
+/** 「摆好了」的阈值（度）。飞控容差 3–10°，人手重复精度 2–3°，取 5 两边都不冤。 */
+export const READY_DEG = 5;
