@@ -8,6 +8,8 @@
    */
   import { onMount } from 'svelte';
   import { createHud, HUD_CONFIG_DEFAULT, type HudConfig } from '../../render/hud';
+  import { evalAlarms, fieldName, readAlarms } from '../alarms';
+  import { get, hasSeen } from '../../state/telemetry';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
 
@@ -35,7 +37,40 @@
   let hud: ReturnType<typeof createHud> | null = null;
   let unregister: (() => void) | null = null;
 
+  /**
+   * 警告求值循环。**放在面板里而不是 hud.ts**：
+   * 判断逻辑（alarms.ts）要同时被 HUD 和起飞前检查复用，
+   * 而 hud.ts 是纯绘制，不该引入 telemetry 之外的依赖。
+   */
+  let alarmTimer: number | null = null;
+  function startAlarmLoop(): void {
+    stopAlarmLoop();
+    const list = readAlarms(config);
+    if (list.length === 0) {
+      hud?.setAlarms([]);
+      return;
+    }
+    alarmTimer = window.setInterval(() => {
+      const hits = evalAlarms(list, get(), hasSeen);
+      hud?.setAlarms(
+        hits
+          .filter((h) => h.fired)
+          .map((h) => ({
+            text: h.alarm.text.trim() !== '' ? h.alarm.text : fieldName(h.alarm.fieldId) + ' ' + (h.current ?? '?'),
+            level: h.alarm.level
+          }))
+      );
+    }, 500);
+  }
+  function stopAlarmLoop(): void {
+    if (alarmTimer !== null) {
+      window.clearInterval(alarmTimer);
+      alarmTimer = null;
+    }
+  }
+
   function teardown(): void {
+    stopAlarmLoop();
     unregister?.();
     unregister = null;
     hud?.stop();
@@ -50,6 +85,7 @@
       teardown();
       hud = createHud(canvas, { config: readConfig(config) });
       hud.start();
+      startAlarmLoop();
       unregister = registerPanelFps(panelId, () => hud?.fps ?? 0);
     }
 

@@ -10,6 +10,7 @@
    */
   import { FIELDS } from '../../lib/fields';
   import { HUD_CONFIG_DEFAULT, type HudConfig } from '../../render/hud';
+  import { OP_NAMES, fieldUnit, newAlarm, readAlarms, type Alarm } from '../alarms';
 
   interface Props {
     config: Record<string, unknown>;
@@ -58,6 +59,25 @@
     const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id].slice(0, 4);
     update({ customFields: next });
   }
+
+  // ---- 自定义警告 ----
+  const alarms = $derived(readAlarms(config));
+
+  function writeAlarms(next: Alarm[]): void {
+    update({ alarms: next });
+  }
+
+  function addAlarm(): void {
+    writeAlarms([...alarms, newAlarm(alarms)]);
+  }
+
+  function patchAlarm(id: string, patch: Partial<Alarm>): void {
+    writeAlarms(alarms.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  }
+
+  function removeAlarm(id: string): void {
+    writeAlarms(alarms.filter((a) => a.id !== id));
+  }
 </script>
 
 <div class="menu" role="dialog" aria-label="HUD 显示设置">
@@ -105,6 +125,64 @@
       </button>
     {/each}
   </div>
+
+  <div class="sep"></div>
+  <div class="fh">
+    自定义警告 <span class="dim">超过阈值时在 HUD 底部变红；飞控不动手</span>
+    <button class="clear" onclick={addAlarm}>+ 添加</button>
+  </div>
+  {#if alarms.length === 0}
+    <div class="dim" style:line-height="1.6">
+      还没有警告。例如「电池电压 低于 14 V」或「振动 绝对值高于 30」。
+      <br />
+      <span class="dim">阈值因机型而异，所以这里不预置——写死的默认值一定会误报。</span>
+    </div>
+  {:else}
+    <div class="alarms">
+      {#each alarms as a (a.id)}
+        <div class="alarm">
+          <select
+            class="sel"
+            value={String(a.fieldId)}
+            onchange={(e) => patchAlarm(a.id, { fieldId: Number(e.currentTarget.value) })}
+          >
+            {#each FIELDS as f (f.id)}
+              <option value={String(f.id)}>{f.id} {f.name}</option>
+            {/each}
+          </select>
+          <select
+            class="sel op"
+            value={a.op}
+            onchange={(e) => patchAlarm(a.id, { op: e.currentTarget.value as Alarm['op'] })}
+          >
+            {#each Object.entries(OP_NAMES) as [k, label] (k)}
+              <option value={k}>{label}</option>
+            {/each}
+          </select>
+          <input
+            class="num"
+            type="text"
+            inputmode="decimal"
+            value={String(a.value)}
+            onchange={(e) => {
+              const v = Number(e.currentTarget.value);
+              if (Number.isFinite(v)) patchAlarm(a.id, { value: v });
+            }}
+          />
+          <span class="unit">{fieldUnit(a.fieldId)}</span>
+          <select
+            class="sel lv"
+            value={a.level}
+            onchange={(e) => patchAlarm(a.id, { level: e.currentTarget.value as Alarm['level'] })}
+          >
+            <option value="warn">警告</option>
+            <option value="fail">严重</option>
+          </select>
+          <button class="del" title="删除" onclick={() => removeAlarm(a.id)}>×</button>
+        </div>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -209,6 +287,54 @@
     background: #12301f;
     border-color: #1f6b43;
     color: #8ee9b0;
+  }
+  .alarms {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .alarm {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .sel,
+  .num {
+    background: #0a1218;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 10px;
+    padding: 1px 3px;
+  }
+  .sel {
+    max-width: 6.5rem;
+  }
+  .sel.op {
+    max-width: 5.5rem;
+  }
+  .sel.lv {
+    max-width: 4rem;
+  }
+  .num {
+    width: 3.6rem;
+    font-family: ui-monospace, monospace;
+  }
+  .unit {
+    font-size: 9px;
+    color: #5d7486;
+    min-width: 1.8rem;
+  }
+  .del {
+    background: none;
+    border: none;
+    color: #8aa4bb;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0 2px;
+  }
+  .del:hover {
+    color: #ff6b6b;
   }
   .chip:hover {
     border-color: #35507a;

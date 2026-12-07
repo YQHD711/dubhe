@@ -49,6 +49,8 @@ export interface HudHandle {
   readonly fps: number;
   /** 立即重排（尺寸变化时自动调用，也可手动） */
   resize(): void;
+  /** 更新已触发的自定义警告（由调用方求值后传入） */
+  setAlarms(lines: AlarmLine[]): void;
 }
 
 export interface HudOptions {
@@ -84,6 +86,17 @@ export interface HudConfig {
    * 用字段 id 而不是名字——与 PITFALLS C3 一致。
    */
   customFields: number[];
+  /**
+   * 自定义警告（threshold 型）。**由外部求值后传进来**——
+   * HUD 只管画，不负责判断（判断逻辑在 studio/alarms.ts，面板也要用同一份）。
+   */
+  alarmLines: AlarmLine[];
+}
+
+/** 一条已触发的警告，交给 HUD 画 */
+export interface AlarmLine {
+  text: string;
+  level: 'warn' | 'fail';
 }
 
 export const HUD_CONFIG_DEFAULT: HudConfig = {
@@ -96,7 +109,8 @@ export const HUD_CONFIG_DEFAULT: HudConfig = {
   statusEkf: false,
   statusVibe: false,
   statusLink: true,
-  customFields: []
+  customFields: [],
+  alarmLines: []
 };
 
 export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): HudHandle {
@@ -110,7 +124,8 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
       get fps() {
         return 0;
       },
-      resize() {}
+      resize() {},
+      setAlarms() {}
     };
   }
   // 单独再取一次：draw 是函数声明（会被提升），TS 不会把上面的 null 检查
@@ -212,6 +227,9 @@ export function createHud(canvas: HTMLCanvasElement, options: HudOptions = {}): 
     resize,
     get fps() {
       return fps;
+    },
+    setAlarms(lines: AlarmLine[]) {
+      cfg.alarmLines = lines;
     }
   };
 }
@@ -256,6 +274,8 @@ function render(
   if (cfg.centerBadge) drawCenterBadge(ctx, v, attCx, attCy, attR);
   // 底部状态文字左移一个速度带的宽度：否则会和速度带底部的垂直速度读数叠字
   drawStatusLine(ctx, v, w, h, fps, leftPad + 8, cfg);
+  // 自定义警告：压在最上面（最后画），多条时只显示最严重的一条 + 计数
+  drawAlarmBanner(ctx, w, h, cfg);
 
   // 外框：让画面边界清晰（iPad 强光下尤其重要）
   ctx.strokeStyle = COLOR_FRAME;
@@ -563,6 +583,33 @@ function drawAltTape(ctx: CanvasRenderingContext2D, v: Float32Array, x: number, 
   ctx.restore();
   ctx.strokeStyle = COLOR_FRAME;
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+
+/**
+ * 自定义警告横幅。多条命中时只显示一条（fail 优先），右边标 `+N`。
+ *
+ * 为什么不全部列出：飞行中一眼能读的信息量有限，堆五行反而没人看。
+ * 完整列表在「起飞前检查」面板里。
+ */
+function drawAlarmBanner(ctx: CanvasRenderingContext2D, w: number, h: number, cfg: HudConfig): void {
+  if (cfg.alarmLines.length === 0) return;
+  // fail 优先
+  const fail = cfg.alarmLines.filter((a) => a.level === 'fail');
+  const shown = fail.length > 0 ? fail : cfg.alarmLines;
+  const first = shown[0]!;
+  const extra = shown.length - 1;
+  const fs = Math.round(clamp(h * 0.032, 10, 14));
+  const bh = fs + 10;
+  const by = h - bh - 22;
+  const color = first.level === 'fail' ? '#ff5c5c' : '#ffb020';
+  ctx.fillStyle = first.level === 'fail' ? 'rgba(120,20,20,0.85)' : 'rgba(90,60,10,0.85)';
+  ctx.fillRect(0, by, w, bh);
+  ctx.fillStyle = color;
+  ctx.font = `600 ${fs}px ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = first.text + (extra > 0 ? '  (+' + extra + ')' : '');
+  ctx.fillText(label, w / 2, by + bh / 2);
 }
 
 /** 底部状态行。左边链路统计，中间自定义字段，右边电池/GPS/EKF/振动。 */
