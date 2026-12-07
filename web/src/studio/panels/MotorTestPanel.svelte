@@ -150,15 +150,10 @@
     {#if px4Motors.length === 0}
       <div class="warnbox">
         <b>没读到电机通道。</b>
-        这个面板从 <code>PWM_MAIN_FUNCn</code> / <code>PWM_AUX_FUNCn</code> 读出哪些通道是电机 （功能编号 101..108）。一条都没有说明：
-        参数还没拉完，或者这架飞机的输出不是 PWM（DShot 也走同一套参数，但可能未配置）。
+        参数还没拉完，或者输出通道没配置电机（<code>PWM_*_FUNCn</code> 里没有 101..108）。
       </div>
     {:else}
-      <div class="mnote">
-        电机通道读自飞控自己的配置（<code>PWM_*_FUNCn</code>），不是猜的。 点的是<strong>
-          电机序号
-        </strong>，飞控按它自己的混控映射到输出通道。
-      </div>
+      <div class="mnote">点的是<strong>电机序号</strong>，飞控按自己的混控映射到输出通道。</div>
       <div class="grid">
         {#each px4Motors as m (m.motor)}
           <button

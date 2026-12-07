@@ -229,28 +229,18 @@
     running = true;
   }
 
-  /**
-   * 确认「这一面摆好了」。
-   *
-   * ## 只有 ArduPilot 会发命令
-   *
-   * `ACCELCAL_VEHICLE_POS`(42429) 是 ArduPilot 的逐面确认命令，**PX4 不处理它**——
-   * PX4 的加速度计校准是 `commander` 自己的一套状态机，每一步要用户**按飞控上的
-   * 安全开关**（或 QGC 里的「下一步」按钮）来确认，没有对应的 MAVLink 命令。
-   *
-   * 所以 PX4 下这个按钮**不发任何东西**，只把话说明白。
-   * 发一条飞控根本不看的命令比不发更糟：界面显示「命令已接受」，
-   * 而飞机其实还在等物理按键——用户会一直等下去。
-   */
   function confirmFace(pos: number): void {
     //
-    // 两边都发 42429。
+    // **PX4 不发任何东西。**
     //
-    // 第一版在 PX4 下 `return`（理由是「PX4 不处理这条命令，要按安全开关」）。
-    // **用户指出 QGC 对 PX4 也是自动推进的**——那就是说 PX4 认得这条命令。
+    // QGC 对 PX4 的加速度计校准就是这句：`kind === "compass" ? "Rotate" : "Hold still"`
+    // ——摆到位之后界面只提示**保持不动**，飞控自己检测静止、自己确认、自己进下一面。
     //
-    // 未在真机上验证过（发下去会真的启动校准，需要拆桨 + 人在场），
-    // 但「发了没反应」比「根本不发」好：至少 QGC 的路径是通的，用户能看到回执。
+    // 这一点我错了两次：先以为要按安全开关，后来以为 PX4 认 42429。
+    // 实际是**飞控全自动**，地面站只负责显示。
+    //
+    // （ArduPilot 相反：它确实要一条逐面确认命令，见下面 42429 那条。）
+    if (px4) return;
     sendCommand(42429, { param1: pos }, '确认面 ' + pos);
   }
 
@@ -402,11 +392,7 @@
       现在两边都发；飞控不认也不会有副作用（最多回个 DENIED）。
       安全开关那条路仍然有效，界面上两条都提。
     -->
-    <div class="px4note">
-      <b>PX4：摆好这一面后点它。</b>
-      会发 <code>ACCELCAL_VEHICLE_POS</code>(42429) 告诉飞控「这一面好了」。
-      如果没反应，也可以按飞控本体上的安全开关——两条路 PX4 都认。
-    </div>
+    <div class="px4note">摆到位后<strong>保持不动</strong>，飞控会自己确认并进入下一面。</div>
   {/if}
   {#if true}
     <div class="stage">
@@ -452,8 +438,8 @@
           class="face"
           class:on={wantedSide === f.side || (wantedSide === null && suggested === f.side && running)}
           class:ready
-          disabled={busy || !running}
-          title={px4 ? SIDE_HINT[f.side] + '（PX4：摆好后按飞控安全开关）' : SIDE_HINT[f.side]}
+          disabled={busy || !running || px4}
+          title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下）'}
           onclick={() => confirmFace(f.pos)}
         >
           <!--
@@ -463,8 +449,14 @@
           <PlaneIcon pos={f.pos} size={64} active={wantedSide === f.side} />
           <span class="fl">{SIDE_LABEL[f.side]}</span>
           {#if running && hasSeen(F_ROLL)}
+            <!--
+              到位后的文案按固件分：
+                PX4        「保持不动」——飞控在等机体稳定，用户什么都不用做
+                ArduPilot  「已到位」  ——要用户点一下确认（发 42429）
+              这正是 QGC 那句 `kind === "compass" ? "Rotate" : "Hold still"` 的做法。
+            -->
             <span class="fd" class:ok={ready}>
-              {ready ? '已到位' : '差 ' + dev.toFixed(0) + '°'}
+              {ready ? (px4 ? '保持不动' : '已到位') : '差 ' + dev.toFixed(0) + '°'}
             </span>
           {/if}
         </button>
@@ -484,13 +476,8 @@
     </div>
 
     <div class="tips">
-      <strong>摆放顺序</strong>：飞控接受任意顺序，面板按「优先相邻的 90° 翻面、倒扣留最后」给建议。 PX4
-      会自己检测机体停在哪一面，<strong>不用点任何按钮</strong>； ArduPilot 需要每面确认一次（点对应按钮）。
-      <br />
-      <span class="dim">
-        <strong>SITL 上会卡在「Throttle」</strong>——ArduPilot 要求油门推到最大才进入， 而 SITL
-        没有遥控输入。真机接上接收机后这一步能过。
-      </span>
+      顺序随意，面板只管挑省力的下一个。
+      <span class="dim">SITL 上 ArduPilot 会卡在「Throttle」（需要推油门，模拟器没有遥控输入）。</span>
     </div>
   {/if}
 </div>
@@ -604,6 +591,10 @@
     /* 六面图画得比图标大，按钮要跟着长高，否则 SVG 会顶到边框 */
     min-height: 96px;
   }
+  /* PX4 下这些是纯图例（disabled），别给指针光标暗示可以点 */
+  .face:disabled {
+    cursor: default;
+  }
   .face:hover:not(:disabled) {
     background: #182838;
   }
@@ -669,12 +660,6 @@
     border-radius: 4px;
     font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
-  .px4note b {
-    color: #ffb020;
-    display: block;
-    margin-bottom: 2px;
-  }
-
   .tips {
     font-size: 10px;
     color: #8aa4bb;
@@ -683,8 +668,5 @@
     border: 1px solid #16222d;
     border-radius: 4px;
     padding: 6px 8px;
-  }
-  .tips strong {
-    color: #c9d7e2;
   }
 </style>

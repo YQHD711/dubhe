@@ -430,21 +430,10 @@
     </div>
 
     <div class="tips">
-      <strong>怎么转</strong>：先绕竖轴慢慢转一整圈（机头朝 8 个方向各停一下）， 再把机头压低、抬高各翻一遍，
-      最后左右各侧倾一次。<strong>圆盘上的轨迹铺得越开、绿色越浓，覆盖越好</strong>； 下方 8 个小格是"姿态空间 8
-      个卦限"的粗略统计（按 roll 正负 / pitch 正负 / 是否倾斜超过
-      {TILT_DEG}° 分区），全亮说明各个方向都走过一遍。
+      <strong>怎么转</strong>：先绕竖轴慢慢转一圈，再把机头压低、抬高各翻一遍，最后左右各侧倾一次。
+      远离金属与磁源（电机线、铁架、手机）。
       <br />
-      <span class="dim">
-        <strong> 如实说明 </strong>：小格全亮<strong>
-          不等于
-        </strong>飞控已经收敛——是否成功只由飞控判定，面板上方显示的飞控原话才是结论。 在
-        <code>SITL</code>
-        上做罗盘校准会真实改写飞控的传感器状态（compass offsets / 校准标志位）， 而且<strong>
-          不一定会成功
-        </strong>（模拟磁场与地面环境差异大，常报
-        <code>Calibration failed</code> 或长时间不收敛）。 想让罗盘校准可靠，请在真机上做，并且远离磁干扰源（电机线、铁架、手机）。
-      </span>
+      <span class="dim">轨迹与小格是<strong>本地面站的参考</strong>，是否成功以飞控原话为准。</span>
     </div>
   {/if}
 </div>
@@ -583,9 +572,5 @@
   }
   .tips strong {
     color: #c9d7e2;
-  }
-  .tips code {
-    font-family: ui-monospace, monospace;
-    color: #79c0ff;
   }
 </style>
