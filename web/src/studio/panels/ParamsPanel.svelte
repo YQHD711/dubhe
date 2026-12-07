@@ -27,6 +27,7 @@
     type ParamEntry
   } from '../paramsFeed';
   import { AUTOPILOT_UNKNOWN, autopilotName, isPx4, readAutopilot } from '../../lib/vehicleMode';
+  import { currentVehicleInfo } from '../../lib/vehicleInfo';
   // 这个面板不读 config/panelId（数据在 paramsFeed 单例里），不声明 $props()。
   // 与 TablePanel / RawPanel 同一处理，注册表里对组件类型做了一次断言。
 
@@ -98,12 +99,48 @@
    */
   let rawShown = $state(false);
 
+  /**
+   * 覆盖率视图：pdef 元数据与**飞控实际参数表**的匹配度。
+   *
+   * 两种来源，优先服务端：
+   *   * `params.coverage`（权威）：服务端同时握着完整 pdef 索引与飞控值快照，
+   *     两个分母它都数得准；
+   *   * 本地统计（回落）：mock 源不产那条帧，且真链路在参数还没拉到时它也发 0/0。
+   *     本地只能统计「服务端已经给过的那部分」，但在分页收齐后结论一致。
+   *
+   * 为什么需要它：仓库里的 pdef 与固件不是同一版（实测那份 pdef 4691 条、
+   * 跨版本合并，而 SITL 4.7.2 只有 1351 条、WPNAV_* 全无）。不把这件事说出来，
+   * 用户会把「没有人类名 / 没有单位」当成参数本身的属性。
+   */
+  let cov = $state({
+    fromServer: false,
+    /** 飞控实际参数条数（0 = 还没拉到，谈不上覆盖率） */
+    fw: 0,
+    matched: 0,
+    missing: 0,
+    pdefTotal: 0,
+    stale: 0,
+    ratio: 0,
+    missingSamples: [] as string[],
+    staleSamples: [] as string[]
+  });
+  /** 当前固件的一句话标识（来自 vehicle.info；没有就如实说未知） */
+  let fwLabel = $state('未知（还没收到 vehicle.info）');
+
+  /** 覆盖率低于这个比例就在面板顶部报警（0.8 —— 五分之一以上的参数没有元数据就算「明显不匹配」） */
+  const LOW_COVERAGE = 0.8;
+
   let refreshTimer = 0;
   /** rebuild 时顺手算出的"有值条数"，避免再遍历一遍 5855 条 */
   let totalWithValue = 0;
   /** 同上：有元数据的条数 / 全集条数 */
   let totalWithMeta = 0;
   let totalAll = 0;
+  /**
+   * 本地覆盖率统计（rebuild 里顺手算，不额外遍历）：
+   *   matched = 既有值又有元数据 / missing = 有值没元数据 / stale = 有元数据没值
+   */
+  let localCov = { matched: 0, missing: 0, stale: 0, missingSamples: [] as string[], staleSamples: [] as string[] };
 
   function rebuild(): void {
     const all = currentRows();
@@ -114,6 +151,12 @@
     let withValue = 0;
     let withMeta = 0;
     let counted = 0;
+    // 本地覆盖率（只在服务端没给 params.coverage 时用作回落）
+    let covMatched = 0;
+    let covMissing = 0;
+    let covStale = 0;
+    const covMissingSamples: string[] = [];
+    const covStaleSamples: string[] = [];
 
     for (let i = 0; i < all.length; i++) {
       const e = all[i];
@@ -122,6 +165,18 @@
       if (hasVal) withValue++;
       counted++;
       if (e.meta !== null) withMeta++;
+      // 覆盖率的两个方向要分开数，它们说的不是一件事：
+      //   有值没元数据 -> 只显示裸名字（新固件新增参数）；
+      //   有元数据没值 -> 列出来但写不进去（旧版残留参数）。
+      if (hasVal && e.meta !== null) {
+        covMatched++;
+      } else if (hasVal) {
+        covMissing++;
+        if (covMissingSamples.length < 5) covMissingSamples.push(e.name);
+      } else if (e.meta !== null) {
+        covStale++;
+        if (covStaleSamples.length < 5) covStaleSamples.push(e.name);
+      }
       // 分组统计要基于未过滤的全集，否则点了分组之后其他组会消失
       let g = groupMap.get(e.group);
       if (g === undefined) {
@@ -147,6 +202,13 @@
     totalWithValue = withValue;
     totalWithMeta = withMeta;
     totalAll = counted;
+    localCov = {
+      matched: covMatched,
+      missing: covMissing,
+      stale: covStale,
+      missingSamples: covMissingSamples,
+      staleSamples: covStaleSamples
+    };
     const gs = Array.from(groupMap.entries())
       .map(([name, v]) => ({
         name,
@@ -189,7 +251,11 @@
     // 固件从心跳里现读（readAutopilot 读写入端，不依赖本面板 commit 遥测）
     ap = readAutopilot();
     px4 = isPx4(ap);
+    // 固件版本走 vehicle.info（心跳里没有版本号）：面板据此说清「跟哪个版本不匹配」
+    const v = currentVehicleInfo();
+    fwLabel = v === null ? '未知（还没收到 vehicle.info）' : v.fw_name + ' ' + v.fw_version;
     rebuild();
+    refreshCoverage();
     stat = {
       ...stat,
       rowCount: rows.length,
@@ -197,6 +263,65 @@
       metaCount: totalWithMeta,
       allCount: totalAll
     };
+  }
+
+  /**
+   * 刷新覆盖率视图：服务端 `params.coverage` 优先，没有就用本地统计。
+   *
+   * 服务端的 `fw_count == 0` 表示「一个参数都还没拉到」——那不是低覆盖率，是还没有数据，
+   * 所以这时也回落到本地（本地此时同样是 0，界面不会报警，见 coverageLow）。
+   */
+  function refreshCoverage(): void {
+    const srv = paramsState.coverage;
+    if (srv !== null && srv.fw_count > 0) {
+      cov = {
+        fromServer: true,
+        fw: srv.fw_count,
+        matched: srv.matched,
+        missing: srv.missing_meta,
+        pdefTotal: srv.pdef_total,
+        stale: srv.pdef_stale,
+        ratio: srv.ratio,
+        missingSamples: srv.missing_samples,
+        staleSamples: srv.stale_samples
+      };
+      return;
+    }
+    const fw = localCov.matched + localCov.missing;
+    cov = {
+      fromServer: false,
+      fw,
+      matched: localCov.matched,
+      missing: localCov.missing,
+      pdefTotal: stat.metaCount,
+      stale: localCov.stale,
+      ratio: fw > 0 ? localCov.matched / fw : 0,
+      missingSamples: localCov.missingSamples,
+      staleSamples: localCov.staleSamples
+    };
+  }
+
+  /**
+   * 是否要显示「元数据与固件不匹配」的警告条。
+   *
+   * 三个条件缺一不可：
+   *   1. 拉取已完成 —— 拉到一半时覆盖率天然偏低，那时报警是在冤枉 pdef；
+   *   2. 不是 PX4 —— PX4 有自己的横幅（那边是「完全另一套参数体系」，不是「版本不匹配」）；
+   *   3. 已知至少一个飞控参数 —— 一个参数都没有时谈不上覆盖率。
+   */
+  function coverageLow(): boolean {
+    return !px4 && stat.stage === 'done' && cov.fw > 0 && cov.ratio < LOW_COVERAGE;
+  }
+
+  /** 覆盖率百分比（整数，界面文案用） */
+  function coveragePct(): number {
+    return Math.round(cov.ratio * 100);
+  }
+
+  /** 名字列表 → 「A / B / C 等」的一段话；没有就返回空串 */
+  function sampleText(names: string[]): string {
+    if (names.length === 0) return '';
+    return names.join(' / ') + (names.length >= 5 ? ' 等' : '');
   }
 
   onMount(() => {
@@ -383,6 +508,42 @@
   </div>
 
   <!--
+    元数据与固件不匹配的警告条（**如实告知，不假装修好了**）。
+
+    为什么必须有：仓库里的 pdef 与飞控固件不是同一版。旧固件有、新固件没有的参数
+    会照常列出来但写不进去；新固件新增的参数只有裸名字。用户看得见这两件事，
+    但不知道原因，就会以为「参数本来就是这样」或者「面板坏了」。
+
+    为什么用醒目的底色而不是一行小灰字：这是「数据不完整」而不是「正在加载」，
+    不该被当成会自己消失的临时状态。
+
+    为什么阈值是 80%：低于这个比例时「没有人类名/单位」已经是列表里的常态，
+    而不是零星几个边角参数 —— 那才是需要解释的情况。
+  -->
+  {#if coverageLow()}
+    <div class="nometa cov">
+      <b>参数元数据与固件不匹配：覆盖 {cov.matched} / {cov.fw} 个参数（{coveragePct()}%）</b>
+      <span>
+        当前固件 <b>{fwLabel}</b>。pdef 里共 {cov.pdefTotal} 条，其中飞控上<b>不存在</b>的有 {cov.stale} 条{#if cov.staleSamples.length > 0}（如
+          <code>{sampleText(cov.staleSamples)}</code>）{/if}；飞控上有、pdef 里<b>没有</b>的有 {cov.missing} 条{#if cov.missingSamples.length > 0}（如
+          <code>{sampleText(cov.missingSamples)}</code>）{/if}。
+      </span>
+      <span>
+        <b>可能原因</b>：仓库里的 <code>data/apm.pdef.xml</code> 是这个固件的<b>旧版</b>参数文档。它由 Mission Planner
+        转出，里面既有 <code>PSC_POSXY_P</code> / <code>WPNAV_SPEED</code> 这类已被移除的旧名，也有
+        <code>PSC_NE_*</code> 这类新名，而飞控只认其中一部分 —— 这不是这一份文件能对齐的，本机也造不出新固件的 pdef。
+      </span>
+      <span>
+        <b>影响</b>：缺元数据的那 {cov.missing} 个参数没有人类名、单位、取值范围和枚举，列表里只显示裸名字；<b>
+          但参数本身是有效的，可以正常读写
+        </b>。反过来，pdef 里多出来的 {cov.stale} 条旧参数在飞控上并不存在，写进去会被飞控拒绝 —— 点上面的「只显示有值」可以把它们先隐藏。
+      </span>
+      {#if !cov.fromServer}
+        <span class="dim">（这些数字是面板本地统计的：服务端未提供 params.coverage）</span>
+      {/if}
+    </div>
+  {/if}
+  <!--
     接 PX4 时的如实说明。
     仓库里只有 data/apm.pdef.xml（ArduPilot 的 pdef）。PX4 的参数名
     （EKF2_* / BAT1_* / SYS_AUTOSTART / MAV_PROTO_VER）与它**完全不重叠**，
@@ -417,6 +578,12 @@
       有元数据 <b>{stat.metaCount}</b>{#if stat.allCount > 0}
         / {stat.allCount}{/if}
     </span>
+    <!-- 覆盖率常态也显示：数字本身是客观证据，不必等到报警线以下才给出来 -->
+    {#if cov.fw > 0}
+      <span class:warn={coverageLow()} title="pdef 里能查到元数据的飞控参数 / 飞控实际参数总数">
+        覆盖率 <b>{coveragePct()}%</b>（{cov.matched}/{cov.fw}）
+      </span>
+    {/if}
     <span>值 {stat.valuesChunks}/{stat.valuesChunkCount || 0} 帧</span>
     <span>首屏可交互 <b>{stat.firstInteractiveMs} ms</b></span>
     <span>全部 meta <b>{stat.allMetaMs} ms</b></span>
@@ -634,8 +801,10 @@
     color: #ffb020;
   }
   /*
-     * PX4 缺元数据的警告条。**故意用醒目的底色而不是一行小灰字**：
-     * 这个面板在 PX4 下的默认状态就是"没有元数据"，
+     * 「元数据不完整」的警告条，两处共用：
+     *   * PX4：仓库里根本没有 PX4 的 pdef（0 条能对上）；
+     *   * `.cov`：pdef 与固件不是同一版（覆盖率低，见 coverageLow）。
+     * **故意用醒目的底色而不是一行小灰字**：这两种都是面板的**默认状态**，
      * 用户必须一眼知道缺什么，而不是以为面板还没加载完。
      */
   .nometa {

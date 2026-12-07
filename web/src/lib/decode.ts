@@ -393,6 +393,40 @@ export interface ParamsValuesFrame {
   items: { name: string; value: number; type: number; index: number; count: number }[];
 }
 
+/**
+ * pdef 元数据与飞控实际参数表的匹配度（服务端 `crates/server/src/params_ws.rs` 的 `coverage_frame`）。
+ *
+ * 为什么需要它：仓库里的 `data/apm.pdef.xml` 与飞控固件**不是同一版**。
+ * 实测那份 pdef 是一份跨版本合并的文档（4691 条，同时含 `PSC_POSXY_P` 与 `PSC_NE_POS_P`、
+ * `WPNAV_*` 与 `LOIT_*`），而 SITL ArduCopter 4.7.2 只有 1351 条参数、`WPNAV_*` 一条都没有。
+ * 于是参数面板上会出现两种「没有元数据」的参数：
+ *
+ *   * `missing_*`：飞控有、pdef 没有 -> 只有裸名字（没有人类名/单位/范围/枚举）；
+ *   * `pdef_stale`：pdef 有、飞控没有 -> 列得出来但写不进去（飞控不认这个名字）。
+ *
+ * **这不是靠猜能补上的东西**（要重新生成官方 pdef），所以后端只报观测值，
+ * 前端据此如实提示覆盖率，绝不把「缺元数据」说成「参数无效」。
+ */
+export interface ParamsCoverageFrame {
+  type: 'params.coverage';
+  /** 飞控实际参数条数；0 表示还没拉到任何参数（此时 `ratio` 无意义） */
+  fw_count: number;
+  /** 其中在 pdef 里查得到元数据的条数 */
+  matched: number;
+  /** 飞控有、pdef 没有的条数 */
+  missing_meta: number;
+  /** pdef 元数据总条数 */
+  pdef_total: number;
+  /** pdef 有、飞控没有的条数（旧版残留） */
+  pdef_stale: number;
+  /** `matched / fw_count`，0..1 */
+  ratio: number;
+  /** 缺元数据的参数名样例（≤5 个） */
+  missing_samples: string[];
+  /** 旧版残留的参数名样例（≤5 个） */
+  stale_samples: string[];
+}
+
 export interface ParamsErrorFrame {
   type: 'params.error';
   code: string;
@@ -568,6 +602,7 @@ export type ControlFrame =
   | ReplayStateFrame
   | ReplayProgressFrame
   | ParamsProgressFrame
+  | ParamsCoverageFrame
   | ParamsMetaFrame
   | ParamsValuesFrame
   | ParamsErrorFrame
@@ -816,6 +851,21 @@ export function parseControlFrame(text: string): ControlFrame | null {
         });
       }
       return { type: 'params.values', chunk: num(o, 'chunk', 0), chunks: num(o, 'chunks', 1), items };
+    }
+    case 'params.coverage': {
+      const strs = (v: unknown): string[] =>
+        Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+      return {
+        type: 'params.coverage',
+        fw_count: num(o, 'fw_count', 0),
+        matched: num(o, 'matched', 0),
+        missing_meta: num(o, 'missing_meta', 0),
+        pdef_total: num(o, 'pdef_total', 0),
+        pdef_stale: num(o, 'pdef_stale', 0),
+        ratio: num(o, 'ratio', 0),
+        missing_samples: strs(o.missing_samples),
+        stale_samples: strs(o.stale_samples)
+      };
     }
     case 'params.error':
       return { type: 'params.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };

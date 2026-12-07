@@ -17,6 +17,7 @@ import {
   type ControlFrame,
   type ParamsAckFrame,
   type ParamMetaItem,
+  type ParamsCoverageFrame,
   type ParamsMetaFrame,
   type ParamsProgressFrame,
   type ParamsValuesFrame
@@ -56,7 +57,16 @@ export const paramsState = {
   /** 最近一次服务端搜索返回的总页数（每页 ≤ limit） */
   searchPages: 0,
   searchQuery: '',
-  lastError: ''
+  lastError: '',
+  /**
+   * 服务端算的 pdef 匹配度（`params.coverage`）；`null` = 还没收到过。
+   *
+   * 为什么不在这里自己算：覆盖率要两个分母（飞控实际参数条数、pdef 条数），
+   * 而客户端只有服务端**给过的那部分**元数据（`params.list` 分页）与值。
+   * 服务端手上同时有完整索引和值快照，由它算才是权威口径。
+   * mock 源不产这条帧，那时面板回落到本地统计（见 ParamsPanel 的 coverageOf）。
+   */
+  coverage: null as ParamsCoverageFrame | null
 };
 
 const byName = new Map<string, ParamEntry>();
@@ -175,6 +185,10 @@ export function ingestValues(frame: ParamsValuesFrame): void {
     const entry = upsert(item.name);
     entry.value = item.value;
   }
+}
+
+export function ingestCoverage(frame: ParamsCoverageFrame): void {
+  paramsState.coverage = frame;
 }
 
 export function noteParamsError(code: string, message: string): void {
@@ -326,6 +340,9 @@ export function ingestParamsFrame(frame: ControlFrame): boolean {
     case 'params.values':
       ingestValues(frame);
       return true;
+    case 'params.coverage':
+      ingestCoverage(frame);
+      return true;
     case 'params.error':
       noteParamsError(frame.code, frame.message);
       return true;
@@ -374,6 +391,8 @@ export function requestList(): void {
   paramsState.lastMetaAt = 0;
   paramsState.firstValuesAt = 0;
   paramsState.metaPages = 0;
+  // 重新拉取时旧覆盖率作废：参数表可能已经换了（换飞控 / 固件升级后的重连）
+  paramsState.coverage = null;
   source?.requestList();
 }
 

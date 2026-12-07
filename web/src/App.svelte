@@ -48,6 +48,8 @@
   } from './studio/replay';
   import { stats } from './state/telemetry';
   import type { ControlFrame, VehicleInfoFrame } from './lib/decode';
+  // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
+  import { noteVehicleInfo } from './lib/vehicleInfo';
 
   type Source = 'url' | 'storage' | 'preset';
 
@@ -366,7 +368,10 @@
             ui.proto = frame.proto;
             // hello 里可能带一份 vehicle：那条消息每条链路只请求一次，
             // 不在这里恢复的话刷新页面后状态栏就空了
-            if (frame.vehicle !== undefined) ui.vehicle = frame.vehicle;
+            if (frame.vehicle !== undefined) {
+              ui.vehicle = frame.vehicle;
+              noteVehicleInfo(frame.vehicle);
+            }
           } else if (frame.type === 'status') {
             noteEndpoint(frame.endpoint);
             ui.endpoint = frame.endpoint;
@@ -381,6 +386,7 @@
             }
           } else if (frame.type === 'vehicle.info') {
             ui.vehicle = frame;
+            noteVehicleInfo(frame);
           } else if (frame.type === 'guided.ack') {
             ingestGuidedAck(frame);
           } else if (frame.type === 'guided.error') {
