@@ -23,26 +23,44 @@
   import { get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
   import PlaneIcon from './PlaneIcon.svelte';
+  import { parseCalText, SIDE_HINT, SIDE_LABEL, suggestNext, type CalSide } from '../../lib/calibProtocol';
 
   const REFRESH_MS = 300;
 
-  /** 六个面：与 ArduPilot 的 ACCELCAL_VEHICLE_POS 顺序一致（1..6） */
-  const FACES = [
-    { pos: 1, label: '水平朝上', icon: '⬒', hint: '机头朝前、机身水平' },
-    { pos: 2, label: '左侧朝下', icon: '◧', hint: '往左翻 90°' },
-    { pos: 3, label: '右侧朝下', icon: '◨', hint: '往右翻 90°' },
-    { pos: 4, label: '机头朝下', icon: '⬓', hint: '机头压低 90°' },
-    { pos: 5, label: '机头朝上', icon: '⬒', hint: '机头抬高 90°' },
-    { pos: 6, label: '倒扣', icon: '◩', hint: '机身翻转 180°' }
-  ] as const;
+  /**
+   * 六个面。**命名与顺序照 QGC**（`PX4SensorsOrientation.js` 的 `sideIds`）。
+   *
+   * 不用 1..6 的数字：数字看不出是哪一面，而 `level/nose/left/tail/right/flipped`
+   * 一眼能对上 UI 上的标签，也直接对应飞控日志里的 `down/up/left/right/front/back`。
+   *
+   * `pos` 是 `PlaneIcon` 的姿态编号（1..6，与 `ACCELCAL_VEHICLE_POS` 一致），
+   * 只用于画图；**校准本身不按这个顺序走**——飞控接受任意顺序。
+   */
+  const FACES: { side: CalSide; pos: number }[] = [
+    { side: 'level', pos: 1 },
+    { side: 'nose', pos: 4 },
+    { side: 'left', pos: 2 },
+    { side: 'tail', pos: 5 },
+    { side: 'right', pos: 3 },
+    { side: 'flipped', pos: 6 }
+  ];
 
   let running = $state(false);
   /** 飞控最近一次说的与校准有关的话 */
   let lastFcText = $state('');
   /** 从飞控文本推断出的当前阶段 */
   let stage = $state<'idle' | 'wait-throttle' | 'placing' | 'done' | 'failed'>('idle');
-  /** 飞控要求的当前面（null = 没说） */
-  let wantedPos = $state<number | null>(null);
+  /**
+   * 飞控正在等的面（null = 没说 / 不在校准中）。
+   *
+   * 来源是 `[cal] <side> orientation detected` 这条日志——**不是我们猜的**，
+   * 飞控检测到机体停在哪一面就报哪一面。
+   */
+  let wantedSide = $state<CalSide | null>(null);
+  /** 已完成的面（来自 `[cal] <side> side done`） */
+  let doneSides = $state<CalSide[]>([]);
+  /** PX4 报的进度百分比（`[cal] progress <N>`） */
+  let progress = $state(0);
   /** 当前姿态（度）。用来算「离目标面还差多少」 */
   let curRoll = $state(0);
   let curPitch = $state(0);
@@ -96,6 +114,19 @@
    * 而人手摆放的重复精度大约就是 2–3°。取 5° 既能真正判定，又不会永远判不过。
    */
   const READY_DEG = 5;
+
+  /**
+   * 建议下一步摆哪一面。
+   *
+   * **飞控接受任意顺序**（QGC 源码注释原话：`The firmware accepts the sides in any order`），
+   * 所以我们只是在替用户挑一个省力的顺序：优先相邻的 90° 翻面，倒扣留最后。
+   *
+   * 飞控已经说了当前面时用它；没说就用这个建议。
+   */
+  const suggested = $derived(suggestNext(wantedSide, doneSides));
+
+  /** 全部六面做完 */
+  const allDone = $derived(doneSides.length >= 6);
   let busy = $state(false);
   let note = $state('');
   /**
@@ -124,28 +155,63 @@
    * 这套判据是**从实测消息里归纳的**，不是抄文档——
    * 不同版本措辞可能不同，所以用宽松匹配。
    */
+  /**
+   * 处理一条飞控文本。
+   *
+   * ## 两条来源
+   *
+   * **PX4 走 `[cal]` 结构化日志**（`parseCalText`）——它把每一步都说清楚了：
+   * ```
+   * [cal] calibration started: 2 accel
+   * [cal] down orientation detected          <- 飞控检测到机体停在这一面
+   * [cal] down side done, rotate to a different side
+   * [cal] progress <42>
+   * ```
+   * **PX4 不需要地面站点「下一步」**——它自己检测静止就算到位。
+   * 之前我以为要发 42429，那是把 ArduPilot 的做法套过去了。
+   *
+   * **ArduPilot 走自由文本**，措辞随版本变，只能按关键词兜（它要 GCS 发 COMMAND_ACK 才推进）。
+   */
   function inferStage(text: string): void {
     const t = text.toLowerCase();
     lastFcText = text;
+
+    // ---- PX4 的结构化日志 ----
+    const ev = parseCalText(text);
+    switch (ev.kind) {
+      case 'started':
+        stage = 'placing';
+        wantedSide = null;
+        doneSides = [];
+        progress = 0;
+        return;
+      case 'side-begin':
+        stage = 'placing';
+        wantedSide = ev.side;
+        return;
+      case 'side-done':
+        if (!doneSides.includes(ev.side)) doneSides = [...doneSides, ev.side];
+        wantedSide = null;
+        return;
+      case 'progress':
+        progress = ev.percent;
+        return;
+      case 'none':
+        break;
+    }
+
+    // ---- 通用（含 ArduPilot 的自由文本）----
     if (t.includes('calibration successful') || t.includes('calibration done')) {
       stage = 'done';
-      wantedPos = null;
+      wantedSide = null;
+      progress = 100;
     } else if (t.includes('calibration failed')) {
       stage = 'failed';
-      wantedPos = null;
+      wantedSide = null;
     } else if (t === 'throttle' || t.includes('raise throttle') || t.includes('throttle to max')) {
       stage = 'wait-throttle';
-      wantedPos = null;
-    } else if (t.includes('place vehicle') || t.includes('level') || t.includes('side') || t.includes('nose')) {
-      stage = 'placing';
-      // 从文本里猜哪一面（只用关键词，不依赖固定措辞）
-      if (t.includes('level')) wantedPos = 1;
-      else if (t.includes('left')) wantedPos = 2;
-      else if (t.includes('right')) wantedPos = 3;
-      else if (t.includes('nose down')) wantedPos = 4;
-      else if (t.includes('nose up')) wantedPos = 5;
-      else if (t.includes('upside down') || t.includes('back')) wantedPos = 6;
-    } else if (t.includes('starting calibration')) {
+      wantedSide = null;
+    } else if (t.includes('place vehicle') || t.includes('holding level') || t.includes('starting calibration')) {
       stage = 'placing';
     }
   }
@@ -186,7 +252,7 @@
     // 真机实测（PX4 1.18）：发 `241 param6=1` 被接受（result=0）。
     sendCommand(241, px4 ? { param6: 1 } : { param5: 1 }, '加速度计校准');
     stage = 'placing';
-    wantedPos = null;
+    wantedSide = null;
     running = true;
   }
 
@@ -387,6 +453,13 @@
 
     <canvas bind:this={canvas} class="cube"></canvas>
 
+    {#if progress > 0}
+      <div class="prog">
+        <div class="pbar"><div class="pfill" style="width: {progress}%"></div></div>
+        <span>{progress}%</span>
+      </div>
+    {/if}
+
     <div class="faces">
       {#each FACES as f (f.pos)}
         <!--
@@ -404,18 +477,18 @@
         -->
         <button
           class="face"
-          class:on={wantedPos === f.pos}
+          class:on={wantedSide === f.side || (wantedSide === null && suggested === f.side && running)}
           class:ready
           disabled={busy || !running}
-          title={px4 ? f.hint + '（PX4：摆好后按飞控安全开关）' : f.hint}
+          title={px4 ? SIDE_HINT[f.side] + '（PX4：摆好后按飞控安全开关）' : SIDE_HINT[f.side]}
           onclick={() => confirmFace(f.pos)}
         >
           <!--
             画飞机本身而不是抽象符号：QGC 就是这么做的，用户一眼能对上手里的机器。
-            `f.pos` 决定姿态，`wantedPos === f.pos` 时高亮机头三角形。
+            `f.pos` 决定姿态，`wantedSide === f.side` 时高亮机头三角形。
           -->
-          <PlaneIcon pos={f.pos} size={64} active={wantedPos === f.pos} />
-          <span class="fl">{f.label}</span>
+          <PlaneIcon pos={f.pos} size={64} active={wantedSide === f.side} />
+          <span class="fl">{SIDE_LABEL[f.side]}</span>
           {#if running && hasSeen(F_ROLL)}
             <span class="fd" class:ok={ready}>
               {ready ? '已到位' : '差 ' + dev.toFixed(0) + '°'}
@@ -425,14 +498,21 @@
       {/each}
     </div>
 
+    {#if running}
+      <div class="count" class:done={allDone}>
+        已完成 <b>{doneSides.length}</b> / 6
+        {#if allDone}· 六面都摆过了，等飞控确认{/if}
+      </div>
+    {/if}
+
     <div class="actions">
       <button class="big" disabled={busy} onclick={start}>开始校准</button>
       {#if note !== ''}<span class="note">{note}</span>{/if}
     </div>
 
     <div class="tips">
-      <strong>六面顺序</strong>：水平 → 左 → 右 → 机头下 → 机头上 → 倒扣。 每摆好一面点一次对应按钮（我按你点的发
-      <code>ACCELCAL_VEHICLE_POS</code>）； 飞控会回一句提示，面板上方会显示它的原话。
+      <strong>摆放顺序</strong>：飞控接受任意顺序，面板按「优先相邻的 90° 翻面、倒扣留最后」给建议。 PX4
+      会自己检测机体停在哪一面，<strong>不用点任何按钮</strong>； ArduPilot 需要每面确认一次（点对应按钮）。
       <br />
       <span class="dim">
         <strong>SITL 上会卡在「Throttle」</strong>——ArduPilot 要求油门推到最大才进入， 而 SITL
@@ -496,6 +576,40 @@
     background: #070c11;
     border: 1px solid #16222d;
     border-radius: 4px;
+  }
+  /* PX4 的 `[cal] progress <N>` */
+  .count {
+    font-size: 10px;
+    color: #8aa4bb;
+  }
+  .count b {
+    color: #c9d7e2;
+    font-family: ui-monospace, monospace;
+  }
+  .count.done {
+    color: #35d07f;
+  }
+  .count.done b {
+    color: #35d07f;
+  }
+  .prog {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10px;
+    color: #8aa4bb;
+  }
+  .pbar {
+    flex: 1;
+    height: 6px;
+    background: #12202c;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .pfill {
+    height: 100%;
+    background: #35d07f;
+    transition: width 0.2s;
   }
   .faces {
     display: grid;
@@ -599,9 +713,5 @@
   }
   .tips strong {
     color: #c9d7e2;
-  }
-  .tips code {
-    font-family: ui-monospace, monospace;
-    color: #79c0ff;
   }
 </style>
