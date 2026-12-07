@@ -95,6 +95,45 @@
     { label: '串口 COM3 57600', source: 'serial:COM3:57600' },
     { label: '串口 COM7 115200', source: 'serial:COM7:115200' }
   ];
+
+  /**
+   * 用户自己加过的数据源（持久化到 localStorage）。
+   *
+   * 与 `LINK_PRESETS` 分开：那五个是内置的、**不能删**（删了下次还得手打），
+   * 这里的是用户在现场临时加的（比如某个固定的机载 IP）。
+   */
+  const LINK_CUSTOM_KEY = 'rgcs.links.custom';
+  let linkCustom: string[] = $state(loadCustomLinks());
+
+  function loadCustomLinks(): string[] {
+    try {
+      const raw = localStorage.getItem(LINK_CUSTOM_KEY);
+      if (raw === null) return [];
+      const arr: unknown = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr.filter((x): x is string => typeof x === 'string').slice(0, 20);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCustomLinks(next: string[]): void {
+    linkCustom = next;
+    try {
+      localStorage.setItem(LINK_CUSTOM_KEY, JSON.stringify(next));
+    } catch {
+      /* 存不下（隐私模式/配额满）不影响本次会话 */
+    }
+  }
+
+  /** 切换成功后把该数据源记进自定义列表（去重，最多 20 条） */
+  function rememberLink(source: string): void {
+    const s = source.trim();
+    if (s === '') return;
+    if (LINK_PRESETS.some((p) => p.source === s)) return;
+    if (linkCustom.includes(s)) return;
+    saveCustomLinks([s, ...linkCustom].slice(0, 20));
+  }
   let linkOpen = $state(false);
   let linkDraft = $state('');
   /** 切换请求提交后的短暂反馈 */
@@ -111,7 +150,11 @@
     if (s === '') return;
     const ok = controlSink?.(JSON.stringify({ type: 'link.connect', source: s })) ?? false;
     linkNote = ok ? '已提交：' + s : '没有可用的连接，无法提交切换';
-    if (ok) linkOpen = false;
+    if (ok) {
+      // 成功提交后记进自定义列表 —— 用户下次不用再手打
+      rememberLink(s);
+      linkOpen = false;
+    }
   }
 
   const LINK_LABEL: Record<LinkUiState, string> = {
@@ -438,12 +481,34 @@
     {/if}
     {#if linkOpen}
       <div class="linkpop">
-        <div class="lph">切换数据源</div>
+        <div class="lph">
+          切换数据源
+          {#if ui.endpoint}<span class="cur">当前：{ui.endpoint}</span>{/if}
+        </div>
         {#each LINK_PRESETS as p (p.source)}
-          <button class="lp" onclick={() => switchLink(p.source)}>
-            {p.label}<span class="dim">{p.source}</span>
-          </button>
+          <div class="lprow" class:iscur={ui.endpoint === p.source}>
+            <button class="lp" onclick={() => switchLink(p.source)}>
+              {p.label}<span class="dim">{p.source}</span>
+            </button>
+          </div>
         {/each}
+        {#if linkCustom.length > 0}
+          <div class="lpsep">自定义（可删除）</div>
+          {#each linkCustom as s (s)}
+            <div class="lprow" class:iscur={ui.endpoint === s}>
+              <button class="lp" onclick={() => switchLink(s)}>
+                {s}<span class="dim"></span>
+              </button>
+              <button
+                class="lpx"
+                title="从列表移除（不影响当前连接）"
+                onclick={() => saveCustomLinks(linkCustom.filter((x) => x !== s))}
+              >
+                ×
+              </button>
+            </div>
+          {/each}
+        {/if}
         <div class="lprow">
           <input
             class="lpin"
@@ -577,6 +642,43 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .lph {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .cur {
+    margin-left: auto;
+    font-size: 10px;
+    color: #35d07f;
+    font-family: ui-monospace, monospace;
+  }
+  .lpsep {
+    font-size: 10px;
+    color: #5d7486;
+    margin: 6px 0 2px;
+    padding-top: 5px;
+    border-top: 1px solid #16222d;
+  }
+  .lprow.iscur .lp {
+    border-color: #1f6b43;
+    background: #0e1f17;
+  }
+  .lprow.iscur .lp::before {
+    content: '● ';
+    color: #35d07f;
+  }
+  .lpx {
+    background: none;
+    border: none;
+    color: #5d7486;
+    cursor: pointer;
+    font-size: 13px;
+    padding: 0 4px;
+  }
+  .lpx:hover {
+    color: #ff6b6b;
   }
   .lph {
     font-size: 11px;

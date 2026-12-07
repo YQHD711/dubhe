@@ -533,6 +533,15 @@ async fn pump(
     let mut command_rx: Option<tokio::sync::mpsc::Receiver<server::command_cmd::CommandCmd>> =
         Some(crx);
 
+    // ---- 手动控制（虚拟摇杆）----
+    // 与命令队列分开：手动控制是**高频无回执**的流，塞进命令队列会把队列打满。
+    // 容量 2 就够了：满了丢当前帧，50 ms 后下一帧就到——积压反而让摇杆有延迟。
+    let (mtx_manual, mrx_manual) = tokio::sync::mpsc::channel::<server::manual_cmd::ManualInput>(2);
+    hub.set_manual(mtx_manual);
+    let mut manual_rx: Option<tokio::sync::mpsc::Receiver<server::manual_cmd::ManualInput>> =
+        Some(mrx_manual);
+    let manual_sender = session.sender();
+
     // ---- 任务下载（阶段 3）----
     // 命令来自 server（mission.download / mission.current），状态机在 mission crate。
     let (mtx, mrx) = tokio::sync::mpsc::channel::<server::mission_cmd::MissionCmd>(4);
@@ -676,6 +685,23 @@ async fn pump(
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
+            }
+            // ---- 手动控制（虚拟摇杆）----
+            // **不 await 回执**：MANUAL_CONTROL 是流式输入，飞控不回 ACK。
+            // 发不出去就丢（sender.try_send 失败返回 false，这里不处理——
+            // 下一帧 50 ms 后就来，记一条日志反而会刷屏）。
+            input = async { manual_rx.as_mut().expect("checked").recv().await }, if manual_rx.is_some() => {
+                let Some(input) = input else { continue };
+                let _ = manual_sender.try_send(mav_core::MavMessage::MANUAL_CONTROL(
+                    mav_core::mavlink::dialects::ardupilotmega::MANUAL_CONTROL_DATA {
+                        target: 1,
+                        x: input.x as i16,
+                        y: input.y as i16,
+                        z: input.z as i16,
+                        r: input.r as i16,
+                        buttons: 0,
+                    },
+                ));
             }
             // ---- 通用命令（proto/command.md）----
             cmd = async { command_rx.as_mut().expect("checked").recv().await }, if command_rx.is_some() => {

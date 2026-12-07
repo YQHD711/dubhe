@@ -7,6 +7,7 @@
 pub mod command_cmd;
 pub mod hub;
 pub mod log_ws;
+pub mod manual_cmd;
 pub mod mission_cmd;
 pub mod param_write;
 pub mod params_ws;
@@ -468,6 +469,34 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                                      "position_s": ctl.position().await as f64 / 1e9,
                                                      "rate": applied});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
+                            // ---- 手动控制（虚拟摇杆）----
+                            // **高频、无回执**：不排队、不回 ack。前端 20 Hz 发，
+                            // 丢一帧无所谓（50 ms 后下一帧就来）。
+                            "manual.control" => {
+                                if !authed { continue }
+                                // 安全：只在已解锁时接受手动输入。
+                                // 未解锁时满舵输入会让飞控在解锁瞬间直接翻——
+                                // 这不是"用户自己负责"的事，是地面站该拦的。
+                                if !st.hub.is_armed().await {
+                                    let out = json!({"type":"manual.error","code":"not_armed",
+                                        "message":"未解锁，手动控制已忽略"});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    continue;
+                                }
+                                match crate::manual_cmd::validate(&v) {
+                                    Ok(input) => {
+                                        if let Err(code) = st.hub.submit_manual(input) {
+                                            let out = json!({"type":"manual.error","code":code,
+                                                "message":"当前数据源不支持手动控制"});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        let out = json!({"type":"manual.error","code":"forbidden","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    }
                                 }
                             }
                             // ---- 通用命令（阶段 3，proto/command.md）----

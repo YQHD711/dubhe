@@ -54,6 +54,7 @@ pub struct Hub {
     mission_tx: std::sync::Mutex<Option<crate::mission_cmd::MissionTx>>,
     /// 通用命令队列（proto/command.md）
     command_tx: std::sync::Mutex<Option<crate::command_cmd::CommandTx>>,
+    manual_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>>,
     command_seq: AtomicU64,
     /// 写入请求号分配器
     write_seq: AtomicU64,
@@ -84,6 +85,7 @@ impl Hub {
             write_tx: std::sync::Mutex::new(None),
             mission_tx: std::sync::Mutex::new(None),
             command_tx: std::sync::Mutex::new(None),
+            manual_tx: std::sync::Mutex::new(None),
             command_seq: AtomicU64::new(1),
             write_seq: AtomicU64::new(1),
             seq: AtomicU32::new(0),
@@ -182,6 +184,26 @@ impl Hub {
         Ok(id)
     }
 
+    /// 手动控制通道。**刻意与 command_tx 分开**：
+    ///
+    /// `COMMAND_LONG` 是排队 + 等 ACK 的（一次一条），
+    /// 而 `MANUAL_CONTROL` 是**高频无回执**的流（20 Hz，丢一帧无所谓）。
+    /// 塞进命令队列会把队列打满，导致用户的解锁/切模式命令全被拒。
+    pub fn set_manual(&self, tx: tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>) {
+        *self.manual_tx.lock().expect("manual_tx lock") = Some(tx);
+    }
+
+    /// 提交一帧手动控制。**不排队**：满了就丢当前帧（下一帧 50 ms 后就来）。
+    pub fn submit_manual(&self, input: crate::manual_cmd::ManualInput) -> Result<(), String> {
+        let tx = self.manual_tx.lock().expect("manual_tx lock").clone();
+        let Some(tx) = tx else {
+            return Err("not_supported".into());
+        };
+        // try_send 失败就丢：手动控制不能阻塞，也不能积压（积压会让摇杆动作延迟）
+        let _ = tx.try_send(input);
+        Ok(())
+    }
+
     pub fn set_command(&self, tx: crate::command_cmd::CommandTx) {
         *self.command_tx.lock().expect("command_tx lock") = Some(tx);
     }
@@ -220,6 +242,16 @@ impl Hub {
             tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
             tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
         })
+    }
+
+    ///
+    /// 当前是否已解锁。
+    ///
+    /// 从**最新一帧遥测**里读（字段 36 = armed），不使用 `latest()` 之外的推导——
+    /// 摇杆每 50 ms 调一次，不能再加锁读更多东西。
+    pub async fn is_armed(&self) -> bool {
+        let g = self.state.lock().await;
+        g.is_valid(36) && g.value(36) > 0.5
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {
