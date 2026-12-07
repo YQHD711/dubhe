@@ -26,6 +26,7 @@
     requestSearch,
     type ParamEntry
   } from '../paramsFeed';
+  import { AUTOPILOT_UNKNOWN, autopilotName, isPx4, readAutopilot } from '../../lib/vehicleMode';
   // 这个面板不读 config/panelId（数据在 paramsFeed 单例里），不声明 $props()。
   // 与 TablePanel / RawPanel 同一处理，注册表里对组件类型做了一次断言。
 
@@ -78,12 +79,31 @@
     searchMs: 0,
     searchPages: 0,
     rowCount: 0,
-    withValueCount: 0
+    withValueCount: 0,
+    /** 全集里**有元数据**的条数。PX4 接进来时这个数会是 0 —— 那是面板要说的事 */
+    metaCount: 0,
+    /** 全集条数（未过滤） */
+    allCount: 0
   });
+
+  /** 当前固件（HEARTBEAT.autopilot）。-1 = 还没收到心跳 */
+  let ap = $state(AUTOPILOT_UNKNOWN);
+  let px4 = $state(false);
+  /**
+   * 用户是否主动选择"不看元数据、只看原始名字+数字"。
+   *
+   * 默认 **false**：接 PX4 时默认不显示参数列表，而是显示"仓库里没有 PX4 元数据"。
+   * 理由见模板里那段说明——一张没有人类名/单位/范围/枚举/位掩码的裸数字表
+   * 看上去"参数就是这样"，而事实是我们不知道它是什么。
+   */
+  let rawShown = $state(false);
 
   let refreshTimer = 0;
   /** rebuild 时顺手算出的"有值条数"，避免再遍历一遍 5855 条 */
   let totalWithValue = 0;
+  /** 同上：有元数据的条数 / 全集条数 */
+  let totalWithMeta = 0;
+  let totalAll = 0;
 
   function rebuild(): void {
     const all = currentRows();
@@ -92,12 +112,16 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const groupMap = new Map<string, { count: number; withValue: number; subs: Map<string, number> }>();
     let withValue = 0;
+    let withMeta = 0;
+    let counted = 0;
 
     for (let i = 0; i < all.length; i++) {
       const e = all[i];
       if (e === undefined) continue;
       const hasVal = e.value !== null;
       if (hasVal) withValue++;
+      counted++;
+      if (e.meta !== null) withMeta++;
       // 分组统计要基于未过滤的全集，否则点了分组之后其他组会消失
       let g = groupMap.get(e.group);
       if (g === undefined) {
@@ -121,6 +145,8 @@
 
     rows = out;
     totalWithValue = withValue;
+    totalWithMeta = withMeta;
+    totalAll = counted;
     const gs = Array.from(groupMap.entries())
       .map(([name, v]) => ({
         name,
@@ -156,10 +182,21 @@
       searchMs: s.searchDoneAt > 0 && s.searchStartedAt > 0 ? +(s.searchDoneAt - s.searchStartedAt).toFixed(1) : 0,
       searchPages: s.searchPages,
       rowCount: 0,
-      withValueCount: 0
+      withValueCount: 0,
+      metaCount: 0,
+      allCount: 0
     };
+    // 固件从心跳里现读（readAutopilot 读写入端，不依赖本面板 commit 遥测）
+    ap = readAutopilot();
+    px4 = isPx4(ap);
     rebuild();
-    stat = { ...stat, rowCount: rows.length, withValueCount: totalWithValue };
+    stat = {
+      ...stat,
+      rowCount: rows.length,
+      withValueCount: totalWithValue,
+      metaCount: totalWithMeta,
+      allCount: totalAll
+    };
   }
 
   onMount(() => {
@@ -282,6 +319,27 @@
     const total = stat.total > 0 ? String(stat.total) : '未知';
     return stat.stage + ' · ' + stat.received + ' / ' + total;
   }
+
+  /**
+   * 「人类名」列在没有元数据时说什么。
+   *
+   * 两种"没有"必须分开说：
+   *   * ArduPilot 里飞控报了一个 pdef 里没有的名字 → "该固件无此参数"（是飞控的边角参数）
+   *   * PX4 → "无 PX4 元数据"（我们手上根本没有这份 pdef，参数本身完全正常）
+   * 把后者写成前者，等于告诉用户"飞控不认这个参数"，是错的。
+   */
+  function humanNameOf(e: ParamEntry): string {
+    if (e.meta !== null) return e.meta.human_name ?? '';
+    if (px4) return '（无 PX4 元数据）';
+    return stat.stage === 'done' ? '该固件无此参数' : '元数据加载中…';
+  }
+
+  /** 详情面板的说明文字，同 [`humanNameOf`] 的理由 */
+  function docOf(e: ParamEntry): string {
+    if (e.meta?.documentation !== undefined) return e.meta.documentation;
+    if (px4) return '（仓库里没有 PX4 的参数元数据，没有官方说明可显示）';
+    return '（元数据里没有说明）';
+  }
 </script>
 
 <div class="params">
@@ -324,9 +382,41 @@
     <span class="stat" class:warn={readOnlyHint !== ''}>{readOnlyHint || '阶段 1 只读'}</span>
   </div>
 
+  <!--
+    接 PX4 时的如实说明。
+    仓库里只有 data/apm.pdef.xml（ArduPilot 的 pdef）。PX4 的参数名
+    （EKF2_* / BAT1_* / SYS_AUTOSTART / MAV_PROTO_VER）与它**完全不重叠**，
+    所以每条参数的 meta 都是 null：没有人类名、单位、范围、步进、枚举、位掩码、说明。
+    默认因此不显示列表 —— 一屏裸数字会让人以为"参数就是这样"。
+  -->
+  {#if px4}
+    <div class="nometa">
+      <b>当前固件是 {autopilotName(ap)}，但仓库里没有 PX4 的参数元数据。</b>
+      <span>
+        仓库只带 <code>data/apm.pdef.xml</code>（ArduPilot 的参数定义）。PX4 的参数名（<code>EKF2_*</code> /
+        <code>BAT1_*</code>
+        / <code>SYS_AUTOSTART</code> / <code>MAV_PROTO_VER</code>）与 ArduPilot 完全不重叠，一条也匹配不上。
+        缺的是：人类名、单位、取值范围、步进、枚举、位掩码、官方说明。
+        所以本面板默认不显示参数表——全是没有元数据的裸数字，看上去像"参数就是这样"，其实我们不知道它是什么。
+      </span>
+      <span class="dim">
+        参数本身照常可用：名字和值都是飞控报的真实数据，写入也照常走服务端白名单。 只是改之前请自己核对参数名（对照 PX4
+        官方参数参考），这里给不了任何解释。
+      </span>
+      <button class="tb" onclick={() => (rawShown = !rawShown)}>
+        {rawShown ? '收起原始参数，回到说明' : '仍然查看原始参数（只有名字和数字）'}
+      </button>
+    </div>
+  {/if}
+
   <div class="stats">
     <span class:ok={stat.stage === 'done'}>{progressText()}</span>
     <span>元数据 {stat.metaPages}/{stat.metaPageCount || 0} 页</span>
+    <!-- 有元数据的参数条数：PX4 接进来时这个数是 0/全部，是"缺元数据"的客观证据而不是猜测 -->
+    <span class:warn={px4 && stat.allCount > 0 && stat.metaCount === 0}>
+      有元数据 <b>{stat.metaCount}</b>{#if stat.allCount > 0}
+        / {stat.allCount}{/if}
+    </span>
     <span>值 {stat.valuesChunks}/{stat.valuesChunkCount || 0} 帧</span>
     <span>首屏可交互 <b>{stat.firstInteractiveMs} ms</b></span>
     <span>全部 meta <b>{stat.allMetaMs} ms</b></span>
@@ -335,103 +425,113 @@
     <span class="dim">DOM {visible.length} 行</span>
   </div>
 
-  <div class="body">
-    <div class="groups">
-      <div class="gh">分组（{groups.length}）</div>
-      {#each groups as g (g.name)}
-        <!-- 一级：点名字过滤整组，点箭头展开子模块 -->
-        <div class="grow1">
-          <button class="gitem" class:on={groupFilter === g.name && subFilter === ''} onclick={() => pickGroup(g.name)}>
-            <span class="gn">{g.name}</span>
-            <span class="gc">{g.count}</span>
-          </button>
-          {#if g.subs.length > 1}
-            <button
-              class="gexp"
-              title={expanded[g.name] ? '收起子模块' : '展开子模块'}
-              onclick={() => (expanded = { ...expanded, [g.name]: !expanded[g.name] })}
-            >
-              {expanded[g.name] ? '▾' : '▸'}
-            </button>
-          {/if}
-        </div>
-        {#if expanded[g.name] && g.subs.length > 1}
-          {#each g.subs as s (s.name)}
-            <button
-              class="gitem sub"
-              class:on={groupFilter === g.name && subFilter === s.name}
-              onclick={() => pickSub(g.name, s.name)}
-            >
-              <span class="gn">{s.name}</span>
-              <span class="gc">{s.count}</span>
-            </button>
-          {/each}
-        {/if}
-      {/each}
+  {#if px4 && !rawShown}
+    <!-- 说明都在上面的横幅里，这里只说"为什么是空的"，不重复一遍 -->
+    <div class="missing">
+      参数列表已隐藏：没有 PX4 的参数元数据，列出来只是一串没有解释的数字。 原因与影响见上方说明；确实要看时点那里的
+      「仍然查看原始参数」。
     </div>
-
-    <div class="table">
-      {#if isWriteBusy() || readOnlyHint !== ''}
-        <div class="wline">
-          {#if isWriteBusy()}参数写入是串行的，正在等飞控回执…{/if}
-          {#if readOnlyHint !== ''}<span class="err">{readOnlyHint}</span>{/if}
-        </div>
-      {/if}
-      <div class="thead">
-        <span class="c-name">参数名</span>
-        <span class="c-val">值</span>
-        <span class="c-unit">单位</span>
-        <span class="c-human">人类名</span>
-      </div>
-      <div class="list" bind:this={listEl} onscroll={onScroll}>
-        {#if rows.length === 0}
-          <div class="empty">
-            {#if stat.stage === 'idle' || stat.stage === 'fetching'}
-              正在拉取参数…（回放模式下没有飞控可拉，会一直停在 fetching）
-            {:else if isSearchActive()}
-              没有匹配「{paramsState.searchQuery}」的参数
-            {:else}
-              没有参数
+  {:else}
+    <div class="body">
+      <div class="groups">
+        <div class="gh">分组（{groups.length}）</div>
+        {#each groups as g (g.name)}
+          <!-- 一级：点名字过滤整组，点箭头展开子模块 -->
+          <div class="grow1">
+            <button
+              class="gitem"
+              class:on={groupFilter === g.name && subFilter === ''}
+              onclick={() => pickGroup(g.name)}
+            >
+              <span class="gn">{g.name}</span>
+              <span class="gc">{g.count}</span>
+            </button>
+            {#if g.subs.length > 1}
+              <button
+                class="gexp"
+                title={expanded[g.name] ? '收起子模块' : '展开子模块'}
+                onclick={() => (expanded = { ...expanded, [g.name]: !expanded[g.name] })}
+              >
+                {expanded[g.name] ? '▾' : '▸'}
+              </button>
             {/if}
           </div>
-        {:else}
-          <div style="height:{startIndex * ROW_H}px"></div>
-          {#each visible as e (e.name)}
-            <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
-              <button class="c-name" onclick={() => (selected = e)}>{e.name}</button>
-              {#if editing === e.name}
-                <input
-                  class="c-val edit"
-                  bind:value={editText}
-                  use:focusOnMount
-                  onblur={commitEdit}
-                  onkeydown={(ev) => {
-                    if (ev.key === 'Enter') commitEdit();
-                    if (ev.key === 'Escape') editing = null;
-                  }}
-                />
-              {:else}
-                <button
-                  class="c-val"
-                  class:warn={writeStateOf(e.name)?.phase === 'failed'}
-                  class:ok={writeStateOf(e.name)?.phase === 'done'}
-                  title={writeHint(e.name) || '点一下就地编辑，回车提交'}
-                  onclick={() => beginEdit(e)}
-                >
-                  {formatValue(e)}
-                </button>
-              {/if}
-              <span class="c-unit">{e.meta?.units ?? ''}</span>
-              <span class="c-human">
-                {e.meta?.human_name ?? (stat.stage === 'done' ? '该固件无此参数' : '元数据加载中…')}
-              </span>
-            </div>
-          {/each}
-          <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
+          {#if expanded[g.name] && g.subs.length > 1}
+            {#each g.subs as s (s.name)}
+              <button
+                class="gitem sub"
+                class:on={groupFilter === g.name && subFilter === s.name}
+                onclick={() => pickSub(g.name, s.name)}
+              >
+                <span class="gn">{s.name}</span>
+                <span class="gc">{s.count}</span>
+              </button>
+            {/each}
+          {/if}
+        {/each}
+      </div>
+
+      <div class="table">
+        {#if isWriteBusy() || readOnlyHint !== ''}
+          <div class="wline">
+            {#if isWriteBusy()}参数写入是串行的，正在等飞控回执…{/if}
+            {#if readOnlyHint !== ''}<span class="err">{readOnlyHint}</span>{/if}
+          </div>
         {/if}
+        <div class="thead">
+          <span class="c-name">参数名</span>
+          <span class="c-val">值</span>
+          <span class="c-unit">单位</span>
+          <span class="c-human">人类名</span>
+        </div>
+        <div class="list" bind:this={listEl} onscroll={onScroll}>
+          {#if rows.length === 0}
+            <div class="empty">
+              {#if stat.stage === 'idle' || stat.stage === 'fetching'}
+                正在拉取参数…（回放模式下没有飞控可拉，会一直停在 fetching）
+              {:else if isSearchActive()}
+                没有匹配「{paramsState.searchQuery}」的参数
+              {:else}
+                没有参数
+              {/if}
+            </div>
+          {:else}
+            <div style="height:{startIndex * ROW_H}px"></div>
+            {#each visible as e (e.name)}
+              <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
+                <button class="c-name" onclick={() => (selected = e)}>{e.name}</button>
+                {#if editing === e.name}
+                  <input
+                    class="c-val edit"
+                    bind:value={editText}
+                    use:focusOnMount
+                    onblur={commitEdit}
+                    onkeydown={(ev) => {
+                      if (ev.key === 'Enter') commitEdit();
+                      if (ev.key === 'Escape') editing = null;
+                    }}
+                  />
+                {:else}
+                  <button
+                    class="c-val"
+                    class:warn={writeStateOf(e.name)?.phase === 'failed'}
+                    class:ok={writeStateOf(e.name)?.phase === 'done'}
+                    title={writeHint(e.name) || '点一下就地编辑，回车提交'}
+                    onclick={() => beginEdit(e)}
+                  >
+                    {formatValue(e)}
+                  </button>
+                {/if}
+                <span class="c-unit">{e.meta?.units ?? ''}</span>
+                <span class="c-human">{humanNameOf(e)}</span>
+              </div>
+            {/each}
+            <div style="height:{Math.max(0, (rows.length - endIndex) * ROW_H)}px"></div>
+          {/if}
+        </div>
       </div>
     </div>
-  </div>
+  {/if}
 
   {#if selected !== null}
     <div class="detail">
@@ -460,7 +560,7 @@
           </div>
         {/if}
         <!-- documentation 只在这一行被选中时才渲染：2.42 MB 里大头就是它 -->
-        <div class="doc">{selected.meta?.documentation ?? '（元数据里没有说明）'}</div>
+        <div class="doc">{docOf(selected)}</div>
       </div>
     </div>
   {/if}
@@ -525,6 +625,44 @@
   }
   .stat.warn {
     color: #ffb020;
+  }
+  /*
+     * PX4 缺元数据的警告条。**故意用醒目的底色而不是一行小灰字**：
+     * 这个面板在 PX4 下的默认状态就是"没有元数据"，
+     * 用户必须一眼知道缺什么，而不是以为面板还没加载完。
+     */
+  .nometa {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 8px;
+    font-size: 10px;
+    line-height: 1.6;
+    color: #d9c08a;
+    background: #241d10;
+    border-bottom: 1px solid #4a3a1d;
+    flex: 0 0 auto;
+  }
+  .nometa b {
+    color: #ffb020;
+    font-size: 11px;
+  }
+  .nometa code {
+    font-family: ui-monospace, monospace;
+    color: #79c0ff;
+  }
+  .nometa .dim {
+    color: #8a7a55;
+  }
+  .nometa .tb {
+    align-self: flex-start;
+  }
+  .missing {
+    flex: 1 1 auto;
+    padding: 14px;
+    color: #5d7486;
+    font-size: 11px;
+    line-height: 1.7;
   }
   .stats {
     display: flex;

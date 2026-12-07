@@ -12,21 +12,39 @@
   import { commit, get, hasSeen } from '../../state/telemetry';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import {
+    AUTOPILOT_UNKNOWN,
     F_ARMED,
     F_CUSTOM_MODE,
     F_SYS_STATUS,
     armBlockReason,
     canArmInMode,
-    copterModeName,
-    modeColor
+    modeCodeText,
+    modeColor,
+    modeDetail,
+    modeName,
+    quickModes,
+    readAutopilot,
+    rtlMode
   } from '../../lib/vehicleMode';
 
   const REFRESH_MS = 200;
 
-  /** 常用模式：不是全部 28 个，只放现场真会切的（MP 的下拉也是按场景挑） */
-  const QUICK_MODES = [0, 2, 5, 16, 6, 9, 3, 4];
-
   let armed = $state(false);
+  /**
+   * 当前固件（HEARTBEAT.autopilot）。-1 = 还没收到心跳。
+   *
+   * **面板里现读而不是传参**：这个面板是注册表拉的，没有 props 入口
+   * （registry 由别的任务维护，不该为了这件事去改它）。
+   */
+  let ap = $state(AUTOPILOT_UNKNOWN);
+  /**
+   * 快捷模式按钮的编号表，随固件切换。默认给 ArduPilot 那一套：
+   * 心跳没到时按钮全是禁用 + '—'，这张表只提供占位长度。
+   *
+   * **为什么不能共用一张表**：两套编号在同一批数字上含义不同——
+   * ArduCopter 的 6 是 RTL，PX4 的 6 是 OFFBOARD。点错就是两种完全不同的结果。
+   */
+  let quick = $state<readonly number[]>(quickModes(AUTOPILOT_UNKNOWN));
   let mode = $state(-1);
   let sysStatus = $state(-1);
   let seen = $state(false);
@@ -42,6 +60,8 @@
       commit();
       const has = hasSeen(F_CUSTOM_MODE);
       seen = has;
+      ap = readAutopilot();
+      quick = quickModes(ap);
       if (has) {
         armed = snap[F_ARMED]! > 0.5;
         mode = Math.round(snap[F_CUSTOM_MODE]!);
@@ -62,7 +82,7 @@
 
   function setMode(next: number): void {
     // DO_SET_MODE: param1 = MAV_MODE_FLAG_CUSTOM_MODE_ENABLED(1)，param2 = custom_mode
-    sendCommand(176, { param1: 1, param2: next }, '切换到 ' + copterModeName(next));
+    sendCommand(176, { param1: 1, param2: next }, '切换到 ' + modeName(ap, next));
   }
 
   function setArmed(want: boolean): void {
@@ -79,16 +99,31 @@
 
 <div class="ap">
   <div class="hdr">
-    <span class="mode" style:color={modeColor(mode)}>{seen ? copterModeName(mode) : '—'}</span>
-    <span class="mnum">{seen ? 'mode ' + mode : ''}</span>
+    <span class="mode" style:color={modeColor(ap, mode)}>{seen ? modeName(ap, mode) : '—'}</span>
     <span class="grow"></span>
     <span class="arm" class:on={armed}>{armed ? '已解锁' : '未解锁'}</span>
   </div>
+  <!-- 第二行放编号与中文注解：PX4 的模式名（ALTCTL / OFFBOARD）对普通用户不直观，
+       而 custom_mode 是 main/sub 组合，光看十进制数字也认不出来 -->
+  <div class="sub">
+    {#if seen}
+      <span class="mnum">{modeCodeText(ap, mode)}</span>
+      {#if modeDetail(ap, mode) !== ''}<span class="mzh">{modeDetail(ap, mode)}</span>{/if}
+    {:else}
+      <span class="mnum">没有心跳</span>
+    {/if}
+  </div>
 
   <div class="grid">
-    {#each QUICK_MODES as m (m)}
-      <button class="mb" class:cur={mode === m} disabled={busy || !seen} onclick={() => setMode(m)}>
-        {copterModeName(m)}
+    {#each quick as m (m)}
+      <button
+        class="mb"
+        class:cur={mode === m}
+        disabled={busy || !seen}
+        title={seen ? modeName(ap, m) + (modeDetail(ap, m) !== '' ? '（' + modeDetail(ap, m) + '）' : '') : ''}
+        onclick={() => setMode(m)}
+      >
+        {seen ? modeName(ap, m) : '—'}
       </button>
     {/each}
   </div>
@@ -100,8 +135,8 @@
       <!-- 当前模式不允许解锁时禁用按钮：直接点会得 result=4，不如先说清楚 -->
       <button
         class="big ok"
-        disabled={busy || !seen || !canArmInMode(mode)}
-        title={armBlockReason(mode) || '解锁电机'}
+        disabled={busy || !seen || !canArmInMode(ap, mode)}
+        title={armBlockReason(ap, mode) || '解锁电机'}
         onclick={() => setArmed(true)}
       >
         解锁
@@ -123,7 +158,8 @@
   </div>
 
   <div class="row">
-    <button class="big" disabled={busy || !seen} onclick={() => setMode(6)}>返航 (RTL)</button>
+    <!-- 返航的模式号按固件取：写死 6 在 PX4 上是 OFFBOARD（把控制权交给机载程序），飞机不会回来 -->
+    <button class="big" disabled={busy || !seen} onclick={() => setMode(rtlMode(ap))}>返航 (RTL)</button>
     <button class="big" disabled={busy || !seen} onclick={() => sendCommand(21, {}, '降落')}>降落</button>
     <button class="big" disabled={busy || !seen} onclick={() => sendCommand(300, {}, '开始任务')}>开始任务</button>
   </div>
@@ -131,10 +167,10 @@
   {#if !seen}
     <div class="note warn">还没有心跳 —— 没有心跳时所有动作都禁用</div>
   {:else if !armed}
-    {#if !canArmInMode(mode)}
+    {#if !canArmInMode(ap, mode)}
       <!-- 上一轮实测：LAND 模式下点解锁会得 result=4，而当时的提示还写着"可以解锁"。
            这条放最前因为它决定了"现在能不能解锁"，比上一条命令的回执更重要。 -->
-      <div class="note warn">{armBlockReason(mode)}</div>
+      <div class="note warn">{armBlockReason(ap, mode)}</div>
     {:else if sysStatus === 3}
       <div class="note">飞控处于 STANDBY，可以解锁</div>
     {:else}
@@ -166,6 +202,22 @@
   .mode {
     font-size: 20px;
     font-weight: 600;
+    /* PX4 的名字更长（AUTO.MISSION / OFFBOARD），窄面板里要能截断而不是把"已解锁"挤掉 */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .sub {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: -4px;
+  }
+  .mzh {
+    color: #8aa4bb;
+    font-size: 11px;
   }
   .mnum {
     color: #5d7486;
@@ -199,6 +251,10 @@
     border-radius: 3px;
     font-size: 11px;
     cursor: pointer;
+    /* AUTO.MISSION 这类长名在 4 列网格里放不下：截断 + title 显示全名 */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .mb:hover:not(:disabled) {
     background: #182838;

@@ -20,7 +20,7 @@
   import { sendRawFrame } from '../commandFeed';
   import { guidedState, onGuided } from '../guidedFeed';
   import { get, hasSeen } from '../../state/telemetry';
-  import { copterModeName } from '../../lib/vehicleMode';
+  import { AUTOPILOT_PX4, modeName, readAutopilot } from '../../lib/vehicleMode';
   import type { PanelProps } from '../registry';
   import {
     CMD_NAMES,
@@ -89,13 +89,18 @@
     if (m === null) return;
     const v = get();
     const armed = hasSeen(36) && v[36]! > 0.5;
-    const mode = hasSeen(37) ? copterModeName(v[37]!) : '未知';
+    const ap = readAutopilot();
+    const mode = hasSeen(37) ? modeName(ap, v[37]!) : '未知';
+    // **"该切到哪个模式"按固件说**：PX4 里根本没有叫 GUIDED 的模式，
+    // 位置目标走 OFFBOARD（后端 guided_cmd::is_guided 也认 6<<16）。
+    // 统一说"切到 GUIDED"会让 PX4 用户在菜单里找不到这个模式。
+    const needMode = ap === AUTOPILOT_PX4 ? 'OFFBOARD' : 'GUIDED';
     if (!armed) {
-      gotoNote = '未解锁：GUIDED 飞到此处需要先解锁';
+      gotoNote = '未解锁：' + needMode + ' 飞到此处需要先解锁';
       return;
     }
-    if (mode !== 'GUIDED') {
-      gotoNote = '当前模式是 ' + mode + '，请先切到 GUIDED';
+    if (mode !== needMode) {
+      gotoNote = '当前模式是 ' + mode + '，请先切到 ' + needMode;
       return;
     }
     const ok = sendRawFrame({

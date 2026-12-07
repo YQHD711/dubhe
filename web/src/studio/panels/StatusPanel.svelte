@@ -21,8 +21,10 @@
     F_CUSTOM_MODE,
     F_LINK_QUALITY,
     F_SYS_STATUS,
-    copterModeName,
+    AUTOPILOT_UNKNOWN,
     modeColor,
+    modeName,
+    readAutopilot,
     sysStatusName
   } from '../../lib/vehicleMode';
   import { FIELDS_BY_NAME } from '../../lib/fields';
@@ -239,6 +241,8 @@
   let mode = $state(-1);
   let sys = $state(-1);
   let seen = $state(false);
+  /** 当前固件（HEARTBEAT.autopilot）。-1 = 还没收到心跳；模式名/颜色都要按它选表 */
+  let ap = $state(AUTOPILOT_UNKNOWN);
 
   onMount(() => {
     const timer = window.setInterval(() => {
@@ -246,6 +250,7 @@
       rebuild();
       const v = get();
       seen = hasSeen(F_CUSTOM_MODE);
+      ap = readAutopilot();
       if (seen) {
         armed = v[F_ARMED]! > 0.5;
         mode = Math.round(v[F_CUSTOM_MODE]!);
@@ -258,7 +263,7 @@
 
 <div class="ov">
   <div class="top">
-    <span class="mode" style:color={modeColor(mode)}>{seen ? copterModeName(mode) : '—'}</span>
+    <span class="mode" style:color={modeColor(ap, mode)}>{seen ? modeName(ap, mode) : '—'}</span>
     <span class="pill" class:on={armed}>{armed ? '已解锁' : '未解锁'}</span>
     {#if seen}<span class="dim">{sysStatusName(sys)}</span>{/if}
     <span class="grow"></span>

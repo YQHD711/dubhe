@@ -23,6 +23,7 @@
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { messages, onMessages } from '../messagesFeed';
   import { get, hasSeen } from '../../state/telemetry';
+  import { isPx4, readAutopilot } from '../../lib/vehicleMode';
 
   /** UI 文字刷新节流（飞控回执、覆盖率数字）。绘制走 requestAnimationFrame，不受这个限制 */
   const REFRESH_MS = 300;
@@ -61,6 +62,16 @@
   let progress = $state<number | null>(null);
   let busy = $state(false);
   let note = $state('');
+  /**
+   * 当前固件是不是 PX4。
+   *
+   * 这个面板的两件事都绑在 ArduPilot 上：
+   *   1. 触发命令 MAV_CMD_PREFLIGHT_CALIBRATION(241) + param7=1（罗盘位）
+   *   2. 用 roll/pitch 自己算的"卦限覆盖率"当参考指标
+   * PX4 的罗盘校准是另一套流程（commander / QGC Sensors 页），
+   * 而且它的收敛判据与本面板的覆盖率没有对应关系——摆出 8/8 也说明不了任何事。
+   */
+  let px4 = $state(false);
   /** 已采样点数（给 DOM 显示） */
   let sampleCount = $state(0);
   /** 已覆盖的卦限个数（0–8） */
@@ -131,6 +142,7 @@
   const RELEVANT = /compass|calibrat|rotate/i;
 
   function tick(): void {
+    px4 = isPx4(readAutopilot());
     busy = isBusy();
     const l = commandState.last;
     if (l !== null && l.command === 241) {
@@ -363,53 +375,73 @@
     <span class="dim">绕所有轴转一圈</span>
   </div>
 
-  <div class="stage">
-    {#if stage === 'idle'}
-      <span class="dim">未开始</span>
-    {:else if stage === 'rotating'}
-      <span class="warn">按飞控提示<strong>缓慢转动</strong>机头 / 翻滚</span>
-    {:else if stage === 'done'}
-      <span class="ok">校准成功</span>
-    {:else if stage === 'failed'}
-      <span class="bad">校准失败</span>
-    {/if}
-    {#if progress !== null}<span class="pct">飞控进度 {progress}%</span>{/if}
-    {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
-  </div>
+  {#if px4}
+    <!--
+      PX4 时整块换成说明：不发 241、不画轨迹、不算覆盖率。
+      最后那条尤其重要——覆盖率是**本地面站自己**定义的参考值，
+      和 PX4 的收敛判据没有对应关系，拿出来显示等于编一个进度条。
+    -->
+    <div class="nofit">
+      <b>此流程为 ArduPilot 专用。</b>
+      <br />
+      当前固件是 PX4。PX4 的罗盘校准走它自己的流程（<code>commander calibrate mag</code>， 或 QGroundControl 的 Sensors
+      页），触发命令、过程中飞控说什么、什么时候算收敛都跟 ArduPilot 不同， 本地面站没有实现这一套。
+      <br />
+      所以这里不发校准命令，也不显示"卦限覆盖率"——那个覆盖率是本地面站自己按 roll/pitch 分的参考指标，与 PX4 的判定无关，显示出来只会误导。
+    </div>
+  {:else}
+    <div class="stage">
+      {#if stage === 'idle'}
+        <span class="dim">未开始</span>
+      {:else if stage === 'rotating'}
+        <span class="warn">按飞控提示<strong>缓慢转动</strong>机头 / 翻滚</span>
+      {:else if stage === 'done'}
+        <span class="ok">校准成功</span>
+      {:else if stage === 'failed'}
+        <span class="bad">校准失败</span>
+      {/if}
+      {#if progress !== null}<span class="pct">飞控进度 {progress}%</span>{/if}
+      {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
+    </div>
 
-  <canvas bind:this={canvas} class="tilt"></canvas>
+    <canvas bind:this={canvas} class="tilt"></canvas>
 
-  <div class="cover">
-    <span class="dim">卦限覆盖</span>
-    {#each octantOn as on, i (i)}
-      <span class="cell" class:on title={'卦限 ' + (i + 1)}></span>
-    {/each}
-    <span class="num">{covered}/8</span>
-    <span class="dim">采样 {sampleCount}</span>
-  </div>
+    <div class="cover">
+      <span class="dim">卦限覆盖</span>
+      {#each octantOn as on, i (i)}
+        <span class="cell" class:on title={'卦限 ' + (i + 1)}></span>
+      {/each}
+      <span class="num">{covered}/8</span>
+      <span class="dim">采样 {sampleCount}</span>
+    </div>
 
-  <div class="actions">
-    {#if running}
-      <button class="big" onclick={stop}>停止采样</button>
-    {:else}
-      <button class="big" disabled={busy} onclick={start}>开始校准</button>
-    {/if}
-    {#if note !== ''}<span class="note">{note}</span>{/if}
-  </div>
+    <div class="actions">
+      {#if running}
+        <button class="big" onclick={stop}>停止采样</button>
+      {:else}
+        <button class="big" disabled={busy} onclick={start}>开始校准</button>
+      {/if}
+      {#if note !== ''}<span class="note">{note}</span>{/if}
+    </div>
 
-  <div class="tips">
-    <strong>怎么转</strong>：先绕竖轴慢慢转一整圈（机头朝 8 个方向各停一下）， 再把机头压低、抬高各翻一遍，
-    最后左右各侧倾一次。<strong>圆盘上的轨迹铺得越开、绿色越浓，覆盖越好</strong>； 下方 8 个小格是"姿态空间 8
-    个卦限"的粗略统计（按 roll 正负 / pitch 正负 / 是否倾斜超过
-    {TILT_DEG}° 分区），全亮说明各个方向都走过一遍。
-    <br />
-    <span class="dim">
-      <strong>如实说明</strong>：小格全亮**不等于**飞控已经收敛——是否成功只由飞控判定，面板上方显示的飞控原话才是结论。
-      在 <code>SITL</code> 上做罗盘校准会真实改写飞控的传感器状态（compass offsets / 校准标志位），
-      而且**不一定会成功**（模拟磁场与地面环境差异大，常报
-      <code>Calibration failed</code> 或长时间不收敛）。 想让罗盘校准可靠，请在真机上做，并且远离磁干扰源（电机线、铁架、手机）。
-    </span>
-  </div>
+    <div class="tips">
+      <strong>怎么转</strong>：先绕竖轴慢慢转一整圈（机头朝 8 个方向各停一下）， 再把机头压低、抬高各翻一遍，
+      最后左右各侧倾一次。<strong>圆盘上的轨迹铺得越开、绿色越浓，覆盖越好</strong>； 下方 8 个小格是"姿态空间 8
+      个卦限"的粗略统计（按 roll 正负 / pitch 正负 / 是否倾斜超过
+      {TILT_DEG}° 分区），全亮说明各个方向都走过一遍。
+      <br />
+      <span class="dim">
+        <strong> 如实说明 </strong>：小格全亮<strong>
+          不等于
+        </strong>飞控已经收敛——是否成功只由飞控判定，面板上方显示的飞控原话才是结论。 在
+        <code>SITL</code>
+        上做罗盘校准会真实改写飞控的传感器状态（compass offsets / 校准标志位）， 而且<strong>
+          不一定会成功
+        </strong>（模拟磁场与地面环境差异大，常报
+        <code>Calibration failed</code> 或长时间不收敛）。 想让罗盘校准可靠，请在真机上做，并且远离磁干扰源（电机线、铁架、手机）。
+      </span>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -517,6 +549,23 @@
   .note {
     font-size: 11px;
     color: #8aa4bb;
+  }
+  /* 与加速度计面板同一条：这是"不适用"，不是"暂时没数据" */
+  .nofit {
+    padding: 10px 12px;
+    font-size: 11px;
+    line-height: 1.8;
+    color: #d9c08a;
+    background: #241d10;
+    border: 1px solid #4a3a1d;
+    border-radius: 4px;
+  }
+  .nofit b {
+    color: #ffb020;
+  }
+  .nofit code {
+    font-family: ui-monospace, monospace;
+    color: #79c0ff;
   }
   .tips {
     font-size: 10px;

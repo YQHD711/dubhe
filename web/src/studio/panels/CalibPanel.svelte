@@ -12,6 +12,7 @@
   import { onMount } from 'svelte';
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
+  import { isPx4, readAutopilot } from '../../lib/vehicleMode';
 
   const REFRESH_MS = 400;
 
@@ -77,11 +78,22 @@
   ];
 
   let items = $state<Item[]>([]);
+  /**
+   * 当前固件是不是 PX4。
+   *
+   * 这个面板的三项**从头到尾都是 ArduPilot 的**：
+   *   * "是否已校准"读 INS_ACCOFFS_* / COMPASS_OFS_* / AHRS_TRIM_*
+   *   * 触发用 PREFLIGHT_CALIBRATION(241) 的 param5/param6 与 42424
+   * PX4 里既不存这些参数名，这几条命令的语义也不一样。
+   * 所以在 PX4 下一律不显示列表 —— 显示出来就是一排假的"未校准"。
+   */
+  let px4 = $state(false);
   let busy = $state(false);
   let lastText = $state('');
   let lastCmd = $state(-1);
 
   function refresh(): void {
+    px4 = isPx4(readAutopilot());
     for (const it of items) {
       let any = false;
       let anySeen = false;
@@ -134,35 +146,49 @@
     <span class="dim">只负责触发与显示进度；物理步骤必须由人完成</span>
   </div>
 
-  {#each items as it (it.key)}
-    <div class="item">
-      <div class="ih">
-        <b>{it.name}</b>
-        {#if it.done === null}
-          <span class="tag unk">参数未就绪</span>
-        {:else if it.done}
-          <span class="tag ok">已校准</span>
-        {:else}
-          <span class="tag bad">未校准</span>
-        {/if}
-        <span class="grow"></span>
-        <button class="tb" disabled={busy} onclick={() => trigger(it)}>开始校准</button>
-      </div>
-      <div class="phys">⚠ {it.physical}</div>
-      {#if lastCmd === it.cmd && lastText !== ''}
-        <div class="res">{lastText}</div>
-      {/if}
+  {#if px4}
+    <div class="nofit">
+      <b>此流程为 ArduPilot 专用。</b>
+      <br />
+      当前固件是 PX4。这一栏的三项（加速度计 / 罗盘 / 水平微调）都是 ArduPilot 的流程： "是否已校准"读的是
+      <code>INS_ACCOFFS_*</code>
+      / <code>COMPASS_OFS_*</code> / <code>AHRS_TRIM_*</code>， 触发用的是 <code>PREFLIGHT_CALIBRATION</code> 的
+      param5/param6。PX4 里没有这些参数名，存储和命令语义也不同。
+      <br />
+      所以这里不显示状态、也不发命令——排一排"未校准"只会让人以为自己的 PX4 没校准过。 要校准 PX4：用 QGroundControl 的 Sensors
+      页，或飞控控制台上的 <code>commander calibrate …</code>。
     </div>
-  {/each}
+  {:else}
+    {#each items as it (it.key)}
+      <div class="item">
+        <div class="ih">
+          <b>{it.name}</b>
+          {#if it.done === null}
+            <span class="tag unk">参数未就绪</span>
+          {:else if it.done}
+            <span class="tag ok">已校准</span>
+          {:else}
+            <span class="tag bad">未校准</span>
+          {/if}
+          <span class="grow"></span>
+          <button class="tb" disabled={busy} onclick={() => trigger(it)}>开始校准</button>
+        </div>
+        <div class="phys">⚠ {it.physical}</div>
+        {#if lastCmd === it.cmd && lastText !== ''}
+          <div class="res">{lastText}</div>
+        {/if}
+      </div>
+    {/each}
 
-  {#if busy}
-    <div class="note run">校准命令在途…飞控会先回 IN_PROGRESS(5)，完成后才回最终结果</div>
+    {#if busy}
+      <div class="note run">校准命令在途…飞控会先回 IN_PROGRESS(5)，完成后才回最终结果</div>
+    {/if}
+
+    <div class="note">
+      校准期间不要断电、不要移动（除了提示要求的那一步）。
+      完成后必须重新解锁检查一次——校准失败时飞控通常只在下次解锁时才报 EKF 异常。
+    </div>
   {/if}
-
-  <div class="note">
-    校准期间不要断电、不要移动（除了提示要求的那一步）。
-    完成后必须重新解锁检查一次——校准失败时飞控通常只在下次解锁时才报 EKF 异常。
-  </div>
 </div>
 
 <style>
@@ -250,5 +276,22 @@
   }
   .note.run {
     color: #ffb020;
+  }
+  /* 与加速度计/罗盘面板同一条：这是"不适用"，不是"暂时没数据" */
+  .nofit {
+    padding: 10px 12px;
+    font-size: 11px;
+    line-height: 1.8;
+    color: #d9c08a;
+    background: #241d10;
+    border: 1px solid #4a3a1d;
+    border-radius: 4px;
+  }
+  .nofit b {
+    color: #ffb020;
+  }
+  .nofit code {
+    font-family: ui-monospace, monospace;
+    color: #79c0ff;
   }
 </style>

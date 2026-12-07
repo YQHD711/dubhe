@@ -21,6 +21,7 @@
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { messages, onMessages } from '../messagesFeed';
   import { get, hasSeen } from '../../state/telemetry';
+  import { isPx4, readAutopilot } from '../../lib/vehicleMode';
 
   const REFRESH_MS = 300;
 
@@ -43,6 +44,15 @@
   let wantedPos = $state<number | null>(null);
   let busy = $state(false);
   let note = $state('');
+  /**
+   * 当前固件是不是 PX4。
+   *
+   * 这个面板实现的是 **ArduPilot 的六面校准状态机**（PREFLIGHT_CALIBRATION(param5=1) +
+   * 逐个 ACCELCAL_VEHICLE_POS(42429) + 从 STATUSTEXT 里解析"该摆哪一面"）。
+   * PX4 走的是另一套（commander / 传感器页，参数写入 + 重启），
+   * 在这里发同一条命令只会石沉大海——所以 PX4 时整块换成说明，不发命令。
+   */
+  let px4 = $state(false);
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let raf = 0;
@@ -87,6 +97,7 @@
   }
 
   function tick(): void {
+    px4 = isPx4(readAutopilot());
     busy = isBusy();
     const l = commandState.last;
     if (l !== null && l.command === 241) {
@@ -244,52 +255,71 @@
     <span class="dim">飞控主导六面流程</span>
   </div>
 
-  <div class="stage">
-    {#if stage === 'idle'}
-      <span class="dim">未开始</span>
-    {:else if stage === 'wait-throttle'}
-      <span class="warn">飞控要求：<strong>把油门推到最大</strong>（安全门，防止误触发）</span>
-    {:else if stage === 'placing'}
-      <span class="ok">按提示逐个摆放六个面</span>
-    {:else if stage === 'done'}
-      <span class="ok">校准成功</span>
-    {:else if stage === 'failed'}
-      <span class="bad">校准失败</span>
-    {/if}
-    {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
-  </div>
+  {#if px4}
+    <!--
+      PX4 时**不显示**六面按钮，也不发任何命令。
+      理由不是"懒得做"，而是这套流程的每一步都绑在 ArduPilot 上：
+      命令 241(param5=1) 的语义、42429 逐面确认、STATUSTEXT 的措辞，PX4 全不一样。
+      发出去只会拿到一个看不懂的回执，或者更糟——沉默，让用户以为在等。
+    -->
+    <div class="nofit">
+      <b>此流程为 ArduPilot 专用。</b>
+      <br />
+      当前固件是 PX4。PX4 的加速度计校准由飞控自己的一套流程完成（<code>commander calibrate accel</code>， 或
+      QGroundControl 的 Sensors 页），命令与状态机都和 ArduPilot 不同，本地面站没有实现 PX4 这一套，
+      因此这里不会发送任何校准命令，也没有可显示的进度。
+      <br />
+      要校准 PX4，请用 QGC 的 Sensors 页，或在飞控控制台上跑 <code>commander calibrate accel</code>
+      （具体子命令随 PX4 版本略有差异）。
+    </div>
+  {:else}
+    <div class="stage">
+      {#if stage === 'idle'}
+        <span class="dim">未开始</span>
+      {:else if stage === 'wait-throttle'}
+        <span class="warn">飞控要求：<strong>把油门推到最大</strong>（安全门，防止误触发）</span>
+      {:else if stage === 'placing'}
+        <span class="ok">按提示逐个摆放六个面</span>
+      {:else if stage === 'done'}
+        <span class="ok">校准成功</span>
+      {:else if stage === 'failed'}
+        <span class="bad">校准失败</span>
+      {/if}
+      {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
+    </div>
 
-  <canvas bind:this={canvas} class="cube"></canvas>
+    <canvas bind:this={canvas} class="cube"></canvas>
 
-  <div class="faces">
-    {#each FACES as f (f.pos)}
-      <button
-        class="face"
-        class:on={wantedPos === f.pos}
-        disabled={busy || !running}
-        title={f.hint}
-        onclick={() => confirmFace(f.pos)}
-      >
-        <span class="fi">{f.icon}</span>
-        <span class="fl">{f.label}</span>
-      </button>
-    {/each}
-  </div>
+    <div class="faces">
+      {#each FACES as f (f.pos)}
+        <button
+          class="face"
+          class:on={wantedPos === f.pos}
+          disabled={busy || !running}
+          title={f.hint}
+          onclick={() => confirmFace(f.pos)}
+        >
+          <span class="fi">{f.icon}</span>
+          <span class="fl">{f.label}</span>
+        </button>
+      {/each}
+    </div>
 
-  <div class="actions">
-    <button class="big" disabled={busy} onclick={start}>开始校准</button>
-    {#if note !== ''}<span class="note">{note}</span>{/if}
-  </div>
+    <div class="actions">
+      <button class="big" disabled={busy} onclick={start}>开始校准</button>
+      {#if note !== ''}<span class="note">{note}</span>{/if}
+    </div>
 
-  <div class="tips">
-    <strong>六面顺序</strong>：水平 → 左 → 右 → 机头下 → 机头上 → 倒扣。 每摆好一面点一次对应按钮（我按你点的发
-    <code>ACCELCAL_VEHICLE_POS</code>）； 飞控会回一句提示，面板上方会显示它的原话。
-    <br />
-    <span class="dim">
-      <strong>SITL 上会卡在「Throttle」</strong>——ArduPilot 要求油门推到最大才进入， 而 SITL
-      没有遥控输入。真机接上接收机后这一步能过。
-    </span>
-  </div>
+    <div class="tips">
+      <strong>六面顺序</strong>：水平 → 左 → 右 → 机头下 → 机头上 → 倒扣。 每摆好一面点一次对应按钮（我按你点的发
+      <code>ACCELCAL_VEHICLE_POS</code>）； 飞控会回一句提示，面板上方会显示它的原话。
+      <br />
+      <span class="dim">
+        <strong>SITL 上会卡在「Throttle」</strong>——ArduPilot 要求油门推到最大才进入， 而 SITL
+        没有遥控输入。真机接上接收机后这一步能过。
+      </span>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -408,6 +438,23 @@
   .note {
     font-size: 11px;
     color: #8aa4bb;
+  }
+  /* "此流程为 ArduPilot 专用"——用警告底色，别让人以为是暂时没数据 */
+  .nofit {
+    padding: 10px 12px;
+    font-size: 11px;
+    line-height: 1.8;
+    color: #d9c08a;
+    background: #241d10;
+    border: 1px solid #4a3a1d;
+    border-radius: 4px;
+  }
+  .nofit b {
+    color: #ffb020;
+  }
+  .nofit code {
+    font-family: ui-monospace, monospace;
+    color: #79c0ff;
   }
   .tips {
     font-size: 10px;

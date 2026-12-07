@@ -6,11 +6,21 @@
  * 后端只发 custom_mode 数字（proto/frames.md 字段 37），由前端按机型翻译，
  * 这样换机型只改这一张表，不用动协议。
  *
- * 目前只实现 Copter（我们验证过的唯一机型）。Plane/Rover 的表留空并在
- * copterModeName 里退化成 'mode N'，不会显示错误的模式名。
+ * **固件维度（PX4 支持）**：
+ * 同一个 `custom_mode` 数字在两套固件里含义完全错位——ArduCopter 的 6 是 RTL，
+ * PX4 的 6 是 OFFBOARD。所以这里不仅有"机型表"，还有"固件表"：
+ * 调用方必须先给出 `autopilot`（3=ArduPilot，12=PX4，见 HEARTBEAT.autopilot），
+ * 再给 `custom_mode`。见 [`modeName`]。
+ *
+ * 目前实现了两个固件：
+ *   * ArduPilot → ArduCopter 4.x 表（我们验证过的唯一机型，Plane/Rover 未实现）
+ *   * PX4       → main_mode/sub_mode 组合表
+ * 其他固件、以及两套表里没有的编号，一律退化成 `mode N`——
+ * 显示"不认识"比显示一个错误的模式名安全得多。
  */
 
 import { FIELDS_BY_NAME } from './fields';
+import { getWriteBuffer, hasSeen } from '../state/telemetry';
 
 function idOf(name: string): number {
   const f = FIELDS_BY_NAME.get(name);
@@ -25,6 +35,56 @@ export const F_LINK_QUALITY = idOf('link_quality');
 export const F_BATT_VOLTAGE = idOf('battery_voltage');
 export const F_BATT_CURRENT = idOf('battery_current');
 export const F_BATT_REMAIN = idOf('battery_remaining');
+export const F_AUTOPILOT = idOf('autopilot');
+
+/* ==========================================================================
+ * 固件（MAV_AUTOPILOT）
+ * ========================================================================== */
+
+/** HEARTBEAT.autopilot = MAV_AUTOPILOT_ARDUPILOTMEGA */
+export const AUTOPILOT_ARDUPILOT = 3;
+/** HEARTBEAT.autopilot = MAV_AUTOPILOT_PX4 */
+export const AUTOPILOT_PX4 = 12;
+/**
+ * [`readAutopilot`] 在**还没收到心跳**时的返回值。
+ * 故意用 -1 而不是 0——MAV_AUTOPILOT_GENERIC 就是 0，用 0 会把"不知道"说成一种固件。
+ */
+export const AUTOPILOT_UNKNOWN = -1;
+
+/**
+ * 当前飞控的 autopilot 枚举值（没收到心跳时返回 [`AUTOPILOT_UNKNOWN`]）。
+ *
+ * **为什么读写入端**（`getWriteBuffer`）而不是渲染用的 snapshot：
+ * 参数面板 / 校准面板自己不做 `commit()`（那是渲染循环和少数面板的事），
+ * 而 autopilot 是心跳里的**常量**，不存在"读一半"的撕裂问题。
+ * 如果读 snapshot，这几个面板就得依赖"别处恰好 commit 过"，
+ * 一旦那个面板被关掉，固件判断会莫名其妙地变回"未知"。
+ */
+export function readAutopilot(): number {
+  if (!hasSeen(F_AUTOPILOT)) return AUTOPILOT_UNKNOWN;
+  const v = getWriteBuffer()[F_AUTOPILOT]!;
+  return Number.isFinite(v) ? Math.round(v) : AUTOPILOT_UNKNOWN;
+}
+
+export function isArduPilot(autopilot: number): boolean {
+  return autopilot === AUTOPILOT_ARDUPILOT;
+}
+
+export function isPx4(autopilot: number): boolean {
+  return autopilot === AUTOPILOT_PX4;
+}
+
+/** 固件的人话名，给面板标题/提示用 */
+export function autopilotName(autopilot: number): string {
+  if (isArduPilot(autopilot)) return 'ArduPilot';
+  if (isPx4(autopilot)) return 'PX4';
+  if (autopilot === AUTOPILOT_UNKNOWN) return '未知（还没收到心跳）';
+  return 'autopilot ' + autopilot;
+}
+
+/* ==========================================================================
+ * ArduPilot / ArduCopter
+ * ========================================================================== */
 
 /** ArduCopter 4.x 的模式编号（0..27）。来源：ArduCopter/mode.h 的 Mode::Number */
 const COPTER_MODES: Record<number, string> = {
@@ -55,17 +115,285 @@ const COPTER_MODES: Record<number, string> = {
   27: 'AUTO_RTL'
 };
 
+/**
+ * ArduCopter 的快捷模式按钮（[0,2,5,16,6,9,3,4]）。
+ * 不是全部 28 个，只放现场真会切的（Mission Planner 的下拉也是按场景挑）。
+ * 放在这里而不是面板里，是为了让"哪套固件有哪些模式"只有一处定义。
+ */
+const COPTER_QUICK_MODES: readonly number[] = [0, 2, 5, 16, 6, 9, 3, 4];
+
+/**
+ * ArduCopter 模式名。
+ *
+ * 保留这个名字（而不是只留 [`modeName`]）是有意的：有些调用点拿到的**本来就是
+ * ArduCopter 编号**——例如 WizardPanel 读的 `FLTMODE1..6` 参数值，那是
+ * ArduPilot 专有参数，值是 ArduCopter 的 Mode::Number，跟 PX4 无关。
+ * 那种地方用这个函数比硬塞一个 autopilot 参数更准确。
+ */
 export function copterModeName(m: number): string {
   return COPTER_MODES[m] ?? 'mode ' + m;
 }
 
-/** 模式名的颜色：自动模式偏蓝、手动模式偏绿、降落/返航偏橙 —— 一眼分辨风险 */
-export function modeColor(m: number): string {
+/* ==========================================================================
+ * PX4
+ * ========================================================================== */
+
+/**
+ * PX4 的 `custom_mode` 编码：`main_mode << 16 | sub_mode`。
+ *
+ * 来源：QGroundControl `src/FirmwarePlugin/PX4/px4_custom_mode.h`（PX4 侧同名结构
+ * `px4_custom_mode`）。**不是猜的**：同一份源码里 `AUTO_MISSION = main 4 / sub 4`
+ * 也就是 `0x00040004 = 262148`，与本仓库后端 `guided_cmd::is_guided` 认的
+ * `OFFBOARD = 6 << 16 = 393216` 互相印证。
+ *
+ * 用除法而不是 `>> 16` / `>>> 16` 拆：`custom_mode` 经遥测走的是 f32 字段，
+ * 虽然当前取值范围（< 0x0C0000）远小于 2^24、f32 能精确表示，但用算术拆分
+ * 不依赖"这个数一定小于 2^31"这种隐含假设，读代码的人也更容易看懂。
+ */
+export function px4CustomMode(main: number, sub = 0): number {
+  return main * 65536 + sub;
+}
+
+/** PX4 MAIN_MODE。0 不是合法值（0 = 未设置），所以表里没有 */
+const PX4_MAIN: Record<number, string> = {
+  1: 'MANUAL',
+  2: 'ALTCTL',
+  3: 'POSCTL',
+  4: 'AUTO',
+  5: 'ACRO',
+  6: 'OFFBOARD',
+  7: 'STABILIZED',
+  8: 'RATTITUDE',
+  9: 'SIMPLE',
+  10: 'TERMINATION',
+  11: 'ALTITUDE_CRUISE'
+};
+
+/** PX4 SUB_MODE_AUTO（只在 main_mode = 4 时有意义）。7 是保留位（曾是 RTGS），故意不填 */
+const PX4_AUTO_SUB: Record<number, string> = {
+  1: 'READY',
+  2: 'TAKEOFF',
+  3: 'LOITER',
+  4: 'MISSION',
+  5: 'RTL',
+  6: 'LAND',
+  8: 'FOLLOW_TARGET',
+  9: 'PRECLAND',
+  10: 'VTOL_TAKEOFF',
+  19: 'GUIDED_COURSE'
+};
+
+/** PX4 SUB_MODE_POSCTL（只在 main_mode = 3 时有意义）。sub = 0 就是 POSCTL 本身，不单列 */
+const PX4_POSCTL_SUB: Record<number, string> = {
+  1: 'ORBIT',
+  2: 'SLOW'
+};
+
+/** MAIN_MODE 的中文注解（面板上的小字，不是模式名本身） */
+const PX4_MAIN_ZH: Record<number, string> = {
+  1: '手动（直接舵量，无姿态增稳）',
+  2: '定高（姿态增稳 + 高度保持）',
+  3: '定点（位置保持，GPS/光流）',
+  4: '自动（具体行为看子模式）',
+  5: '特技（角速率直接控制，会翻）',
+  6: '外部控制（控制权在机载程序 / 地面站）',
+  7: '增稳（姿态增稳，不保高度和位置）',
+  8: '增稳（RATTITUDE 已废弃）',
+  9: '简单模式（保留，未启用）',
+  10: '终止（会立即停机坠落，危险）',
+  11: '定高巡航'
+};
+
+/** SUB_MODE_AUTO 的中文注解 */
+const PX4_AUTO_ZH: Record<number, string> = {
+  1: '待命',
+  2: '起飞',
+  3: '留待',
+  4: '任务',
+  5: '返航',
+  6: '降落',
+  8: '跟随目标',
+  9: '精准降落',
+  10: '垂直起飞',
+  19: '引导航线'
+};
+
+/** 把 custom_mode 拆成 (main, sub) */
+function px4Split(m: number): { main: number; sub: number } {
+  const main = Math.floor(m / 65536);
+  return { main, sub: m - main * 65536 };
+}
+
+/** AUTO 的子模式名；sub = 0 表示"没给子模式"，不是错误 */
+function px4AutoSubName(sub: number): string {
+  const n = PX4_AUTO_SUB[sub];
+  if (n !== undefined) return n;
+  // EXTERNAL1..8 是给机载程序注册的自定义模式预留的连续段
+  if (sub >= 11 && sub <= 18) return 'EXTERNAL' + (sub - 10);
+  if (sub === 0) return '';
+  return 'sub' + sub;
+}
+
+/** PX4 模式名：`MANUAL` / `POSCTL` / `AUTO.MISSION` / `POSCTL.ORBIT` 这种 */
+function px4ModeName(m: number): string {
+  const { main, sub } = px4Split(m);
+  const mainName = PX4_MAIN[main];
+  // main 不认识（含 0）就整体不认识：这时候 sub 的含义也无从谈起
+  if (mainName === undefined) return 'mode ' + m;
+  if (main === 4) {
+    const s = px4AutoSubName(sub);
+    return s === '' ? 'AUTO' : 'AUTO.' + s;
+  }
+  // POSCTL 的 sub 0 就是 POSCTL 本身，只有 ORBIT/SLOW 才加后缀
+  if (main === 3 && sub !== 0) {
+    const s = PX4_POSCTL_SUB[sub];
+    return s === undefined ? 'POSCTL.sub' + sub : 'POSCTL.' + s;
+  }
+  return mainName;
+}
+
+/** PX4 模式的中文注解；没有注解时返回空串 */
+function px4ModeDetail(m: number): string {
+  const { main, sub } = px4Split(m);
+  if (main === 4) {
+    const zh = PX4_AUTO_ZH[sub];
+    if (zh !== undefined) return zh;
+    if (sub >= 11 && sub <= 18) return '外部模式 ' + (sub - 10) + '（机载程序接管）';
+    if (sub === 0) return '自动（未指定子模式）';
+    return '';
+  }
+  if (main === 3) {
+    if (sub === 1) return '环绕';
+    if (sub === 2) return '慢速定点';
+    return '定点（位置保持，GPS/光流）';
+  }
+  return PX4_MAIN_ZH[main] ?? '';
+}
+
+/**
+ * PX4 快捷模式按钮。
+ *
+ * 与 ArduCopter 那张表**不能共用**：两套编号在同一批数字上含义不同
+ * （6 = RTL vs OFFBOARD），共用就是拿命开玩笑。
+ *
+ * 为什么不放 AUTO.TAKEOFF：起飞由 DO_TAKEOFF 命令触发（面板上本来就有"起飞"按钮），
+ * 单独切到 TAKEOFF 模式时飞控会先进去等着起飞指令，反而容易让人误以为已经在飞。
+ * STABILIZED 放进来是因为它是 PX4 的"兜底手动模式"（对应 ArduCopter 的 STABILIZE）。
+ */
+const PX4_QUICK_MODES: readonly number[] = [
+  px4CustomMode(1), // MANUAL
+  px4CustomMode(2), // ALTCTL 定高
+  px4CustomMode(3), // POSCTL 定点
+  px4CustomMode(7), // STABILIZED 增稳
+  px4CustomMode(4, 3), // AUTO.LOITER 留待
+  px4CustomMode(4, 4), // AUTO.MISSION 任务
+  px4CustomMode(4, 5), // AUTO.RTL 返航
+  px4CustomMode(4, 6) // AUTO.LAND 降落
+];
+
+/* ==========================================================================
+ * 按固件选表
+ * ========================================================================== */
+
+/**
+ * 模式名。
+ *
+ *   autopilot == 3  → ArduCopter 表（与改造前完全一致）
+ *   autopilot == 12 → PX4 表
+ *   其他            → `mode N`（N 就是 custom_mode 原值）
+ *
+ * **未知固件一律不认识**：宁可在屏幕上看到 `mode 5`，也不要看见一个
+ * 别人的固件语义的 'LOITER'——现场看错模式名的代价是误判飞机在干什么。
+ */
+export function modeName(autopilot: number, customMode: number): string {
+  if (isPx4(autopilot)) return px4ModeName(customMode);
+  if (isArduPilot(autopilot)) return copterModeName(customMode);
+  return 'mode ' + customMode;
+}
+
+/**
+ * 模式的中文一句话解释（UI 上的小字，**不是**模式名）。
+ *
+ * ArduPilot 返回空串：现有界面从来没用中文模式名，加进去等于改动现有观感。
+ * PX4 返回中文是因为 PX4 的模式名（ALTCTL / POSCTL / OFFBOARD）对普通用户不直观。
+ */
+export function modeDetail(autopilot: number, customMode: number): string {
+  if (isPx4(autopilot)) return px4ModeDetail(customMode);
+  return '';
+}
+
+/** 模式编号的原始文本：PX4 用 main/sub + 十六进制（QGC 也是这么显示） */
+export function modeCodeText(autopilot: number, customMode: number): string {
+  if (isPx4(autopilot)) {
+    const { main, sub } = px4Split(customMode);
+    const hex = customMode.toString(16).toUpperCase().padStart(8, '0');
+    return 'main ' + main + ' / sub ' + sub + ' · 0x' + hex;
+  }
+  return 'mode ' + customMode;
+}
+
+/** ArduCopter 的模式颜色：自动模式偏蓝、手动模式偏绿、降落/返航偏橙 —— 一眼分辨风险 */
+function copterModeColor(m: number): string {
   if (m === 6 || m === 9 || m === 21 || m === 27) return '#ffb020'; // RTL / LAND / SMART_RTL / AUTO_RTL
   if (m === 3 || m === 4 || m === 20 || m === 23) return '#4aa3ff'; // AUTO / GUIDED / GUIDED_NOGPS / FOLLOW
   if (m === 0 || m === 1 || m === 2 || m === 11 || m === 13) return '#35d07f'; // 手动类
   return '#cfe3f5';
 }
+
+/**
+ * PX4 的模式颜色，按 main_mode 分类（不是按逐个模式列）：
+ *   TERMINATION            → 橙（比返航更该警惕：会直接停机）
+ *   AUTO.RTL / AUTO.LAND   → 橙（飞行器自己在动，人不再直接操纵）
+ *   AUTO 其余 / OFFBOARD   → 蓝（自动类）
+ *   MANUAL/ALTCTL/POSCTL/ACRO/STABILIZED → 绿（人直接操纵）
+ *
+ * POSCTL 归到"手动类"是有意的：PX4 的 POSCTL 仍然吃摇杆输入，只是加了位置保持，
+ * 风险等级和 ALTCTL 一样；这和 ArduCopter 的 LOITER 不同（那边 LOITER 的摇杆
+ * 只在有限范围内起作用），所以没有照抄 ArduPilot 的分类。
+ */
+function px4ModeColor(m: number): string {
+  const { main, sub } = px4Split(m);
+  if (main === 10) return '#ffb020'; // TERMINATION
+  if (main === 4) {
+    if (sub === 5 || sub === 6) return '#ffb020'; // AUTO.RTL / AUTO.LAND
+    return '#4aa3ff';
+  }
+  if (main === 6) return '#4aa3ff'; // OFFBOARD
+  if (main === 1 || main === 2 || main === 3 || main === 5 || main === 7) return '#35d07f';
+  return '#cfe3f5';
+}
+
+export function modeColor(autopilot: number, customMode: number): string {
+  if (isPx4(autopilot)) return px4ModeColor(customMode);
+  if (isArduPilot(autopilot)) return copterModeColor(customMode);
+  // 未知固件：不用任何"按语义分类"的颜色，避免颜色本身在暗示模式含义
+  return '#cfe3f5';
+}
+
+/**
+ * 快捷模式按钮的编号表（按固件选）。
+ *
+ * 未知固件返回 ArduPilot 那一套：此时心跳还没到，按钮全部禁用、
+ * 文本也显示 '—'，这张表只是为了让 `{#each}` 有个占位长度。
+ */
+export function quickModes(autopilot: number): readonly number[] {
+  return isPx4(autopilot) ? PX4_QUICK_MODES : COPTER_QUICK_MODES;
+}
+
+/**
+ * 「返航」按钮要切的模式编号。
+ *
+ * **这是接 PX4 时最容易出人命的一处**：面板原来把 RTL 写死成 `setMode(6)`，
+ * 而 6 在 PX4 里是 **OFFBOARD**——点"返航"会把控制权交给机载程序，
+ * 飞机不会回来。PX4 的 RTL 是 AUTO 的子模式，即 `4 << 16 | 5`。
+ */
+export function rtlMode(autopilot: number): number {
+  return isPx4(autopilot) ? px4CustomMode(4, 5) : 6; // ArduCopter 6 = RTL
+}
+
+/* ==========================================================================
+ * 系统状态 / 解锁
+ * ========================================================================== */
 
 /** MAV_STATE（HEARTBEAT.system_status）→ 人话 */
 const SYS_STATUS_NAMES: Record<number, string> = {
@@ -90,7 +418,7 @@ export function sysStatusHealthy(s: number): boolean {
 }
 
 /**
- * 哪些模式下**不允许解锁**。
+ * 哪些模式下**不允许解锁**（**仅 ArduCopter**）。
  *
  * 依据实测（2026-12-07）：在 LAND(9) 模式下点解锁，飞控回 `result=4`（FAILED）。
  * 这类模式分两种：
@@ -105,12 +433,23 @@ export function sysStatusHealthy(s: number): boolean {
  */
 const NO_ARM_MODES = new Set([3, 6, 9, 21, 27]);
 
-export function canArmInMode(m: number): boolean {
-  return !NO_ARM_MODES.has(m);
+/**
+ * 该模式下能不能解锁。
+ *
+ * PX4：**一律允许**。PX4 的前置检查（preflight check）看的是传感器/EKF/电池/
+ * 遥控校准，与当前飞行模式无关，没有 ArduCopter 那种"某些模式不许解锁"的规则。
+ * 按上面同一条原则（不确定就允许，让飞控自己拒并回 result=4）。
+ *
+ * 未知固件：一律允许。原来的实现会把任意数字按 ArduCopter 规则判，
+ * 那等于拿别人的表去猜，没必要。
+ */
+export function canArmInMode(autopilot: number, customMode: number): boolean {
+  if (isArduPilot(autopilot)) return !NO_ARM_MODES.has(customMode);
+  return true;
 }
 
 /** 给用户的解释；允许解锁时返回空串 */
-export function armBlockReason(m: number): string {
-  if (canArmInMode(m)) return '';
-  return copterModeName(m) + ' 模式不允许解锁，先切到 GUIDED / STABILIZE / LOITER';
+export function armBlockReason(autopilot: number, customMode: number): string {
+  if (canArmInMode(autopilot, customMode)) return '';
+  return copterModeName(customMode) + ' 模式不允许解锁，先切到 GUIDED / STABILIZE / LOITER';
 }
