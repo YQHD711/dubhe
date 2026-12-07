@@ -49,6 +49,12 @@ futures = "0.3.34"
 # 关掉默认特性、只开 websocket：不引 CDR/Foxglove API client 那一堆，
 # 核心的 mcap 读写与 WebSocketServer 都在默认契约里。
 foxglove = { version = "0.32.1", default-features = false, features = ["websocket"] }
+#
+# 参数元数据的软件内更新（下载 parameters.xml / apm.pdef.xml）。
+# 选 ureq 而不是 reqwest：这是个**同步、一次性**的小下载（最大 2.8 MB），
+# 交给 spawn_blocking 就够了；reqwest 会拖进一整套 async + hyper + TLS 栈。
+# 只开 tls（rustls）：两个源都是 https。
+ureq = { version = "3.1.4", default-features = false, features = ["rustls"] }
 
 # 内部 crate
 mav-core = { path = "crates/mav-core" }

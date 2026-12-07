@@ -298,6 +298,66 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         break;
                                     }
                                 }
+                                Ok(Some(ParamClientMsg::MetaUpdate { kind })) => {
+                                    //
+                                    // 软件内更新元数据：下载 + 校验 + 替换。
+                                    //
+                                    // **放在 spawn_blocking 里**：ureq 是同步的，一次几 MB + 文件 IO
+                                    // 会堵住这个连接的读循环（也就堵住这条连接的所有帧）。
+                                    //
+                                    // 目录取当前元数据文件所在目录——
+                                    // 用户用 `--pdef` 指过别处时，新文件也该落在同一处。
+                                    let dir = handle
+                                        .meta_source()
+                                        .path
+                                        .rsplit_once(['/', '\\'])
+                                        .map(|(d, _)| d.to_string())
+                                        .unwrap_or_else(|| "data".to_string());
+                                    let dir = if dir.is_empty() { "data".to_string() } else { dir };
+                                    let label = kind.label();
+                                    info!(which = label, dir = %dir, "params.meta-update 开始下载");
+                                    let res = tokio::task::spawn_blocking(move || {
+                                        params::meta_update::update(std::path::Path::new(&dir), kind)
+                                    })
+                                    .await;
+                                    let reply = match res {
+                                        Ok(Ok(o)) => {
+                                            info!(
+                                                which = %label,
+                                                bytes = o.bytes,
+                                                count = o.count,
+                                                version = %o.version,
+                                                "元数据已更新",
+                                            );
+                                            json!({
+                                                "type": "params.meta-updated",
+                                                "ok": true,
+                                                "label": o.kind.label(),
+                                                "bytes": o.bytes,
+                                                "count": o.count,
+                                                "version": o.version,
+                                                "backup": o.backup.map(|b| b.display().to_string()),
+                                                // 元数据在启动时加载一次，换文件要重启才生效
+                                                "restart_required": true,
+                                            })
+                                        }
+                                        Ok(Err(e)) => json!({
+                                            "type": "params.meta-updated",
+                                            "ok": false,
+                                            "label": label,
+                                            "error": e,
+                                        }),
+                                        Err(e) => json!({
+                                            "type": "params.meta-updated",
+                                            "ok": false,
+                                            "label": label,
+                                            "error": format!("任务失败：{e}"),
+                                        }),
+                                    };
+                                    if send_text(&mut socket, &reply.to_string()).await.is_err() {
+                                        break;
+                                    }
+                                }
                                 Ok(Some(ParamClientMsg::Set { name, value })) => {
                                     // 阶段 2：入队（**串行**执行，见 proto/params.md §6）。
                                     // 结果通过 params.ack 广播回来，用 id 对上。

@@ -35,6 +35,12 @@ pub enum ParamClientMsg {
     Search { q: String, limit: usize },
     /// `params.set`（阶段 1 一律回 forbidden，这里只解析出来好回错误）
     Set { name: String, value: f64 },
+    ///
+    /// `params.meta-update`：软件内更新某一份参数元数据。
+    ///
+    /// `which` 是 `"px4"` 或 `"ardupilot"`。下载在 Rust 侧做（ureq），
+    /// **先解析校验再替换**——见 `params::meta_update` 的说明。
+    MetaUpdate { kind: params::meta_update::MetaKind },
 }
 
 /// 解析失败原因 —— 统一映射成 `params.error` 的 `bad_request`。
@@ -48,6 +54,8 @@ pub enum ParamMsgError {
     BadLimit,
     /// `params.set` 缺 `name`/`value`
     BadSet,
+    /// `params.meta-update` 的 `which` 不认识
+    BadMetaKind,
 }
 
 impl ParamMsgError {
@@ -58,6 +66,7 @@ impl ParamMsgError {
             ParamMsgError::MissingQuery => "params.search 需要 q 字段",
             ParamMsgError::BadLimit => "limit 必须是正整数",
             ParamMsgError::BadSet => "params.set 需要 name 与 value",
+            ParamMsgError::BadMetaKind => "params.meta-update 的 which 必须是 px4 或 ardupilot",
         }
     }
 }
@@ -92,6 +101,15 @@ pub fn parse_client_msg(v: &Value) -> Result<Option<ParamClientMsg>, ParamMsgErr
                 q: q.to_string(),
                 limit,
             }
+        }
+        "params.meta-update" => {
+            let which = v
+                .get("which")
+                .and_then(|x| x.as_str())
+                .ok_or(ParamMsgError::BadMetaKind)?;
+            let kind =
+                params::meta_update::MetaKind::parse(which).ok_or(ParamMsgError::BadMetaKind)?;
+            ParamClientMsg::MetaUpdate { kind }
         }
         "params.set" => {
             let name = v

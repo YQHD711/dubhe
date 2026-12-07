@@ -13,6 +13,8 @@ workspace = true
 # 手写 Reader 状态机比 derive 更稳，且能容忍未知 <field> 名）。
 quick-xml = { workspace = true }
 thiserror = { workspace = true }
+# 元数据的软件内更新（下载 parameters.xml / apm.pdef.xml）
+ureq = { workspace = true }
 
 [dev-dependencies]
 # 解析性能与搜索耗时的实测断言只需要 std::time::Instant，无额外依赖。

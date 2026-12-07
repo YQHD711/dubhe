@@ -532,6 +532,19 @@ export interface ParamsMetaSourceFrame {
   path: string;
 }
 
+/** 元数据更新的结果（`params.meta-updated`）。 */
+export interface ParamsMetaUpdatedFrame {
+  type: 'params.meta-updated';
+  ok: boolean;
+  label: string;
+  bytes?: number;
+  count?: number;
+  version?: string;
+  backup?: string | null;
+  restart_required?: boolean;
+  error?: string;
+}
+
 /** 本机串口列表（数据源表单用）。 */
 export interface SerialPortsFrame {
   type: 'serial.ports';
@@ -651,6 +664,7 @@ export type ControlFrame =
   | LogFilesFrame
   | SerialPortsFrame
   | ParamsMetaSourceFrame
+  | ParamsMetaUpdatedFrame
   | LogDeletedFrame
   | LogOpenedFrame
   | LogSeriesFrame
@@ -924,6 +938,19 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'command.ack', id: num(o, 'id', 0), command: num(o, 'command', 0), result: num(o, 'result', 0) };
     case 'command.error':
       return { type: 'command.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'params.meta-updated': {
+      return {
+        type: 'params.meta-updated',
+        ok: o.ok === true,
+        label: str(o, 'label', ''),
+        bytes: num(o, 'bytes', 0),
+        count: num(o, 'count', 0),
+        version: str(o, 'version', ''),
+        backup: typeof o.backup === 'string' ? o.backup : null,
+        restart_required: o.restart_required === true,
+        error: str(o, 'error', '')
+      };
+    }
     case 'params.meta-source': {
       return {
         type: 'params.meta-source',

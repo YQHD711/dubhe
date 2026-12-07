@@ -23,6 +23,7 @@
 
 mod handle;
 mod meta;
+pub mod meta_update;
 mod pdef;
 mod px4;
 mod service;

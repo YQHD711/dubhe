@@ -191,6 +191,30 @@ export function createMockParamsSource(emit: (json: string) => void): ParamsSour
       }, 1);
     },
 
+    ///
+    /// mock 源不真的下载（那是服务端行为）。
+    /// 但**要回一条结果帧**：否则界面上按钮会一直停在「下载中」。
+    /// 这也是 mock 的用途——让 UI 的每条分支都能被走到。
+    sendRaw(json: string) {
+      let which = 'px4';
+      try {
+        const v = JSON.parse(json) as { which?: string };
+        if (typeof v.which === 'string') which = v.which;
+      } catch {
+        /* 解析不了就按 px4 回，反正只是 mock */
+      }
+      timers.push(
+        window.setTimeout(() => {
+          emitJson({
+            type: 'params.meta-updated',
+            ok: false,
+            label: which === 'px4' ? 'PX4 parameters.xml' : 'ArduPilot pdef',
+            error: '合成数据源不做真实下载（连上飞控后用真链路再试）'
+          });
+        }, 200)
+      );
+    },
+
     stop() {
       for (const t of timers) window.clearTimeout(t);
       timers.length = 0;

@@ -28,6 +28,7 @@
   } from '../paramsFeed';
   import { AUTOPILOT_UNKNOWN, autopilotName, isPx4, readAutopilot } from '../../lib/vehicleMode';
   import { currentVehicleInfo } from '../../lib/vehicleInfo';
+  import { metaUpdateState, requestMetaUpdate } from '../paramsFeed';
   // 这个面板不读 config/panelId（数据在 paramsFeed 单例里），不声明 $props()。
   // 与 TablePanel / RawPanel 同一处理，注册表里对组件类型做了一次断言。
 
@@ -92,6 +93,15 @@
   let px4 = $state(false);
   /** 元数据来源（`params.meta-source` 帧）：哪份文件、什么版本、多少条 */
   let metaSrc = $state<{ label: string; version: string; count: number; path: string } | null>(null);
+  /**
+   * 元数据更新状态的**响应式镜像**。
+   *
+   * `metaUpdateState` 在 `paramsFeed.ts` 里是普通对象（不是 `$state`），
+   * 它自己的属性变化不会触发重渲染——点击那一下能显示「下载中」
+   * （事件处理器本身会触发一次刷新），但**几十秒后异步回来的结果不会上屏**。
+   * 所以在这里镜像一份，靠 `rebuild()` 的定时器带上去。
+   */
+  let upd = $state({ phase: 'idle' as string, bytes: 0, count: 0, error: '', backup: null as string | null });
   /**
    * 用户是否主动选择"不看元数据、只看原始名字+数字"。
    *
@@ -160,6 +170,17 @@
     // `paramsState` 是普通对象（不是 `$state`），直接读它不会触发重渲染。
     // 所以每次 rebuild 把元数据来源镜像到这个 `$state` 里。
     metaSrc = paramsState.metaSource;
+    //
+    // ⚠ 这里读的必须是 `metaUpdateState`（模块级的普通对象），**不能是 `upd` 自己**。
+    // 之前一次批量替换把这段里的 `metaUpdateState.phase` 也换成了 `upd.phase`，
+    // 于是变成自己读自己——`upd` 永远是初始的 idle，界面上什么都看不到。
+    upd = {
+      phase: metaUpdateState.phase,
+      bytes: metaUpdateState.bytes,
+      count: metaUpdateState.count,
+      error: metaUpdateState.error,
+      backup: metaUpdateState.backup
+    };
     const all = currentRows();
     const out: ParamEntry[] = [];
     // 原生 Map：这是每次刷新重建的临时聚合表，不需要任何响应式语义
@@ -347,6 +368,36 @@
    * 实测 1.15 版覆盖了飞控 1200 个参数里的 88%，把整块提示逻辑判死是错的。
    */
   const hasMeta = $derived(stat.metaCount > 0);
+
+  /**
+   * 元数据版本与飞控固件版本的**次版本号差**。
+   *
+   * 判据只比次版本：`PX4 1.15` 对 `PX4 1.18.0-rc` -> 差 3。
+   * 差 1 个通常只是新增参数没说明（功能照常，不用管）；
+   * 差 2 个以上说明这份表是另一代的，值得提示。
+   *
+   * 在**前端**算而不是后端：`ui.vehicle.fw_version` 与 `metaSource.version`
+   * 两个数界面都已经有了，为这个再加一帧不值。
+   */
+  const metaStale = $derived.by(() => {
+    const v = currentVehicleInfo();
+    if (metaSrc === null || metaSrc.version === '' || v === null) return false;
+    const a = minorOf(metaSrc.version);
+    const b = minorOf(v.fw_version);
+    if (a === null || b === null) return false;
+    return b - a >= 2;
+  });
+
+  /** 从 `PX4 1.15` / `PX4 1.18.0-rc` 里取次版本号 */
+  function minorOf(s: string): number | null {
+    const m = /(\d+)\.(\d+)/.exec(s);
+    return m === null ? null : Number(m[2]);
+  }
+
+  function currentMinor(): number | null {
+    const v = currentVehicleInfo();
+    return v === null ? null : minorOf(v.fw_version);
+  }
 
   function coverageLow(): boolean {
     // 没有元数据时由另一块横幅说明，这里只管「有元数据但覆盖不全」
@@ -639,6 +690,44 @@
         {metaSrc.label}{#if metaSrc.version !== ''}
           <b>{metaSrc.version}</b>{/if}（{metaSrc.count} 条）
       </span>
+      {#if metaStale}
+        <!--
+          元数据比飞控旧两代以上。
+          不说「请更新」——用户可能就想要这份；说清差在哪、怎么补。
+        -->
+        <span class="stale" title="缺的只是说明与单位，功能照常。点「更新元数据」从官方源重新下载">
+          元数据比固件旧 {String((currentMinor() ?? 0) - (minorOf(metaSrc.version) ?? 0))} 代
+        </span>
+      {/if}
+      <!--
+        更新按钮：下载在**服务端**做（ureq），先解析校验再替换，
+        换完要重启 gcsd 才生效（元数据启动时加载一次）。
+        这些都写进 title，否则用户会以为点了没反应。
+      -->
+      <button
+        class="upd"
+        disabled={upd.phase === 'running'}
+        title="从官方源下载最新的参数元数据并替换本地文件。下载后会自动校验（校验不过不改原文件）；换完要重启 gcsd 才生效。实测 S3 源有时要等 1 分钟以上"
+        onclick={() => requestMetaUpdate(metaSrc !== null && metaSrc.label.includes('PX4') ? 'px4' : 'ardupilot')}
+      >
+        {#if upd.phase === 'running'}
+          下载中…（可能要 1 分钟）
+        {:else if upd.phase === 'done'}
+          已更新 {upd.count} 条
+        {:else if upd.phase === 'failed'}
+          更新失败
+        {:else}
+          更新元数据
+        {/if}
+      </button>
+    {/if}
+    {#if upd.phase === 'done' && upd.bytes > 0}
+      <span class="updok" title={upd.backup ?? ''}>
+        下载 {Math.round(upd.bytes / 1024)} KB · 重启 gcsd 后生效
+      </span>
+    {/if}
+    {#if upd.phase === 'failed'}
+      <span class="upderr" title={upd.error}>下载失败：{upd.error.slice(0, 40)}</span>
     {/if}
     <span>元数据 {stat.metaPages}/{stat.metaPageCount || 0} 页</span>
     <!-- 有元数据的参数条数：PX4 接进来时这个数是 0/全部，是"缺元数据"的客观证据而不是猜测 -->
@@ -927,6 +1016,47 @@
   }
   .stats .dim {
     color: #3f5567;
+  }
+  /* 元数据来源：用偏冷的蓝，与后面的统计项在视觉上分组 */
+  .stats .src {
+    color: #4aa3ff;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+  }
+  .stats .src b {
+    color: #8ec7ff;
+  }
+  /* 版本陈旧提示：黄色警示但不刺眼（缺的只是说明，功能照常） */
+  .stats .stale {
+    color: #d9a441;
+    font-size: 10px;
+  }
+  /* 更新按钮：小、靠右、与统计项同一行；禁用时不要变成灰底（会显得像坏了） */
+  .stats .upd {
+    background: #12202c;
+    color: #8ec7ff;
+    border: 1px solid #2f557f;
+    border-radius: 3px;
+    font-size: 10px;
+    padding: 1px 7px;
+    cursor: pointer;
+    font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  }
+  .stats .upd:hover:not(:disabled) {
+    background: #1b3550;
+    color: #cfe3f5;
+  }
+  .stats .upd:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .stats .updok {
+    color: #35d07f;
+    font-size: 10px;
+  }
+  .stats .upderr {
+    color: #ff8c8c;
+    font-size: 10px;
   }
   .body {
     flex: 1 1 auto;

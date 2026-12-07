@@ -472,6 +472,8 @@
       paramsSource = {
         requestList: () => void link?.sendControl(encodeParamsList()),
         search: (q: string, limit: number) => void link?.sendControl(encodeParamsSearch(q, limit)),
+        // 非查询类指令（目前只有 params.meta-update）直接透传
+        sendRaw: (json: string) => void link?.sendControl(json),
         stop: () => {}
       };
     }

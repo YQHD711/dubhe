@@ -273,6 +273,60 @@ export function ingestCoverage(frame: ParamsCoverageFrame): void {
   paramsState.coverage = frame;
 }
 
+/**
+ * 元数据更新的状态。
+ *
+ * `phase`:
+ *   idle     没在下
+ *   running  下载中（服务端在跑 ureq，几 MB 可能要十几秒）
+ *   done     成功（**要重启 gcsd 才生效**——元数据启动时加载一次）
+ *   failed   失败（错误原文照搬给用户）
+ */
+export const metaUpdateState = {
+  phase: 'idle' as 'idle' | 'running' | 'done' | 'failed',
+  label: '',
+  /** 成功时的字节日志与参数条数 */
+  bytes: 0,
+  count: 0,
+  version: '',
+  backup: null as string | null,
+  error: ''
+};
+
+function ingestMetaUpdated(frame: {
+  ok: boolean;
+  label: string;
+  bytes?: number;
+  count?: number;
+  version?: string;
+  backup?: string | null;
+  error?: string;
+}): void {
+  metaUpdateState.label = frame.label;
+  if (frame.ok) {
+    metaUpdateState.phase = 'done';
+    metaUpdateState.bytes = frame.bytes ?? 0;
+    metaUpdateState.count = frame.count ?? 0;
+    metaUpdateState.version = frame.version ?? '';
+    metaUpdateState.backup = frame.backup ?? null;
+  } else {
+    metaUpdateState.phase = 'failed';
+    metaUpdateState.error = frame.error ?? '未知错误';
+  }
+}
+
+/** 请求更新某一份元数据（`which` = px4 / ardupilot） */
+export function requestMetaUpdate(which: 'px4' | 'ardupilot'): void {
+  if (metaUpdateState.phase === 'running') return;
+  metaUpdateState.phase = 'running';
+  metaUpdateState.label = which === 'px4' ? 'PX4 parameters.xml' : 'ArduPilot pdef';
+  metaUpdateState.error = '';
+  //
+  // 与 `requestList` 一样走 `source`：参数通道的发送端由 App 在 `setSource` 里注入，
+  // 面板自己拿不到 WebSocket。
+  source?.sendRaw(JSON.stringify({ type: 'params.meta-update', which }));
+}
+
 /// 当前在用的参数元数据来源（`params.meta-source` 帧）
 export function ingestMetaSource(frame: { label: string; version: string; count: number; path: string }): void {
   paramsState.metaSource = frame;
@@ -433,6 +487,9 @@ export function ingestParamsFrame(frame: ControlFrame): boolean {
     case 'params.meta-source':
       ingestMetaSource(frame);
       return true;
+    case 'params.meta-updated':
+      ingestMetaUpdated(frame);
+      return true;
     case 'params.error':
       noteParamsError(frame.code, frame.message);
       return true;
@@ -457,6 +514,13 @@ export function ingestParamsJson(text: string): void {
 export interface ParamsSource {
   requestList(): void;
   search(q: string, limit: number): void;
+  ///
+  /// 发一条原始 JSON 帧。
+  ///
+  /// 给 `params.meta-update` 这类**非查询**指令用——它们不改变面板的数据视图，
+  /// 只是请求服务端做一个动作（下载元数据）。为它单开一个方法不值得，
+  /// 但也不能让面板自己拿 WebSocket。
+  sendRaw(json: string): void;
   stop(): void;
 }
 
