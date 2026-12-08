@@ -90,26 +90,30 @@
 
 ## 5. 工程质量
 
-### 门禁八项（`scripts/pre-commit.ps1`）
+### 门禁九项（`scripts/pre-commit.ps1`）
 
 ```
 1 cargo fmt --check
 2 cargo clippy -D warnings
 3 cargo test
-4 pnpm format:check
-5 pnpm lint
-6 pnpm check + build
-7 check-dsl-types      参数名/类型 vs pdef
-8 check-proto-types    帧类型/错误码 vs 代码
+4 pnpm test            前端单测（解码器 / 校准协议）
+5 pnpm format:check
+6 pnpm lint
+7 pnpm check + build
+8 check-dsl-types      参数名/类型 vs pdef
+9 check-proto-types    帧类型/错误码 vs 代码
 ```
 
 后两项是**文档与代码的一致性检查**——它们防的是「JSON/Markdown 都合法、build 也过，但说的是假的」。
+第 4 项补的是另一个盲区：前端 1.3 万行里只有 Rust 侧有测试，而解帧与校准协议这两处
+「字节/文本 → 界面判定」的入口一个用例都没有（错误模式是「界面停在第 1 面、没有任何提示」）。
 
 ### 三层验证（全部通过）
 
 | 层 | 工具 | 结果 |
 |---|---|---|
-| 门禁 | `pre-commit.ps1` 8 项 | 全绿 |
+| 门禁 | `pre-commit.ps1` 9 项 | 全绿 |
+| 前端单测 | `cd web && pnpm test` | **27/27** |
 | 探针自检 | `probe-check.mjs` 5 项 | ALL PASS |
 | 端到端 | `regression.mjs` 12 项 | **12/12 PASS** |
 | UI 冒烟 | `ui-smoke.mjs` 10 项 | **10/10 PASS** |

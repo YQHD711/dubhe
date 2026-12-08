@@ -77,7 +77,7 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 
 | 层 | 命令 | 前提 | 回答 |
 |---|---|---|---|
-| 门禁 | `scripts/pre-commit.ps1` | 无 | 代码能过 CI 吗（6 项） |
+| 门禁 | `scripts/pre-commit.ps1` | 无 | 代码能过 CI 吗（9 项） |
 | **自检** | `node scripts/probe-check.mjs` | **无外部依赖** | 验证工具本身还能跑吗（5 项） |
 | 回归 | `node scripts/regression.mjs` | SITL + gcsd | 业务功能正常吗（12 项） |
 
@@ -86,7 +86,7 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 > 它的失败模式是给你一个**假通过**。
 
 ```powershell
-# 提交前门禁：与 CI 完全对齐的 6 项
+# 提交前门禁：与 CI 完全对齐的 9 项（项数以脚本里的 Step 编号为准）
 powershell -File scripts/pre-commit.ps1
 
 # 探针自检：不需要 SITL，随时可跑

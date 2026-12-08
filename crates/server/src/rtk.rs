@@ -346,7 +346,10 @@ impl RtkService {
                     let _ = again;
                 }
                 me.running.store(false, Ordering::SeqCst);
-                me.set_state("error", &format!("{}（已重试 {} 次，放弃）", err, cfg.max_retries));
+                me.set_state(
+                    "error",
+                    &format!("{}（已重试 {} 次，放弃）", err, cfg.max_retries),
+                );
                 return;
             }
 
@@ -376,9 +379,7 @@ impl RtkService {
 /// 而只发 1.0 又会丢掉 VRS 需要的 GGA 语义，所以不能一刀切用哪个。
 fn build_request(addr: &str, mount: &str, cfg: &NtripConfig, v2: bool) -> String {
     let mut req = if v2 {
-        format!(
-            "GET {mount} HTTP/1.1\r\nHost: {addr}\r\nNtrip-Version: Ntrip/2.0\r\n"
-        )
+        format!("GET {mount} HTTP/1.1\r\nHost: {addr}\r\nNtrip-Version: Ntrip/2.0\r\n")
     } else {
         format!("GET {mount} HTTP/1.0\r\nHost: {addr}\r\n")
     };
@@ -498,7 +499,6 @@ impl RtcmTrack {
 
     /// 吐给状态的快照。年龄用秒数，不把 Instant 扔进 JSON。
     fn snapshot(&self) -> serde_json::Value {
-        let age = |i: &Instant| i.elapsed().as_secs_f64();
         let age_opt = |i: Option<&Instant>| i.map(|x| x.elapsed().as_secs_f64());
         let msg_ids: Vec<serde_json::Value> = self
             .msg_count
@@ -511,16 +511,17 @@ impl RtcmTrack {
                 })
             })
             .collect();
-        let consts: Vec<serde_json::Value> = ["gps", "glonass", "galileo", "sbas", "qzss", "beidou"]
-            .iter()
-            .map(|k| {
-                serde_json::json!({
-                    "key": k,
-                    "count": self.const_count.get(*k).copied().unwrap_or(0),
-                    "age_s": age_opt(self.const_last.get(*k)),
+        let consts: Vec<serde_json::Value> =
+            ["gps", "glonass", "galileo", "sbas", "qzss", "beidou"]
+                .iter()
+                .map(|k| {
+                    serde_json::json!({
+                        "key": k,
+                        "count": self.const_count.get(*k).copied().unwrap_or(0),
+                        "age_s": age_opt(self.const_last.get(*k)),
+                    })
                 })
-            })
-            .collect();
+                .collect();
         let (blat, blon, balt) = match self.base {
             Some((la, lo, h)) => (Some(la), Some(lo), Some(h)),
             None => (None, None, None),
@@ -573,7 +574,7 @@ fn feed_bytes(
         let mut sent = 0usize;
         for packet in packets {
             sent += packet.data.len();
-            if hub.submit_rtcm(packet).is_err() {
+            if !hub.submit_rtcm(packet) {
                 hub.note_rtcm_drop(RTCM_FRAG_LEN as u64);
             }
         }
@@ -628,7 +629,11 @@ async fn run_stream(
             );
         }
         // 用 AsyncRead 的 read：三种端点都是 Duplex，不需要区分
-        let read = tokio::time::timeout(Duration::from_millis(500), tokio::io::AsyncReadExt::read(&mut io, &mut buf)).await;
+        let read = tokio::time::timeout(
+            Duration::from_millis(500),
+            tokio::io::AsyncReadExt::read(&mut io, &mut buf),
+        )
+        .await;
         match read {
             Ok(Ok(0)) => return "数据源关闭了连接".into(),
             Ok(Ok(n)) => {
@@ -673,7 +678,10 @@ fn endpoint_of(cfg: &NtripConfig) -> Option<transport::Endpoint> {
                 baud: cfg.baud,
             })
         }
-        "udp-host" => format!("0.0.0.0:{}", cfg.port).parse().ok().map(Endpoint::UdpIn),
+        "udp-host" => format!("0.0.0.0:{}", cfg.port)
+            .parse()
+            .ok()
+            .map(Endpoint::UdpIn),
         "udp-client" => format!("{}:{}", cfg.host.trim(), cfg.port)
             .parse()
             .ok()
@@ -688,12 +696,7 @@ fn endpoint_of(cfg: &NtripConfig) -> Option<transport::Endpoint> {
 
 /// 一次会话：连上 → 发请求 → 读流 → 注入，直到出错或被停。
 /// 返回错误字符串（正常停止由调用方判断）。
-async fn run_session(
-    svc: Arc<RtkService>,
-    hub: Arc<Hub>,
-    cfg: NtripConfig,
-    epoch: u64,
-) -> String {
+async fn run_session(svc: Arc<RtkService>, hub: Arc<Hub>, cfg: NtripConfig, epoch: u64) -> String {
     let addr = format!("{}:{}", cfg.host, cfg.port);
     info!(addr = %addr, mount = %cfg.mount, "NTRIP 连接中");
     // 挂载点必须以 / 开头；用户手输常常漏掉
@@ -755,7 +758,8 @@ async fn run_session(
         let want_gga = cfg.send_gga && last_gga.elapsed() >= Duration::from_secs(5);
         let read_after = if want_gga { 100 } else { 500 };
 
-        let read = tokio::time::timeout(Duration::from_millis(read_after), sock.read(&mut buf)).await;
+        let read =
+            tokio::time::timeout(Duration::from_millis(read_after), sock.read(&mut buf)).await;
         match read {
             Ok(Ok(0)) => return "caster 关闭了连接".into(),
             Ok(Ok(n)) => {
@@ -771,7 +775,8 @@ async fn run_session(
                     frames_total += got as u64;
                     last_frame_at = Instant::now();
                 }
-            }            Ok(Err(e)) => return format!("读 RTCM 失败：{e}"),
+            }
+            Ok(Err(e)) => return format!("读 RTCM 失败：{e}"),
             // 超时是正常的（没数据），继续循环，顺便看看要不要发 GGA
             Err(_) => {}
         }
@@ -846,7 +851,10 @@ async fn run_session(
 /// 数据源选 `ip-api.com`：实测本机可达且直接给经纬度（1.6~3.5 秒）。
 /// 其它几个（ipapi.co 403、vore.top 不给坐标、pconline 只给城市名）都试过。
 /// 结果缓存 10 分钟：这个接口每次 3 秒，每 5 秒一次 GGA 都去请求会把自己拖死。
-static IP_CACHE: std::sync::LazyLock<std::sync::Mutex<Option<(Instant, Option<(f64, f64)>)>>> =
+/// 缓存槽：(缓存时刻, 坐标)。坐标为 None 表示查过了但拿不到（失败也缓存，TTL 更短）。
+type IpCacheSlot = Option<(Instant, Option<(f64, f64)>)>;
+
+static IP_CACHE: std::sync::LazyLock<std::sync::Mutex<IpCacheSlot>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 
 /// 查询成功缓存 10 分钟；**失败只缓存 30 秒**。
@@ -861,7 +869,11 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
     {
         let guard = IP_CACHE.lock().expect("ip cache");
         if let Some((at, v)) = guard.as_ref() {
-            let ttl = if v.is_some() { IP_CACHE_TTL } else { IP_CACHE_TTL_FAIL };
+            let ttl = if v.is_some() {
+                IP_CACHE_TTL
+            } else {
+                IP_CACHE_TTL_FAIL
+            };
             if at.elapsed() < ttl {
                 return *v;
             }
@@ -907,7 +919,10 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
             );
             return None;
         }
-        match (v.get("lat").and_then(|x| x.as_f64()), v.get("lon").and_then(|x| x.as_f64())) {
+        match (
+            v.get("lat").and_then(|x| x.as_f64()),
+            v.get("lon").and_then(|x| x.as_f64()),
+        ) {
             (Some(lat), Some(lon)) => Some((lat, lon)),
             _ => {
                 warn!("外网 IP 定位响应里没有坐标");
@@ -917,7 +932,10 @@ fn ip_location_blocking() -> Option<(f64, f64)> {
     })();
     *IP_CACHE.lock().expect("ip cache") = Some((Instant::now(), got));
     if let Some((lat, lon)) = got {
-        info!(lat, lon, "已用外网 IP 估出地面站位置（仅用于让 caster 开始发数据）");
+        info!(
+            lat,
+            lon, "已用外网 IP 估出地面站位置（仅用于让 caster 开始发数据）"
+        );
     } else {
         warn!("外网 IP 定位失败（不影响其它兜底）");
     }
@@ -975,7 +993,11 @@ async fn build_gga(
                 lat = la;
                 lon = lo;
                 alt = 0.0;
-                source = if mode == "map-center" { "map-center" } else { "map-picked" };
+                source = if mode == "map-center" {
+                    "map-center"
+                } else {
+                    "map-picked"
+                };
                 picked = true;
             }
         }
@@ -1022,7 +1044,11 @@ async fn build_gga(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let secs_of_day = now % 86400;
-    let (h, m, s) = (secs_of_day / 3600, (secs_of_day % 3600) / 60, secs_of_day % 60);
+    let (h, m, s) = (
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60,
+    );
     // 时间字段带 0.01 秒小数：NMEA 标准写法是 hhmmss.ss。
     // 只给到秒也常见，但有 caster 拿它判断「这条 GGA 是不是新算的」，
     // 同一秒内连发两次（重试时）会被当成重复丢掉。
@@ -1105,7 +1131,7 @@ pub struct GgaPoint {
     pub lon: f64,
 }
 
-pub async fn gga_point_handler(
+pub(crate) async fn gga_point_handler(
     State(st): State<crate::AppState>,
     Json(p): Json<GgaPoint>,
 ) -> Response {
@@ -1120,7 +1146,7 @@ pub async fn gga_point_handler(
 }
 
 /// `POST /rtk/start`
-pub async fn start_handler(
+pub(crate) async fn start_handler(
     State(st): State<crate::AppState>,
     Json(cfg): Json<NtripConfig>,
 ) -> Response {
@@ -1163,7 +1189,7 @@ pub async fn start_handler(
 }
 
 /// `POST /rtk/stop`
-pub async fn stop_handler(State(st): State<crate::AppState>) -> Response {
+pub(crate) async fn stop_handler(State(st): State<crate::AppState>) -> Response {
     match st.rtk.clone() {
         Some(svc) => {
             svc.stop();
@@ -1174,7 +1200,7 @@ pub async fn stop_handler(State(st): State<crate::AppState>) -> Response {
 }
 
 /// `GET /rtk/status`（WS 断线时前端也能查）
-pub async fn status_handler(State(st): State<crate::AppState>) -> Response {
+pub(crate) async fn status_handler(State(st): State<crate::AppState>) -> Response {
     match st.rtk.clone() {
         Some(svc) => Json(svc.status()).into_response(),
         None => (StatusCode::NOT_FOUND, "RTK 服务未启用").into_response(),
@@ -1376,7 +1402,10 @@ mod frag_tests {
         // MP 的五个选项 → 四种端点（NTRIP 不走端点，单独一条路）
         assert_eq!(
             endpoint_of(&mk("serial", "", 0, "COM14")),
-            Some(transport::Endpoint::Serial { port: "COM14".into(), baud: 57600 })
+            Some(transport::Endpoint::Serial {
+                port: "COM14".into(),
+                baud: 57600
+            })
         );
         assert!(matches!(
             endpoint_of(&mk("udp-host", "", 2101, "")),

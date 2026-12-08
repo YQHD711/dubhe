@@ -94,7 +94,8 @@ pub struct Hub {
     command_tx: std::sync::Mutex<Option<crate::command_cmd::CommandTx>>,
     manual_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>>,
     /// 执行器测试（310）的高频通道。与 manual 同理：不排队、满了丢帧。
-    actuator_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>>>,
+    actuator_tx:
+        std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>>>,
     /// GUIDED 位置目标队列（"点击飞到此处"）。同样**不排队等 ACK**，理由见 `set_guided`。
     guided_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>>>,
     /// 最后一次识别出的飞控身份（`vehicle.info` 帧）。
@@ -183,7 +184,12 @@ impl Hub {
         }?;
         // 新命令 = 当前正在跑的自动探测作废。置 true 后探测会立刻返回，
         // 主循环随即处理这条命令（而不是等它把十几个端点试完）。
-        if let Some(c) = self.link_cancel.lock().expect("link_cancel poisoned").as_ref() {
+        if let Some(c) = self
+            .link_cancel
+            .lock()
+            .expect("link_cancel poisoned")
+            .as_ref()
+        {
             let _ = c.send(true);
         }
         Ok(())
@@ -235,8 +241,7 @@ impl Hub {
                 _ => "disconnected",
             };
             self.broadcast_control(
-                serde_json::json!({"type":"status","link":legacy,"endpoint":endpoint})
-                    .to_string(),
+                serde_json::json!({"type":"status","link":legacy,"endpoint":endpoint}).to_string(),
             );
         }
     }
@@ -369,20 +374,22 @@ impl Hub {
     }
 
     /// 投一片（已按 QGC 规则分好片的）RTCM 给链路。
-    /// `Err` = 当前没有链路，或通道满（满了会记一次丢弃字节数）。
-    pub fn submit_rtcm(&self, packet: crate::rtk::RtcmPacket) -> Result<(), ()> {
+    ///
+    /// 返回 true = 已进队；false = 当前没有链路或通道满（满时记一次丢弃字节数）。
+    /// 两种情况都只记指标，不向上报错：RTCM 是可丢的流，积压只会让改正数变旧。
+    pub fn submit_rtcm(&self, packet: crate::rtk::RtcmPacket) -> bool {
         let n = packet.data.len() as u64;
         let tx = self.rtcm_tx.lock().expect("rtcm_tx lock").clone();
         match tx {
             Some(tx) => match tx.try_send(packet) {
-                Ok(()) => Ok(()),
+                Ok(()) => true,
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                     self.rtcm_dropped.fetch_add(n, Ordering::Relaxed);
-                    Err(())
+                    false
                 }
-                Err(_) => Err(()),
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
             },
-            None => Err(()),
+            None => false,
         }
     }
 

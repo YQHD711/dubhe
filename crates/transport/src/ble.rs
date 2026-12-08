@@ -110,7 +110,7 @@ pub async fn scan(secs: f32) -> Result<Vec<BleDevice>, TransportError> {
         }
     }
     // 信号强的排前面：现场通常只有一台是飞控，最强的那台几乎总是它
-    out.sort_by(|a, b| b.rssi.cmp(&a.rssi));
+    out.sort_by_key(|d| std::cmp::Reverse(d.rssi));
     ad.stop_scan().await.ok();
     Ok(out)
 }
@@ -139,7 +139,11 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
             let Ok(Some(props)) = p.properties().await else {
                 continue;
             };
-            let name = props.local_name.clone().unwrap_or_default().to_ascii_lowercase();
+            let name = props
+                .local_name
+                .clone()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
             let addr = props.address.to_string().to_ascii_lowercase();
             if name == want || addr == want {
                 picked = Some(p);
@@ -205,7 +209,10 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
     if nt.is_none() {
         nt = chars
             .iter()
-            .find(|c| c.properties.intersects(CharPropFlags::NOTIFY | CharPropFlags::INDICATE))
+            .find(|c| {
+                c.properties
+                    .intersects(CharPropFlags::NOTIFY | CharPropFlags::INDICATE)
+            })
             .cloned();
     }
     let (wr, nt) = match (wr, nt) {
@@ -237,10 +244,8 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
     tokio::spawn(async move {
         use futures::StreamExt as _;
         while let Some(n) = notes.next().await {
-            if n.uuid == nt.uuid && !n.value.is_empty() {
-                if rx_tx.send(n.value).await.is_err() {
-                    break;
-                }
+            if n.uuid == nt.uuid && !n.value.is_empty() && rx_tx.send(n.value).await.is_err() {
+                break;
             }
         }
         debug!("BLE 通知流结束");

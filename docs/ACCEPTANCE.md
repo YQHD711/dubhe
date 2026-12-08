@@ -174,9 +174,15 @@ gcsd 从发 REQUEST_LIST 到收齐:  808 ms
 
 | 结论 | 数字 | 复现 |
 |---|---|---|
-| 本地门禁与 CI 完全对齐 | 6 项全过 | `powershell -File scripts/pre-commit.ps1` |
+| 本地门禁与 CI 完全对齐 | 9 项全过 | `powershell -File scripts/pre-commit.ps1` |
 
-6 项 = cargo fmt --check / clippy -D warnings / cargo test / pnpm format:check / pnpm lint / pnpm check+build。
+9 项 = cargo fmt --check / clippy -D warnings / cargo test / pnpm test（前端单测）/
+pnpm format:check / pnpm lint / pnpm check+build / check-dsl-types / check-proto-types。
+
+> 2026-12 复核：此前这份表写的是「6 项」，而脚本早就是 8 项；实际跑一遍发现
+> `clippy -D warnings` 是**红的**（21 条 warning：transport 2 / server 15 / gcsd 4）。
+> 也就是说这条结论当时是假的——文档里的项数与代码里的项数各说各话，而没人真跑。
+> 现在三者对齐到脚本的 Step 编号，并已修复到全绿。
 
 > 这条存在的原因：我在同一个坑里踩了三次（clippy 没带 -D warnings、clippy 失败但 commit 照执行、
 > fmt 完全没跑），三次都是「本地门禁比 CI 少做一步」。能自动化的就不该靠记性。
@@ -187,7 +193,8 @@ gcsd 从发 REQUEST_LIST 到收齐:  808 ms
 
 | 结论 | 数字 | 复现 |
 |---|---|---|
-| 提交前门禁 = CI 的 6 项 | 6/6 | `powershell -File scripts/pre-commit.ps1` |
+| 提交前门禁 = CI 的 9 项 | 9/9 | `powershell -File scripts/pre-commit.ps1` |
+| **前端单测**（解码器 + 校准协议） | **27/27** | `cd web && pnpm test` |
 | **探针自检**（不依赖 SITL） | **5/5** | `node scripts/probe-check.mjs` |
 | 端到端回归 | 12/12 | `node scripts/regression.mjs`（需 SITL） |
 
@@ -1138,11 +1145,15 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 ### 现状
 
 ```
-文档里声称的帧类型：51 种      文档里引用的错误码：4 个
+文档里声称的帧类型：51 种      文档里引用的错误码：5 个
 OK: 每个都有对应字符串          OK: 每个都有对应字符串
 ```
 
-已接进门禁第 8 项。
+已接进门禁第 9 项（`check-proto-types`）。
+
+> 2026-12-08 复核：这一项当时是**红的**（`bad_endpoint` 文档有、代码没有），
+> 而没人跑它。修法不是改文档，是补实现——端点语法错误原来只写进 `link.status.error`，
+> 用户点「连接」当场没有任何反馈。见 `docs/PROGRESS.md` 的「门禁复核」一节。
 
 > 这两轮（数字 + 帧名 + 错误码）**没有写一行功能代码**，修的是"文档说了但代码没有"的地方。
 > 这类问题的危害不是报错，而是**让后面按文档写代码的人做错决策**——

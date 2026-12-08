@@ -160,6 +160,10 @@ fn mav_cmd_of(v: u16) -> Option<MavCmd> {
         181 => MavCmd::MAV_CMD_DO_SET_RELAY,
         183 => MavCmd::MAV_CMD_DO_SET_SERVO,
         200 => MavCmd::MAV_CMD_DO_DIGICAM_CONTROL,
+        // MAV_CMD_DO_MOUNT_CONTROL 已被 MAVLink 标为 deprecated（2020-01，推荐
+        // DO_GIMBAL_MANAGER_PITCHYAW），但白名单 205 必须保留：现场大量老云台
+        // 只认这一条，它的 7 个参数位就是老接口本身。这里显式允许而不是静默忽略。
+        #[allow(deprecated)]
         205 => MavCmd::MAV_CMD_DO_MOUNT_CONTROL,
         209 => MavCmd::MAV_CMD_DO_MOTOR_TEST,
         241 => MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
@@ -195,7 +199,10 @@ mod tests {
         assert_eq!(mav_cmd_of(241), Some(MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION));
         assert_eq!(mav_cmd_of(42424), Some(MavCmd::MAV_CMD_DO_START_MAG_CAL));
         assert_eq!(mav_cmd_of(42426), Some(MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL));
-        assert_eq!(mav_cmd_of(42429), Some(MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS));
+        assert_eq!(
+            mav_cmd_of(42429),
+            Some(MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS)
+        );
     }
 
     #[test]
@@ -205,4 +212,3 @@ mod tests {
         assert!(mav_cmd_of(0).is_none());
     }
 }
-

@@ -96,7 +96,10 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     } else {
         std::path::absolute(&args.data_dir).unwrap_or_else(|_| args.data_dir.clone())
     };
-    let pdef_path = args.pdef.clone().unwrap_or_else(|| data_dir.join("apm.pdef.xml"));
+    let pdef_path = args
+        .pdef
+        .clone()
+        .unwrap_or_else(|| data_dir.join("apm.pdef.xml"));
     let px4_path = args
         .px4_meta
         .clone()
@@ -310,7 +313,6 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                         continue;
                     }
                 };
-
 
                 info!(endpoint = %ep, "链路已建立");
                 remember_link(&data_dir_sup, &ep);
@@ -613,7 +615,15 @@ fn apply_link_cmd(
             }
             Err(e) => {
                 warn!(error = %e, source = %src, "切换失败：端点解析不了");
-                hub.set_link_error(&format!("端点无法解析：{e}"));
+                let msg = format!("端点无法解析：{e}");
+                hub.set_link_error(&msg);
+                // 语法错误只有链路循环知道（server 不依赖 transport），所以 link.error
+                // 必须在这里补发：只写 link.status.error 的话，用户点了「连接」之后
+                // 界面当场没有任何反馈，要等下一帧 1 Hz 状态推送才看到一行灰字。
+                hub.broadcast_control(
+                    serde_json::json!({"type":"link.error","code":"bad_endpoint","message": msg})
+                        .to_string(),
+                );
             }
         },
         server::hub::LinkCmd::Disconnect => {
@@ -644,7 +654,7 @@ fn read_last_link(data_dir: &std::path::Path) -> Option<transport::Endpoint> {
 
 fn remember_link(data_dir: &std::path::Path, ep: &transport::Endpoint) {
     if matches!(ep, transport::Endpoint::Auto) {
-    _ = data_dir;
+        _ = data_dir;
         return;
     }
     // 失败不影响连接本身：这是加速用的提示，不是状态
@@ -715,15 +725,17 @@ async fn open_link(
 /// 把一条链路上的消息泵进 hub，直到链路失效。
 ///
 /// 链路失效的判定有两种：
-/// * `broadcast` 关闭 —— 会话任务全部退出
-/// * **5 秒没有心跳** —— 读任务死了但发送端还活着（TCP 半开、USB 拔出）
-// MISSION_REQUEST 已被 MAVLink 标为 deprecated（2020-06，推荐 MISSION_REQUEST_INT），
-// 但老固件仍会发它，我们必须识别 —— 所以整个函数允许 deprecated。
-/// pump 为什么退出。三种原因对应外层循环里三种完全不同的后续：
-/// 换端点重连 / 停下来不重连 / 按退避重连。
 ///
-/// 用枚举而不是要 `Option<String>`：`None` 到底表示「链路断了」还是
-/// 「用户要求断开」，只能靠注释说明，而这两者的行为正好相反。
+///   * `broadcast` 关闭 —— 会话任务全部退出
+///   * **5 秒没有心跳** —— 读任务死了但发送端还活着（TCP 半开、USB 拔出）
+///
+/// MISSION_REQUEST 已被 MAVLink 标为 deprecated（2020-06，推荐 MISSION_REQUEST_INT），
+/// 但老固件仍会发它，我们必须识别 —— 所以整个函数允许 deprecated。//
+// pump 为什么退出。三种原因对应外层循环里三种完全不同的后续：
+// 换端点重连 / 停下来不重连 / 按退避重连。
+//
+// 用枚举而不是要 `Option<String>`：`None` 到底表示「链路断了」还是
+// 「用户要求断开」，只能靠注释说明，而这两者的行为正好相反。
 enum PumpExit {
     /// 用户要求切到新端点
     Switch(String),
@@ -996,7 +1008,9 @@ async fn pump(
                                 })
                                 .to_string(),
                             );
-                        }                        if matches!(&f.msg, MavMessage::HEARTBEAT(_)) {
+                        }
+
+                        if matches!(&f.msg, MavMessage::HEARTBEAT(_)) {
                             guided_sysid = f.header.system_id as u8;
                             // 心跳年龄是界面上「飞控到底在不在」的唯一真值：
                             // 链路 connected 只说明字节流通了，串口对端可以是个哑巴。

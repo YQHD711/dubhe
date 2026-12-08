@@ -39,7 +39,9 @@ pub struct RtcmParser {
 
 impl RtcmParser {
     pub fn new() -> Self {
-        Self { buf: Vec::with_capacity(4096) }
+        Self {
+            buf: Vec::with_capacity(4096),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -225,7 +227,7 @@ mod tests {
         let mut payload = Vec::new();
         // 消息号占前 12 bit
         payload.push((msg >> 4) as u8);
-        payload.push((((msg & 0x0F) as u8) << 4) | 0x00);
+        payload.push(((msg & 0x0F) as u8) << 4);
         payload.extend_from_slice(body);
         let mut f = vec![PREAMBLE];
         let len = payload.len();
@@ -255,7 +257,10 @@ mod tests {
         data.extend(frame(1084, &[5, 6]));
         let mut p = RtcmParser::new();
         let out = p.push(&data);
-        assert_eq!(out.iter().map(|f| f.msg).collect::<Vec<_>>(), vec![1074, 1084]);
+        assert_eq!(
+            out.iter().map(|f| f.msg).collect::<Vec<_>>(),
+            vec![1074, 1084]
+        );
     }
 
     #[test]
@@ -340,25 +345,8 @@ mod tests {
     #[test]
     fn parses_real_1005_frame_sanely() {
         let payload: [u8; 19] = [
-            0x3E,
-            0xD7,
-            0x80,
-            0x03,
-            0xFC,
-            0xE3,
-            0xEA,
-            0x26,
-            0x22,
-            0x0C,
-            0x67,
-            0x72,
-            0x70,
-            0x73,
-            0x07,
-            0x86,
-            0xD4,
-            0xA1,
-            0x8E
+            0x3E, 0xD7, 0x80, 0x03, 0xFC, 0xE3, 0xEA, 0x26, 0x22, 0x0C, 0x67, 0x72, 0x70, 0x73,
+            0x07, 0x86, 0xD4, 0xA1, 0x8E,
         ];
         let mut bytes = vec![0xD3, 0x00, 0x13];
         bytes.extend_from_slice(&payload);
@@ -372,7 +360,10 @@ mod tests {
         };
         assert!(lat.abs() <= 90.0, "纬度越界：{lat}");
         assert!(lon.abs() <= 180.0, "经度越界：{lon}");
-        assert!(h.abs() < 10_000.0, "海拔异常（ECEF 偏移算错时会到 7000 km）：{h}");
+        assert!(
+            h.abs() < 10_000.0,
+            "海拔异常（ECEF 偏移算错时会到 7000 km）：{h}"
+        );
         // 中国境内的站：经度 73~135、纬度 3~54
         assert!((73.0..135.0).contains(&lon), "经度不在中国范围：{lon}");
         assert!((3.0..54.0).contains(&lat), "纬度不在中国范围：{lat}");
@@ -386,20 +377,23 @@ mod tests {
     fn parses_real_1005_frames_relative_to_gga() {
         // 帧 1：GGA=成都(30.6509,104.076) 时 caster 下发的虚拟站
         let f1 = vec![
-            0xD3, 0x00, 0x13, 0x3E, 0xD7, 0x80, 0x03, 0xFC, 0xE3, 0xEA, 0x26, 0x22, 0x0C,
-            0x67, 0x72, 0x70, 0x73, 0x07, 0x86, 0xD4, 0xA1, 0x8E, 0x37, 0x8B, 0x93,
+            0xD3, 0x00, 0x13, 0x3E, 0xD7, 0x80, 0x03, 0xFC, 0xE3, 0xEA, 0x26, 0x22, 0x0C, 0x67,
+            0x72, 0x70, 0x73, 0x07, 0x86, 0xD4, 0xA1, 0x8E, 0x37, 0x8B, 0x93,
         ];
         // 帧 2：GGA=简阳(30.28645,104.37861) 时下发的虚拟站
         let f2 = vec![
-            0xD3, 0x00, 0x13, 0x3E, 0xD7, 0x38, 0x03, 0xFC, 0xD0, 0x2E, 0x33, 0x4B, 0x0C,
-            0x6E, 0xE0, 0x82, 0xE3, 0x07, 0x72, 0x46, 0xAA, 0x98, 0x48, 0x93, 0xA7,
+            0xD3, 0x00, 0x13, 0x3E, 0xD7, 0x38, 0x03, 0xFC, 0xD0, 0x2E, 0x33, 0x4B, 0x0C, 0x6E,
+            0xE0, 0x82, 0xE3, 0x07, 0x72, 0x46, 0xAA, 0x98, 0x48, 0x93, 0xA7,
         ];
         for (frame_bytes, gga) in [(f1, (30.6509, 104.0760)), (f2, (30.28645, 104.37861))] {
-            let frame = RtcmFrame { msg: 1005, bytes: frame_bytes };
+            let frame = RtcmFrame {
+                msg: 1005,
+                bytes: frame_bytes,
+            };
             let (lat, lon, h) = parse_arp_ecef(&frame).expect("真实帧必须能解析");
             assert!(h.abs() < 3000.0, "海拔不合常理：{h}");
             let dlat = (lat - gga.0) * 111_320.0;
-            let dlon = (lon - gga.1) * 111_320.0 * (gga.0 as f64).to_radians().cos();
+            let dlon = (lon - gga.1) * 111_320.0 * gga.0.to_radians().cos();
             let dist = (dlat * dlat + dlon * dlon).sqrt();
             assert!(dist < 2000.0, "虚拟站应在上报点 2 km 内，实际 {dist:.0} m");
         }

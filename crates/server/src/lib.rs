@@ -5,9 +5,6 @@
 //! 写参数。
 
 pub mod actuator_cmd;
-pub mod rtcm;
-pub mod rtk;
-pub mod tiles;
 pub mod command_cmd;
 pub mod guided_cmd;
 pub mod hub;
@@ -18,6 +15,9 @@ pub mod param_write;
 pub mod params_ws;
 pub mod protocol;
 pub mod replay_ctl;
+pub mod rtcm;
+pub mod rtk;
+pub mod tiles;
 pub mod vehicle_info;
 
 use std::path::PathBuf;
@@ -80,7 +80,7 @@ pub struct ServerConfig {
 }
 
 #[derive(Clone)]
-struct AppState {
+pub(crate) struct AppState {
     hub: Arc<Hub>,
     token: Option<String>,
     params: Option<ParamsHandle>,
@@ -190,10 +190,16 @@ pub async fn serve_on(
         .route("/healthz", get(|| async { "ok" }))
         // ---- 瓦片代理（proto/tiles.md）----
         .route("/tile/{provider}/{z}/{x}/{y}", get(tiles::tile_handler))
-        .route("/tiles/prefetch", axum::routing::post(tiles::prefetch_handler))
+        .route(
+            "/tiles/prefetch",
+            axum::routing::post(tiles::prefetch_handler),
+        )
         .route("/tiles/stats", get(tiles::stats_handler))
         .route("/tiles/clear", axum::routing::post(tiles::clear_handler))
-        .route("/tiles/refresh", axum::routing::post(tiles::refresh_handler))
+        .route(
+            "/tiles/refresh",
+            axum::routing::post(tiles::refresh_handler),
+        )
         // ---- RTK / NTRIP（proto/rtk.md）----
         .route("/rtk/start", axum::routing::post(rtk::start_handler))
         .route("/rtk/stop", axum::routing::post(rtk::stop_handler))

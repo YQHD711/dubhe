@@ -689,3 +689,68 @@ p10/p90  36 / 143 µs
 
 > 复现：`cargo run -p logparse --example param_rate -- data/logs/live.tlog`
 > （需要先录一份 tlog：`gcsd --record-tlog data/logs/live.tlog`）
+
+---
+
+# 门禁复核：为什么「全绿」是假的（2026-12-08）
+
+## 现象
+
+一次机械复核（`cargo clippy --workspace --all-targets -- -D warnings`）直接 exit 101。
+跑完整 `scripts/pre-commit.ps1` 后，9 项里有 **4 项红**：
+
+| 项 | 失败内容 |
+|---|---|
+| 1/9 `cargo fmt --check` | 若干文件未过 rustfmt（`cargo fmt --all` 才统一） |
+| 2/9 `cargo clippy -D warnings` | **21 条**：transport 2 / server 15 / gcsd 4 |
+| 5/9 `pnpm format:check` | **18 个前端文件**未过 prettier |
+| 9/9 `check-proto-types` | 文档写了 `link.error/bad_endpoint`，代码里没有这个字符串 |
+
+## 根因（三层，都不是「手滑」）
+
+1. **文档里的项数比脚本落后**：README / ACCEPTANCE 写「6 项」，脚本早就是 8 项。
+   项数一旦不同步，「与 CI 完全对齐」这句话就没有被验证的对象了。
+2. **最先被跳过的恰好是最不需要外部依赖的三步**：fmt / clippy / prettier 一秒钟能跑，
+   却是唯一需要「记得跑」的三步；cargo test 因为有 SITL 依赖反而每次都被跑。
+3. **契约检查脚本能发现文档与代码不一致，而它自己没进过任何一次「真的跑完」**：
+   `check-proto-types` 报 `bad_endpoint` 报了不知多久，它存在的意义就是报这个。
+
+## 修复
+
+| 项 | 改了什么 |
+|---|---|
+| clippy 21 条 | transport 2（`sort_by_key` / 合并 if）；server 15（`AppState` 与 handler 可见性统一 `pub(crate)`、`Counters::fetched` 接入 `/tiles/stats` 而不是删、删未用的 `counters()`、`fetch_to_disk` 9 个位置参数收成 `FetchReq`、`submit_rtcm` 改返回 bool、rtcm 两处无效运算、`IpCacheSlot` 类型别名）；gcsd 4（拆分挤在同一行的 if、doc 列表缩进、deprecated 的 `MAV_CMD_DO_MOUNT_CONTROL` 显式 allow + 说明为什么保留 205） |
+| fmt / prettier | `cargo fmt --all`、`pnpm exec prettier --write .`（纯格式，无逻辑改动） |
+| `bad_endpoint` | **补实现而不是改文档**：端点语法错误只有链路循环知道，原来只写进 `link.status.error`，用户点「连接」当场没有任何反馈、要等 1 Hz 状态推送。现在补发 `link.error/bad_endpoint` |
+| 前端零测试 | 新增 `web/scripts/test-decode.mjs`（10 例）+ `test-calib.mjs`（14 例）：`node --test` 直接吃 `.ts`，覆盖坏帧不污染 out、未知 field_id 不越界、同值不置脏、单例 header、`[cal]` 文本全分支、42429 面编号、180° 正负等价、位掩码回落。`pnpm test` 接进门禁第 4 项与 CI |
+| 文档 | README / ACCEPTANCE / SUMMARY 的项数改成「以脚本 Step 编号为准（9 项）」，并把这次复核写进 ACCEPTANCE 6.6 |
+
+## 证据
+
+```text
+$ powershell -File scripts/pre-commit.ps1
+[1/9 cargo fmt --check]  ok
+[2/9 cargo clippy -D warnings]  ok
+[3/9 cargo test]  ok               workspace 全绿（server 80 / params 39 / mission 19 / …）
+[4/9 pnpm test（前端单测）]  ok    27/27
+[5/9 pnpm format:check]  ok
+[6/9 pnpm lint]  ok
+[7/9 pnpm check + build]  ok
+[8/9 check-dsl-types]  ok
+[9/9 check-proto-types]  ok       每个错误码代码里都有对应字符串
+
+RESULT: 全部通过，可以提交
+```
+
+> 教训：**「门禁全绿」必须是一次真实执行的输出，不能是上一次的结论**。
+> 这次四处红都不是新引入的——它们红了很久，只是没人跑那四步。
+
+## 仍未做（按价值排序，留待下轮）
+
+| 项 | 为什么值得做 | 风险 |
+|---|---|---|
+| 协议类型化（`json!` 179 处 → `#[derive(Serialize)] enum` + `ts-rs` 导出） | 现在 50+ 种控制帧靠宏拼 + 前端手写 interface + 两个 grep 脚本兜底；Rust 的类型系统一次都没参与 | 中：要逐帧改，但有 `check-proto-types` 兜底 |
+| 拆 `pump()`（662 行）与 `client_loop()`（734 行） | 两个 god function 是「校准状态机被推到前端」的根因：在 700 行函数里加一条状态机太贵 | 中高：async select! 分支重排，需逐条链路实测 |
+| hub 的 13 个 `Mutex<Option<Sender>>` 收敛成 `Channels` | 现在 28 处 `lock().expect("... poisoned")`，是一类可以不存在的 panic 点 | 低-中：纯机械，但影响面广 |
+| `mcap-info.py` → `logparse --example mcap_info` | Rust 侧已有 foxglove SDK，为读归档信息多一条 `pip install` 的门槛 | 低 |
+| criterion 基准取代手抄数字 | 427 MB/s、463 ms 这些结论现在只活在人手抄进 markdown 的数里 | 低 |

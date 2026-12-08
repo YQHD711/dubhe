@@ -128,7 +128,10 @@ impl TileStore {
             .map_err(|e| format!("读不了 {}: {e}", opts.providers_yaml.display()))?;
         let providers = parse_providers(&text);
         if providers.is_empty() {
-            return Err(format!("{} 里没有解析出任何 provider", opts.providers_yaml.display()));
+            return Err(format!(
+                "{} 里没有解析出任何 provider",
+                opts.providers_yaml.display()
+            ));
         }
         std::fs::create_dir_all(&opts.root)
             .map_err(|e| format!("建不了缓存目录 {}: {e}", opts.root.display()))?;
@@ -156,10 +159,6 @@ impl TileStore {
 
     pub fn provider_ids(&self) -> Vec<String> {
         self.providers.keys().cloned().collect()
-    }
-
-    fn counters(&self) -> &Counters {
-        &self.counters
     }
 }
 
@@ -330,11 +329,21 @@ fn tile_path(root: &Path, provider: &str, z: u32, x: u32, y: u32, overlay: bool)
     } else {
         format!("{y}.png")
     };
-    root.join(provider).join(z.to_string()).join(x.to_string()).join(name)
+    root.join(provider)
+        .join(z.to_string())
+        .join(x.to_string())
+        .join(name)
 }
 
 /// 找一张已缓存的瓦片。扩展名不确定（要按上游 URL 决定），所以按已知后缀试。
-fn find_cached(root: &Path, provider: &str, z: u32, x: u32, y: u32, overlay: bool) -> Option<PathBuf> {
+fn find_cached(
+    root: &Path,
+    provider: &str,
+    z: u32,
+    x: u32,
+    y: u32,
+    overlay: bool,
+) -> Option<PathBuf> {
     let dir = root.join(provider).join(z.to_string()).join(x.to_string());
     for ext in ["png", "jpg", "webp"] {
         let name = if overlay {
@@ -375,21 +384,38 @@ fn is_stale(path: &Path, epoch: &Path) -> bool {
 // 下载
 // ============================================================================
 
-/// 下载一张瓦片到磁盘。**同步**（ureq + 文件 IO），必须跑在 blocking 线程里。
+/// 一次瓦片下载请求的全部输入。
 ///
-/// 返回落盘路径。失败返回错误字符串（调用方转成 502，并给一个很短的缓存时间，
-/// 避免前端对着一个坏 URL 疯狂重试）。
-fn fetch_to_disk(
-    agent: &ureq::Agent,
-    root: &Path,
-    provider_id: &str,
-    p: &Provider,
+/// 原来是一串位置参数（9 个）：z/x/y 与 overlay/sub 挨着传，两个调用点
+/// （前台 miss 回源、后台预取）各自拼一遍，改一处忘一处不会报错，只会静默拼错坐标。
+struct FetchReq<'a> {
+    agent: &'a ureq::Agent,
+    root: &'a Path,
+    provider_id: &'a str,
+    p: &'a Provider,
     z: u32,
     x: u32,
     y: u32,
     overlay: bool,
     sub: u64,
-) -> Result<PathBuf, String> {
+}
+
+/// 下载一张瓦片到磁盘。**同步**（ureq + 文件 IO），必须跑在 blocking 线程里。
+///
+/// 返回落盘路径。失败返回错误字符串（调用方转成 502，并给一个很短的缓存时间，
+/// 避免前端对着一个坏 URL 疯狂重试）。
+fn fetch_to_disk(req: FetchReq<'_>) -> Result<PathBuf, String> {
+    let FetchReq {
+        agent,
+        root,
+        provider_id,
+        p,
+        z,
+        x,
+        y,
+        overlay,
+        sub,
+    } = req;
     let template = if overlay {
         p.overlay.as_deref().unwrap_or(&p.template)
     } else {
@@ -453,7 +479,7 @@ fn bad(msg: &str) -> Response {
 }
 
 /// `GET /tile/{provider}/{z}/{x}/{y}`
-pub async fn tile_handler(
+pub(crate) async fn tile_handler(
     State(st): State<super::AppState>,
     AxPath((provider, z, x, y)): AxPath<(String, u32, u32, u32)>,
     Query(q): Query<TileQuery>,
@@ -529,8 +555,10 @@ pub async fn tile_handler(
 
 fn image_response(bytes: Vec<u8>, ext: &str) -> Response {
     let mut r = Response::new(Body::from(bytes));
-    r.headers_mut()
-        .insert(header::CONTENT_TYPE, header::HeaderValue::from_str(content_type(ext)).unwrap());
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_str(content_type(ext)).unwrap(),
+    );
     // 本机缓存命中就是「不变」的：给强缓存，浏览器连请求都不用发。
     // 真正的内容新鲜度由后端 TTL + /tiles/refresh 控制。
     r.headers_mut().insert(
@@ -553,14 +581,25 @@ async fn download_blocking(
     let Ok(_permit) = store.sem.clone().acquire_owned().await else {
         return Err("下载许可被关闭".into());
     };
+    let counters = store.counters.clone();
     let root = store.root.clone();
     let providers = store.providers.clone();
     let agent = store.agent.clone();
-    tokio::task::spawn_blocking(move || {
+    let out = tokio::task::spawn_blocking(move || {
         let Some(p) = providers.get(&provider) else {
             return Err("未知地图源".to_string());
         };
-        let path = fetch_to_disk(&agent, &root, &provider, p, z, x, y, overlay, sub)?;
+        let path = fetch_to_disk(FetchReq {
+            agent: &agent,
+            root: &root,
+            provider_id: &provider,
+            p,
+            z,
+            x,
+            y,
+            overlay,
+            sub,
+        })?;
         let bytes = std::fs::read(&path).map_err(|e| format!("读回刚下载的瓦片失败：{e}"))?;
         let ext = path
             .extension()
@@ -570,7 +609,14 @@ async fn download_blocking(
         Ok((bytes, ext))
     })
     .await
-    .map_err(|e| format!("下载任务异常：{e}"))?
+    .map_err(|e| format!("下载任务异常：{e}"))?;
+
+    // fetched 与 hits/misses 分开计：misses 是「缓存里没有」（含失败），
+    // fetched 是「真的从上游拿回了一张图」。两个数一起看才知道回源成本。
+    if out.is_ok() {
+        counters.fetched.fetch_add(1, Ordering::Relaxed);
+    }
+    out
 }
 
 fn spawn_refresh(store: Arc<TileStore>, provider: String, z: u32, x: u32, y: u32, overlay: bool) {
@@ -600,7 +646,7 @@ pub struct PrefetchReq {
 ///
 /// 这个接口**不返回图片**：图片仍然走 `GET /tile/...`（浏览器看到的是普通 img 请求，
 /// 命中磁盘就是几毫秒）。预取只是把「下载」提前，不改取图路径。
-pub async fn prefetch_handler(
+pub(crate) async fn prefetch_handler(
     State(st): State<super::AppState>,
     axum::Json(req): axum::Json<PrefetchReq>,
 ) -> Response {
@@ -639,7 +685,7 @@ pub async fn prefetch_handler(
 ///
 /// 与 `GET` 共用 `sem`，所以预取永远不会把正常取图饿死 —— 两边的优先级由
 /// 「谁先拿到许可」决定，而许可只有 16 个，预取只是填满空档。
-pub async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver<PrefetchJob>) {
+pub(crate) async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver<PrefetchJob>) {
     while let Some(job) = rx.recv().await {
         let Some(p) = store.providers.get(&job.provider).cloned() else {
             continue;
@@ -662,7 +708,17 @@ pub async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver<Prefet
                 let sub = store2.subdomain.fetch_add(1, Ordering::Relaxed);
                 let prov = provider.clone();
                 let r = tokio::task::spawn_blocking(move || {
-                    fetch_to_disk(&agent, &root, &provider, &p2, z, x, y, false, sub)
+                    fetch_to_disk(FetchReq {
+                        agent: &agent,
+                        root: &root,
+                        provider_id: &provider,
+                        p: &p2,
+                        z,
+                        x,
+                        y,
+                        overlay: false,
+                        sub,
+                    })
                 })
                 .await;
                 match r {
@@ -686,7 +742,7 @@ pub async fn run_prefetcher(store: Arc<TileStore>, mut rx: mpsc::Receiver<Prefet
 // ============================================================================
 
 /// `GET /tiles/stats` —— 按「来源 × 等级」统计磁盘缓存。
-pub async fn stats_handler(State(st): State<super::AppState>) -> Response {
+pub(crate) async fn stats_handler(State(st): State<super::AppState>) -> Response {
     let Some(store) = st.tiles.clone() else {
         return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
     };
@@ -708,6 +764,10 @@ pub async fn stats_handler(State(st): State<super::AppState>) -> Response {
         o.insert(
             "failed".into(),
             serde_json::json!(counters.failed.load(Ordering::Relaxed)),
+        );
+        o.insert(
+            "fetched".into(),
+            serde_json::json!(counters.fetched.load(Ordering::Relaxed)),
         );
         o.insert(
             "prefetched".into(),
@@ -740,11 +800,7 @@ fn scan_stats(root: &Path) -> serde_json::Value {
                 if !lv.path().is_dir() {
                     continue;
                 }
-                let z: i64 = lv
-                    .file_name()
-                    .to_string_lossy()
-                    .parse()
-                    .unwrap_or(-1);
+                let z: i64 = lv.file_name().to_string_lossy().parse().unwrap_or(-1);
                 let (n, b) = count_files(&lv.path());
                 if n > 0 {
                     site_tiles += n;
@@ -840,7 +896,7 @@ pub struct ClearReq {
 ///
 /// 保留一份到 `data/tiles/.trash`：误删之后还能手工找回。
 /// 下一次清空时才真正覆盖它——所以磁盘最多多占一份缓存的空间。
-pub async fn clear_handler(
+pub(crate) async fn clear_handler(
     State(st): State<super::AppState>,
     // 用 Bytes 而不是 Option<Json<..>>：axum 的 Json 提取器在没有 content-type 时
     // 直接回 415，用户（和调用方）看到的是「不支持的类型」而不是「你没确认」。
@@ -871,7 +927,7 @@ pub async fn clear_handler(
 }
 
 /// `POST /tiles/refresh` —— 把所有瓦片标成过期（不清空，下次访问后台重下）
-pub async fn refresh_handler(State(st): State<super::AppState>) -> Response {
+pub(crate) async fn refresh_handler(State(st): State<super::AppState>) -> Response {
     let Some(store) = st.tiles.clone() else {
         return (StatusCode::NOT_FOUND, "瓦片代理未启用").into_response();
     };
@@ -911,15 +967,27 @@ mod tests {
     #[test]
     fn tms_flip_and_quadkey() {
         let p = prov("https://x/{z}/{x}/{y}.png");
-        assert_eq!(fill_template(&p.template, &p, 1, 0, 0, 0), "https://x/1/0/0.png");
+        assert_eq!(
+            fill_template(&p.template, &p, 1, 0, 0, 0),
+            "https://x/1/0/0.png"
+        );
         let mut tms = p.clone();
         tms.tile_scheme = "tms".to_string();
         // z=1 时 y=0 翻成 1（tms：y 向上，南极是 0）
-        assert_eq!(fill_template(&tms.template, &tms, 1, 0, 0, 0), "https://x/1/0/1.png");
+        assert_eq!(
+            fill_template(&tms.template, &tms, 1, 0, 0, 0),
+            "https://x/1/0/1.png"
+        );
         // quadkey 是**定长**的：z=2 就是两位。x=1,y=1 → 第 2 位(mask2) 0，第 1 位(mask1) 1+2=3
         let bing = prov("https://t/tiles/a{quadkey}.jpeg");
-        assert_eq!(fill_template(&bing.template, &bing, 2, 1, 1, 0), "https://t/tiles/a03.jpeg");
-        assert_eq!(fill_template(&bing.template, &bing, 1, 0, 0, 0), "https://t/tiles/a0.jpeg");
+        assert_eq!(
+            fill_template(&bing.template, &bing, 2, 1, 1, 0),
+            "https://t/tiles/a03.jpeg"
+        );
+        assert_eq!(
+            fill_template(&bing.template, &bing, 1, 0, 0, 0),
+            "https://t/tiles/a0.jpeg"
+        );
     }
 
     #[test]
@@ -951,7 +1019,11 @@ mod tests {
 
         let (n, trash) = clear_to_trash(&root);
         assert_eq!(n, 1, "应统计到 1 张瓦片");
-        assert!(Path::new(&trash).join("amap-road/16/53980/24832.png").is_file());
+        assert!(
+            Path::new(&trash)
+                .join("amap-road/16/53980/24832.png")
+                .is_file()
+        );
         assert!(!root.join("amap-road").exists(), "原目录应已被移走");
         assert!(root.join(".epoch").exists(), "内部文件不能被动");
 
@@ -965,7 +1037,10 @@ mod tests {
         std::fs::write(dir2.join("2.png"), b"png").unwrap();
         let (n2, _) = clear_to_trash(&root);
         assert_eq!(n2, 1);
-        assert!(!Path::new(&trash).join("amap-road").exists(), "只保留最近一次");
+        assert!(
+            !Path::new(&trash).join("amap-road").exists(),
+            "只保留最近一次"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

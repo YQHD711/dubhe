@@ -12,6 +12,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "smoke": "node scripts/smoke.mjs",
+    "test": "node --test scripts/test-decode.mjs scripts/test-calib.mjs scripts/check-px4-params.mjs",
     "test:px4-params": "node --test scripts/check-px4-params.mjs"
   },
   "devDependencies": {
