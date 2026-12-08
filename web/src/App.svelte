@@ -715,6 +715,9 @@
         replay
       {:else if ls.phase === 'connected'}
         live{ls.vehicle ? '' : ' · 无心跳'}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+      {:else if ui.rxFps > 0}
+        <!-- 有帧在推但链路是 idle：只可能是 gcsd --synth 的合成源。写清「合成源」，避免被误当成回放。 -->
+        合成源<span class="dim">（无飞控，测试夹具）</span>
       {:else}
         {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
       {/if}

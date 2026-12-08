@@ -1,502 +1,802 @@
 [
  {
-  "en": "Stabilize Collective High",
+  "en": "IMU gyro dynamic notch filtering",
   "count": 1
  },
  {
-  "en": "Stabilize Collective Low",
+  "en": "IMU gyro FFT length",
   "count": 1
  },
  {
-  "en": "Stabilize Collective Mid-High",
+  "en": "IMU gyro FFT SNR",
   "count": 1
  },
  {
-  "en": "Stabilize Collective Mid-Low",
+  "en": "IMU notify clipping",
   "count": 1
  },
  {
-  "en": "Stabilize Mode Collective Point 1",
+  "en": "In air optical flow minimum quality",
   "count": 1
  },
  {
-  "en": "Stabilize Mode Collective Point 2",
+  "en": "INA220 Power Monitor Battery Shunt",
   "count": 1
  },
  {
-  "en": "Stabilize Mode Collective Point 3",
+  "en": "INA220 Power Monitor Config",
   "count": 1
  },
  {
-  "en": "Stabilize Mode Collective Point 4",
+  "en": "INA220 Power Monitor Regulator Max Current",
   "count": 1
  },
  {
-  "en": "Stabilize mount pan/yaw angle",
+  "en": "INA220 Power Monitor Regulator Shunt",
   "count": 1
  },
  {
-  "en": "Stabilize mount's roll angle",
+  "en": "INA226 Power Monitor Config",
   "count": 1
  },
  {
-  "en": "Stabilize mount2 pan/yaw angle",
+  "en": "INA226 Power Monitor Shunt",
   "count": 1
  },
  {
-  "en": "Stabilize Mount2's roll angle",
+  "en": "INA228 Power Monitor Config",
   "count": 1
  },
  {
-  "en": "Start motors before throwing is detected",
+  "en": "INA228 Power Monitor Shunt",
   "count": 1
  },
  {
-  "en": "Stillness threshold for detecting if we are moving",
+  "en": "INA238 Power Monitor Shunt",
   "count": 1
  },
  {
-  "en": "Super Simple Mode",
+  "en": "Index or primary airspeed measurement source",
   "count": 1
  },
  {
-  "en": "Surface Tracking Filter Time Constant",
+  "en": "InertialLabs INS sensor mode configuration",
   "count": 1
  },
  {
-  "en": "Surface Tracking Glitch threshold",
+  "en": "Initial AMSL ground altitude",
   "count": 1
  },
  {
-  "en": "Surface Tracking glitched sample count",
+  "en": "Initial geodetic latitude",
   "count": 1
  },
  {
-  "en": "Surface Tracking Mode",
+  "en": "Initial geodetic longitude",
   "count": 1
  },
  {
-  "en": "Swash 2 Collective Direction",
+  "en": "Initial landing target position uncertainty",
   "count": 1
  },
  {
-  "en": "Swash 2 H3 Generic Enable",
+  "en": "Initial landing target velocity uncertainty",
   "count": 1
  },
  {
-  "en": "Swash 2 H3 Generic Phase Angle Comp",
+  "en": "Integer bitmask controlling data fusion",
   "count": 1
  },
  {
-  "en": "Swash 2 H3 Generic Servo 1 Position",
+  "en": "Integer bitmask controlling GPS checks",
   "count": 1
  },
  {
-  "en": "Swash 2 H3 Generic Servo 2 Position",
+  "en": "Integer bitmask controlling handling of magnetic declination",
   "count": 1
  },
  {
-  "en": "Swash 2 H3 Generic Servo 3 Position",
+  "en": "Integral gain for closed loop yaw rate controller",
   "count": 1
  },
  {
-  "en": "Swash 2 Maximum Collective Pitch",
+  "en": "Integral gain for ground speed controller",
   "count": 1
  },
  {
-  "en": "Swash 2 Minimum Collective Pitch",
+  "en": "IR-LOCK Sensor (external I2C)",
   "count": 1
  },
  {
-  "en": "Swash 2 Phase Angle Compensation",
+  "en": "Iridium SBD message stacking wait time",
   "count": 1
  },
  {
-  "en": "Swashplate 1 Phase Angle Compensation",
+  "en": "Iridium SBD read interval",
   "count": 1
  },
  {
-  "en": "Swashplate 2 Phase Angle Compensation",
+  "en": "Iridium SBD session timeout",
   "count": 1
  },
  {
-  "en": "Swashplate Type",
+  "en": "Land crawl descend rate",
   "count": 1
  },
  {
-  "en": "System ID",
+  "en": "Land detector xy velocity standard deviation",
   "count": 1
  },
  {
-  "en": "System identification axis",
+  "en": "Land detector z standard deviation",
   "count": 1
  },
  {
-  "en": "System identification Chirp Magnitude",
+  "en": "Landing flare sink rate",
   "count": 1
  },
  {
-  "en": "System identification Fade in time",
+  "en": "Landing flare time",
   "count": 1
  },
  {
-  "en": "System identification Fade out time",
+  "en": "Landing target measurement uncertainty",
   "count": 1
  },
  {
-  "en": "System identification Start Frequency",
+  "en": "Landing touchdown nudging option",
   "count": 1
  },
  {
-  "en": "System identification Stop Frequency",
+  "en": "Landing touchdown time (since flare start)",
   "count": 1
  },
  {
-  "en": "System identification Total Sweep length",
+  "en": "Lidar z offset from center of vehicle +down",
   "count": 1
  },
  {
-  "en": "Tail Rotor Trim",
+  "en": "Lidar z standard deviation",
   "count": 1
  },
  {
-  "en": "Tail RSC Throttle Ramp Time",
+  "en": "Lidar-Lite (LL40LS)",
   "count": 1
  },
  {
-  "en": "Takeoff maximum throttle during take-off ramp up",
+  "en": "Light 0 ID",
   "count": 1
  },
  {
-  "en": "Takeoff override",
+  "en": "Light 1 ID",
   "count": 1
  },
  {
-  "en": "Telem1 protocol selection",
+  "en": "Lightware GRF lidar update rate",
   "count": 1
  },
  {
-  "en": "Telemetry bandwidth limitting",
+  "en": "Lightware laser rangefinder (i2c)",
   "count": 1
  },
  {
-  "en": "Terminate action",
+  "en": "Lightware Laser Rangefinder hardware model (serial)",
   "count": 1
  },
  {
-  "en": "Terminate Pin",
+  "en": "Lightware laser rangefinder Operation Mode",
   "count": 1
  },
  {
-  "en": "Terrain cache size",
+  "en": "Lightware laser rangefinder Rotation",
   "count": 1
  },
  {
-  "en": "Terrain Enable",
+  "en": "Local origin latitude for nav w/o GPS",
   "count": 1
  },
  {
-  "en": "Terrain Following use control",
+  "en": "Local origin longitude for nav w/o GPS",
   "count": 1
  },
  {
-  "en": "Terrain grid spacing",
+  "en": "Local position estimator enable (unsupported)",
   "count": 1
  },
  {
-  "en": "Terrain options",
+  "en": "Lock control surfaces in hover",
   "count": 1
  },
  {
-  "en": "Terrain reference offset maximum",
+  "en": "Logfile Encryption algorithm",
   "count": 1
  },
  {
-  "en": "Terrain warn level",
+  "en": "Logfile Encryption key exchange key",
   "count": 1
  },
  {
-  "en": "Tether Damping Constant",
+  "en": "Logfile Encryption key index",
   "count": 1
  },
  {
-  "en": "Tether Maximum Line Length",
+  "en": "Logging stream used during automatic configuration",
   "count": 1
  },
  {
-  "en": "Tether Simulation Enable/Disable",
+  "en": "Logging topic profile (integer bitmask)",
   "count": 1
  },
  {
-  "en": "Tether Simulation MAVLink System ID",
+  "en": "Loiter at last GCS heartbeat position on data link loss",
   "count": 1
  },
  {
-  "en": "Tether Spring Constant",
+  "en": "Loiter brake start delay (in seconds)",
   "count": 1
  },
  {
-  "en": "Tether Wire Density",
+  "en": "Loiter radius (FW only)",
   "count": 1
  },
  {
-  "en": "Thermal scenarios",
+  "en": "Low pass filter cutoff frequency for accel",
   "count": 1
  },
  {
-  "en": "Third button Pin",
+  "en": "Low pass filter cutoff frequency for gyro",
   "count": 1
  },
  {
-  "en": "Third Relay Pin",
+  "en": "Low pass filter cutoff frequency for yaw torque setpoint",
   "count": 1
  },
  {
-  "en": "Throttle Curve at 0% Coll",
+  "en": "Low position accuracy action",
   "count": 1
  },
  {
-  "en": "Throttle Curve at 100% Coll",
+  "en": "Low position accuracy failsafe threshold",
   "count": 1
  },
  {
-  "en": "Throttle Curve at 25% Coll",
+  "en": "Low-height threshold for tighter altitude tracking",
   "count": 1
  },
  {
-  "en": "Throttle Curve at 50% Coll",
+  "en": "Mag bias estimator learning gain",
   "count": 1
  },
  {
-  "en": "Throttle Curve at 75% Coll",
+  "en": "MAG1 Device ID",
   "count": 1
  },
  {
-  "en": "Throttle Ramp Time",
+  "en": "MAG3 Device ID",
   "count": 1
  },
  {
-  "en": "Throw mode's follow up mode",
+  "en": "MAG5 Device ID",
   "count": 1
  },
  {
-  "en": "Thrust compensation",
+  "en": "MAG6 Device ID",
   "count": 1
  },
  {
-  "en": "Tide direction",
+  "en": "MAG7 Device ID",
   "count": 1
  },
  {
-  "en": "Time for in-flight power re-engagement when exiting autorotations",
+  "en": "MAG8 Device ID",
   "count": 1
  },
  {
-  "en": "Time Horizon Fail",
+  "en": "Magnetic field inclination check tolerance",
   "count": 1
  },
  {
-  "en": "Time Horizon Warn",
+  "en": "Magnetic field strength check tolerance",
   "count": 1
  },
  {
-  "en": "Time length for shove",
+  "en": "Magnetic field strength test selection",
   "count": 1
  },
  {
-  "en": "Timezone offset from UTC",
+  "en": "Magnetometer 0 calibration device ID",
   "count": 1
  },
  {
-  "en": "Tmode first mode",
+  "en": "Magnetometer 0 Custom Euler Pitch Angle",
   "count": 1
  },
  {
-  "en": "Tmode flags",
+  "en": "Magnetometer 0 Custom Euler Roll Angle",
   "count": 1
  },
  {
-  "en": "Tmode second mode",
+  "en": "Magnetometer 0 Custom Euler Yaw Angle",
   "count": 1
  },
  {
-  "en": "Total FlightTime",
+  "en": "Magnetometer 0 priority",
   "count": 1
  },
  {
-  "en": "Total number of lines",
+  "en": "Magnetometer 0 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "Total RunTime",
+  "en": "Magnetometer 0 X Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Transceiver RF selection",
+  "en": "Magnetometer 0 X-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Transmitter buzzer adjustment",
+  "en": "Magnetometer 0 X-axis offset",
   "count": 1
  },
  {
-  "en": "transport type for first CAN interface",
+  "en": "Magnetometer 0 X-axis scaling factor",
   "count": 1
  },
  {
-  "en": "transport type for second CAN interface",
+  "en": "Magnetometer 0 Y Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Tuning Parameter for TRANSMITTER_TUNE2",
+  "en": "Magnetometer 0 Y-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Twist time",
+  "en": "Magnetometer 0 Y-axis offset",
   "count": 1
  },
  {
-  "en": "Twist x",
+  "en": "Magnetometer 0 Y-axis scaling factor",
   "count": 1
  },
  {
-  "en": "Twist y",
+  "en": "Magnetometer 0 Z Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Twist z",
+  "en": "Magnetometer 0 Z-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Type of BendyRuler",
+  "en": "Magnetometer 0 Z-axis offset",
   "count": 1
  },
  {
-  "en": "Type of Electronic Fuel Injection",
+  "en": "Magnetometer 0 Z-axis scaling factor",
   "count": 1
  },
  {
-  "en": "Type of on-board I2C display",
+  "en": "Magnetometer 1 calibration device ID",
   "count": 1
  },
  {
-  "en": "UART byte loss percentage",
+  "en": "Magnetometer 1 Custom Euler Pitch Angle",
   "count": 1
  },
  {
-  "en": "UAVCAN node that is used for Ardupilot",
+  "en": "Magnetometer 1 Custom Euler Roll Angle",
   "count": 1
  },
  {
-  "en": "Vibration frequency",
+  "en": "Magnetometer 1 Custom Euler Yaw Angle",
   "count": 1
  },
  {
-  "en": "Visual odometery camera orientation",
+  "en": "Magnetometer 1 priority",
   "count": 1
  },
  {
-  "en": "Visual odometry camera connection type",
+  "en": "Magnetometer 1 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "Visual odometry maximum velocity error",
+  "en": "Magnetometer 1 X Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Visual odometry minimum velocity error",
+  "en": "Magnetometer 1 X-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Volz fail mask",
+  "en": "Magnetometer 1 X-axis offset",
   "count": 1
  },
  {
-  "en": "Volz override mask",
+  "en": "Magnetometer 1 X-axis scaling factor",
   "count": 1
  },
  {
-  "en": "Volz simulator enable/disable",
+  "en": "Magnetometer 1 Y Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Warmup time constant",
+  "en": "Magnetometer 1 Y-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Wave amplitude",
+  "en": "Magnetometer 1 Y-axis offset",
   "count": 1
  },
  {
-  "en": "Wave direction",
+  "en": "Magnetometer 1 Y-axis scaling factor",
   "count": 1
  },
  {
-  "en": "Wave length",
+  "en": "Magnetometer 1 Z Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Weathervaning gain",
+  "en": "Magnetometer 1 Z-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Weathervaning max ground speed",
+  "en": "Magnetometer 1 Z-axis offset",
   "count": 1
  },
  {
-  "en": "Weathervaning min angle",
+  "en": "Magnetometer 1 Z-axis scaling factor",
   "count": 1
  },
  {
-  "en": "Weathervaning min height",
+  "en": "Magnetometer 2 calibration device ID",
   "count": 1
  },
  {
-  "en": "weathervaning offset",
+  "en": "Magnetometer 2 Custom Euler Pitch Angle",
   "count": 1
  },
  {
-  "en": "Weathervaning options",
+  "en": "Magnetometer 2 Custom Euler Roll Angle",
   "count": 1
  },
  {
-  "en": "Weight on wheels feedback pin",
+  "en": "Magnetometer 2 Custom Euler Yaw Angle",
   "count": 1
  },
  {
-  "en": "Weight on wheels feedback pin polarity",
+  "en": "Magnetometer 2 priority",
   "count": 1
  },
  {
-  "en": "Weight on Wheels Pin",
+  "en": "Magnetometer 2 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "Wheel odometry velocity error",
+  "en": "Magnetometer 2 X Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "WheelEncoder 2 counts per revolution",
+  "en": "Magnetometer 2 X-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "WheelEncoder counts per revolution",
+  "en": "Magnetometer 2 X-axis offset",
   "count": 1
  },
  {
-  "en": "WheelEncoder type",
+  "en": "Magnetometer 2 X-axis scaling factor",
   "count": 1
  },
  {
-  "en": "Wind Profile Type",
+  "en": "Magnetometer 2 Y Axis throttle compensation",
   "count": 1
  },
  {
-  "en": "Wind variation time constant",
+  "en": "Magnetometer 2 Y-axis off diagonal scale factor",
   "count": 1
  },
  {
-  "en": "Yaw behaviour during missions",
+  "en": "Magnetometer 2 Y-axis offset",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 2 Y-axis scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 2 Z Axis throttle compensation",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 2 Z-axis off diagonal scale factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 2 Z-axis offset",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 2 Z-axis scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 calibration device ID",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Custom Euler Pitch Angle",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Custom Euler Roll Angle",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Custom Euler Yaw Angle",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 priority",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 rotation relative to airframe",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 X Axis throttle compensation",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 X-axis off diagonal scale factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 X-axis offset",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 X-axis scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Y Axis throttle compensation",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Y-axis off diagonal scale factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Y-axis offset",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Y-axis scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Z Axis throttle compensation",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Z-axis off diagonal scale factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Z-axis offset",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer 3 Z-axis scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer measurement delay relative to IMU measurements",
+  "count": 1
+ },
+ {
+  "en": "Magnitude of terrain gradient",
+  "count": 1
+ },
+ {
+  "en": "MAIN 1 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 2 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 3 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 4 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 5 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 5 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 6 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 6 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 7 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 7 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 8 Center Value",
+  "count": 1
+ },
+ {
+  "en": "MAIN 8 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Main rotor turns counter-clockwise",
+  "count": 1
+ },
+ {
+  "en": "Main stream used during automatic configuration",
+  "count": 1
+ },
+ {
+  "en": "Maneuver time for each axis",
+  "count": 1
+ },
+ {
+  "en": "Manual control loss exceptions",
+  "count": 1
+ },
+ {
+  "en": "Manual input mapped to scale horizontal velocity in position slow mode",
+  "count": 1
+ },
+ {
+  "en": "Manual input mapped to scale vertical velocity in position slow mode",
+  "count": 1
+ },
+ {
+  "en": "Manual input mapped to scale yaw rate in position slow mode",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 0 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 1 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 10 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 12 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 2 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 3 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 4 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 5 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 6 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 7 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 8 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MappyDot Sensor 9 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MAVLink component ID",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Component ID of the mount",
+  "count": 1
+ },
+ {
+  "en": "MAVLink Mode for SOM to FMU communication channel",
+  "count": 1
+ },
+ {
+  "en": "MAVLink Network Port for instance 0",
+  "count": 1
+ },
+ {
+  "en": "MAVLink Network Port for instance 1",
+  "count": 1
+ },
+ {
+  "en": "MAVLink Network Port for instance 2",
+  "count": 1
+ },
+ {
+  "en": "MAVLink SiK Radio ID",
+  "count": 1
+ },
+ {
+  "en": "MAVLink system ID",
+  "count": 1
+ },
+ {
+  "en": "Mavlink System ID of the mount",
+  "count": 1
+ },
+ {
+  "en": "Max angular flow rate measurable by sensor",
+  "count": 1
+ },
+ {
+  "en": "Max deviation from MPC_THR_HOVER",
+  "count": 1
+ },
+ {
+  "en": "Max EPH allowed for GPS initialization",
+  "count": 1
+ },
+ {
+  "en": "Max EPV allowed for GPS initialization",
+  "count": 1
+ },
+ {
+  "en": "Max input value for RSSI reading",
+  "count": 1
+ },
+ {
+  "en": "Max magnetic field inconsistency for arming",
   "count": 1
  }
 ]

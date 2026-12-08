@@ -874,7 +874,7 @@
 
   const statusText = $derived(
     (() => {
-      if (!snap.available) return '任务通道不可用（回放/离线：没有飞控可写）';
+      if (!snap.available) return '任务通道不可用（没有飞控可写：合成源 / 回放 / 离线）';
       if (snap.stage === 'running') return snap.dir + ' ' + snap.received + ' / ' + (snap.total > 0 ? snap.total : '?');
       if (snap.stage === 'failed' && snap.error !== '') return '失败：' + snap.error;
       if (snap.error !== '') return snap.error;

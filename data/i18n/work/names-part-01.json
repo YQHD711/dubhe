@@ -1,802 +1,802 @@
 [
  {
-  "en": "Buzzer Driver Types",
+  "en": "Axis of rotor 0 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Buzzer volume",
+  "en": "Axis of rotor 0 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Capture and calculate true CPU load using idle threads",
+  "en": "Axis of rotor 0 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "center of lift",
+  "en": "Axis of rotor 1 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Chassis deployment feedback pin",
+  "en": "Axis of rotor 1 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Chassis deployment feedback pin polarity",
+  "en": "Axis of rotor 1 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Choose primary compass",
+  "en": "Axis of rotor 10 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Collective Blade Pitch at Zero Thrust",
+  "en": "Axis of rotor 10 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Collective Blade Pitch Minimum when Landed",
+  "en": "Axis of rotor 10 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Collective Control Direction",
+  "en": "Axis of rotor 11 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Collective Direction",
+  "en": "Axis of rotor 11 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Collective Hover Value",
+  "en": "Axis of rotor 11 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Collective Pitch Mid-Point",
+  "en": "Axis of rotor 2 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Collective Pitch Mid-Point for rear swashplate",
+  "en": "Axis of rotor 2 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Collision Avoidance Behavior",
+  "en": "Axis of rotor 2 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Collision Avoidance Behavior - Warn",
+  "en": "Axis of rotor 3 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass is attached via an external cable",
+  "en": "Axis of rotor 3 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass magnetic field strength error threshold vs earth magnetic model",
+  "en": "Axis of rotor 3 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor1 X",
+  "en": "Axis of rotor 4 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor1 Y",
+  "en": "Axis of rotor 4 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor1 Z",
+  "en": "Axis of rotor 4 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor2 X",
+  "en": "Axis of rotor 5 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor2 Y",
+  "en": "Axis of rotor 5 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor2 Z",
+  "en": "Axis of rotor 5 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor3 X",
+  "en": "Axis of rotor 6 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor3 Y",
+  "en": "Axis of rotor 6 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor3 Z",
+  "en": "Axis of rotor 6 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor4 X",
+  "en": "Axis of rotor 7 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor4 Y",
+  "en": "Axis of rotor 7 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass per-motor4 Z",
+  "en": "Axis of rotor 7 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass soft-iron diagonal X component",
+  "en": "Axis of rotor 8 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass soft-iron diagonal Y component",
+  "en": "Axis of rotor 8 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass soft-iron diagonal Z component",
+  "en": "Axis of rotor 8 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass soft-iron off-diagonal X component",
+  "en": "Axis of rotor 9 thrust vector, X body axis component",
   "count": 1
  },
  {
-  "en": "Compass soft-iron off-diagonal Y component",
+  "en": "Axis of rotor 9 thrust vector, Y body axis component",
   "count": 1
  },
  {
-  "en": "Compass soft-iron off-diagonal Z component",
+  "en": "Axis of rotor 9 thrust vector, Z body axis component",
   "count": 1
  },
  {
-  "en": "Compass2 device id",
+  "en": "Back transition MC motor ramp up time",
   "count": 1
  },
  {
-  "en": "Compass2 is attached via an external cable",
+  "en": "Backtransition deceleration setpoint to tilt I gain",
   "count": 1
  },
  {
-  "en": "Compass2 orientation",
+  "en": "Barometer measurement delay relative to IMU measurements",
   "count": 1
  },
  {
-  "en": "Compass2 soft-iron diagonal X component",
+  "en": "Barometric pressure altitude z standard deviation",
   "count": 1
  },
  {
-  "en": "Compass2 soft-iron diagonal Y component",
+  "en": "Barometric sensor height aiding",
   "count": 1
  },
  {
-  "en": "Compass2 soft-iron diagonal Z component",
+  "en": "Battery 1 idle current overwrite",
   "count": 1
  },
  {
-  "en": "Compass2 soft-iron off-diagonal X component",
+  "en": "Battery 1 voltage divider (V divider)",
   "count": 1
  },
  {
-  "en": "Compass2 soft-iron off-diagonal Y component",
+  "en": "Battery 2 idle current overwrite",
   "count": 1
  },
  {
-  "en": "Compass2 soft-iron off-diagonal Z component",
+  "en": "Battery 2 voltage divider (V divider)",
   "count": 1
  },
  {
-  "en": "Compass3 device id",
+  "en": "Battery 3 idle current overwrite",
   "count": 1
  },
  {
-  "en": "Compass3 is attached via an external cable",
+  "en": "Baudrate for the EXT2 Serial Port",
   "count": 1
  },
  {
-  "en": "Compass3 orientation",
+  "en": "Baudrate for the Radio Controller Serial Port",
   "count": 1
  },
  {
-  "en": "Compass3 soft-iron diagonal X component",
+  "en": "Baudrate for the Wifi Port Serial Port",
   "count": 1
  },
  {
-  "en": "Compass3 soft-iron diagonal Y component",
+  "en": "Bidirectional/Reversible motors",
   "count": 1
  },
  {
-  "en": "Compass3 soft-iron diagonal Z component",
+  "en": "Bit mask to set the automatic landing abort conditions",
   "count": 1
  },
  {
-  "en": "Compass3 soft-iron off-diagonal X component",
+  "en": "Bitfield selecting mag sides for calibration",
   "count": 1
  },
  {
-  "en": "Compass3 soft-iron off-diagonal Y component",
+  "en": "BLHeli bitmask of 3D channels",
   "count": 1
  },
  {
-  "en": "Compass3 soft-iron off-diagonal Z component",
+  "en": "BMM350 data averaging",
   "count": 1
  },
  {
-  "en": "Compass4 device id",
+  "en": "BMM350 ODR rate",
   "count": 1
  },
  {
-  "en": "Compass5 device id",
+  "en": "BMM350 pad drive strength setting",
   "count": 1
  },
  {
-  "en": "Compass6 device id",
+  "en": "Board heater temperature target",
   "count": 1
  },
  {
-  "en": "Compass7 device id",
+  "en": "Board rotation",
   "count": 1
  },
  {
-  "en": "Compass8 device id",
+  "en": "Board rotation X (roll) offset",
   "count": 1
  },
  {
-  "en": "Console protocol selection",
+  "en": "Board rotation Y (pitch) offset",
   "count": 1
  },
  {
-  "en": "Cooldown Time",
+  "en": "Board rotation Z (yaw) offset",
   "count": 1
  },
  {
-  "en": "Crash check enable",
+  "en": "Body Frame XY Acceleration Limit",
   "count": 1
  },
  {
-  "en": "Critical Rotor Speed",
+  "en": "Boot-up Servo Test Cycles",
   "count": 1
  },
  {
-  "en": "Critical sink speed rate in m/s to trigger emergency parachute",
+  "en": "Bootloader update",
   "count": 1
  },
  {
-  "en": "DataFlash Backend Storage type",
+  "en": "Broadcast heartbeats on local network for MAVLink instance 0",
   "count": 1
  },
  {
-  "en": "DDFP Tail Rotor Battery compensation index",
+  "en": "Broadcast heartbeats on local network for MAVLink instance 1",
   "count": 1
  },
  {
-  "en": "DDFP Tail Rotor Motor Spin maximum",
+  "en": "Broadcast heartbeats on local network for MAVLink instance 2",
   "count": 1
  },
  {
-  "en": "DDFP Tail Rotor Motor Spin minimum",
+  "en": "Button flight mode selection",
   "count": 1
  },
  {
-  "en": "DDFP Tail Rotor Thrust Curve Expo",
+  "en": "Buzzer-on pin logic level",
   "count": 1
  },
  {
-  "en": "DDVP Tail ESC speed",
+  "en": "Camera capture edge",
   "count": 1
  },
  {
-  "en": "Deck Size",
+  "en": "Camera capture feedback",
   "count": 1
  },
  {
-  "en": "Destination for GPS_INJECT_DATA MAVLink packets",
+  "en": "Camera capture timestamping mode",
   "count": 1
  },
  {
-  "en": "Development options",
+  "en": "Camera trigger activation time",
   "count": 1
  },
  {
-  "en": "Differential Collective Pitch Trim",
+  "en": "CAN built-in bus termination",
   "count": 1
  },
  {
-  "en": "Differential-Collective-Pitch Scaler",
+  "en": "Capacity/current multiplier for high-current capable SMBUS battery",
   "count": 1
  },
  {
-  "en": "Differential-Collective-Pitch Yaw Mixing",
+  "en": "Circuit breaker for arming in fixed-wing mode check",
   "count": 1
  },
  {
-  "en": "Direction simulated wind is coming from",
+  "en": "Circuit breaker for disabling buzzer",
   "count": 1
  },
  {
-  "en": "Disable CrashDump Arming check",
+  "en": "Circuit breaker for flight termination",
   "count": 1
  },
  {
-  "en": "disable receive CRC",
+  "en": "Circuit breaker for IO safety",
   "count": 1
  },
  {
-  "en": "Display Units",
+  "en": "Circuit breaker for power supply check",
   "count": 1
  },
  {
-  "en": "Distance (in cm) from the fourth range finder to the ground",
+  "en": "Circuit breaker for USB link check",
   "count": 1
  },
  {
-  "en": "Distance (in cm) from the range finder to the ground",
+  "en": "Cold-start delay after ignition before engaging starter",
   "count": 1
  },
  {
-  "en": "Distance (in cm) from the second range finder to the ground",
+  "en": "Collective Blade Pitch Angle Maximum",
   "count": 1
  },
  {
-  "en": "Distance (in cm) from the third range finder to the ground",
+  "en": "Collective Blade Pitch Angle Minimum",
   "count": 1
  },
  {
-  "en": "Distance-trigging in AUTO mode only",
+  "en": "Collective pitch curve at position 0",
   "count": 1
  },
  {
-  "en": "drag in forward direction",
+  "en": "Collective pitch curve at position 1",
   "count": 1
  },
  {
-  "en": "drag in sidewards direction",
+  "en": "Collective pitch curve at position 2",
   "count": 1
  },
  {
-  "en": "drag in upward direction",
+  "en": "Collective pitch curve at position 3",
   "count": 1
  },
  {
-  "en": "Duration that shutter is held open",
+  "en": "Collective pitch curve at position 4",
   "count": 1
  },
  {
-  "en": "EKF3 Lane Relative Error Sensitivity Threshold",
+  "en": "Collision prevention guidance angle",
   "count": 1
  },
  {
-  "en": "Emitter type",
+  "en": "Compass device id with 1st order priority",
   "count": 1
  },
  {
-  "en": "Enable autorotation handling in RSC",
+  "en": "Compass device id with 2nd order priority",
   "count": 1
  },
  {
-  "en": "Enable Avoidance using ADSB",
+  "en": "Compass device id with 3rd order priority",
   "count": 1
  },
  {
-  "en": "Enable button reporting",
+  "en": "Compass2 offsets in milligauss on the X axis",
   "count": 1
  },
  {
-  "en": "Enable dual loss terminate due to failure of both GCS and GPS simultaneously",
+  "en": "Compass2 offsets in milligauss on the Y axis",
   "count": 1
  },
  {
-  "en": "Enable logging of information needed for Replay",
+  "en": "Compass2 offsets in milligauss on the Z axis",
   "count": 1
  },
  {
-  "en": "Enable logging while disarmed",
+  "en": "Compass3 offsets in milligauss on the X axis",
   "count": 1
  },
  {
-  "en": "Enable settings for RSC Setpoint",
+  "en": "Compass3 offsets in milligauss on the Y axis",
   "count": 1
  },
  {
-  "en": "Engine Fail Mask",
+  "en": "Compass3 offsets in milligauss on the Z axis",
   "count": 1
  },
  {
-  "en": "Engine failure thrust scaler",
+  "en": "Complementary filter accelerometer weight",
   "count": 1
  },
  {
-  "en": "Entry Phase Collective Filter",
+  "en": "Complementary filter external heading weight",
   "count": 1
  },
  {
-  "en": "EPM UAVCAN Hardpoint ID",
+  "en": "Complementary filter gyroscope bias weight",
   "count": 1
  },
  {
-  "en": "Error margin for GPS based AMSL limit",
+  "en": "Complementary filter magnetometer weight",
   "count": 1
  },
  {
-  "en": "ESC RPM when armed",
+  "en": "Compression gain lower limit",
   "count": 1
  },
  {
-  "en": "ESC Update Speed",
+  "en": "Condition to enter prearmed mode",
   "count": 1
  },
  {
-  "en": "Explicitly set error code",
+  "en": "Configures the frequency of HIGH_LATENCY2 stream for instance 0",
   "count": 1
  },
  {
-  "en": "Explicitly set state",
+  "en": "Configures the frequency of HIGH_LATENCY2 stream for instance 1",
   "count": 1
  },
  {
-  "en": "External barometers to probe",
+  "en": "Configures the frequency of HIGH_LATENCY2 stream for instance 2",
   "count": 1
  },
  {
-  "en": "External Motor Governor Setpoint",
+  "en": "Control allocation method",
   "count": 1
  },
  {
-  "en": "Fast rate thread divisor",
+  "en": "Control if and how many magnetometers are expected",
   "count": 1
  },
  {
-  "en": "Fast sampling mask",
+  "en": "Control Surface 0 configuration as flap",
   "count": 1
  },
  {
-  "en": "Fence polygon point total",
+  "en": "Control Surface 0 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "FETtec OneWire ESC simulator enable/disable",
+  "en": "Control Surface 0 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "field elevation",
+  "en": "Control Surface 0 roll torque scaling",
   "count": 1
  },
  {
-  "en": "First button Pin",
+  "en": "Control Surface 0 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "First Relay Pin",
+  "en": "Control Surface 1 configuration as flap",
   "count": 1
  },
  {
-  "en": "FlightAxis IMU synthetic sample rate",
+  "en": "Control Surface 1 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "FlightAxis options",
+  "en": "Control Surface 1 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "Flightmode channel",
+  "en": "Control Surface 1 roll torque scaling",
   "count": 1
  },
  {
-  "en": "Flip Mode Rotational Rate",
+  "en": "Control Surface 1 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "FlowHold Braking rate",
+  "en": "Control Surface 2 configuration as flap",
   "count": 1
  },
  {
-  "en": "FlowHold Flow quality minimum",
+  "en": "Control Surface 2 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "FlowHold I gain",
+  "en": "Control Surface 2 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "FlowHold P gain",
+  "en": "Control Surface 2 roll torque scaling",
   "count": 1
  },
  {
-  "en": "Flybar Mode Selector",
+  "en": "Control Surface 2 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "Follow offsets in meters down",
+  "en": "Control Surface 3 configuration as flap",
   "count": 1
  },
  {
-  "en": "Follow target's mavlink system id",
+  "en": "Control Surface 3 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "Force Terminate",
+  "en": "Control Surface 3 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "Fourth button Pin",
+  "en": "Control Surface 3 roll torque scaling",
   "count": 1
  },
  {
-  "en": "Fourth Gyro bias",
+  "en": "Control Surface 3 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "Fourth Relay Pin",
+  "en": "Control Surface 4 configuration as flap",
   "count": 1
  },
  {
-  "en": "free lift rate",
+  "en": "Control Surface 4 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "Full Wind Altitude",
+  "en": "Control Surface 4 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "GCS sysid enforcement",
+  "en": "Control Surface 4 roll torque scaling",
   "count": 1
  },
  {
-  "en": "Generate floating point exceptions",
+  "en": "Control Surface 4 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "Glide Phase Collective Filter",
+  "en": "Control Surface 5 configuration as flap",
   "count": 1
  },
  {
-  "en": "GNSS system configuration.",
+  "en": "Control Surface 5 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "Governor Droop Compensator",
+  "en": "Control Surface 5 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "Governor Feedforward",
+  "en": "Control Surface 5 roll torque scaling",
   "count": 1
  },
  {
-  "en": "Governor Operational Range",
+  "en": "Control Surface 5 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "Governor Torque Compensator",
+  "en": "Control Surface 6 configuration as flap",
   "count": 1
  },
  {
-  "en": "Governor Torque Limiter",
+  "en": "Control Surface 6 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "GPIO emulation",
+  "en": "Control Surface 6 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "GPS 2 delay in milliseconds",
+  "en": "Control Surface 6 roll torque scaling",
   "count": 1
  },
  {
-  "en": "GPS 2 update rate in milliseconds",
+  "en": "Control Surface 6 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "GPS antenna lateral offset",
+  "en": "Control Surface 7 configuration as flap",
   "count": 1
  },
  {
-  "en": "GPS antenna longitudinal offset",
+  "en": "Control Surface 7 configuration as spoiler",
   "count": 1
  },
  {
-  "en": "GPS Hdop Good",
+  "en": "Control Surface 7 pitch torque scaling",
   "count": 1
  },
  {
-  "en": "GPS measurement delay (msec)",
+  "en": "Control Surface 7 roll torque scaling",
   "count": 1
  },
  {
-  "en": "Gripper close direction",
+  "en": "Control Surface 7 yaw torque scaling",
   "count": 1
  },
  {
-  "en": "Gripper emp pin",
+  "en": "Control surface launch delay",
   "count": 1
  },
  {
-  "en": "Gripper Regrab interval",
+  "en": "Control surface launch lock enabled",
   "count": 1
  },
  {
-  "en": "Gripper Type",
+  "en": "Control Surface slew rate for normalized flaps setpoint",
   "count": 1
  },
  {
-  "en": "Ground Effect Compensation Enable/Disable",
+  "en": "Controls when to apply the new estimated airspeed scale(s)",
   "count": 1
  },
  {
-  "en": "ground station system ID, maximum",
+  "en": "Custom configuration for ModalAI drones",
   "count": 1
  },
  {
-  "en": "Gyro2 ID",
+  "en": "Custom stick configuration",
   "count": 1
  },
  {
-  "en": "Gyro3 ID",
+  "en": "Cut frequency for state publication",
   "count": 1
  },
  {
-  "en": "H3 Generic Enable",
+  "en": "Cutoff frequency for angular acceleration (D-Term filter)",
   "count": 1
  },
  {
-  "en": "H3 Generic Phase Angle Comp",
+  "en": "Cyphal",
   "count": 1
  },
  {
-  "en": "Height override of sensor above ground",
+  "en": "Cyphal ESC 0 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "Heli_Options",
+  "en": "Cyphal ESC 1 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "helium mass",
+  "en": "Cyphal ESC 2 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "ICAO_ID of special vehicle",
+  "en": "Cyphal ESC 3 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "ICAO_ID vehicle identification number",
+  "en": "Cyphal ESC 4 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "Idle throttle percentage during autorotation",
+  "en": "Cyphal ESC 5 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "Idle time",
+  "en": "Cyphal ESC 6 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "IMU fixed temperature",
+  "en": "Cyphal ESC 7 zubax feedback port ID",
   "count": 1
  },
  {
-  "en": "IMU Product ID",
+  "en": "Cyphal ESC publication port ID",
   "count": 1
  },
  {
-  "en": "IMU temperature start",
+  "en": "Cyphal ESC readiness port ID",
   "count": 1
  },
  {
-  "en": "IMU temperature time constant",
+  "en": "Cyphal GPS publication port ID",
   "count": 1
  },
  {
-  "en": "Initial Latitude Offset",
+  "en": "Cyphal legacy battery port ID",
   "count": 1
  },
  {
-  "en": "Initial Longitude Offset",
+  "en": "Cyphal Node ID",
   "count": 1
  },
  {
-  "en": "IntelligentEnergy 2.4kWh FuelCell sim enable/disable",
+  "en": "Cyphal Servo publication port ID",
   "count": 1
  },
  {
-  "en": "JSON master instance",
+  "en": "Datalink loss exceptions",
   "count": 1
  },
  {
-  "en": "Land repositioning",
+  "en": "Dataman storage backend",
   "count": 1
  },
  {
-  "en": "Landed pitch gain multiplier",
+  "en": "Deadband for changing position setpoint",
   "count": 1
  },
  {
-  "en": "Landed roll gain multiplier",
+  "en": "Deadzone for sticks (only specific use cases)",
   "count": 1
  },
  {
-  "en": "Landed yaw gain multiplier",
+  "en": "Default value of true airspeed used in EKF-GSF AHRS calculation",
   "count": 1
  },
  {
-  "en": "Landing override",
+  "en": "Define an index-based message namespace",
   "count": 1
  },
  {
-  "en": "Lateral channel",
+  "en": "Delay between failsafe condition triggered and failsafe reaction",
   "count": 1
  },
  {
-  "en": "Learn compass offsets automatically",
+  "en": "Desired angular rate closed-loop rise time",
   "count": 1
  },
  {
-  "en": "LED Brightness",
+  "en": "Determines the reference source of height data used by the EKF",
   "count": 1
  },
  {
-  "en": "LED Driver Types",
+  "en": "Differential pressure sensor analog scaling",
   "count": 1
  },
  {
-  "en": "Linear Wind Curve Coeff",
+  "en": "Differential thrust in forwards flight",
   "count": 1
  },
  {
-  "en": "Linearize Swash 2 Servos",
+  "en": "Distance Fail XY",
   "count": 1
  },
  {
-  "en": "Linearize Swash Servos",
+  "en": "Distance Fail Z",
   "count": 1
  },
  {
-  "en": "Load DShot FW on IO",
+  "en": "Distance Warn XY",
   "count": 1
  },
  {
-  "en": "Load test multiplier",
+  "en": "Distance Warn Z",
   "count": 1
  },
  {
-  "en": "Loglevel",
+  "en": "DSHOT 3D deadband high",
   "count": 1
  },
  {
-  "en": "Loop time jitter",
+  "en": "DSHOT 3D deadband low",
   "count": 1
  },
  {
-  "en": "Mag measurement delay",
+  "en": "Duration motor tilt up in backtransition",
   "count": 1
  },
  {
-  "en": "MAG1 Failure",
+  "en": "Duration of a front transition",
   "count": 1
  },
  {
-  "en": "MAG1 Scaling factor",
+  "en": "Duration of choking during startup",
   "count": 1
  },
  {
-  "en": "MAG2 Failure",
+  "en": "Duration of front transition phase 2",
   "count": 1
  },
  {
-  "en": "MAG2 Scaling factor",
+  "en": "Duration of single starting attempt (excl. choking)",
   "count": 1
  },
  {
-  "en": "MAG3 Failure",
+  "en": "Dynamically simulate failure of airspeed sensor instance",
   "count": 1
  },
  {
-  "en": "MAG3 Scaling factor",
+  "en": "Eagle Tree airspeed sensor (external I2C)",
   "count": 1
  },
  {
-  "en": "Magnetic anomaly height",
+  "en": "Early landing configuration deployment",
   "count": 1
  },
  {
-  "en": "Magnetometer offset applied to SITL",
+  "en": "Emergency Kill switch channel",
   "count": 1
  },
  {
-  "en": "Magnetometer soft-iron diagonal X component",
+  "en": "Enable airspeed sensor in Gazebo bridge",
   "count": 1
  }
 ]

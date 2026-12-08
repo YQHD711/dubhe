@@ -41,7 +41,15 @@ for (const [k, v] of countAll(apm, /<value code="[^"]*">([^<]*)<\/value>/g)) {
 for (const [k, v] of countAll(px4, /<value code="[^"]*">([^<]*)<\/value>/g)) {
   enumTexts.set(k, (enumTexts.get(k) ?? 0) + v);
 }
+// 参数说明的两个人源：
+//   * ArduPilot pdef 的 humanName 属性
+//   * PX4 parameters.xml 的 <short_desc>（那才是 PX4 的「人类名」位置，
+//     与 pdef 的 humanName 对应，见 crates/params/src/px4.rs 的解析）
+// 以前只取前者，导致 PX4 参数的说明列整列是英文。
 const names = countAll(apm, /humanName="([^"]*)"/g);
+for (const [k, v] of countAll(px4, /<short_desc>([^<]*)<\/short_desc>/g)) {
+  names.set(k, (names.get(k) ?? 0) + v);
+}
 
 const toList = (map) =>
   [...map.entries()]

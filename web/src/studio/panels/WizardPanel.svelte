@@ -13,6 +13,7 @@
    * 判断依据都是**能读到的参数/遥测**，没有一项靠"用户说我做了"。
    */
   import { onMount } from 'svelte';
+  import Note from '../Note.svelte';
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { copterModeName } from '../../lib/vehicleMode';
   import { isPx4Now } from '../autopilotStore.svelte';
@@ -341,12 +342,12 @@
 
   {#if px4}
     <!-- 六步在 PX4 上照做，只是每步的判据参数换了（见 buildPx4 的注释） -->
-    <div class="pnote">
+    <Note title="这一页读哪些参数" tone="info">
       这一页读的参数：机型 <code>SYS_AUTOSTART</code>，校准 <code>CAL_ACC0_ID</code> / <code>CAL_MAG0_ID</code>，
       失效保护 <code>NAV_RCL_ACT</code> / <code>NAV_DLL_ACT</code>（0 = 无动作），模式槽 <code>COM_FLTMODE1..6</code>，
       围栏 <code>GF_MAX_HOR_DIST</code> / <code>GF_MAX_VER_DIST</code>。
       <strong>模式槽的编号不做翻译</strong>——参数清单里没有枚举定义，猜一套等于标错模式名。
-    </div>
+    </Note>
   {/if}
 
   {#if valueMissing}
@@ -403,15 +404,6 @@
   .empty {
     color: #5d7486;
     font-size: 11px;
-  }
-  .pnote {
-    font-size: 10px;
-    color: #9fb4c7;
-    background: #0d1a22;
-    border-left: 3px solid #4aa3ff;
-    border-radius: 3px;
-    padding: 5px 8px;
-    line-height: 1.65;
   }
   .warn {
     font-size: 11px;

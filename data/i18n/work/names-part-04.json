@@ -1,0 +1,802 @@
+[
+ {
+  "en": "Max motor RPM for neural network normalization",
+  "count": 1
+ },
+ {
+  "en": "Max multicopter propeller thrust force",
+  "count": 1
+ },
+ {
+  "en": "Max multicopter propeller torque",
+  "count": 1
+ },
+ {
+  "en": "Max positive angle of pitch setpoint (only in MNT_MODE_OUT=AUX)",
+  "count": 1
+ },
+ {
+  "en": "Max tangential velocity for follow orbit trajectory",
+  "count": 1
+ },
+ {
+  "en": "Max yaw error in degrees needed for waypoint heading acceptance",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 0 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 1 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 10 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 12 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 2 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 3 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 4 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 5 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 6 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 7 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 8 Rotation",
+  "count": 1
+ },
+ {
+  "en": "MaxBotix MB12XX Sensor 9 Rotation",
+  "count": 1
+ },
+ {
+  "en": "Maxbotix Sonar (mb12xx)",
+  "count": 1
+ },
+ {
+  "en": "Maximal horizontal distance from Home to first waypoint",
+  "count": 1
+ },
+ {
+  "en": "Maximal tilt angle in Stabilized, Altitude and Altitude Cruise mode",
+  "count": 1
+ },
+ {
+  "en": "Maximum allowed CPU load to still arm",
+  "count": 1
+ },
+ {
+  "en": "Maximum allowed RAM usage to pass checks",
+  "count": 1
+ },
+ {
+  "en": "Maximum collective thrust in climb rate controlled modes",
+  "count": 1
+ },
+ {
+  "en": "Maximum delay of all the aiding sensors",
+  "count": 1
+ },
+ {
+  "en": "Maximum distance at which the range finder could detect fog (m)",
+  "count": 1
+ },
+ {
+  "en": "Maximum downwards acceleration in climb rate controlled modes",
+  "count": 1
+ },
+ {
+  "en": "Maximum duration of a back transition",
+  "count": 1
+ },
+ {
+  "en": "Maximum height above ground allowed for conditional range aid mode",
+  "count": 1
+ },
+ {
+  "en": "Maximum height above ground when reliant on optical flow",
+  "count": 1
+ },
+ {
+  "en": "Maximum horizontal error allowed by the trajectory generator",
+  "count": 1
+ },
+ {
+  "en": "Maximum horizontal velocity allowed for conditional range aid mode",
+  "count": 1
+ },
+ {
+  "en": "Maximum IMU accel magnitude that allows IMU bias learning",
+  "count": 1
+ },
+ {
+  "en": "Maximum IMU gyro angular rate magnitude that allows IMU bias learning",
+  "count": 1
+ },
+ {
+  "en": "Maximum inertial dead-reckoning time",
+  "count": 1
+ },
+ {
+  "en": "Maximum lateral position offset for the touchdown point",
+  "count": 1
+ },
+ {
+  "en": "Maximum lookahead distance for the pure pursuit controller",
+  "count": 1
+ },
+ {
+  "en": "Maximum manually added yaw rate",
+  "count": 1
+ },
+ {
+  "en": "Maximum MAVLink sending rate for instance 0",
+  "count": 1
+ },
+ {
+  "en": "Maximum MAVLink sending rate for instance 1",
+  "count": 1
+ },
+ {
+  "en": "Maximum MAVLink sending rate for instance 2",
+  "count": 1
+ },
+ {
+  "en": "Maximum negative / down pitch rate setpoint",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of log directories to keep",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of search attempts",
+  "count": 1
+ },
+ {
+  "en": "Maximum positive / up pitch rate setpoint",
+  "count": 1
+ },
+ {
+  "en": "Maximum starting temperature for thermal calibration",
+  "count": 1
+ },
+ {
+  "en": "Maximum tilt during inital takeoff ramp",
+  "count": 1
+ },
+ {
+  "en": "Maximum time (in seconds) before resetting setpoint",
+  "count": 1
+ },
+ {
+  "en": "Maximum upwards acceleration in climb rate controlled modes",
+  "count": 1
+ },
+ {
+  "en": "Maximum wheel steering rate",
+  "count": 1
+ },
+ {
+  "en": "Maximum yawrate the weathervane controller is allowed to demand",
+  "count": 1
+ },
+ {
+  "en": "MC Altitude Acceptance Radius",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for airspeed fusion",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for auxiliary global position sensor 0",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for auxiliary global position sensor 1",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for auxiliary global position sensor 2",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for auxiliary global position sensor 3",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for barometric altitude",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for GNSS position",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for GNSS velocity",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for magnetic heading fusion",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for magnetometer 3-axis fusion",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for non-aiding position hold",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for range finder fusion",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for ranging beacon fusion",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for vision angle measurements",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for vision position measurements",
+  "count": 1
+ },
+ {
+  "en": "Measurement noise for vision velocity measurements",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain External Heading Orientation (Yaw)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain External Magnetometer Orientation (Pitch)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain External Magnetometer Orientation (Roll)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain External Magnetometer Orientation (Yaw)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain external magnetometer uncertainty",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS aiding source control",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS data rate",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS lever arm offset 1 (X)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS lever arm offset 1 (Y)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS lever arm offset 1 (Z)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS lever arm offset 2 (X)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS lever arm offset 2 (Y)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain GNSS lever arm offset 2 (Z)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain heading alignment type",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain magnetometer data rate",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain optical flow offset (X)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain optical flow offset (Y)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain optical flow offset (Z)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain optical flow uncertainty",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain Sensor to Vehicle Transform (Pitch)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain Sensor to vehicle transform (Roll)",
+  "count": 1
+ },
+ {
+  "en": "MicroStrain Sensor to Vehicle Transform (Yaw)",
+  "count": 1
+ },
+ {
+  "en": "Min distance for RTL cone altitude calculation",
+  "count": 1
+ },
+ {
+  "en": "Min input value for RSSI reading",
+  "count": 1
+ },
+ {
+  "en": "Min motor RPM for neural network normalization",
+  "count": 1
+ },
+ {
+  "en": "Min negative angle of pitch setpoint (only in MNT_MODE_OUT=AUX)",
+  "count": 1
+ },
+ {
+  "en": "Minimum collective thrust in climb rate controlled modes",
+  "count": 1
+ },
+ {
+  "en": "Minimum collective thrust in Stabilized mode",
+  "count": 1
+ },
+ {
+  "en": "Minimum distance the vehicle should keep to all obstacles",
+  "count": 1
+ },
+ {
+  "en": "Minimum GPS xy standard deviation, uses reported EPH if greater",
+  "count": 1
+ },
+ {
+  "en": "Minimum GPS z standard deviation, uses reported EPV if greater",
+  "count": 1
+ },
+ {
+  "en": "Minimum height above ground during Mission and RTL",
+  "count": 1
+ },
+ {
+  "en": "Minimum height above ground when reliant on optical flow",
+  "count": 1
+ },
+ {
+  "en": "Minimum lookahead distance for the pure pursuit controller",
+  "count": 1
+ },
+ {
+  "en": "Minimum roll angle for weathervane yaw-rate demand",
+  "count": 1
+ },
+ {
+  "en": "Minimum RPM for engine to be declared running",
+  "count": 1
+ },
+ {
+  "en": "Minimum speed for the throw start",
+  "count": 1
+ },
+ {
+  "en": "Minimum starting temperature for thermal calibration",
+  "count": 1
+ },
+ {
+  "en": "Minumum range validity period",
+  "count": 1
+ },
+ {
+  "en": "Module IDs [0, 31] that you would like to request telemetry from",
+  "count": 1
+ },
+ {
+  "en": "Module IDs [32, 62] that you would like to request telemetry from",
+  "count": 1
+ },
+ {
+  "en": "Module Param - 0 = Supply Voltage Mode, 1 = Voltage Limit Mode",
+  "count": 1
+ },
+ {
+  "en": "Module Param - CVI for the X rectangular coordinate",
+  "count": 1
+ },
+ {
+  "en": "Module Param - CVI for the Y rectangular coordinate",
+  "count": 1
+ },
+ {
+  "en": "Module Param - If the flight controller uses 2D or 3D communication",
+  "count": 1
+ },
+ {
+  "en": "Module Param - Max pulsing voltage limit when in Voltage Limit Mode",
+  "count": 1
+ },
+ {
+  "en": "Module Param - Maximum velocity when CONTROL_MODE is set to Velocity",
+  "count": 1
+ },
+ {
+  "en": "Module Param - Maximum voltage when CONTROL_MODE is set to Voltage",
+  "count": 1
+ },
+ {
+  "en": "Module Param - Offsets pulse angle to allow for mechanical properties",
+  "count": 1
+ },
+ {
+  "en": "Module Param - The direction that the module should spin",
+  "count": 1
+ },
+ {
+  "en": "Module Param - The encoder angle at which theta is zero",
+  "count": 1
+ },
+ {
+  "en": "Module Param - The minimum velocity required to allow pulsing",
+  "count": 1
+ },
+ {
+  "en": "Module Param - The module's control mechanism",
+  "count": 1
+ },
+ {
+  "en": "Module Param - The module's Throttle Control Value Index",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 0",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 1",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 10",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 11",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 2",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 3",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 4",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 5",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 6",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 7",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 8",
+  "count": 1
+ },
+ {
+  "en": "Moment coefficient of rotor 9",
+  "count": 1
+ },
+ {
+  "en": "Motor thrust coefficient for NN normalization",
+  "count": 1
+ },
+ {
+  "en": "Mount2's maximum pan angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's minimum pan angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's pan (yaw) RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Multi GPS Blending Control Mask",
+  "count": 1
+ },
+ {
+  "en": "Multi GPS Blending Time Constant",
+  "count": 1
+ },
+ {
+  "en": "Multi GPS primary instance",
+  "count": 1
+ },
+ {
+  "en": "Multi-EKF IMUs",
+  "count": 1
+ },
+ {
+  "en": "Multi-EKF Magnetometers",
+  "count": 1
+ },
+ {
+  "en": "Multicopter air-mode",
+  "count": 1
+ },
+ {
+  "en": "Multicopter autotune module enable",
+  "count": 1
+ },
+ {
+  "en": "Multicopter max rotational speed",
+  "count": 1
+ },
+ {
+  "en": "Multirotor wind estimation selection",
+  "count": 1
+ },
+ {
+  "en": "Murata SCH16T IMU (external SPI)",
+  "count": 1
+ },
+ {
+  "en": "MXS Serial Communication Baud rate",
+  "count": 1
+ },
+ {
+  "en": "Next flight UUID",
+  "count": 1
+ },
+ {
+  "en": "Noise for synthetic sideslip fusion",
+  "count": 1
+ },
+ {
+  "en": "Normalized tilt in FW",
+  "count": 1
+ },
+ {
+  "en": "Normalized tilt in transition to FW",
+  "count": 1
+ },
+ {
+  "en": "NPFG switch distance multiplier",
+  "count": 1
+ },
+ {
+  "en": "Number attempts for starting the engine",
+  "count": 1
+ },
+ {
+  "en": "Number of distance sensors to check being available",
+  "count": 1
+ },
+ {
+  "en": "Number of encoder counts for one wheel revolution",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 1",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 10",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 11",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 12",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 2",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 3",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 4",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 5",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 6",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 7",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 8",
+  "count": 1
+ },
+ {
+  "en": "Number of magnetic poles of motor 9",
+  "count": 1
+ },
+ {
+  "en": "Number of optical flow sensors required to be available",
+  "count": 1
+ },
+ {
+  "en": "Number of swash plates servos",
+  "count": 1
+ },
+ {
+  "en": "Number of UAVCAN lights to configure",
+  "count": 1
+ },
+ {
+  "en": "Observation noise for drag acceleration",
+  "count": 1
+ },
+ {
+  "en": "Offboard connection loss timeout",
+  "count": 1
+ },
+ {
+  "en": "Offset for yaw compensation based on collective pitch",
+  "count": 1
+ },
+ {
+  "en": "On ground not moving test scale factor",
+  "count": 1
+ },
+ {
+  "en": "On ground optical flow minimum quality",
+  "count": 1
+ },
+ {
+  "en": "Onboard computer connection loss timeout",
+  "count": 1
+ },
+ {
+  "en": "Optical flow measurement delay relative to IMU measurements",
+  "count": 1
+ },
+ {
+  "en": "Optical flow z offset from center",
+  "count": 1
+ },
+ {
+  "en": "Orientation upright or facing downward",
+  "count": 1
+ },
+ {
+  "en": "OSD Crosshairs Height",
+  "count": 1
+ },
+ {
+  "en": "OSD Dwell Time (ms)",
+  "count": 1
+ },
+ {
+  "en": "OSD Scroll Rate (ms)",
+  "count": 1
+ },
+ {
+  "en": "OSD Symbol Selection",
+  "count": 1
+ },
+ {
+  "en": "OSD Warning Level",
+  "count": 1
+ },
+ {
+  "en": "Output frequency of main SBF blocks",
+  "count": 1
+ },
+ {
+  "en": "Output predictor position time constant",
+  "count": 1
+ },
+ {
+  "en": "Output Protocol Configuration for MAIN 1-2",
+  "count": 1
+ },
+ {
+  "en": "Output Protocol Configuration for MAIN 3-4",
+  "count": 1
+ },
+ {
+  "en": "Output Protocol Configuration for MAIN 5-8",
+  "count": 1
+ },
+ {
+  "en": "Output Protocol Configuration for PWM Capture 1-3",
+  "count": 1
+ },
+ {
+  "en": "P gain for head speed controller",
+  "count": 1
+ },
+ {
+  "en": "Parachute Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Parameter to enable BatMon module",
+  "count": 1
+ },
+ {
+  "en": "Path navigation roll slew rate limit",
+  "count": 1
+ },
+ {
+  "en": "PAW3902/PAW3903 Optical Flow",
+  "count": 1
+ },
+ {
+  "en": "Payload Place decent speed",
+  "count": 1
+ },
+ {
+  "en": "Payload Place maximum range finder altitude",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 1 Center Value",
+  "count": 1
+ }
+]

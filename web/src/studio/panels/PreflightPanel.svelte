@@ -19,6 +19,7 @@
   import { get, hasSeen } from '../../state/telemetry';
   import { messages, onMessages } from '../messagesFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
+  import Note from '../Note.svelte';
   import { PX4_CAL, PX4_PREFLIGHT } from '../../lib/paramNames';
 
   const REFRESH_MS = 400;
@@ -319,13 +320,13 @@
         这些检查项在这一侧照做，只是**参数名与判据不同**。
         说明写出来是为了让人知道每行读的是哪个参数，而不是对比两套固件。
       -->
-    <div class="pnote">
+    <Note title="这一页读哪些参数（判据与另一套固件不同）" tone="info">
       这一页读的参数：电池门限 <code>BAT1_V_EMPTY</code> × <code>BAT1_N_CELLS</code>（每节电压换整包）， 加速度计/罗盘
       <code>CAL_ACC0_ID</code>
       / <code>CAL_MAG0_ID</code> 是否为 0， EKF 看 <code>EKF2_EN</code> 与 <code>EKF2_REQ_NSATS</code>，遥控看
       <code>RC_MAP_*</code>。
       <strong>下面「飞控自己说的」那张表与参数无关</strong>——它直接读飞控的 PreArm 文本。
-    </div>
+    </Note>
   {/if}
 
   {#if fcMessages.length > 0}
@@ -383,15 +384,6 @@
   }
   .grow {
     flex: 1;
-  }
-  .pnote {
-    font-size: 10px;
-    color: #9fb4c7;
-    background: #0d1a22;
-    border-left: 3px solid #4aa3ff;
-    border-radius: 3px;
-    padding: 5px 8px;
-    line-height: 1.65;
   }
   .fcbox {
     background: #1a1410;

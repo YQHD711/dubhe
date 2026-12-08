@@ -1,0 +1,702 @@
+[
+ {
+  "en": "Usage of different constellations",
+  "count": 1
+ },
+ {
+  "en": "Use fixed-wing actuation in hover to accelerate forward",
+  "count": 1
+ },
+ {
+  "en": "Use internal reference instead of trajectory_setpoint",
+  "count": 1
+ },
+ {
+  "en": "Use NavEKF Kalman filter for attitude and position estimation",
+  "count": 1
+ },
+ {
+  "en": "Use second IMU for attitude, velocity and position estimates",
+  "count": 1
+ },
+ {
+  "en": "Use terrain estimation during landing",
+  "count": 1
+ },
+ {
+  "en": "Use third IMU for attitude, velocity and position estimates",
+  "count": 1
+ },
+ {
+  "en": "Use/Accept HIL GPS message even if not in HIL mode",
+  "count": 1
+ },
+ {
+  "en": "UTC offset (unit: min)",
+  "count": 1
+ },
+ {
+  "en": "UUV Thrust setpoint Saturation",
+  "count": 1
+ },
+ {
+  "en": "UUV Torque setpoint Saturation",
+  "count": 1
+ },
+ {
+  "en": "UWB sensor X offset in body frame",
+  "count": 1
+ },
+ {
+  "en": "UWB sensor Y offset in body frame",
+  "count": 1
+ },
+ {
+  "en": "UWB sensor Z offset in body frame",
+  "count": 1
+ },
+ {
+  "en": "uXRCE-DDS Agent IP address",
+  "count": 1
+ },
+ {
+  "en": "uXRCE-DDS domain ID",
+  "count": 1
+ },
+ {
+  "en": "uXRCE-DDS participant configuration",
+  "count": 1
+ },
+ {
+  "en": "uXRCE-DDS session key",
+  "count": 1
+ },
+ {
+  "en": "uXRCE-DDS UDP port",
+  "count": 1
+ },
+ {
+  "en": "Vehicle base weight",
+  "count": 1
+ },
+ {
+  "en": "Vehicle cross term inertia xy",
+  "count": 1
+ },
+ {
+  "en": "Vehicle cross term inertia xz",
+  "count": 1
+ },
+ {
+  "en": "Vehicle cross term inertia yz",
+  "count": 1
+ },
+ {
+  "en": "Vehicle gross weight",
+  "count": 1
+ },
+ {
+  "en": "Vehicle inertia about X axis",
+  "count": 1
+ },
+ {
+  "en": "Vehicle inertia about Y axis",
+  "count": 1
+ },
+ {
+  "en": "Vehicle inertia about Z axis",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) input filter for D term",
+  "count": 1
+ },
+ {
+  "en": "Velocity derivative low pass cutoff frequency",
+  "count": 1
+ },
+ {
+  "en": "Velocity low pass cutoff frequency",
+  "count": 1
+ },
+ {
+  "en": "Velocity propagation noise density",
+  "count": 1
+ },
+ {
+  "en": "Velocity sent when DISARM_TRIGGER is Set Predefined Velocity Setpoint",
+  "count": 1
+ },
+ {
+  "en": "Vertical velocity threshold for sensitivity reduction",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 0 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 0 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 0 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 0 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 0 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 1 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 1 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 1 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 1 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 10 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 10 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 10 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 10 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 10 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 11 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 11 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 11 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 11 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 11 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 12 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 12 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 12 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 12 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 12 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 13 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 13 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 13 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 13 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 13 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 14 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 14 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 14 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 14 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 14 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 15 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 15 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 15 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 15 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 15 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 2 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 2 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 2 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 2 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 3 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 3 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 3 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 3 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 4 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 4 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 4 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 4 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 5 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 5 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 5 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 5 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 5 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 6 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 6 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 6 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 6 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 6 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 7 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 7 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 7 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 7 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 7 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 8 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 8 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 8 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 8 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 8 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 9 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 9 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 9 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 9 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "Vertiq IO CVI 9 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Vicon position standard deviation",
+  "count": 1
+ },
+ {
+  "en": "Vision Position Estimator delay relative to IMU measurements",
+  "count": 1
+ },
+ {
+  "en": "Vision xy standard deviation",
+  "count": 1
+ },
+ {
+  "en": "Vision z standard deviation",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera X position offset",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera Z position offset",
+  "count": 1
+ },
+ {
+  "en": "Voltage pulses per revolution",
+  "count": 1
+ },
+ {
+  "en": "VOXL Power Monitor Shunt, Battery",
+  "count": 1
+ },
+ {
+  "en": "VOXL Power Monitor Shunt, Regulator",
+  "count": 1
+ },
+ {
+  "en": "VTOL transition switch channel mapping",
+  "count": 1
+ },
+ {
+  "en": "VTOL Type (Tailsitter=0, Tiltrotor=1, Standard=2)",
+  "count": 1
+ },
+ {
+  "en": "VTX band",
+  "count": 1
+ },
+ {
+  "en": "VTX frequency in MHz",
+  "count": 1
+ },
+ {
+  "en": "VTX mapping configuration",
+  "count": 1
+ },
+ {
+  "en": "VTX pit mode",
+  "count": 1
+ },
+ {
+  "en": "Weather-vane roll angle to yawrate",
+  "count": 1
+ },
+ {
+  "en": "Wheel base",
+  "count": 1
+ },
+ {
+  "en": "Wheel steering rate feed forward",
+  "count": 1
+ },
+ {
+  "en": "Wheel steering rate integrator gain",
+  "count": 1
+ },
+ {
+  "en": "Wheel steering rate integrator limit",
+  "count": 1
+ },
+ {
+  "en": "Wheel steering rate proportional gain",
+  "count": 1
+ },
+ {
+  "en": "Wheel's X position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel's Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel's Z position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's X position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's Z position offset",
+  "count": 1
+ },
+ {
+  "en": "Whether to overwrite or add to existing logging",
+  "count": 1
+ },
+ {
+  "en": "Which CAN interfaces to output ESC messages on",
+  "count": 1
+ },
+ {
+  "en": "Winch control D gain",
+  "count": 1
+ },
+ {
+  "en": "Winch control I gain",
+  "count": 1
+ },
+ {
+  "en": "Winch control I gain maximum",
+  "count": 1
+ },
+ {
+  "en": "Winch control rate P gain",
+  "count": 1
+ },
+ {
+  "en": "Wind estimator sideslip measurement noise",
+  "count": 1
+ },
+ {
+  "en": "Wind estimator true airspeed measurement noise",
+  "count": 1
+ },
+ {
+  "en": "Wind estimator true airspeed scale process noise spectral density",
+  "count": 1
+ },
+ {
+  "en": "Wind estimator wind process noise spectral density",
+  "count": 1
+ },
+ {
+  "en": "Wipes the flash config of UBX modules",
+  "count": 1
+ },
+ {
+  "en": "X axis optical flow scale factor correction",
+  "count": 1
+ },
+ {
+  "en": "X position of IMU in body frame",
+  "count": 1
+ },
+ {
+  "en": "X Position of IRLOCK in body frame (forward)",
+  "count": 1
+ },
+ {
+  "en": "X position of optical flow focal point in body frame",
+  "count": 1
+ },
+ {
+  "en": "X position of range finder origin in body frame",
+  "count": 1
+ },
+ {
+  "en": "X position of VI sensor focal point in body frame",
+  "count": 1
+ },
+ {
+  "en": "X-axis ballistic coefficient used for multi-rotor wind estimation",
+  "count": 1
+ },
+ {
+  "en": "Y axis optical flow scale factor correction",
+  "count": 1
+ },
+ {
+  "en": "Y position of IMU in body frame",
+  "count": 1
+ },
+ {
+  "en": "Y Position of IRLOCK in body frame (right)",
+  "count": 1
+ },
+ {
+  "en": "Y position of optical flow focal point in body frame",
+  "count": 1
+ },
+ {
+  "en": "Y position of range finder origin in body frame",
+  "count": 1
+ },
+ {
+  "en": "Y position of VI sensor focal point in body frame",
+  "count": 1
+ },
+ {
+  "en": "Y-axis ballistic coefficient used for multi-rotor wind estimation",
+  "count": 1
+ },
+ {
+  "en": "Yaw axis rate controller I-term leak minimum",
+  "count": 1
+ },
+ {
+  "en": "Yaw behaviour during orbit flight",
+  "count": 1
+ },
+ {
+  "en": "Yaw error threshhold to switch from driving to spot turning",
+  "count": 1
+ },
+ {
+  "en": "Yaw error threshhold to switch from spot turning to driving",
+  "count": 1
+ },
+ {
+  "en": "Z position of IMU in body frame",
+  "count": 1
+ },
+ {
+  "en": "Z Position of IRLOCK in body frame (downward)",
+  "count": 1
+ },
+ {
+  "en": "Z position of optical flow focal point in body frame",
+  "count": 1
+ },
+ {
+  "en": "Z position of range finder origin in body frame",
+  "count": 1
+ },
+ {
+  "en": "Z position of VI sensor focal point in body frame",
+  "count": 1
+ }
+]

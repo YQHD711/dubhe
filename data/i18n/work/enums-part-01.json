@@ -1,802 +1,162 @@
 [
  {
-  "en": "RelativeToCustomBase",
-  "count": 4
+  "en": "Peak THOR T67",
+  "count": 1
  },
  {
-  "en": "Relay",
-  "count": 4
+  "en": "Pixart",
+  "count": 1
  },
  {
-  "en": "Roll180",
-  "count": 4
+  "en": "Pozyx",
+  "count": 1
  },
  {
-  "en": "Roll270",
-  "count": 4
+  "en": "RS-485 Driver enable RTS pin",
+  "count": 1
  },
  {
-  "en": "Roll315",
-  "count": 4
+  "en": "Rush MAX SOLO",
+  "count": 1
  },
  {
-  "en": "Roll45",
-  "count": 4
+  "en": "Sagetech",
+  "count": 1
  },
  {
-  "en": "Roll90",
-  "count": 4
+  "en": "Send Explicit Arm Command",
+  "count": 1
  },
  {
-  "en": "SBP",
-  "count": 4
+  "en": "SF/LW20/b",
+  "count": 1
  },
  {
-  "en": "SBP2",
-  "count": 4
+  "en": "SF/LW20/c",
+  "count": 1
  },
  {
-  "en": "Towards Front",
-  "count": 4
+  "en": "SF/LW30/d",
+  "count": 1
  },
  {
-  "en": "Towards Right",
-  "count": 4
+  "en": "SF30/b",
+  "count": 1
  },
  {
-  "en": "Trimble",
-  "count": 4
+  "en": "SF30/c",
+  "count": 1
  },
  {
-  "en": "UBlox",
-  "count": 4
+  "en": "sh1106",
+  "count": 1
  },
  {
-  "en": "Very High",
-  "count": 4
+  "en": "SI",
+  "count": 1
  },
  {
-  "en": "Very Low",
-  "count": 4
+  "en": "ssd1306",
+  "count": 1
  },
  {
-  "en": "Yaw135",
-  "count": 4
+  "en": "Stab Roll/Pitch kP",
+  "count": 1
  },
  {
-  "en": "Yaw135Roll180",
-  "count": 4
+  "en": "Stab Yaw kP",
+  "count": 1
  },
  {
-  "en": "Yaw135Roll270",
-  "count": 4
+  "en": "Stabilize pitch for absolute/lock mode.",
+  "count": 1
  },
  {
-  "en": "Yaw135Roll90",
-  "count": 4
+  "en": "Stabilize yaw for absolute/lock mode.",
+  "count": 1
  },
  {
-  "en": "Yaw180",
-  "count": 4
+  "en": "Start-up in ESC Calibration mode if throttle high",
+  "count": 1
  },
  {
-  "en": "Yaw225",
-  "count": 4
+  "en": "Switch to AltHold mode if current mode requires position",
+  "count": 1
  },
  {
-  "en": "Yaw225Roll180",
-  "count": 4
+  "en": "TeraRangerI2C",
+  "count": 1
  },
  {
-  "en": "Yaw270",
-  "count": 4
+  "en": "towards waypoint (yaw first)",
+  "count": 1
  },
  {
-  "en": "Yaw270Pitch180",
-  "count": 4
+  "en": "Tracks horizontal attitude (allows yaw change)",
+  "count": 1
  },
  {
-  "en": "Yaw270Roll180",
-  "count": 4
+  "en": "TREvo3m",
+  "count": 1
  },
  {
-  "en": "Yaw270Roll90",
-  "count": 4
+  "en": "TREvo600Hz",
+  "count": 1
  },
  {
-  "en": "Yaw293Pitch68Roll180",
-  "count": 4
+  "en": "TREvo60m",
+  "count": 1
  },
  {
-  "en": "Yaw315",
-  "count": 4
+  "en": "TROne",
+  "count": 1
  },
  {
-  "en": "Yaw315Roll180",
-  "count": 4
+  "en": "uavionix",
+  "count": 1
  },
  {
-  "en": "Yaw45",
-  "count": 4
+  "en": "uAvionix-UCP",
+  "count": 1
  },
  {
-  "en": "Yaw45Roll180",
-  "count": 4
+  "en": "uLanding",
+  "count": 1
  },
  {
-  "en": "Yaw45Roll270",
-  "count": 4
+  "en": "V",
+  "count": 1
  },
  {
-  "en": "Yaw45Roll90",
-  "count": 4
+  "en": "V5 Nano",
+  "count": 1
  },
  {
-  "en": "Yaw90",
-  "count": 4
+  "en": "Velocity XY kI",
+  "count": 1
  },
  {
-  "en": "Yaw90Pitch180",
-  "count": 4
+  "en": "Velocity XY kP",
+  "count": 1
  },
  {
-  "en": "Yaw90Pitch180Roll90",
-  "count": 4
+  "en": "WASP-LRF",
+  "count": 1
  },
  {
-  "en": "Yaw90Roll180",
-  "count": 4
+  "en": "X",
+  "count": 1
  },
  {
-  "en": "Yaw90Roll270",
-  "count": 4
+  "en": "XChaCha20",
+  "count": 1
  },
  {
-  "en": "Yaw90Roll90",
-  "count": 4
+  "en": "Y4",
+  "count": 1
  },
  {
-  "en": "10 Hz",
-  "count": 3
- },
- {
-  "en": "100 Hz",
-  "count": 3
- },
- {
-  "en": "1M",
-  "count": 3
- },
- {
-  "en": "20 Hz",
-  "count": 3
- },
- {
-  "en": "25 Hz",
-  "count": 3
- },
- {
-  "en": "2M",
-  "count": 3
- },
- {
-  "en": "30 Hz",
-  "count": 3
- },
- {
-  "en": "3DR Solo",
-  "count": 3
- },
- {
-  "en": "400 Hz",
-  "count": 3
- },
- {
-  "en": "4M",
-  "count": 3
- },
- {
-  "en": "5 Hz",
-  "count": 3
- },
- {
-  "en": "50 Hz",
-  "count": 3
- },
- {
-  "en": "5M",
-  "count": 3
- },
- {
-  "en": "8M",
-  "count": 3
- },
- {
-  "en": "Alexmos Serial",
-  "count": 3
- },
- {
-  "en": "AllyStar",
-  "count": 3
- },
- {
-  "en": "Always broadcast",
-  "count": 3
- },
- {
-  "en": "Auto-detected",
-  "count": 3
- },
- {
-  "en": "COM1(RS232) on GSOF",
-  "count": 3
- },
- {
-  "en": "COM2(TTL) on GSOF",
-  "count": 3
- },
- {
-  "en": "DroneCAN-MovingBaseline-Base",
-  "count": 3
- },
- {
-  "en": "DroneCAN-MovingBaseline-Rover",
-  "count": 3
- },
- {
-  "en": "DShot150",
-  "count": 3
- },
- {
-  "en": "DShot300",
-  "count": 3
- },
- {
-  "en": "DShot600",
-  "count": 3
- },
- {
-  "en": "EFI_NWPMU",
-  "count": 3
- },
- {
-  "en": "ERB",
-  "count": 3
- },
- {
-  "en": "ESCs",
-  "count": 3
- },
- {
-  "en": "External Vision",
-  "count": 3
- },
- {
-  "en": "Force off",
-  "count": 3
- },
- {
-  "en": "Force on",
-  "count": 3
- },
- {
-  "en": "ForcedExternal",
-  "count": 3
- },
- {
-  "en": "GPS Point",
-  "count": 3
- },
- {
-  "en": "GPS with Compass Fallback",
-  "count": 3
- },
- {
-  "en": "GSF",
-  "count": 3
- },
- {
-  "en": "HemisphereNMEA",
-  "count": 3
- },
- {
-  "en": "HIL",
-  "count": 3
- },
- {
-  "en": "KDECAN",
-  "count": 3
- },
- {
-  "en": "Magic",
-  "count": 3
- },
- {
-  "en": "MavLink Targeting",
-  "count": 3
- },
- {
-  "en": "Neutral",
-  "count": 3
- },
- {
-  "en": "Never broadcast",
-  "count": 3
- },
- {
-  "en": "No rescaling",
-  "count": 3
- },
- {
-  "en": "NoData",
-  "count": 3
- },
- {
-  "en": "Nose into wind",
-  "count": 3
- },
- {
-  "en": "Nose or tail into wind",
-  "count": 3
- },
- {
-  "en": "NOVA",
-  "count": 3
- },
- {
-  "en": "Only multicast",
-  "count": 3
- },
- {
-  "en": "OSD",
-  "count": 3
- },
- {
-  "en": "PiccoloCAN",
-  "count": 3
- },
- {
-  "en": "Power Module / Analog",
-  "count": 3
- },
- {
-  "en": "RC Targeting",
-  "count": 3
- },
- {
-  "en": "Retracted",
-  "count": 3
- },
- {
-  "en": "Side into wind",
-  "count": 3
- },
- {
-  "en": "SiRF",
-  "count": 3
- },
- {
-  "en": "SToRM32 MAVLink",
-  "count": 3
- },
- {
-  "en": "SToRM32 Serial",
-  "count": 3
- },
- {
-  "en": "SwiftNav",
-  "count": 3
- },
- {
-  "en": "tail into wind",
-  "count": 3
- },
- {
-  "en": "Terrain",
-  "count": 3
- },
- {
-  "en": "TriggerHigh",
-  "count": 3
- },
- {
-  "en": "TriggerLow",
-  "count": 3
- },
- {
-  "en": "UAVCAN",
-  "count": 3
- },
- {
-  "en": "uAvionix",
-  "count": 3
- },
- {
-  "en": "uBlox",
-  "count": 3
- },
- {
-  "en": "uBlox-MovingBaseline-Base",
-  "count": 3
- },
- {
-  "en": "uBlox-MovingBaseline-Rover",
-  "count": 3
- },
- {
-  "en": "UnicoreMovingBaselineNMEA",
-  "count": 3
- },
- {
-  "en": "UnicoreNMEA",
-  "count": 3
- },
- {
-  "en": "WheelEncoder",
-  "count": 3
- },
- {
-  "en": "1 Hz",
-  "count": 2
- },
- {
-  "en": "13 Hz",
-  "count": 2
- },
- {
-  "en": "2 Hz",
-  "count": 2
- },
- {
-  "en": "200 Hz",
-  "count": 2
- },
- {
-  "en": "235 Hz",
-  "count": 2
- },
- {
-  "en": "250 Hz",
-  "count": 2
- },
- {
-  "en": "280 Hz",
-  "count": 2
- },
- {
-  "en": "2ndBaro",
-  "count": 2
- },
- {
-  "en": "370 Hz",
-  "count": 2
- },
- {
-  "en": "3rdBaro",
-  "count": 2
- },
- {
-  "en": "68 Hz",
-  "count": 2
- },
- {
-  "en": "A0",
-  "count": 2
- },
- {
-  "en": "A2",
-  "count": 2
- },
- {
-  "en": "After first climb yaw reset",
-  "count": 2
- },
- {
-  "en": "All",
-  "count": 2
- },
- {
-  "en": "AppliedBySensor",
-  "count": 2
- },
- {
-  "en": "Apply the new gains after disarm",
-  "count": 2
- },
- {
-  "en": "Ashtech / Trimble",
-  "count": 2
- },
- {
-  "en": "Auto detect",
-  "count": 2
- },
- {
-  "en": "Autodetect",
-  "count": 2
- },
- {
-  "en": "AUXPIN",
-  "count": 2
- },
- {
-  "en": "Brushed",
-  "count": 2
- },
- {
-  "en": "BrushlessPWM",
-  "count": 2
- },
- {
-  "en": "Bus0",
-  "count": 2
- },
- {
-  "en": "Bus1",
-  "count": 2
- },
- {
-  "en": "CADDX",
-  "count": 2
- },
- {
-  "en": "Disabled/NoAction",
-  "count": 2
- },
- {
-  "en": "Do not apply the new gains (logging only)",
-  "count": 2
- },
- {
-  "en": "DShot1200",
-  "count": 2
- },
- {
-  "en": "Emlid Reach",
-  "count": 2
- },
- {
-  "en": "EnableAndLearn",
-  "count": 2
- },
- {
-  "en": "Femtomes",
-  "count": 2
- },
- {
-  "en": "FirstBaro",
-  "count": 2
- },
- {
-  "en": "Freshwater",
-  "count": 2
- },
- {
-  "en": "Glider",
-  "count": 2
- },
- {
-  "en": "GoPro in Solo Gimbal",
-  "count": 2
- },
- {
-  "en": "GPS 2D pos",
-  "count": 2
- },
- {
-  "en": "GPS 2D vel and 2D pos",
-  "count": 2
- },
- {
-  "en": "GPS 3D Vel and 2D Pos",
-  "count": 2
- },
- {
-  "en": "GRF250",
-  "count": 2
- },
- {
-  "en": "GRF500",
-  "count": 2
- },
- {
-  "en": "H1 non-CPPM",
-  "count": 2
- },
- {
-  "en": "H3 Generic",
-  "count": 2
- },
- {
-  "en": "H3_120",
-  "count": 2
- },
- {
-  "en": "H3_140",
-  "count": 2
- },
- {
-  "en": "H4_45",
-  "count": 2
- },
- {
-  "en": "H4_90",
-  "count": 2
- },
- {
-  "en": "Heavy",
-  "count": 2
- },
- {
-  "en": "Heli_Autorotate",
-  "count": 2
- },
- {
-  "en": "INS",
-  "count": 2
- },
- {
-  "en": "Large",
-  "count": 2
- },
- {
-  "en": "Learn",
-  "count": 2
- },
- {
-  "en": "Learn and Save",
-  "count": 2
- },
- {
-  "en": "Light",
-  "count": 2
- },
- {
-  "en": "LightAir",
-  "count": 2
- },
- {
-  "en": "MAV",
-  "count": 2
- },
- {
-  "en": "MAVLink (Gremsy/AVT)",
-  "count": 2
- },
- {
-  "en": "MAVLinkCamV2 (Gremsy/AVT)",
-  "count": 2
- },
- {
-  "en": "MAX7456",
-  "count": 2
- },
- {
-  "en": "Mount (Siyi/Topotek/Viewpro/Xacti)",
-  "count": 2
- },
- {
-  "en": "MSP_DISPLAYPORT",
-  "count": 2
- },
- {
-  "en": "MTK",
-  "count": 2
- },
- {
-  "en": "MulticastUDP",
-  "count": 2
- },
- {
-  "en": "Navigation",
-  "count": 2
- },
- {
-  "en": "NMEA (generic)",
-  "count": 2
- },
- {
-  "en": "No GPS",
-  "count": 2
- },
- {
-  "en": "No override",
-  "count": 2
- },
- {
-  "en": "NO_DATA",
-  "count": 2
- },
- {
-  "en": "Off/Green",
-  "count": 2
- },
- {
-  "en": "Off/Red",
-  "count": 2
- },
- {
-  "en": "Off/White",
-  "count": 2
- },
- {
-  "en": "OneShot125",
-  "count": 2
- },
- {
-  "en": "PointObstacle",
-  "count": 2
- },
- {
-  "en": "Quadrature",
-  "count": 2
- },
- {
-  "en": "Readings stopped",
-  "count": 2
- },
- {
-  "en": "Relaxed",
-  "count": 2
- },
- {
-  "en": "Report",
-  "count": 2
- },
- {
-  "en": "ROTATION_NONE",
-  "count": 2
- },
- {
-  "en": "ROTATION_YAW_180",
-  "count": 2
- },
- {
-  "en": "Rover",
-  "count": 2
- },
- {
-  "en": "RunCam",
-  "count": 2
- },
- {
-  "en": "Runcam 2 4k",
-  "count": 2
- },
- {
-  "en": "RunCam Hybrid/RunCam Thumb Pro",
-  "count": 2
- },
- {
-  "en": "RunCam Split",
-  "count": 2
- },
- {
-  "en": "RunCam Split Micro/RunCam with UART",
-  "count": 2
- },
- {
-  "en": "RunCam Split4 4k",
-  "count": 2
- },
- {
-  "en": "Saltwater",
-  "count": 2
- },
- {
-  "en": "Septentrio-DualAntenna(SBF)",
-  "count": 2
- },
- {
-  "en": "Septentrio(SBF)",
-  "count": 2
- },
- {
-  "en": "SF10/a",
-  "count": 2
- },
- {
-  "en": "SF10/b",
-  "count": 2
+  "en": "Y6",
+  "count": 1
  }
 ]

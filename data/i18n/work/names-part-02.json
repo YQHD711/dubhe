@@ -1,802 +1,802 @@
 [
  {
-  "en": "Magnetometer soft-iron diagonal Y component",
+  "en": "Enable automatic lower bound on the NPFG period",
   "count": 1
  },
  {
-  "en": "Magnetometer soft-iron diagonal Z component",
+  "en": "Enable automatic upper bound on the NPFG period",
   "count": 1
  },
  {
-  "en": "Magnetometer soft-iron off-diagonal X component",
+  "en": "Enable barometer/air pressure sensor in Gazebo bridge",
   "count": 1
  },
  {
-  "en": "Magnetometer soft-iron off-diagonal Y component",
+  "en": "Enable checks on ESCs that report telemetry",
   "count": 1
  },
  {
-  "en": "Magnetometer soft-iron off-diagonal Z component",
+  "en": "Enable constant position fusion while on ground",
   "count": 1
  },
  {
-  "en": "Main Rotor RPM Sensor",
+  "en": "Enable Drone ID system detection and health check",
   "count": 1
  },
  {
-  "en": "mass",
+  "en": "Enable external ADS1115 ADC",
   "count": 1
  },
  {
-  "en": "MAVLink Options",
+  "en": "Enable fake global position for optical flow",
   "count": 1
  },
  {
-  "en": "Maximum DataFlash File Backend buffer size (in kilobytes)",
+  "en": "Enable FMU SD card detection check",
   "count": 1
  },
  {
-  "en": "Maximum DataFlash MAVLink Backend buffer size",
+  "en": "Enable FMU SD card hardfault / watchdog detection check",
   "count": 1
  },
  {
-  "en": "Maximum number of comms loss events",
+  "en": "Enable FMU SD card hardfault streaming",
   "count": 1
  },
  {
-  "en": "Maximum number of GPS loss events",
+  "en": "Enable GPS/NavSat sensor in Gazebo bridge",
   "count": 1
  },
  {
-  "en": "Maximum number of obstacles to track",
+  "en": "Enable HITL/SIH mode on next boot",
   "count": 1
  },
  {
-  "en": "Message display duration in seconds",
+  "en": "Enable internal combustion engine",
   "count": 1
  },
  {
-  "en": "microSD slowdown",
+  "en": "Enable laser/lidar sensors in Gazebo bridge",
   "count": 1
  },
  {
-  "en": "Minimum elevation",
+  "en": "Enable mag strength preflight check",
   "count": 1
  },
  {
-  "en": "Minimum Lock Type Accepted for DGPS",
+  "en": "Enable magnetometer publication",
   "count": 1
  },
  {
-  "en": "Minimum Quality",
+  "en": "Enable MAVLink forwarding on TELEM2",
   "count": 1
  },
  {
-  "en": "Minimum time between photos",
+  "en": "Enable MAVLink Message forwarding for instance 0",
   "count": 1
  },
  {
-  "en": "Mission Restart when entering Auto mode",
+  "en": "Enable MAVLink Message forwarding for instance 1",
   "count": 1
  },
  {
-  "en": "model diagonal size",
+  "en": "Enable MAVLink Message forwarding for instance 2",
   "count": 1
  },
  {
-  "en": "model mass",
+  "en": "Enable MCP9808 temperature sensor (external I2C)",
   "count": 1
  },
  {
-  "en": "moment of inertia in pitch",
+  "en": "Enable MicroStrain external heading aiding",
   "count": 1
  },
  {
-  "en": "moment of inertia in roll",
+  "en": "Enable MicroStrain external magnetometer aiding",
   "count": 1
  },
  {
-  "en": "moment of inertia in yaw",
+  "en": "Enable MicroStrain internal heading aiding",
   "count": 1
  },
  {
-  "en": "Momentum coefficient for propeller drag",
+  "en": "Enable MicroStrain internal magnetometer",
   "count": 1
  },
  {
-  "en": "momentum drag coefficient",
+  "en": "Enable MicroStrain optical flow aiding",
   "count": 1
  },
  {
-  "en": "Motor harmonics",
+  "en": "Enable MovingBaselineData publication",
   "count": 1
  },
  {
-  "en": "Motor interference compensation for body frame X axis",
+  "en": "Enable MovingBaselineData subscription",
   "count": 1
  },
  {
-  "en": "Motor interference compensation for body frame Y axis",
+  "en": "Enable MSM7 message output for PPK workflow",
   "count": 1
  },
  {
-  "en": "Motor interference compensation for body frame Z axis",
+  "en": "Enable nudging based on user input during autonomous land routine",
   "count": 1
  },
  {
-  "en": "Motor interference compensation to compass2 for body frame X axis",
+  "en": "Enable odometry in Gazebo bridge",
   "count": 1
  },
  {
-  "en": "Motor interference compensation to compass2 for body frame Y axis",
+  "en": "Enable Offboard mode replacement",
   "count": 1
  },
  {
-  "en": "Motor interference compensation to compass2 for body frame Z axis",
+  "en": "Enable optical flow sensor in Gazebo bridge",
   "count": 1
  },
  {
-  "en": "Motor interference compensation to compass3 for body frame X axis",
+  "en": "Enable or disable setting the trajectory setpoint with manual control",
   "count": 1
  },
  {
-  "en": "Motor interference compensation to compass3 for body frame Y axis",
+  "en": "Enable PWM input from external ATS for failsafe",
   "count": 1
  },
  {
-  "en": "Motor interference compensation to compass3 for body frame Z axis",
+  "en": "Enable RawIMU pub",
   "count": 1
  },
  {
-  "en": "Motor interference compensation type",
+  "en": "Enable RC Termination only in manual control modes",
   "count": 1
  },
  {
-  "en": "Motor magnetic interference",
+  "en": "Enable sat info",
   "count": 1
  },
  {
-  "en": "Motor Spin armed",
+  "en": "Enable sat info (if available)",
   "count": 1
  },
  {
-  "en": "mount joystick speed",
+  "en": "Enable simulated magnetometer sensor instance",
   "count": 1
  },
  {
-  "en": "Mount pan/yaw angle when in neutral position",
+  "en": "Enable software throttling of mavlink on instance 0",
   "count": 1
  },
  {
-  "en": "Mount yaw/pan angle when in retracted position",
+  "en": "Enable software throttling of mavlink on instance 1",
   "count": 1
  },
  {
-  "en": "Multi GPS Blending Mask",
+  "en": "Enable software throttling of mavlink on instance 2",
   "count": 1
  },
  {
-  "en": "Navigation filter setting",
+  "en": "Enable stack checking",
   "count": 1
  },
  {
-  "en": "NED anomaly vector at ground level",
+  "en": "Enable synthetic magnetometer Z component measurement",
   "count": 1
  },
  {
-  "en": "Neutral PWM",
+  "en": "Enable synthetic sideslip fusion",
   "count": 1
  },
  {
-  "en": "Nr. electrical poles",
+  "en": "Enable the fast Rate thread",
   "count": 1
  },
  {
-  "en": "NSAT warn level",
+  "en": "Enable Traffic Avoidance system detection check",
   "count": 1
  },
  {
-  "en": "Number of ADSB aircrafts",
+  "en": "Enable USB autostart",
   "count": 1
  },
  {
-  "en": "Number of AIS vessels",
+  "en": "Enable uXRCE-DDS system clock synchronization",
   "count": 1
  },
  {
-  "en": "OADatabase beam width",
+  "en": "Enable uXRCE-DDS timestamp synchronization",
   "count": 1
  },
  {
-  "en": "OADatabase item timeout",
+  "en": "Enable wheel steering controller",
   "count": 1
  },
  {
-  "en": "OADatabase maximum number of points",
+  "en": "Enable yaw stick nudging during runway ground roll",
   "count": 1
  },
  {
-  "en": "OADatabase minimum altitude above home before storing obstacles",
+  "en": "Enable/Disable the ATXXX OSD Chip",
   "count": 1
  },
  {
-  "en": "OADatabase queue maximum number of points",
+  "en": "Enables Microstrain sensor to vehicle transform",
   "count": 1
  },
  {
-  "en": "Object Avoidance look ahead distance maximum",
+  "en": "End frequency of the injected signal",
   "count": 1
  },
  {
-  "en": "Object Avoidance Path Planning algorithm to use",
+  "en": "Enforced delay between arming and further navigation",
   "count": 1
  },
  {
-  "en": "Object Avoidance wide margin distance",
+  "en": "Engine start/stop input source",
   "count": 1
  },
  {
-  "en": "Obstacle Avoidance margin ratio for BendyRuler to change bearing significantly",
+  "en": "ESC 0 subscription port ID",
   "count": 1
  },
  {
-  "en": "Odometry enable",
+  "en": "Estimated time until collision",
   "count": 1
  },
  {
-  "en": "Opflow Pos",
+  "en": "Expected range finder reading when on ground",
   "count": 1
  },
  {
-  "en": "Optional AHRS behaviour",
+  "en": "Explicitly defines the per cell internal resistance for battery 1",
   "count": 1
  },
  {
-  "en": "Options while recovering from Object Avoidance",
+  "en": "Explicitly defines the per cell internal resistance for battery 2",
   "count": 1
  },
  {
-  "en": "OreoLED Theme",
+  "en": "Explicitly defines the per cell internal resistance for battery 3",
   "count": 1
  },
  {
-  "en": "Original Position (Latitude)",
+  "en": "External ATS PWM threshold for failsafe",
   "count": 1
  },
  {
-  "en": "Original Position (Longitude)",
+  "en": "External heading usage mode (from Motion capture/Vision)",
   "count": 1
  },
  {
-  "en": "OSD Font",
+  "en": "External I2C probe",
   "count": 1
  },
  {
-  "en": "Output slew time for decreasing throttle",
+  "en": "External mode identifier 0",
   "count": 1
  },
  {
-  "en": "Output slew time for increasing throttle",
+  "en": "External mode identifier 1",
   "count": 1
  },
  {
-  "en": "Parachute options",
+  "en": "External mode identifier 2",
   "count": 1
  },
  {
-  "en": "Parachute pin",
+  "en": "External mode identifier 3",
   "count": 1
  },
  {
-  "en": "Parachute release delay",
+  "en": "External mode identifier 4",
   "count": 1
  },
  {
-  "en": "Parachute release enabled or disabled",
+  "en": "External mode identifier 5",
   "count": 1
  },
  {
-  "en": "Parachute release mechanism type (relay or servo)",
+  "en": "External mode identifier 6",
   "count": 1
  },
  {
-  "en": "Parachute Servo ON PWM value",
+  "en": "External mode identifier 7",
   "count": 1
  },
  {
-  "en": "Path Size",
+  "en": "External vision (EV) minimum quality (optional)",
   "count": 1
  },
  {
-  "en": "per-motor exponential correction",
+  "en": "External vision (EV) noise mode",
   "count": 1
  },
  {
-  "en": "Pilot controlled yaw expo",
+  "en": "External vision (EV) sensor aiding",
   "count": 1
  },
  {
-  "en": "Pilot controlled yaw rate",
+  "en": "Fast descend: minimum altitude error",
   "count": 1
  },
  {
-  "en": "Pin RichenPower is connectred to",
+  "en": "Fault detection if it stops in running state",
   "count": 1
  },
  {
-  "en": "Piro Comp Enable",
+  "en": "Final approach altitude",
   "count": 1
  },
  {
-  "en": "Precision Land Estimator Type",
+  "en": "First 4 characters of CALLSIGN",
   "count": 1
  },
  {
-  "en": "Precision Landing Extra Options",
+  "en": "First order angular damper coefficient",
   "count": 1
  },
  {
-  "en": "Precision Landing maximum distance to target before descending",
+  "en": "First order drag coefficient",
   "count": 1
  },
  {
-  "en": "Precland device center's height SITL origin",
+  "en": "First principle airspeed check time window",
   "count": 1
  },
  {
-  "en": "Precland device center's latitude",
+  "en": "Fixed-wing actuation thrust scale in hover",
   "count": 1
  },
  {
-  "en": "Precland device center's longitude",
+  "en": "Fixed-wing land detection trigger time",
   "count": 1
  },
  {
-  "en": "Precland device lateral range",
+  "en": "Fixed-wing land detector: Max airspeed",
   "count": 1
  },
  {
-  "en": "Precland device radiance type",
+  "en": "Fixed-wing land detector: Max horizontal acceleration",
   "count": 1
  },
  {
-  "en": "Precland device systems rotation from north",
+  "en": "Fixed-wing land detector: Max horizontal velocity threshold",
   "count": 1
  },
  {
-  "en": "Precland device update rate",
+  "en": "Fixed-wing land detector: max rotational speed",
   "count": 1
  },
  {
-  "en": "PrecLand maximum alt for retry",
+  "en": "Fixed-wing land detector: Max vertiacal velocity threshold",
   "count": 1
  },
  {
-  "en": "PrecLand Maximum number of retires for a failed landing",
+  "en": "Fixed-wing launch detection",
   "count": 1
  },
  {
-  "en": "PrecLand minimum alt for retry",
+  "en": "Flag to allow arming",
   "count": 1
  },
  {
-  "en": "PrecLand retry behaviour",
+  "en": "Flaps setting during landing",
   "count": 1
  },
  {
-  "en": "PrecLand retry timeout",
+  "en": "Flaps setting during take-off",
   "count": 1
  },
  {
-  "en": "PrecLand strictness",
+  "en": "Flow gyro high pass filter cut off frequency",
   "count": 1
  },
  {
-  "en": "Primary core number",
+  "en": "Follow Angle setting in degrees",
   "count": 1
  },
  {
-  "en": "Primary GPS",
+  "en": "Follow offsets in meters east/right",
   "count": 1
  },
  {
-  "en": "PWM re-enable delay after arming when disarmed pwm was disabled",
+  "en": "Follow offsets in meters north/forward",
   "count": 1
  },
  {
-  "en": "Rally Include Home",
+  "en": "Follow position error P gain",
   "count": 1
  },
  {
-  "en": "Rally Total",
+  "en": "For legacy QGC support only",
   "count": 1
  },
  {
-  "en": "Rangefinder settle time",
+  "en": "Force VTOL mode takeoff and land",
   "count": 1
  },
  {
-  "en": "RC failure time",
+  "en": "Forward external setpoint messages",
   "count": 1
  },
  {
-  "en": "RC link quality warn level (in %)",
+  "en": "Forward Speed Controller input filter for D term",
   "count": 1
  },
  {
-  "en": "RC Out channels to be transmitted as ESC over CAN bus",
+  "en": "Forward thruster max thrust (N)",
   "count": 1
  },
  {
-  "en": "RC Out channels to be transmitted as servo over CAN bus",
+  "en": "Forward thruster max torque (Nm)",
   "count": 1
  },
  {
-  "en": "Recovery behaviour after a fail event",
+  "en": "Forward thruster propeller diameter in inches",
   "count": 1
  },
  {
-  "en": "reference altitude",
+  "en": "Forward thruster static power coefficient",
   "count": 1
  },
  {
-  "en": "reference angle",
+  "en": "Forward thruster static thrust coefficient",
   "count": 1
  },
  {
-  "en": "reference current",
+  "en": "Frame Type (+, X, V, etc)",
   "count": 1
  },
  {
-  "en": "reference speed",
+  "en": "Front transition minimum time",
   "count": 1
  },
  {
-  "en": "reference voltage",
+  "en": "Front transition timeout",
   "count": 1
  },
  {
-  "en": "Relay ON value",
+  "en": "Fusion reset mode",
   "count": 1
  },
  {
-  "en": "Report send time",
+  "en": "Fusion reset mode for sensor 0",
   "count": 1
  },
  {
-  "en": "Require vehicle location",
+  "en": "Fusion reset mode for sensor 1",
   "count": 1
  },
  {
-  "en": "Reset time",
+  "en": "Fusion reset mode for sensor 2",
   "count": 1
  },
  {
-  "en": "RESTVOLT warn level",
+  "en": "Fusion reset mode for sensor 3",
   "count": 1
  },
  {
-  "en": "RF capabilities",
+  "en": "FW Altitude Acceptance Radius",
   "count": 1
  },
  {
-  "en": "RichenPower Generator sim enable/disable",
+  "en": "FW Altitude Acceptance Radius before a landing",
   "count": 1
  },
  {
-  "en": "rotation rate",
+  "en": "Gain for position control velocity setpoint update",
   "count": 1
  },
  {
-  "en": "rotor disc area",
+  "en": "Gain of D controller X",
   "count": 1
  },
  {
-  "en": "Rotor RPM Setting",
+  "en": "Gain of D controller Y",
   "count": 1
  },
  {
-  "en": "Rotor Runup Time",
+  "en": "Gain of D controller Z",
   "count": 1
  },
  {
-  "en": "RSC PWM output maxiumum",
+  "en": "Gain of P controller X",
   "count": 1
  },
  {
-  "en": "RSC PWM output miniumum",
+  "en": "Gain of P controller Y",
   "count": 1
  },
  {
-  "en": "RSC PWM reversal",
+  "en": "Gain of P controller Z",
   "count": 1
  },
  {
-  "en": "RSSI pin's highest voltage",
+  "en": "Gate size for auxiliary global position sensor 0 fusion",
   "count": 1
  },
  {
-  "en": "RSSI PWM low value",
+  "en": "Gate size for auxiliary global position sensor 1 fusion",
   "count": 1
  },
  {
-  "en": "RSSI signal strength",
+  "en": "Gate size for auxiliary global position sensor 2 fusion",
   "count": 1
  },
  {
-  "en": "RSSI warn level (in %)",
+  "en": "Gate size for auxiliary global position sensor 3 fusion",
   "count": 1
  },
  {
-  "en": "RTL cone slope",
+  "en": "Gate size for barometric and GPS height fusion",
   "count": 1
  },
  {
-  "en": "RTL loiter time",
+  "en": "Gate size for GNSS position fusion",
   "count": 1
  },
  {
-  "en": "Sailboat simulation sail type",
+  "en": "Gate size for GNSS velocity fusion",
   "count": 1
  },
  {
-  "en": "Save GPS configuration",
+  "en": "Gate size for magnetometer XYZ component fusion",
   "count": 1
  },
  {
-  "en": "Save MAG devids on startup",
+  "en": "Gate size for range finder fusion",
   "count": 1
  },
  {
-  "en": "Scaler for yaw mixing",
+  "en": "Gate size for ranging beacon fusion",
   "count": 1
  },
  {
-  "en": "Scheduling main loop rate",
+  "en": "Gate size for sideslip angle fusion",
   "count": 1
  },
  {
-  "en": "Scheduling options",
+  "en": "Gate size for synthetic sideslip fusion",
   "count": 1
  },
  {
-  "en": "Screen switch method",
+  "en": "Gate size for TAS fusion",
   "count": 1
  },
  {
-  "en": "SDCard Fence size",
+  "en": "Gate size for true airspeed fusion",
   "count": 1
  },
  {
-  "en": "SDCard Mission size",
+  "en": "Gate size for vision position fusion",
   "count": 1
  },
  {
-  "en": "Second button Pin",
+  "en": "Gate size for vision velocity estimate fusion",
   "count": 1
  },
  {
-  "en": "Second Encoder Input Pin A",
+  "en": "Gate size used for range finder kinematic consistency check",
   "count": 1
  },
  {
-  "en": "Second Encoder Input Pin B",
+  "en": "GCS connection loss time threshold",
   "count": 1
  },
  {
-  "en": "Second Gyro bias",
+  "en": "Geofence violation action",
   "count": 1
  },
  {
-  "en": "Second Relay Pin",
+  "en": "GNSS sensor aiding",
   "count": 1
  },
  {
-  "en": "Second RPM type",
+  "en": "GNSS Systems for Primary GPS (integer bitmask)",
   "count": 1
  },
  {
-  "en": "Second WheelEncoder type",
+  "en": "GNSS Systems for Secondary GPS (integer bitmask)",
   "count": 1
  },
  {
-  "en": "Serial 3 (GPS) protocol selection",
+  "en": "Goertek SPA06 Barometer (external I2C)",
   "count": 1
  },
  {
-  "en": "Serial LED String Length",
+  "en": "Goertek SPL06 Barometer (external I2C)",
   "count": 1
  },
  {
-  "en": "Serial4 protocol selection",
+  "en": "GPS 0 antenna X position",
   "count": 1
  },
  {
-  "en": "Serial5 protocol selection",
+  "en": "GPS 0 antenna Y position",
   "count": 1
  },
  {
-  "en": "Serial6 protocol selection",
+  "en": "GPS 0 antenna Z position",
   "count": 1
  },
  {
-  "en": "Set PWM Out Voltage",
+  "en": "GPS 0 subscription port ID",
   "count": 1
  },
  {
-  "en": "Set radio to factory test channel",
+  "en": "GPS 1 antenna X position",
   "count": 1
  },
  {
-  "en": "Set type of direct attached radio",
+  "en": "GPS 1 antenna Y position",
   "count": 1
  },
  {
-  "en": "Sidebar vertical extension",
+  "en": "GPS 1 antenna Z position",
   "count": 1
  },
  {
-  "en": "Sideways direction in ZigZag auto",
+  "en": "GPS 1 subscription port ID",
   "count": 1
  },
  {
-  "en": "Sideways distance in ZigZag auto",
+  "en": "GPS xy velocity standard deviation",
   "count": 1
  },
  {
-  "en": "Sim Speedup",
+  "en": "GPS z velocity standard deviation",
   "count": 1
  },
  {
-  "en": "SIM_Precland extra options",
+  "en": "GRF Sensor model",
   "count": 1
  },
  {
-  "en": "SIM_Precland follow ship",
+  "en": "Ground effect altitude for multicopters",
   "count": 1
  },
  {
-  "en": "SIM-on_hardware Relay Enable Mask",
+  "en": "Ground Station Failsafe Enable",
   "count": 1
  },
  {
-  "en": "Simulated OSD number of text columns",
+  "en": "Gyro and Accel decimation settings",
   "count": 1
  },
  {
-  "en": "Simulated Wind variation",
+  "en": "Gyro control data maximum publication rate (inner loop rate)",
   "count": 1
  },
  {
-  "en": "Simulated wind vertical direction",
+  "en": "Gyro rate for IMUs with Fast Sampling enabled",
   "count": 1
  },
  {
-  "en": "SITL vicon failure",
+  "en": "Gyro2 offsets of X axis",
   "count": 1
  },
  {
-  "en": "SITL vicon odometry quality",
+  "en": "Gyro2 offsets of Y axis",
   "count": 1
  },
  {
-  "en": "SITL vicon position glitch Down",
+  "en": "Gyro2 offsets of Z axis",
   "count": 1
  },
  {
-  "en": "SITL vicon position glitch East",
+  "en": "Gyro3 offsets of X axis",
   "count": 1
  },
  {
-  "en": "SITL vicon position glitch North",
+  "en": "Gyro3 offsets of Y axis",
   "count": 1
  },
  {
-  "en": "SITL vicon position on vehicle in Down direction",
+  "en": "Gyro3 offsets of Z axis",
   "count": 1
  },
  {
-  "en": "SITL vicon position on vehicle in Forward direction",
+  "en": "Gyroscope 0 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "SITL vicon position on vehicle in Right direction",
+  "en": "Gyroscope 1 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "SITL vicon position standard deviation for gaussian noise",
+  "en": "Gyroscope 2 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "SITL vicon rate",
+  "en": "Gyroscope 3 rotation relative to airframe",
   "count": 1
  },
  {
-  "en": "SITL vicon velocity glitch Down",
+  "en": "H3 Generic Servo 1 Position",
   "count": 1
  },
  {
-  "en": "SITL vicon velocity glitch East",
+  "en": "H3 Generic Servo 2 Position",
   "count": 1
  },
  {
-  "en": "SITL vicon velocity glitch North",
+  "en": "H3 Generic Servo 3 Position",
   "count": 1
  },
  {
-  "en": "SITL vicon velocity standard deviation for gaussian noise",
+  "en": "Half-angle of the return mode altitude cone",
   "count": 1
  },
  {
-  "en": "SITL vicon yaw error",
+  "en": "Hardware Model",
   "count": 1
  },
  {
-  "en": "SLCAN Route",
+  "en": "Heartbeat message forwarding",
   "count": 1
  },
  {
-  "en": "SLCAN Start Delay",
+  "en": "Height (AGL) of the wings when the aircraft is on the ground",
   "count": 1
  },
  {
-  "en": "Slew time of throttle during take-off",
+  "en": "Height above ground level for ground effect zone",
   "count": 1
  },
  {
-  "en": "Slung Payload line length",
+  "en": "Height change strength from manual input",
   "count": 1
  },
  {
-  "en": "Slung Payload MAVLink system ID",
+  "en": "Height rc-button down",
   "count": 1
  },
  {
-  "en": "Slung Payload weight",
+  "en": "Height rc-button up",
   "count": 1
  },
  {
-  "en": "SmartRTL accuracy",
+  "en": "High Latency Datalink loss time threshold",
   "count": 1
  },
  {
-  "en": "SmartRTL maximum number of points on path",
+  "en": "Horizontal position error threshold for hovering systems",
   "count": 1
  },
  {
-  "en": "SmartRTL options",
+  "en": "Horizontal velocity threshold for sensitivity reduction",
   "count": 1
  },
  {
-  "en": "Software Type",
+  "en": "Horizontal wind uncertainty threshold for valid ground-minus-wind",
   "count": 1
  },
  {
-  "en": "Sonar glitch probablility",
+  "en": "HY-SRF05 / HC-SR05",
   "count": 1
  },
  {
-  "en": "Sonar rotation",
+  "en": "Ice shedding cycle period",
   "count": 1
  },
  {
-  "en": "Specifies colour source for the RGBLed",
+  "en": "if &gt;= 0 the distance sensor measures will be overridden by this value",
   "count": 1
  },
  {
-  "en": "Spinner rotation speed",
+  "en": "If true the neural network control is automatically started on boot",
   "count": 1
  },
  {
-  "en": "Sprayer pump pin",
+  "en": "Imbalanced propeller check threshold",
   "count": 1
  },
  {
-  "en": "Sprayer spinner servo pin",
+  "en": "Imbalanced propeller failsafe mode",
   "count": 1
  },
  {
-  "en": "Squawk code",
+  "en": "IMU gyro dynamic notch filter harmonics",
   "count": 1
  }
 ]

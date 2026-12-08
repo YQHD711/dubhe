@@ -11,6 +11,7 @@
   import { acquireRaw, rawAt, requestSubscription, rawStats, type RawEntry } from '../rawFeed';
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
+  import Note from '../Note.svelte';
   import { PX4_RC_AXES, PX4_RC_CALIB } from '../../lib/paramNames';
 
   const REFRESH_MS = 100;
@@ -138,10 +139,10 @@
 
   {#if px4}
     <!-- PX4 也发 RC_CHANNELS，这条面板在 PX4 上照常工作；只是 PWM 范围与轴映射取 PX4 的参数名 -->
-    <div class="pnote">
+    <Note title="PWM 范围与轴映射取自哪些参数" tone="info">
       PWM 范围取自 RC1_MIN / RC1_MAX / RC1_TRIM，轴标签取自 RC_MAP_ROLL / RC_MAP_PITCH / RC_MAP_THROTTLE /
       RC_MAP_YAW（名字来自 data/px4-params-1.18.txt）。
-    </div>
+    </Note>
   {/if}
 
   {#if chans.length === 0}
@@ -194,16 +195,6 @@
     color: #5d7486;
     font-size: 11px;
     line-height: 1.8;
-  }
-  .pnote {
-    font-size: 10px;
-    color: #9fb4c7;
-    background: #0d1a22;
-    border-left: 3px solid #4aa3ff;
-    border-radius: 3px;
-    padding: 4px 7px;
-    margin-bottom: 6px;
-    line-height: 1.6;
   }
   .ax {
     width: 2.4rem;

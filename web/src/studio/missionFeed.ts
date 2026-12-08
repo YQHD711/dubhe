@@ -201,7 +201,7 @@ export function requestDownload(): boolean {
   const ok = send({ type: 'mission.download' });
   if (!ok) {
     missionState.stage = 'failed';
-    missionState.error = '没有可用的连接（回放/离线模式下任务通道不可用）';
+    missionState.error = '没有可用的连接（合成源 / 回放 / 离线都没有任务通道）';
   }
   return ok;
 }

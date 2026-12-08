@@ -1,0 +1,802 @@
+[
+ {
+  "en": "PCA9685 Output Channel 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 10 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 10 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 11 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 11 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 12 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 12 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 13 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 13 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 14 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 14 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 15 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 15 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 16 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 16 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 2 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 3 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 4 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 5 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 5 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 6 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 6 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 7 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 7 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 8 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 8 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 9 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PCA9685 Output Channel 9 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PCF8583 rotorfreq (i2c) poll interval",
+  "count": 1
+ },
+ {
+  "en": "PCF8583 rotorfreq (i2c) pulse count",
+  "count": 1
+ },
+ {
+  "en": "PCF8583 rotorfreq (i2c) pulse reset value",
+  "count": 1
+ },
+ {
+  "en": "PGA460 Ultrasonic driver (PGA460)",
+  "count": 1
+ },
+ {
+  "en": "Pitch axis rate controller I-term leak minimum",
+  "count": 1
+ },
+ {
+  "en": "Pitch offset for dual antenna GPS",
+  "count": 1
+ },
+ {
+  "en": "Pitch setpoint during taxi / before rotation",
+  "count": 1
+ },
+ {
+  "en": "Pitch stabilization lead time",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 0 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 0 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 0 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 1 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 1 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 1 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 10 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 10 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 10 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 11 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 11 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 11 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 2 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 2 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 2 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 3 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 3 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 3 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 4 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 4 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 4 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 5 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 5 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 5 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 6 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 6 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 6 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 7 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 7 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 7 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 8 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 8 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 8 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 9 along X body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 9 along Y body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position of rotor 9 along Z body axis relative to center of gravity",
+  "count": 1
+ },
+ {
+  "en": "Position propagation noise density",
+  "count": 1
+ },
+ {
+  "en": "Power off FETtec ESC mask",
+  "count": 1
+ },
+ {
+  "en": "PPS capture enable",
+  "count": 1
+ },
+ {
+  "en": "PPS capture GPS receiver device ID",
+  "count": 1
+ },
+ {
+  "en": "Precision Landing sensor lag",
+  "count": 1
+ },
+ {
+  "en": "Preland device Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Pressure position error coefficient for the negative Y axis",
+  "count": 1
+ },
+ {
+  "en": "Pressure position error coefficient for the positive Y axis",
+  "count": 1
+ },
+ {
+  "en": "Process noise for body magnetic field prediction",
+  "count": 1
+ },
+ {
+  "en": "Process noise for earth magnetic field prediction",
+  "count": 1
+ },
+ {
+  "en": "Process noise for IMU accelerometer bias prediction",
+  "count": 1
+ },
+ {
+  "en": "Process noise for IMU rate gyro bias prediction",
+  "count": 1
+ },
+ {
+  "en": "Process noise spectral density for wind velocity prediction",
+  "count": 1
+ },
+ {
+  "en": "Process noise standard deviation for the airspeed rate",
+  "count": 1
+ },
+ {
+  "en": "Propeller momentum drag coefficient for multi-rotor wind estimation",
+  "count": 1
+ },
+ {
+  "en": "publish moving baseline data RTCM stream",
+  "count": 1
+ },
+ {
+  "en": "Pusher throttle ramp up slew rate",
+  "count": 1
+ },
+ {
+  "en": "Put radio into FCC test mode",
+  "count": 1
+ },
+ {
+  "en": "Put the selected channels into Duty-Cycle output mode",
+  "count": 1
+ },
+ {
+  "en": "PWM Capture 1 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PWM Capture 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PWM Capture 2 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PWM Capture 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PWM Capture 3 Center Value",
+  "count": 1
+ },
+ {
+  "en": "PWM Capture 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "PWM input channel that provides RSSI",
+  "count": 1
+ },
+ {
+  "en": "Quad-chute transition altitude loss threshold",
+  "count": 1
+ },
+ {
+  "en": "Quad-chute uncommanded descent threshold",
+  "count": 1
+ },
+ {
+  "en": "Range finder measurement delay relative to IMU measurements",
+  "count": 1
+ },
+ {
+  "en": "Range finder range dependent noise scaler",
+  "count": 1
+ },
+ {
+  "en": "Range of roll channel output (only in MNT_MODE_OUT=AUX)",
+  "count": 1
+ },
+ {
+  "en": "Range of yaw channel output (only in MNT_MODE_OUT=AUX)",
+  "count": 1
+ },
+ {
+  "en": "Ranging beacon fusion control",
+  "count": 1
+ },
+ {
+  "en": "Ranging beacon measurement delay relative to IMU measurements",
+  "count": 1
+ },
+ {
+  "en": "Ranging beacon measurement noise standard deviation",
+  "count": 1
+ },
+ {
+  "en": "Rate gyro noise for covariance prediction",
+  "count": 1
+ },
+ {
+  "en": "RC channel to engage the main motor (for helicopters)",
+  "count": 1
+ },
+ {
+  "en": "RC link SNR warn level (in %)",
+  "count": 1
+ },
+ {
+  "en": "RC Loss Alarm",
+  "count": 1
+ },
+ {
+  "en": "Receiver RSSI PWM high value",
+  "count": 1
+ },
+ {
+  "en": "Receiver RSSI sensing pin",
+  "count": 1
+ },
+ {
+  "en": "Reinitialize the target module's values into the PX4 parameters",
+  "count": 1
+ },
+ {
+  "en": "Remaining flight time low failsafe",
+  "count": 1
+ },
+ {
+  "en": "Require arm authorization to arm",
+  "count": 1
+ },
+ {
+  "en": "Require MAVLink parachute system to be present and healthy",
+  "count": 1
+ },
+ {
+  "en": "Require valid mission to arm",
+  "count": 1
+ },
+ {
+  "en": "Required esc bootloader version",
+  "count": 1
+ },
+ {
+  "en": "Required esc firmware version",
+  "count": 1
+ },
+ {
+  "en": "Required esc hardware version",
+  "count": 1
+ },
+ {
+  "en": "Required GPS health time on startup",
+  "count": 1
+ },
+ {
+  "en": "Required number of redundant power modules",
+  "count": 1
+ },
+ {
+  "en": "Required temperature rise during thermal calibration",
+  "count": 1
+ },
+ {
+  "en": "Required velocity xy standard deviation to publish position",
+  "count": 1
+ },
+ {
+  "en": "Required z standard deviation to publish altitude/ terrain",
+  "count": 1
+ },
+ {
+  "en": "Responsiveness",
+  "count": 1
+ },
+ {
+  "en": "Responsiveness to target movement in Target Estimator",
+  "count": 1
+ },
+ {
+  "en": "Return mode return altitude",
+  "count": 1
+ },
+ {
+  "en": "Reverse differential pressure sensor readings",
+  "count": 1
+ },
+ {
+  "en": "RGB Led brightness limit",
+  "count": 1
+ },
+ {
+  "en": "Roboclaw Driver Channel 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Roboclaw Driver Channel 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "Roll axis rate controller I-term leak minimum",
+  "count": 1
+ },
+ {
+  "en": "Roll stabilization lead time",
+  "count": 1
+ },
+ {
+  "en": "ROS2 RMW_ZENOH_CPP Domain id",
+  "count": 1
+ },
+ {
+  "en": "Rotation of IRLOCK sensor relative to airframe",
+  "count": 1
+ },
+ {
+  "en": "Rotor 0 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 1 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 10 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 11 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 2 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 3 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 4 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 5 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 6 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 7 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 8 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "Rotor 9 tilt assignment",
+  "count": 1
+ },
+ {
+  "en": "RSSI pin's lowest voltage",
+  "count": 1
+ },
+ {
+  "en": "RTL force approach landing",
+  "count": 1
+ },
+ {
+  "en": "RTL time estimate safety margin factor",
+  "count": 1
+ },
+ {
+  "en": "RTL time estimate safety margin offset",
+  "count": 1
+ },
+ {
+  "en": "RX rate timeout configuration",
+  "count": 1
+ },
+ {
+  "en": "Sagetech External Configuration Mode",
+  "count": 1
+ },
+ {
+  "en": "Sagetech MXS mode configuration",
+  "count": 1
+ },
+ {
+  "en": "Sagetech MXS Participant Configuration",
+  "count": 1
+ },
+ {
+  "en": "sbgECom driver baudrate",
+  "count": 1
+ },
+ {
+  "en": "sbgECom driver INS configuration enable",
+  "count": 1
+ },
+ {
+  "en": "Scale factor for sensor measurements in sensor x axis",
+  "count": 1
+ },
+ {
+  "en": "Scale factor for sensor measurements in sensor y axis",
+  "count": 1
+ },
+ {
+  "en": "Scale for yaw compensation based on collective pitch",
+  "count": 1
+ },
+ {
+  "en": "Second 4 characters of CALLSIGN",
+  "count": 1
+ },
+ {
+  "en": "Selector angular rate threshold",
+  "count": 1
+ },
+ {
+  "en": "Selector error reduce threshold",
+  "count": 1
+ },
+ {
+  "en": "Sensirion SDP3X differential pressure sensor (external I2C)",
+  "count": 1
+ },
+ {
+  "en": "Sensor facing forward or backward",
+  "count": 1
+ },
+ {
+  "en": "sensor_gps uORB over Cyphal publication port ID",
+  "count": 1
+ },
+ {
+  "en": "sensor_gps uORB over Cyphal subscription port ID",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Benewake TFmini Rangefinder",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for DSM RC Input Driver",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for EULER-NAV BAHRS",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for FrSky Telemetry",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for FT Technologies Digital Wind Sensor (serial)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for GHST RC Input Driver",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for HoTT Telemetry",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for InertialLabs",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Iridium (with MAVLink)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Lanbao PSK-CM8JL65-CC5",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for LeddarOne Rangefinder",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Lightware GRF Rangefinder (serial)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Lightware Laser Rangefinder (serial)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Lightware SF45 Rangefinder (serial)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Main GPS",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for MAVLink (instance 0)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for MAVLink (instance 1)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for MAVLink (instance 2)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for MICROSTRAIN",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for MSP OSD",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Roboclaw Driver",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Sagetech MXS Serial Port",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for sbgECom",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Secondary GPS",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Secondary GPS port",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for ThoneFlow-3901U optical flow sensor",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for uLanding Radar",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Ultrawideband position sensor driver",
+  "count": 1
+ }
+]

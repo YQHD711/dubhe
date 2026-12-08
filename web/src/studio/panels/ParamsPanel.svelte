@@ -15,6 +15,7 @@
    */
   import { onMount } from 'svelte';
   import { enumText, paramText } from '../../lib/i18n/lang.svelte';
+  import Note from '../Note.svelte';
   import {
     acquireParams,
     currentRows,
@@ -494,12 +495,33 @@
   /** 正在编辑的参数名（null = 没在编辑） */
   let editing: string | null = $state(null);
   let editText = $state('');
+  /**
+   * 进入编辑时的原值。用来避免「点开看一眼又点走」触发一次真实 PARAM_SET ——
+   * 真机上每次写入都是对飞控的实操作，不该因为误点就发出去。
+   */
+  let editOriginal = $state<number | null>(null);
 
   /** 点值进入编辑态；回车提交，Esc 取消。 */
   function beginEdit(e: ParamEntry): void {
     if (readOnlyHint !== '') readOnlyHint = '';
     editing = e.name;
+    editOriginal = e.value;
     editText = e.value === null ? '' : String(e.value);
+  }
+
+  /**
+   * 这个参数能不能用下拉编辑。
+   *
+   * 只有「有枚举定义」**且当前值就在枚举里**才给下拉：否则下拉框会默认选中第一项，
+   * 用户一打开就成了「改值」，回车直接写进飞控——这是真机上的错误写入。
+   * 当前值是位掩码组合（如 EKF2_EV_CTRL=15）时 values 里没有这一项，自动回落到输入框。
+   */
+  function selectOptions(e: ParamEntry): { value: number; text: string; text_en?: string }[] | null {
+    const vs = e.meta?.values;
+    if (vs === undefined || vs.length === 0) return null;
+    if (e.value === null) return vs;
+    const cur = e.value;
+    return vs.some((v) => Math.abs(v.value - cur) < 1e-6) ? vs : null;
   }
 
   function commitEdit(): void {
@@ -511,7 +533,8 @@
       return;
     }
     readOnlyHint = '';
-    submitWrite(name, val);
+    // 没改就不写：真机上每次 PARAM_SET 都是对飞控的实操作
+    if (val !== editOriginal) submitWrite(name, val);
     editing = null;
   }
 
@@ -620,14 +643,17 @@
     而不是零星几个边角参数 —— 那才是需要解释的情况。
   -->
   {#if coverageLow()}
-    <div class="nometa cov">
+    <Note
+      title={`元数据与固件不匹配：pdef 里 ${cov.stale} / ${cov.pdefTotal} 条当前固件没有 · 覆盖 ${coveragePct()}%`}
+      tone="warn"
+    >
       {#if cov.ratio < LOW_COVERAGE}
         <b>参数元数据与固件不匹配：覆盖 {cov.matched} / {cov.fw} 个参数（{coveragePct()}%）</b>
       {:else}
         <!--
-          覆盖率够高但陈旧比例高 —— 实测就是这么个情况（89.3% / 74% 陈旧）。
-          这时说「覆盖率低」是错的，真正的问题是**列表里大半是幽灵参数**。
-        -->
+            覆盖率够高但陈旧比例高 —— 实测就是这么个情况（89.3% / 74% 陈旧）。
+            这时说「覆盖率低」是错的，真正的问题是**列表里大半是幽灵参数**。
+          -->
         <b>
           参数列表里 {((cov.stale * 100) / Math.max(1, cov.pdefTotal)).toFixed(0)}% 是当前固件没有的参数（{cov.stale} / {cov.pdefTotal}）
         </b>
@@ -652,7 +678,7 @@
       {#if !cov.fromServer}
         <span class="dim">（这些数字是面板本地统计的：服务端未提供 params.coverage）</span>
       {/if}
-    </div>
+    </Note>
   {/if}
   <!--
     **这份元数据一条都没对上**时的说明。
@@ -663,7 +689,10 @@
     整块判死 PX4 是错的。真一条都对不上时（元数据文件没加载 / 版本差太远）才显示。
   -->
   {#if !hasMeta && stat.stage === 'done' && stat.allCount > 0}
-    <div class="nometa">
+    <Note
+      title={`当前固件是 ${autopilotName(ap)}，没有可用的参数元数据（${stat.allCount} 个参数只有裸名字与数字）`}
+      tone="warn"
+    >
       <b>当前固件是 {autopilotName(ap)}，但没有可用的参数元数据。</b>
       <span>
         飞控报了 {stat.allCount} 个参数，但当前这份元数据一条都对不上： 没有人类名、单位、范围、枚举、说明。所以默认不显示列表——
@@ -675,7 +704,7 @@
       <button class="tb" onclick={() => (rawShown = !rawShown)}>
         {rawShown ? '收起原始参数，回到说明' : '仍然查看原始参数（只有名字和数字）'}
       </button>
-    </div>
+    </Note>
   {/if}
 
   <div class="stats">
@@ -813,7 +842,7 @@
           {#if rows.length === 0}
             <div class="empty">
               {#if stat.stage === 'idle' || stat.stage === 'fetching'}
-                正在拉取参数…（回放模式下没有飞控可拉，会一直停在 fetching）
+                {#if stat.stage === 'idle'}当前没有飞控可拉参数（合成源与回放都没有；接真机或 SITL 才有）{:else}正在拉取参数…{/if}
               {:else if isSearchActive()}
                 没有匹配「{paramsState.searchQuery}」的参数
               {:else}
@@ -823,21 +852,39 @@
           {:else}
             <div style="height:{startIndex * ROW_H}px"></div>
             {#each visible as e (e.name)}
+              {@const opts = selectOptions(e)}
               <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
                 <!-- title 给完整名：列宽有限，长参数名（ATC_RAT_PIT_FLTD 之类）会被截断，
              hover 至少要能看到全名，否则无从判断是哪个参数 -->
                 <button class="c-name" title={e.name} onclick={() => (selected = e)}>{e.name}</button>
                 {#if editing === e.name}
-                  <input
-                    class="c-val edit"
-                    bind:value={editText}
-                    use:focusOnMount
-                    onblur={commitEdit}
-                    onkeydown={(ev) => {
-                      if (ev.key === 'Enter') commitEdit();
-                      if (ev.key === 'Escape') editing = null;
-                    }}
-                  />
+                  {#if opts !== null}
+                    <!-- 枚举型参数给下拉：不用记数字。切到 EN 时选项文字自动变英文原文 -->
+                    <select
+                      class="c-val edit"
+                      bind:value={editText}
+                      onchange={commitEdit}
+                      onblur={commitEdit}
+                      onkeydown={(ev) => {
+                        if (ev.key === 'Escape') editing = null;
+                      }}
+                    >
+                      {#each opts as v (v.value)}
+                        <option value={String(v.value)}>{v.value} · {enumText(v)}</option>
+                      {/each}
+                    </select>
+                  {:else}
+                    <input
+                      class="c-val edit"
+                      bind:value={editText}
+                      use:focusOnMount
+                      onblur={commitEdit}
+                      onkeydown={(ev) => {
+                        if (ev.key === 'Enter') commitEdit();
+                        if (ev.key === 'Escape') editing = null;
+                      }}
+                    />
+                  {/if}
                 {:else}
                   <button
                     class="c-val"
@@ -965,32 +1012,6 @@
      * **故意用醒目的底色而不是一行小灰字**：这两种都是面板的**默认状态**，
      * 用户必须一眼知道缺什么，而不是以为面板还没加载完。
      */
-  .nometa {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 5px 8px;
-    font-size: 10px;
-    line-height: 1.6;
-    color: #d9c08a;
-    background: #241d10;
-    border-bottom: 1px solid #4a3a1d;
-    flex: 0 0 auto;
-  }
-  .nometa b {
-    color: #ffb020;
-    font-size: 11px;
-  }
-  .nometa code {
-    font-family: ui-monospace, monospace;
-    color: #79c0ff;
-  }
-  .nometa .dim {
-    color: #8a7a55;
-  }
-  .nometa .tb {
-    align-self: flex-start;
-  }
   .missing {
     flex: 1 1 auto;
     padding: 14px;

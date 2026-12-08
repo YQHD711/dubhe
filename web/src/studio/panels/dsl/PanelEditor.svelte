@@ -9,6 +9,7 @@
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
   import { onMount } from 'svelte';
+  import Note from '../../Note.svelte';
   import { enumText, paramText } from '../../../lib/i18n/lang.svelte';
   import InlineMd from '../../InlineMd.svelte';
   import ArduPilotOnly from '../ArduPilotOnly.svelte';
@@ -543,7 +544,7 @@
     {/if}
     <!-- PX4 且有 px4Note 时用它替代 note：两边的差异（例如围栏没有总开关）只能这么讲清楚 -->
     {#if noteText !== undefined}
-      <div class="pnote"><InlineMd text={noteText} /></div>
+      <Note title="这个面板的说明" tone="info"><InlineMd text={noteText} /></Note>
     {/if}
 
     <div class="body">

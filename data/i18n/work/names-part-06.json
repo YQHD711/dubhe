@@ -1,0 +1,802 @@
+[
+ {
+  "en": "Serial Configuration for UXRCE-DDS Client",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for VectorNav (VN-100, VN-200, VN-300)",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for Vertiq IO",
+  "count": 1
+ },
+ {
+  "en": "Serial Configuration for VTX Serial Port",
+  "count": 1
+ },
+ {
+  "en": "Service ceiling",
+  "count": 1
+ },
+ {
+  "en": "Set action after a quadchute",
+  "count": 1
+ },
+ {
+  "en": "Set GCS connection loss failsafe mode",
+  "count": 1
+ },
+ {
+  "en": "Set manual control loss failsafe mode",
+  "count": 1
+ },
+ {
+  "en": "Set NAV TRAFFIC AVOID horizontal distance",
+  "count": 1
+ },
+ {
+  "en": "Set NAV TRAFFIC AVOID vertical distance",
+  "count": 1
+ },
+ {
+  "en": "Set offboard loss failsafe mode",
+  "count": 1
+ },
+ {
+  "en": "Set traffic avoidance mode",
+  "count": 1
+ },
+ {
+  "en": "Setpoint for main rotor rpm",
+  "count": 1
+ },
+ {
+  "en": "Setup and expected use of the hardware",
+  "count": 1
+ },
+ {
+  "en": "Ship landing pad offset",
+  "count": 1
+ },
+ {
+  "en": "SHT3x temperature and hygrometer",
+  "count": 1
+ },
+ {
+  "en": "Sim AHRS offset pitch",
+  "count": 1
+ },
+ {
+  "en": "Sim AHRS offset roll",
+  "count": 1
+ },
+ {
+  "en": "Sim AHRS offset yaw",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 10 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 11 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 12 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 13 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 14 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 15 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 16 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 5 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 6 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 7 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 8 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ ESC 9 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 5 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 6 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 7 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Servo 8 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 1 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 1 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 1 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 1 Output Function",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 2 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 2 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 2 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 2 Output Function",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 3 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 3 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 3 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 3 Output Function",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 4 Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 4 Maximum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 4 Minimum Value",
+  "count": 1
+ },
+ {
+  "en": "SIM_GZ Wheels 4 Output Function",
+  "count": 1
+ },
+ {
+  "en": "Simulate Aux Global Position (AGP)",
+  "count": 1
+ },
+ {
+  "en": "Simulated battery full-discharge time",
+  "count": 1
+ },
+ {
+  "en": "simulated magnetometer X offset",
+  "count": 1
+ },
+ {
+  "en": "simulated magnetometer Y offset",
+  "count": 1
+ },
+ {
+  "en": "simulated magnetometer Z offset",
+  "count": 1
+ },
+ {
+  "en": "Simulated OSD number of text rows",
+  "count": 1
+ },
+ {
+  "en": "Simulator Battery minimal percentage",
+  "count": 1
+ },
+ {
+  "en": "Simulator Gazebo bridge enable",
+  "count": 1
+ },
+ {
+  "en": "Single channel flight mode selection",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon yaw angle in earth frame",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload drag coefficient",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "SMBUS Smart battery driver BQ40Z50 and BQ40Z80",
+  "count": 1
+ },
+ {
+  "en": "Smooth takeoff ramp time constant",
+  "count": 1
+ },
+ {
+  "en": "Sonar z offset from center of vehicle +down",
+  "count": 1
+ },
+ {
+  "en": "Sonar z standard deviation",
+  "count": 1
+ },
+ {
+  "en": "Specific drag force observation noise variance",
+  "count": 1
+ },
+ {
+  "en": "Specific total energy balance rate feedforward gain",
+  "count": 1
+ },
+ {
+  "en": "Specific total energy rate first order filter time constant",
+  "count": 1
+ },
+ {
+  "en": "Specify USB MAVLink mode",
+  "count": 1
+ },
+ {
+  "en": "Speed &lt;--&gt; Altitude weight",
+  "count": 1
+ },
+ {
+  "en": "Speed the rover drives at maximum throttle",
+  "count": 1
+ },
+ {
+  "en": "Spoiler landing setting",
+  "count": 1
+ },
+ {
+  "en": "Spoiler setting while landing (hover)",
+  "count": 1
+ },
+ {
+  "en": "Spool down time",
+  "count": 1
+ },
+ {
+  "en": "Spool up time",
+  "count": 1
+ },
+ {
+  "en": "Sprayer Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mount2's pitch/tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Stall Airspeed (CAS)",
+  "count": 1
+ },
+ {
+  "en": "standalone attitude estimator enable (unsupported)",
+  "count": 1
+ },
+ {
+  "en": "Start frequency of the injected signal",
+  "count": 1
+ },
+ {
+  "en": "Static pressure position error coefficient for the negative X axis",
+  "count": 1
+ },
+ {
+  "en": "Static pressure position error coefficient for the positive X axis",
+  "count": 1
+ },
+ {
+  "en": "Static pressure position error coefficient for the Z axis",
+  "count": 1
+ },
+ {
+  "en": "Stop logging to current file on disarm",
+  "count": 1
+ },
+ {
+  "en": "subscription button",
+  "count": 1
+ },
+ {
+  "en": "subscription differential pressure",
+  "count": 1
+ },
+ {
+  "en": "subscription fuel tank",
+  "count": 1
+ },
+ {
+  "en": "subscription GPS",
+  "count": 1
+ },
+ {
+  "en": "subscription hygrometer",
+  "count": 1
+ },
+ {
+  "en": "subscription ICE",
+  "count": 1
+ },
+ {
+  "en": "subscription IMU",
+  "count": 1
+ },
+ {
+  "en": "subscription magnetometer",
+  "count": 1
+ },
+ {
+  "en": "subscription MovingBaselineData",
+  "count": 1
+ },
+ {
+  "en": "subscription range finder",
+  "count": 1
+ },
+ {
+  "en": "sum speed of error for integrational gain",
+  "count": 1
+ },
+ {
+  "en": "Swift Binary Protocol Logging Mask",
+  "count": 1
+ },
+ {
+  "en": "Takeoff rotation time",
+  "count": 1
+ },
+ {
+  "en": "Target Glide Body Frame Forward Speed",
+  "count": 1
+ },
+ {
+  "en": "Target throttle value for the transition to fixed-wing flight",
+  "count": 1
+ },
+ {
+  "en": "TE MS4515 differential pressure sensor (external I2C)",
+  "count": 1
+ },
+ {
+  "en": "TE MS4525DO differential pressure sensor (external I2C)",
+  "count": 1
+ },
+ {
+  "en": "TE MS5525DSO differential pressure sensor (external I2C)",
+  "count": 1
+ },
+ {
+  "en": "Terrain random walk noise density",
+  "count": 1
+ },
+ {
+  "en": "Tether Stuck Enable/Disable",
+  "count": 1
+ },
+ {
+  "en": "TF02 Pro Distance Sensor (i2c)",
+  "count": 1
+ },
+ {
+  "en": "The aircraft's wing span (length from tip to tip)",
+  "count": 1
+ },
+ {
+  "en": "The ID of the IMU controlled by heater 1",
+  "count": 1
+ },
+ {
+  "en": "The ID of the IMU controlled by heater 2",
+  "count": 1
+ },
+ {
+  "en": "The ID of the IMU controlled by heater 3",
+  "count": 1
+ },
+ {
+  "en": "The Module ID of the module you would like to communicate with",
+  "count": 1
+ },
+ {
+  "en": "The number of Vertiq IFCI parameters to use",
+  "count": 1
+ },
+ {
+  "en": "The triggered behavior on PX4 arm",
+  "count": 1
+ },
+ {
+  "en": "The triggered behavior sent to the motors on PX4 disarm",
+  "count": 1
+ },
+ {
+  "en": "Thermal compensation for barometric pressure sensors",
+  "count": 1
+ },
+ {
+  "en": "Thermal compensation for magnetometer sensors",
+  "count": 1
+ },
+ {
+  "en": "Threshold for selecting main motor engage",
+  "count": 1
+ },
+ {
+  "en": "Threshold for selecting offboard mode",
+  "count": 1
+ },
+ {
+  "en": "Threshold for selecting return to launch mode",
+  "count": 1
+ },
+ {
+  "en": "Threshold for the VTOL transition switch",
+  "count": 1
+ },
+ {
+  "en": "Threshold to update course control in manual position mode",
+  "count": 1
+ },
+ {
+  "en": "Throttle during runway takeoff",
+  "count": 1
+ },
+ {
+  "en": "Throttle ramp up time for runway takeoff",
+  "count": 1
+ },
+ {
+  "en": "Throttle servo negative collective power position",
+  "count": 1
+ },
+ {
+  "en": "Throttle value for starting engine",
+  "count": 1
+ },
+ {
+  "en": "Throw angle of swashplate servo at maximum commands for linearization",
+  "count": 1
+ },
+ {
+  "en": "Throw mode target altitude to ascsend",
+  "count": 1
+ },
+ {
+  "en": "Throw mode target altitude to descend",
+  "count": 1
+ },
+ {
+  "en": "Thrust curve mapping in Stabilized Mode",
+  "count": 1
+ },
+ {
+  "en": "thruster time constant tau",
+  "count": 1
+ },
+ {
+  "en": "Time allowed for in-flight power re-engagement",
+  "count": 1
+ },
+ {
+  "en": "Time constant for open-loop AUX gimbal control",
+  "count": 1
+ },
+ {
+  "en": "Time constant of the velocity output prediction and smoothing filter",
+  "count": 1
+ },
+ {
+  "en": "Time-out for auto disarm if not taking off",
+  "count": 1
+ },
+ {
+  "en": "Timeout for successful gripper actuation acknowledgement",
+  "count": 1
+ },
+ {
+  "en": "Timeout in seconds for the RADIO_STATUS reports coming in",
+  "count": 1
+ },
+ {
+  "en": "Timeout to allow the payload to execute the mission command",
+  "count": 1
+ },
+ {
+  "en": "Tmode left long action",
+  "count": 1
+ },
+ {
+  "en": "Toggle automatic receiver configuration",
+  "count": 1
+ },
+ {
+  "en": "Total number of Control Surfaces",
+  "count": 1
+ },
+ {
+  "en": "Total number of rotors",
+  "count": 1
+ },
+ {
+  "en": "Transition blending airspeed",
+  "count": 1
+ },
+ {
+  "en": "Trigger time for kill stick gesture",
+  "count": 1
+ },
+ {
+  "en": "True airspeed error time constant",
+  "count": 1
+ },
+ {
+  "en": "Tuning parameter for corner cutting",
+  "count": 1
+ },
+ {
+  "en": "Tuning parameter for the pure pursuit controller",
+  "count": 1
+ },
+ {
+  "en": "Tuning parameter for the speed reduction based on the course error",
+  "count": 1
+ },
+ {
+  "en": "TX rate timeout configuration",
+  "count": 1
+ },
+ {
+  "en": "Type of Gripper (Servo, etc.)",
+  "count": 1
+ },
+ {
+  "en": "Type of magnetometer fusion",
+  "count": 1
+ },
+ {
+  "en": "u-blox F9P UART2 Baudrate",
+  "count": 1
+ },
+ {
+  "en": "u-blox GPS DGNSS timeout",
+  "count": 1
+ },
+ {
+  "en": "u-blox GPS dynamic platform model",
+  "count": 1
+ },
+ {
+  "en": "u-blox GPS jamming detection high sensitivity mode",
+  "count": 1
+ },
+ {
+  "en": "u-blox GPS minimum satellite elevation angle",
+  "count": 1
+ },
+ {
+  "en": "u-blox GPS minimum satellite signal level for navigation",
+  "count": 1
+ },
+ {
+  "en": "u-blox protocol configuration for interfaces",
+  "count": 1
+ },
+ {
+  "en": "UART ESC configuration",
+  "count": 1
+ },
+ {
+  "en": "UART ESC ID 1 Spin Direction Flag",
+  "count": 1
+ },
+ {
+  "en": "UART ESC ID 2 Spin Direction Flag",
+  "count": 1
+ },
+ {
+  "en": "UART ESC ID 3 Spin Direction Flag",
+  "count": 1
+ },
+ {
+  "en": "UART ESC ID 4 Spin Direction Flag",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Over-Temperature Threshold (Degrees C)",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Temperature Warning Threshold (Degrees C)",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Turtle Mode button index for MAVLink manual control",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Turtle Mode Cosphi",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Turtle Mode Crash Flip Motor Deadband",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Turtle Mode Crash Flip Motor expo",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Turtle Mode Crash Flip Motor Percent",
+  "count": 1
+ },
+ {
+  "en": "UART ESC Turtle Mode Crash Flip Motor STICK_MINF",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN CAN node ID (0 for dynamic allocation)",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN fuel tank fuel type",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN fuel tank maximum capacity",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Navigation light operating mode",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Node ID",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 1 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 2 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 3 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 4 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 5 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 6 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 7 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN Servo 8 Disarmed Value",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN/CAN v1 bus bitrate",
+  "count": 1
+ },
+ {
+  "en": "UDRAL battery energy source subscription port ID",
+  "count": 1
+ },
+ {
+  "en": "UDRAL battery parameters subscription  port ID",
+  "count": 1
+ },
+ {
+  "en": "UDRAL battery status subscription port ID",
+  "count": 1
+ }
+]
