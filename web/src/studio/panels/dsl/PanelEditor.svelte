@@ -35,6 +35,16 @@
     .sort((a, b) => a.id.localeCompare(b.id));
   const DEF_BY_ID = new Map<string, PanelDef>(ALL_DEFS.map((d) => [d.id, d]));
 
+  /**
+   * 已被别的面板**吸收**的定义：仍然可以被内嵌渲染（calib 就是这么用
+   * compass / airspeed / battery 三份的），但**不出现在通用面板的「选定义」下拉里**。
+   *
+   * 不这么做的话，那个下拉里会同时存在「电池监控」和已经把它包进去的
+   * 「传感器校准」，用户按名字挑只会挑到重复入口 —— 正是这次合并要消掉的东西。
+   */
+  const MERGED_DEFS = new Set(['compass', 'airspeed', 'battery', 'motor-test']);
+  const SELECTABLE_DEFS = ALL_DEFS.filter((d) => !MERGED_DEFS.has(d.id));
+
   interface Props {
     config: Record<string, unknown>;
     editing: boolean;
@@ -425,7 +435,7 @@
         // 一直显示「有值但无文档」等于把「我们自己没有那份文档」
         // 说成「这个参数没文档」，对用户没有帮助。
         if (px4 && it.help !== undefined && it.help !== '') return '';
-        return '有值但无文档（裸参数）';
+        return '固件没提供这项的说明';
       default:
         return '';
     }
@@ -488,7 +498,7 @@
 </script>
 
 {#if def === null}
-  <div class="empty">没有可用的面板定义（web/src/studio/panels/defs/*.json）</div>
+  <div class="empty">这个面板暂时没有可用的参数定义</div>
 {:else if px4 && def.px4Groups === undefined}
   <!--
     **PX4 下仍走守卫的，只有「没有 px4Groups 的定义」。**
@@ -503,9 +513,7 @@
   -->
   <ArduPilotOnly
     what={'ArduPilot 的参数（' + firstParamName(def) + ' 等）'}
-    alt={'这个面板还没有 PX4 的参数对应表（defs/' +
-      def.id +
-      '.json 里没有 px4Groups）。PX4 的原始参数仍可在「参数」面板里看和改，只是没有人类名/单位/枚举。'}
+    alt="这个面板的参数表是按 ArduPilot 写的，PX4 上还没有对应关系。PX4 的原始参数仍可在「全部参数」面板里查看和修改。"
   />
 {:else}
   <div class="editor">
@@ -516,14 +524,14 @@
         <span class="deflock">{def.title}</span>
       {:else}
         <select class="defsel" onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
-          {#each ALL_DEFS as d (d.id)}
+          {#each SELECTABLE_DEFS as d (d.id)}
             <option value={d.id} selected={d.id === defId}>{d.title}</option>
           {/each}
         </select>
       {/if}
       <span class="tag">{px4 && def.px4Groups !== undefined ? 'PX4' : (def.vehicle ?? '通用')}</span>
       <span class="grow"></span>
-      <span class="dim">{def.id}.json · 声明式渲染，无一次性界面代码</span>
+      <span class="dim">参数由飞控提供，改动即时写入</span>
     </div>
 
     <!-- §6：每个面板都必须有危险提示 -->
@@ -667,10 +675,10 @@
                       </label>
                     {/each}
                     {#if bl.bits.length === 0}
-                      <span class="dim">pdef 里没有这一项的位定义</span>
+                      <span class="dim">固件没提供这一项的位说明</span>
                     {:else if bl.fromDef}
-                      <span class="dim" title="pdef 里这一项的定义与实际固件不符（旧版），所以按面板定义显示">
-                        位定义来自面板（非 pdef）
+                      <span class="dim" title="固件自带的说明与实际不符（多为旧版本），这里按更准确的说明显示">
+                        位说明已按机型修正
                       </span>
                     {/if}
                   </div>

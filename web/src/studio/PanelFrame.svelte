@@ -79,7 +79,7 @@
         用户会疑惑「我的调参面板怎么变成 PID 调参了」，
         而且下次保存布局时类型会被顺手改掉，得有解释。
       -->
-      <span class="tag merged" title="这个面板类型已合并到「{spec?.title ?? aliasedTo}」，旧布局自动接住">
+      <span class="tag merged" title="这个面板已并入「{spec?.title ?? aliasedTo}」，你的布局会自动换成新面板">
         已合并
       </span>
     {/if}
@@ -141,7 +141,7 @@
 
   <div class="body">
     {#if spec === undefined}
-      <div class="unknown">未知面板类型：{node.type}</div>
+      <div class="unknown">这个面板不可用（可能是旧版本留下的），请用标题栏的菜单换一个面板</div>
     {:else}
       {@const Comp = spec.component}
       <!--

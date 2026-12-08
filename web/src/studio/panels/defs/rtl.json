@@ -24,7 +24,11 @@
           "max": 300000,
           "help": "到达后悬停/降落的最终高度；0 = 直接降落"
         },
-        { "param": "RTL_ALT_TYPE", "type": "enum", "help": "0=相对 home 1=相对地形" },
+        {
+          "param": "RTL_ALT_TYPE",
+          "type": "enum",
+          "help": "0=相对 home 1=相对地形"
+        },
         {
           "param": "RTL_CLIMB_MIN",
           "type": "number",
@@ -46,7 +50,14 @@
           "step": 0.1,
           "help": "返航路径锥度；0.5=接近垂直爬升 3=常见默认"
         },
-        { "param": "RTL_SPEED", "type": "number", "unit": "cm/s", "min": 0, "max": 2000, "help": "0 = 用 WPNAV_SPEED" },
+        {
+          "param": "RTL_SPEED",
+          "type": "number",
+          "unit": "cm/s",
+          "min": 0,
+          "max": 2000,
+          "help": "0 = 用 WPNAV_SPEED"
+        },
         {
           "param": "RTL_LOIT_TIME",
           "type": "number",
@@ -55,7 +66,11 @@
           "max": 60000,
           "help": "到 home 上方后悬停多久再降"
         },
-        { "param": "RTL_OPTIONS", "type": "bitmask", "help": "0=默认 1=忽略 mission 里的 RTL 高度" }
+        {
+          "param": "RTL_OPTIONS",
+          "type": "bitmask",
+          "help": "0=默认 1=忽略 mission 里的 RTL 高度"
+        }
       ]
     }
   ],
@@ -72,7 +87,7 @@
         },
         {
           "param": "RTL_CONE_ANG",
-          "type": "number",
+          "type": "enum",
           "unit": "deg",
           "help": "返航锥角：0 = 不用锥体，任何情况都先爬升到 RTL_RETURN_ALT；45 = 默认。改大改小会改变「先爬升还是直接返航」的判断"
         },
@@ -107,7 +122,7 @@
         },
         {
           "param": "RTL_TYPE",
-          "type": "number",
+          "type": "enum",
           "help": "返航目标：0 = 回 Home、1 = 任务里的降落点、2 = 最近的降落点（以 QGC 下拉里的标签为准）。ArduPilot 的 RTL_ALT_TYPE 是另一回事"
         },
         {
@@ -117,7 +132,7 @@
         },
         {
           "param": "RTL_PLD_MD",
-          "type": "number",
+          "type": "enum",
           "help": "返航时的载荷（payload）行为编号；以 QGC 下拉里的标签为准"
         }
       ]

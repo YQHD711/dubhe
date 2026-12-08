@@ -24,7 +24,14 @@
           "step": 0.1,
           "help": "俯仰角度 P，默认 4.5"
         },
-        { "param": "ATC_ANG_YAW_P", "type": "number", "min": 1, "max": 20, "step": 0.1, "help": "偏航角度 P，默认 4.5" }
+        {
+          "param": "ATC_ANG_YAW_P",
+          "type": "number",
+          "min": 1,
+          "max": 20,
+          "step": 0.1,
+          "help": "偏航角度 P，默认 4.5"
+        }
       ]
     },
     {
@@ -96,7 +103,7 @@
         },
         {
           "param": "MC_AT_APPLY",
-          "type": "number",
+          "type": "enum",
           "help": "自适应结果在什么条件下生效的编号；以 QGC 下拉里的标签为准"
         },
         {

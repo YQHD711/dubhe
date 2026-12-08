@@ -7,10 +7,26 @@
     {
       "title": "总开关",
       "items": [
-        { "param": "LOG_BACKEND_TYPE", "type": "enum", "help": "0=文件系统 1=MAVLink 2=两者 3=块存储" },
-        { "param": "LOG_BITMASK", "type": "bitmask", "help": "决定记哪些数据。65535 = 全开（推荐）" },
-        { "param": "LOG_DISARMED", "type": "bool", "help": "未解锁也记录，排查地面问题时有用，但会更快写满" },
-        { "param": "LOG_REPLAY", "type": "bool", "help": "记录回放数据，体积大，只在开发时开" }
+        {
+          "param": "LOG_BACKEND_TYPE",
+          "type": "enum",
+          "help": "0=文件系统 1=MAVLink 2=两者 3=块存储"
+        },
+        {
+          "param": "LOG_BITMASK",
+          "type": "bitmask",
+          "help": "决定记哪些数据。65535 = 全开（推荐）"
+        },
+        {
+          "param": "LOG_DISARMED",
+          "type": "bool",
+          "help": "未解锁也记录，排查地面问题时有用，但会更快写满"
+        },
+        {
+          "param": "LOG_REPLAY",
+          "type": "bool",
+          "help": "记录回放数据，体积大，只在开发时开"
+        }
       ]
     },
     {
@@ -24,7 +40,11 @@
           "max": 200,
           "help": "太小会丢日志，0 表示默认"
         },
-        { "param": "LOG_FILE_DSRMROT", "type": "bool", "help": "解锁时新建文件，一次飞行一个日志" },
+        {
+          "param": "LOG_FILE_DSRMROT",
+          "type": "bool",
+          "help": "解锁时新建文件，一次飞行一个日志"
+        },
         {
           "param": "LOG_MAV_BUFSIZE",
           "type": "number",
@@ -43,7 +63,7 @@
       "items": [
         {
           "param": "SDLOG_MODE",
-          "type": "number",
+          "type": "enum",
           "help": "-1 = 关闭；0 = 解锁开始到上锁结束（默认）；1 / 2 = 从开机开始，分别到上锁 / 关机；3 = 由 RC AUX 通道控制；4 = 首次解锁到关机。其余编号以 QGC 下拉里的标签为准"
         },
         {

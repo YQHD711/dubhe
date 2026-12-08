@@ -35,7 +35,7 @@
         {
           "param": "BATT_VOLT_PIN",
           "type": "enum",
-          "help": "电压检测引脚；-1 = 用默认（pdef 给了完整引脚列表）"
+          "help": "电压检测引脚；-1 = 用默认引脚。可选项由固件提供"
         },
         {
           "param": "BATT_VOLT_MULT",
@@ -149,17 +149,13 @@
       "items": [
         {
           "param": "BAT1_SOURCE",
-          "type": "number",
-          "min": -1,
-          "max": 15,
-          "help": "0 = 不用这一路；其余取值按板卡/机型定义（参数清单里没有枚举）"
+          "type": "enum",
+          "help": "电池监控来源：-1 = 关闭；其余见下拉（模拟电源模块 / 外部 / 电调）"
         },
         {
           "param": "BAT1_N_CELLS",
-          "type": "number",
-          "min": 1,
-          "max": 16,
-          "help": "几串；用于把每节电压换算成整包电压"
+          "type": "enum",
+          "help": "几串电池。整包电压 = 单体电压 × 串数，填错会让低压保护提前或永远不触发"
         },
         {
           "param": "BAT1_CAPACITY",
@@ -278,8 +274,8 @@
       "items": [
         {
           "param": "COM_LOW_BAT_ACT",
-          "type": "number",
-          "help": "PX4 的低电保底动作编号（具体取值见 QGC 的 Safety 页；参数清单里没有枚举）"
+          "type": "enum",
+          "help": "低电时的动作；选「返航并在紧急电量降落」需要先确认 RTL 参数"
         }
       ]
     }

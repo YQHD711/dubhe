@@ -4,6 +4,10 @@
 //! **必须**提供 token（由 CLI 保证），否则任何同网段设备都能读遥测、后续还能
 //! 写参数。
 
+pub mod actuator_cmd;
+pub mod rtcm;
+pub mod rtk;
+pub mod tiles;
 pub mod command_cmd;
 pub mod guided_cmd;
 pub mod hub;
@@ -68,6 +72,11 @@ pub struct ServerConfig {
     /// 只接受**回环来源**的请求：能让任意本机进程关掉地面站可以接受，
     /// 能从局域网关掉不行。
     pub shutdown: Option<Arc<tokio::sync::Notify>>,
+    ///
+    /// 瓦片代理配置；`None` = 不提供 `/tile/*`（地图会走各自的原��� URL）。
+    ///
+    /// 由 gcsd 传入（它知道 cwd 与 --web 的相对关系），server 本身不做路径推断。
+    pub tiles: Option<crate::tiles::TileOptions>,
 }
 
 #[derive(Clone)]
@@ -79,6 +88,10 @@ struct AppState {
     log: Arc<crate::log_ws::LogState>,
     /// 退出通知（POST /shutdown）
     shutdown: Option<Arc<tokio::sync::Notify>>,
+    /// 瓦片代理（磁盘缓存 + 并发下载）；`None` = 未启用
+    tiles: Option<Arc<crate::tiles::TileStore>>,
+    /// RTK / NTRIP 注入服务
+    rtk: Option<Arc<crate::rtk::RtkService>>,
 }
 
 /// POST /shutdown：请进程自己收尾退出。
@@ -136,17 +149,56 @@ pub async fn serve_on(
     } else {
         warn!(dir = %log_dir.display(), "日志分析目录不存在，log.list 会返回空");
     }
+    // ---- 瓦片代理 ----
+    //
+    // 失败不致命：没有瓦片代理时前端会回落到直连上游 URL（能看图，但没有本地缓存）。
+    // 一份可选的地图配置不该让地面站起不来。
+    let tiles = match cfg.tiles.clone() {
+        Some(opts) => match crate::tiles::TileStore::new(opts) {
+            Ok((store, rx)) => {
+                info!(
+                    providers = store.provider_ids().len(),
+                    "瓦片代理已启用（/tile/*，磁盘缓存 + 并发下载）"
+                );
+                tokio::spawn(crate::tiles::run_prefetcher(store.clone(), rx));
+                Some(store)
+            }
+            Err(e) => {
+                warn!(error = %e, "瓦片代理未启用（地图将直连上游，没有本地缓存）");
+                None
+            }
+        },
+        None => None,
+    };
+
+    // RTK 服务总是创建：NTRIP 是纯网络客户端，没有配置也能先起来，
+    // 用户填完参数点「连接」就能用。
+    let rtk = Some(crate::rtk::RtkService::new(hub.clone()));
+
     let state = AppState {
         hub: hub.clone(),
         token: cfg.token.clone(),
         params: cfg.params.clone(),
         log: Arc::new(crate::log_ws::LogState::new(log_dir)),
         shutdown: cfg.shutdown.clone(),
+        tiles,
+        rtk,
     };
 
     let mut app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/healthz", get(|| async { "ok" }))
+        // ---- 瓦片代理（proto/tiles.md）----
+        .route("/tile/{provider}/{z}/{x}/{y}", get(tiles::tile_handler))
+        .route("/tiles/prefetch", axum::routing::post(tiles::prefetch_handler))
+        .route("/tiles/stats", get(tiles::stats_handler))
+        .route("/tiles/clear", axum::routing::post(tiles::clear_handler))
+        .route("/tiles/refresh", axum::routing::post(tiles::refresh_handler))
+        // ---- RTK / NTRIP（proto/rtk.md）----
+        .route("/rtk/start", axum::routing::post(rtk::start_handler))
+        .route("/rtk/stop", axum::routing::post(rtk::stop_handler))
+        .route("/rtk/status", get(rtk::status_handler))
+        .route("/rtk/gga", axum::routing::post(rtk::gga_point_handler))
         .route("/shutdown", axum::routing::post(shutdown_handler))
         .with_state(state);
 
@@ -511,6 +563,51 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     }
                                 }
                             }
+                            // ---- 主动断开（不等自动重连）----
+                            "link.disconnect" => {
+                                match st.hub.disconnect_link() {
+                                    Ok(()) => {
+                                        let out = json!({"type":"link.disconnected"});
+                                        st.hub.broadcast_control(out.to_string());
+                                    }
+                                    Err(code) => {
+                                        let msg = match code {
+                                            "busy" => "上一次链路操作还没处理完",
+                                            _ => "当前数据源不支持断开（回放 / 合成源）",
+                                        };
+                                        let out = json!({"type":"link.error","code":code,"message":msg});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    }
+                                }
+                            }
+                            // ---- 链路状态查询（页面刚打开时问一次）----
+                            "link.status" => {
+                                let out = st.hub.link_status_json();
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- 扫 BLE 设备（蓝牙面板用）----
+                            // 扫描要 3 秒，**必须 spawn**：在 select 循环里 await 会把
+                            // 这个连接的所有控制帧（含别的标签页的）堵死 3 秒。
+                            "bt.scan" => {
+                                let hub = st.hub.clone();
+                                tokio::spawn(async move {
+                                    let secs = v
+                                        .get("secs")
+                                        .and_then(|x| x.as_f64())
+                                        .unwrap_or(3.0) as f32;
+                                    let out = match transport::ble::scan(secs).await {
+                                        Ok(list) => json!({
+                                            "type": "bt.devices",
+                                            "devices": list.iter().map(|d| json!({
+                                                "name": d.name, "addr": d.addr, "rssi": d.rssi
+                                            })).collect::<Vec<_>>(),
+                                        }),
+                                        Err(e) => json!({"type":"bt.error","code":"ble",
+                                            "message": e.to_string()}),
+                                    };
+                                    hub.broadcast_control(out.to_string());
+                                });
+                            }
                             "replay.seek" => {
                                 if !authed { continue }
                                 if let Some(ctl) = st.hub.replay() {
@@ -557,6 +654,25 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     }
                                     Err(e) => {
                                         let out = json!({"type":"manual.error","code":"forbidden","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    }
+                                }
+                            }
+                            // ---- 执行器测试（MAV_CMD_ACTUATOR_TEST 310）----
+                            // **高频、无回执**：滑块按住时前端 10 Hz 重发，和 manual.control 同理。
+                            // 不走 command 队列，理由见 crate::actuator_cmd 的头注释。
+                            "actuator.test" => {
+                                if !authed { continue }
+                                match crate::actuator_cmd::parse(&v) {
+                                    Ok(test) => {
+                                        if let Err(code) = st.hub.submit_actuator(test) {
+                                            let out = json!({"type":"actuator.error","code":code,
+                                                "message":"当前数据源不支持执行器测试"});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        let out = json!({"type":"actuator.error","code":"forbidden","message":e});
                                         if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                     }
                                 }
@@ -633,10 +749,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // 无副作用、无阻塞（available_ports 是本机调用，微秒级），
                             // 但**不要求 authed**：它只暴露端口名，不含任何飞控数据。
                             "serial.list" => {
+                                // kind 让界面能把「蓝牙 SPP 口」单独分一组：
+                                // 现场最常卡住的地方就是用户找不到那个配对后冒出来的 COM 口。
                                 let ports: Vec<serde_json::Value> =
                                     transport::list_serial_ports()
                                         .into_iter()
-                                        .map(|(name, desc)| json!({"name": name, "desc": desc}))
+                                        .map(|p| {
+                                            json!({"name": p.name, "desc": p.desc, "kind": p.kind})
+                                        })
                                         .collect();
                                 let out = json!({"type":"serial.ports","ports":ports});
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
@@ -911,6 +1031,14 @@ async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
         && let Some(o) = hello.as_object_mut()
     {
         o.insert("vehicle".into(), (*v).clone());
+    }
+    // 链路状态也随 hello 走一份：刷新页面后不用等下一次阶段变化，
+    // 才知道现在到底连没连上、连的是哪个端点。
+    if let Some(o) = hello.as_object_mut() {
+        let st = hub.link_status_json();
+        if let Some(inner) = st.as_object() {
+            o.insert("link".into(), Value::Object(inner.clone()));
+        }
     }
     if send_text(socket, &hello.to_string()).await.is_err() {
         return false;

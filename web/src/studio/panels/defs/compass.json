@@ -7,24 +7,58 @@
     {
       "title": "罗盘 1",
       "items": [
-        { "param": "COMPASS_USE", "type": "enum" },
-        { "param": "COMPASS_ORIENT", "type": "enum", "help": "罗盘在机身上的安装朝向" },
-        { "param": "COMPASS_OFS_X", "type": "number", "unit": "mGauss" },
-        { "param": "COMPASS_OFS_Y", "type": "number", "unit": "mGauss" },
-        { "param": "COMPASS_OFS_Z", "type": "number", "unit": "mGauss" }
+        {
+          "param": "COMPASS_USE",
+          "type": "enum"
+        },
+        {
+          "param": "COMPASS_ORIENT",
+          "type": "enum",
+          "help": "罗盘在机身上的安装朝向"
+        },
+        {
+          "param": "COMPASS_OFS_X",
+          "type": "number",
+          "unit": "mGauss"
+        },
+        {
+          "param": "COMPASS_OFS_Y",
+          "type": "number",
+          "unit": "mGauss"
+        },
+        {
+          "param": "COMPASS_OFS_Z",
+          "type": "number",
+          "unit": "mGauss"
+        }
       ]
     },
     {
       "title": "地磁偏角",
-      "items": [{ "param": "COMPASS_DEC", "type": "number", "unit": "rad", "min": -3.2, "max": 3.2 }]
+      "items": [
+        {
+          "param": "COMPASS_DEC",
+          "type": "number",
+          "unit": "rad",
+          "min": -3.2,
+          "max": 3.2
+        }
+      ]
     },
     {
       "title": "多实例偏移（generator 生成）",
       "generator": {
         "kind": "multi_instance",
         "prefix": "COMPASS",
-        "suffixes": ["OFS_X", "OFS_Y", "OFS_Z"],
-        "instances": [2, 3]
+        "suffixes": [
+          "OFS_X",
+          "OFS_Y",
+          "OFS_Z"
+        ],
+        "instances": [
+          2,
+          3
+        ]
       }
     }
   ],
@@ -40,13 +74,13 @@
         },
         {
           "param": "CAL_MAG0_PRIO",
-          "type": "number",
-          "help": "优先级：-1 = 未初始化，0 = 不用这一路，1 / 25 / 50 / 75 / 100 = 最低…最高（默认 50）"
+          "type": "enum",
+          "help": "优先级：0 = 不用这一路；数字越大越优先（内置罗盘通常给 50）"
         },
         {
           "param": "CAL_MAG0_ROT",
-          "type": "number",
-          "help": "安装朝向的旋转枚举编号（0 = 不旋转）；与下面三个欧拉角是两套表达，一般只用其中一套。编号对照见 QGC 下拉"
+          "type": "enum",
+          "help": "罗盘相对机身的安装朝向：0 = 不旋转；-1 = 内置传感器，由固件强制（地面站不该改）"
         }
       ]
     },
@@ -134,8 +168,8 @@
         },
         {
           "param": "EKF2_MAG_TYPE",
-          "type": "number",
-          "help": "磁力计融合方式的编号；以 QGC 下拉里的标签为准"
+          "type": "enum",
+          "help": "磁力计融合方式；选 None 表示完全不用罗盘（必须有别的航向源，否则解锁会被拒）"
         },
         {
           "param": "EKF2_MAG_CHECK",
@@ -144,8 +178,8 @@
         },
         {
           "param": "SENS_MAG_MODE",
-          "type": "number",
-          "help": "磁力计使用方式的编号；以 QGC 下拉里的标签为准"
+          "type": "enum",
+          "help": "发布全部磁力计还是只发布主磁力计"
         }
       ]
     }

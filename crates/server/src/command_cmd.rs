@@ -37,7 +37,13 @@ pub const ALLOWED: &[u16] = &[
     181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
     511,   // SET_MESSAGE_INTERVAL 按条设置某条消息的频率（振动分析要拉高频 IMU）
     42429, // ACCELCAL_VEHICLE_POS 加速度计校准确认「这一面摆好了」
+    42426, // DO_CANCEL_MAG_CAL   取消 ArduPilot 罗盘校准
 ];
+
+/// 浮点参数按「整数值」比较。所有校准参数位都是小整数，0.25 的容差足够。
+fn near(v: f32, want: f32) -> bool {
+    (v - want).abs() < 0.25
+}
 
 fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     //
@@ -191,6 +197,85 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             ));
         }
     }
+    //
+    // PREFLIGHT_CALIBRATION(241)：**参数位就是命令本体**，发错一位就是另一件事。
+    //
+    // 下表逐行照抄 QGC 的 Vehicle::startCalibration()（src/Vehicle/Vehicle.cc）：
+    //
+    //   param1=1 陀螺        param2=1 罗盘（PX4）     param3=1 气压/空速
+    //   param4=1 遥控        param4=2 复制配平
+    //   param5=1 加速度计六面 param5=2 水平          param5=4 APM 简单加速度计
+    //   param6=2 PX4 空速
+    //   param6=1 APM 罗盘电机干扰校准 —— **故意不放行**：
+    //     那条要求把油门推到 50~75% 让桨转起来，本地面站不提供这个功能，
+    //     放行只会给人一个误触的机会。
+    //   param7=1 **ESC 电调校准** —— 同样不放行。
+    //
+    // ## 为什么必须逐位校验
+    //
+    // 罗盘校准面板曾经发的是 241 + param7=1 —— 那在 PX4 上是 **ESC 电调校准**，
+    // 会让电机转起来；而界面上写的是「罗盘校准」。这类错误在界面上没有任何迹象，
+    // 只能在服务端堵死。
+    //
+    // 全 0 = 「取消正在进行的校准」，合法且必需（PX4 唯一的中止手段）。
+    if command == 241 {
+        let bits: [u8; 7] = [0, 1, 2, 3, 4, 5, 6].map(|i| {
+            let v = params[i];
+            if near(v, 1.0) {
+                1
+            } else if near(v, 2.0) {
+                2
+            } else if near(v, 4.0) {
+                4
+            } else {
+                0
+            }
+        });
+        let all_zero = params.iter().all(|v| near(*v, 0.0));
+        let ok = all_zero
+            || matches!(
+                bits,
+                [1, 0, 0, 0, 0, 0, 0] // 陀螺
+                    | [0, 1, 0, 0, 0, 0, 0] // 罗盘（PX4）
+                    | [0, 0, 1, 0, 0, 0, 0] // 气压 / 空速
+                    | [0, 0, 0, 1, 0, 0, 0] // 遥控
+                    | [0, 0, 0, 2, 0, 0, 0] // 复制配平
+                    | [0, 0, 0, 0, 1, 0, 0] // 加速度计六面
+                    | [0, 0, 0, 0, 2, 0, 0] // 水平
+                    | [0, 0, 0, 0, 4, 0, 0] // APM 简单加速度计
+                    | [0, 0, 0, 0, 0, 2, 0] // PX4 空速
+            );
+        if !ok {
+            return Err(format!(
+                "PREFLIGHT_CALIBRATION 的参数组合不合法（param1..7 = {params:?}）：合法组合见 proto/command.md §2.1；param7=1 是 ESC 电调校准，不从这里发"
+            ));
+        }
+    }
+    //
+    // DO_START_MAG_CAL(42424)：ArduPilot 的罗盘校准入口（QGC 用的就是它）。
+    //
+    //   param1 = 罗盘位掩码（bit0=罗盘1 … bit2=罗盘3），1..=7
+    //   param2 = 失败重试次数，地面站固定 0（不让飞控自己重试）
+    //   param3 = 完成后是否保存，1
+    //   param4 = 延迟启动 0；param5 = 完成后自动重启 0（由用户决定何时重启）
+    if command == 42424 {
+        let mask = params[0];
+        if !(1.0..=7.0).contains(&mask) || mask.fract() != 0.0 {
+            return Err(format!("DO_START_MAG_CAL 的罗盘掩码必须在 1..7，收到 {mask}"));
+        }
+        if !near(params[1], 0.0) {
+            return Err("DO_START_MAG_CAL 的 param2（重试次数）固定为 0".into());
+        }
+        if !(near(params[2], 0.0) || near(params[2], 1.0)) {
+            return Err(format!(
+                "DO_START_MAG_CAL 的 param3 必须是 0 或 1，收到 {}",
+                params[2]
+            ));
+        }
+        if !near(params[3], 0.0) || !near(params[4], 0.0) {
+            return Err("DO_START_MAG_CAL 不支持延迟启动 / 自动重启（param4、param5 必须为 0）".into());
+        }
+    }
     if command == 246 {
         if params[0] != 0.0 && params[0] != 1.0 {
             return Err("PREFLIGHT_REBOOT_SHUTDOWN 只允许 param1=0 或 1".into());
@@ -309,4 +394,64 @@ mod tests {
     fn rejects_missing_command() {
         assert!(parse(&json!({})).is_err());
     }
+
+    /// 241 的参数位**逐位**校验：合法的只有 QGC 那几种组合。
+    ///
+    /// 这组断言是「罗盘校准发出 ESC 电调校准」那次事故的回归钉。
+    #[test]
+    fn accepts_only_known_calibration_combinations() {
+        let cal = |p: serde_json::Value| parse(&serde_json::json!({"command": 241, "param1": p}));
+        let _ = cal;
+        // 六面加速度计：**两边都是 param5=1**
+        assert!(parse(&json!({"command": 241, "param5": 1})).is_ok());
+        // 水平（板子偏移）
+        assert!(parse(&json!({"command": 241, "param5": 2})).is_ok());
+        // APM 简单加速度计
+        assert!(parse(&json!({"command": 241, "param5": 4})).is_ok());
+        // 陀螺 / 罗盘（PX4）/ 气压
+        assert!(parse(&json!({"command": 241, "param1": 1})).is_ok());
+        assert!(parse(&json!({"command": 241, "param2": 1})).is_ok());
+        assert!(parse(&json!({"command": 241, "param3": 1})).is_ok());
+        // PX4 空速
+        assert!(parse(&json!({"command": 241, "param6": 2})).is_ok());
+        // 全 0 = 取消正在进行的校准
+        assert!(parse(&json!({"command": 241})).is_ok(), "全 0 是取消校准，必须放行");
+    }
+
+    #[test]
+    fn rejects_esc_calibration_and_misplaced_bits() {
+        // param7=1 是 ESC 电调校准：曾经被当成「罗盘校准」从界面上发出去
+        assert!(parse(&json!({"command": 241, "param7": 1})).is_err());
+        // param6=1 是 ArduPilot 的「罗盘电机干扰」，不是加速度计
+        assert!(parse(&json!({"command": 241, "param6": 1})).is_err());
+        // param5=3 根本不存在
+        assert!(parse(&json!({"command": 241, "param5": 3})).is_err());
+        // 两个位同时置不是一件事
+        assert!(parse(&json!({"command": 241, "param1": 1, "param5": 1})).is_err());
+    }
+
+    #[test]
+    fn mag_cal_mask_and_save_flags() {
+        assert!(parse(&json!({"command": 42424, "param1": 1, "param3": 1})).is_ok());
+        assert!(parse(&json!({"command": 42424, "param1": 7, "param3": 1})).is_ok());
+        // 掩码 0 = 没有罗盘要校，这条命令没有意义
+        assert!(parse(&json!({"command": 42424, "param1": 0, "param3": 1})).is_err());
+        assert!(parse(&json!({"command": 42424, "param1": 8})).is_err());
+        // 不让飞控自己重试：进度与结果由地面站跟踪
+        assert!(parse(&json!({"command": 42424, "param1": 1, "param2": 2})).is_err());
+        // 不支持延迟启动 / 自动重启
+        assert!(parse(&json!({"command": 42424, "param1": 1, "param4": 1})).is_err());
+        // 取消罗盘校准在名单里
+        assert!(parse(&json!({"command": 42426})).is_ok());
+    }
+
+    #[test]
+    fn accelcal_vehicle_pos_range() {
+        for pos in 1..=6 {
+            assert!(parse(&json!({"command": 42429, "param1": pos})).is_ok());
+        }
+        assert!(parse(&json!({"command": 42429, "param1": 0})).is_err());
+        assert!(parse(&json!({"command": 42429, "param1": 7})).is_err());
+    }
+
 }

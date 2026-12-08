@@ -44,6 +44,10 @@ impl CommandSender {
     }
 
     async fn send(&self, command: u16, params: &[f32; 7]) {
+        let Some(cmd) = mav_cmd_of(command) else {
+            // 没有映射就不发。发一条「别的命令」比不发危险得多。
+            return;
+        };
         let d = COMMAND_LONG_DATA {
             param1: params[0],
             param2: params[1],
@@ -52,7 +56,7 @@ impl CommandSender {
             param5: params[4],
             param6: params[5],
             param7: params[6],
-            command: mav_cmd_of(command),
+            command: cmd,
             target_system: self.sysid.load(std::sync::atomic::Ordering::Relaxed),
             target_component: 0,
             ..Default::default()
@@ -61,6 +65,10 @@ impl CommandSender {
     }
 
     pub async fn submit(&self, id: u64, command: u16, params: [f32; 7]) {
+        if mav_cmd_of(command).is_none() {
+            self.fail(id, command, "这条命令没有 MAV_CMD 映射（不会发送）");
+            return;
+        }
         {
             let mut g = self.inner.lock().await;
             if let Some(p) = g.as_ref() {
@@ -124,23 +132,77 @@ impl CommandSender {
     }
 }
 
-/// `MAV_CMD` → 枚举。白名单里的命令必须都能映射，否则发出去是错的。
+/// `MAV_CMD` → 枚举。**白名单里的每一条都必须在这里出现**。
 ///
 /// `MavCmd` 的未知值不能 transmute（UB），所以只能显式映射。
-fn mav_cmd_of(v: u16) -> MavCmd {
-    match v {
+///
+/// ## 这里曾经极危险
+///
+/// 第一版只有 10 条映射，而白名单有 16 条，漏掉的 6 条**全部落到
+/// `MAV_CMD_NAV_WAYPOINT`(21)**。也就是说：
+///
+///   点「确认这一面」→ 实际发出去的是 21 = 飞向航点
+///   点「设置舵机」   → 21
+///   点「设置继电器」 → 21
+///   调 IMU 消息频率 → 21
+///   云台/拍照       → 21
+///
+/// 校准面板上点一个按钮会让飞机飞走，而界面显示的是「命令 42429 → 已接受」
+/// （飞控对 NAV_WAYPOINT 确实回 ACCEPTED）。这条错误**在界面上完全看不出来**。
+///
+/// 所以现在返回 `Option`：宁可拒绝发送并报错，也不发一条别的命令。
+fn mav_cmd_of(v: u16) -> Option<MavCmd> {
+    Some(match v {
         21 => MavCmd::MAV_CMD_NAV_LAND,
         22 => MavCmd::MAV_CMD_NAV_TAKEOFF,
         176 => MavCmd::MAV_CMD_DO_SET_MODE,
         179 => MavCmd::MAV_CMD_DO_SET_HOME,
+        181 => MavCmd::MAV_CMD_DO_SET_RELAY,
+        183 => MavCmd::MAV_CMD_DO_SET_SERVO,
+        200 => MavCmd::MAV_CMD_DO_DIGICAM_CONTROL,
+        205 => MavCmd::MAV_CMD_DO_MOUNT_CONTROL,
         209 => MavCmd::MAV_CMD_DO_MOTOR_TEST,
         241 => MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
         246 => MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
         300 => MavCmd::MAV_CMD_MISSION_START,
         400 => MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
+        511 => MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
         42424 => MavCmd::MAV_CMD_DO_START_MAG_CAL,
-        // 白名单校验在 server 侧做过，这里兜底：未知命令发 Command 0 会被飞控拒绝，
-        // 比让它静默"成功"好。
-        _ => MavCmd::MAV_CMD_NAV_WAYPOINT,
+        42426 => MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL,
+        42429 => MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mav_cmd_of;
+
+    /// **白名单里的每一条都必须能映射成真正的 MAV_CMD。**
+    ///
+    /// 这条测试是那次事故的回归钉：白名单 16 条、映射只有 10 条，
+    /// 漏掉的 6 条会静默变成 NAV_WAYPOINT(21)。
+    #[test]
+    fn every_whitelisted_command_has_a_mapping() {
+        for &c in server::command_cmd::ALLOWED {
+            assert!(mav_cmd_of(c).is_some(), "白名单命令 {c} 没有 MAV_CMD 映射");
+        }
+    }
+
+    #[test]
+    fn calibration_commands_map_to_themselves() {
+        use mav_core::mavlink::dialects::ardupilotmega::MavCmd;
+        assert_eq!(mav_cmd_of(241), Some(MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION));
+        assert_eq!(mav_cmd_of(42424), Some(MavCmd::MAV_CMD_DO_START_MAG_CAL));
+        assert_eq!(mav_cmd_of(42426), Some(MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL));
+        assert_eq!(mav_cmd_of(42429), Some(MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS));
+    }
+
+    #[test]
+    fn unknown_command_is_not_mapped_to_a_different_command() {
+        // 185 = DO_FLIGHTTERMINATION，绝不能被映射成任何东西
+        assert!(mav_cmd_of(185).is_none());
+        assert!(mav_cmd_of(0).is_none());
     }
 }
+

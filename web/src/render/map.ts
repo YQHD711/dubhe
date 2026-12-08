@@ -124,6 +124,18 @@ export interface MapHandle {
    * 混在一起会让用户以为目标点也是任务的一部分。
    */
   setGuidedTarget(lat: number, lon: number, has: boolean): void;
+  /**
+   * RTK 标记：基准站位置（RTCM 1005）与实际上报给 caster 的 GGA 位置。
+   *
+   * 为什么要画 GGA：走 IP 兜底时上报的位置在城市另一头，和飞机的真实位置差几十公里——
+   * 光看数字没感觉，画在地图上才明白「caster 给的是那一片的改正数」。
+   */
+  /** 把地图移到指定坐标（RTK 面板的「在地图上显示」用） */
+  centerOn(lat: number, lon: number, zoom?: number): void;
+  setRtkMarks(
+    base: { lat: number; lon: number } | null,
+    gga: { lat: number; lon: number; source: string } | null
+  ): void;
   /** 双击空白处添加航点（编辑开启时） */
   onAddWaypoint?: (lat: number, lon: number) => void;
   onMoveWaypoint?: (seq: number, lat: number, lon: number) => void;
@@ -141,6 +153,20 @@ export interface MapHandle {
 export interface MapOptions {
   provider: Provider;
   initialZoom?: number;
+  /**
+   * 初始视野中心（WGS84）。不给就用北京。
+   *
+   * 有了它，刷新页面才不会每次都跳回北京 —— 现场的用户一天开着地图盯同一片
+   * 田，每次刷新都从北京开始拉一遍瓦片，既慢又费流量。
+   */
+  initialCenter?: { lat: number; lon: number };
+  /**
+   * 用户**手动**移动视野后回调（拖动松手 / 滚轮缩放）。
+   *
+   * 只在用户操作后触发，不跟着飞机走 —— 跟随时中心每帧都在变，
+   * 拿它存位置会变成「存的是飞机位置」，那和「上次看的是哪儿」是两回事。
+   */
+  onViewChange?: (lat: number, lon: number, zoom: number) => void;
 }
 
 /** 环形缓冲：只存 WGS84，绘制时再投影（providers 切换后历史轨迹仍然正确） */
@@ -202,6 +228,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       setFollow() {},
       centerOnAircraft() {},
       setGuidedTarget() {},
+      setRtkMarks() {},
+      centerOn() {},
       setFence() {},
       setWaypoints() {},
       pushWaypoint() {},
@@ -231,6 +259,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let hasMissionHome = false;
   // ---- 地理围栏（FENCE_ENABLE / FENCE_RADIUS）----
   let fenceEnabled = false;
+  // ---- RTK 标记 ----
+  let rtkBase: { lat: number; lon: number } | null = null;
+  let rtkGga: { lat: number; lon: number; source: string } | null = null;
   /** GUIDED 目标点（临时，飞到了就该被清掉） */
   let guidedHas = false;
   let guidedLat = 0;
@@ -249,9 +280,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let trackVisible = true;
 
   /** 视图中心（WGS84，飞控原始坐标；切换 provider 时地理位置不变） */
-  const centerWgs = { lat: 39.9087, lon: 116.3975 };
+  const startCenter = options.initialCenter ?? { lat: 39.9087, lon: 116.3975 };
+  const centerWgs = { lat: startCenter.lat, lon: startCenter.lon };
   let hasAircraft = false;
-  const aircraftWgs = { lat: 39.9087, lon: 116.3975 };
+  const aircraftWgs = { lat: startCenter.lat, lon: startCenter.lon };
   let aircraftYaw = 0;
   let lastTrackLat = Number.NaN;
   let lastTrackLon = Number.NaN;
@@ -508,6 +540,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+
+
   }
 
   /** 命中测试：返回 seq（1 起），0 = 没命中。读上一帧的屏幕缓存。 */
@@ -638,21 +672,61 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const ty0 = Math.max(0, Math.floor(top / TILE_SIZE));
     const ty1 = Math.min(maxTile, Math.floor(bottom / TILE_SIZE));
     const tileCss = TILE_SIZE * sc;
+    // 优先级 = 瓦片中心到屏幕中心的距离（归一化到 0..100）。
+    // 渲染层是最清楚「用户在盯哪儿」的地方，所以在这里算，而不是让缓存去猜。
+    const diagPx = Math.max(cssW, cssH);
+    const midX = cssW / 2;
+    const midY = cssH / 2;
     // sc 使得 tileCss 是整数（最常见：缩放级别整数，sc=1）时，走 1:1 拷贝快路径
     const tileCssInt = Math.round(tileCss);
     const exactTile = Math.abs(tileCss - tileCssInt) < 0.01;
     let drawn = 0;
+    // 当前视野的瓦片 + 优先级，交给后端预取（见 TileCache.requestPrefetch）
+    const pf: number[] = [];
 
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const dx = (tx * TILE_SIZE - left) * sc;
         const dy = (ty * TILE_SIZE - top) * sc;
-        const entry = cache.get(provider, tileZ, tx, ty);
+        const pri = Math.round(
+          (Math.hypot(dx + tileCss / 2 - midX, dy + tileCss / 2 - midY) / diagPx) * 100
+        );
+        const entry = cache.get(provider, tileZ, tx, ty, 'base', pri);
+        if (entry === undefined && pf.length < 288) pf.push(tx, ty, pri);
         if (entry === undefined || entry.img === null) {
-          // 占位块：不画的话用户会以为那是地图边界或渲染坏了。
-          // 用比背景略亮的纯色，性能上是 fillRect，几百次也无所谓。
-          ctx.fillStyle = COLOR_TILE_PENDING;
-          ctx.fillRect(Math.floor(dx), Math.floor(dy), Math.ceil(tileCss), Math.ceil(tileCss));
+          // ---- 父层兜底 ----
+          //
+          // 这一格还没好（磁盘有也要等 img.onload 的下一个事件循环）。直接抹纯色的话，
+          // 用户看到的就是「明明缓存好了，还是要闪一下」。
+          // 所以退到 z-1 / z-2 / z-3 找一张**已经解码好**的父瓦片放大铺上：
+          // 分辨率低一点，但视觉上是「暂时糊」，不是「还没加载」。
+          //
+          // 退几级都只是同一次 drawImage，成本可以忽略；找不到才画占位块。
+          let painted = false;
+          for (let k = 1; k <= 3 && tileZ - k >= 0; k++) {
+            const img = cache.peek(provider, tileZ - k, tx >> k, ty >> k, 'base');
+            if (img === null) continue;
+            const sub = TILE_SIZE >> k;
+            const mask = (1 << k) - 1;
+            ctx.drawImage(
+              img,
+              (tx & mask) * sub,
+              (ty & mask) * sub,
+              sub,
+              sub,
+              Math.floor(dx),
+              Math.floor(dy),
+              Math.ceil(tileCss),
+              Math.ceil(tileCss)
+            );
+            painted = true;
+            break;
+          }
+          if (!painted) {
+            // 连父层都没有（冷启动第一屏）：只能画占位块。
+            ctx.fillStyle = COLOR_TILE_PENDING;
+            ctx.fillRect(Math.floor(dx), Math.floor(dy), Math.ceil(tileCss), Math.ceil(tileCss));
+          }
           continue;
         }
         // 缩放级别为整数时 tileCss 恰好是 256：这时**不要 +1**。
@@ -663,7 +737,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         ctx.drawImage(entry.img, Math.floor(dx), Math.floor(dy), w, w);
         // 混合图：叠加层（透明注记）画在底图之上。没就绪就跳过，不等待。
         if (provider.overlayTemplate) {
-          const ov = cache.get(provider, tileZ, tx, ty, 'overlay');
+          // 叠加层永远比底图晚一步：底图没有的话，注记画上去也没意义
+          const ov = cache.get(provider, tileZ, tx, ty, 'overlay', pri + 1);
           if (ov?.img) {
             ctx.drawImage(ov.img, Math.floor(dx), Math.floor(dy), w, w);
           }
@@ -671,6 +746,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         drawn++;
       }
     }
+    if (pf.length > 0) cache.requestPrefetch(provider.id, tileZ, pf);
     cache.tick(now);
 
     // ---- 轨迹 ----
@@ -783,6 +859,31 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillText(provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''), 10, cssH - 8);
 
+    // RTK 标记的**文字伴随**：点位可能只有几个像素、又可能恰好在视野外，
+    // 光靠三角/圆圈容易被当成噪点。有坐标就写一行出来，让人能确认数据到了。
+    if (rtkBase !== null || rtkGga !== null) {
+      const parts: string[] = [];
+      if (rtkBase !== null) parts.push('▲ 基准站 ' + rtkBase.lat.toFixed(5) + ',' + rtkBase.lon.toFixed(5));
+      if (rtkGga !== null) parts.push('○ GGA ' + rtkGga.lat.toFixed(5) + ',' + rtkGga.lon.toFixed(5));
+      // 两个标记之间的距离：改造数适用性的直观指标（几百米=正对你这一片）
+      if (rtkBase !== null && rtkGga !== null) {
+        const R = 6371000;
+        const dLat = ((rtkGga.lat - rtkBase.lat) * Math.PI) / 180;
+        const dLon = ((rtkGga.lon - rtkBase.lon) * Math.PI) / 180;
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos((rtkBase.lat * Math.PI) / 180) *
+            Math.cos((rtkGga.lat * Math.PI) / 180) *
+            Math.sin(dLon / 2) ** 2;
+        const d = 2 * R * Math.asin(Math.sqrt(a));
+        parts.push(d < 1000 ? '相距 ' + d.toFixed(0) + ' m' : '相距 ' + (d / 1000).toFixed(1) + ' km');
+      }
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#f0b429';
+      ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(parts.join('   '), 10, cssH - 24);
+    }
+
     drawMission(tileZ, left, top, sc);
     drawFence(tileZ, left, top, sc, metersPerCssPx);
 
@@ -813,6 +914,65 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
     // 写回统计（同一个对象，零分配）
     stats.fps = fps;
+    // ---- RTK 标记：基准站 + 当前上报的 GGA 位置 ----
+    //
+    // GGA 一定要画：走 IP 兜底时它和飞机差几十公里，光看数字没概念。
+    // 基准站坐标来自 RTCM 1005，解析不出来时就不画（不画比画错好）。
+    const markRtk = (lat: number, lon: number, kind: 'base' | 'gga', label: string) => {
+      projectWorld(lat, lon, tileZ, wpScr);
+      const x = (wpScr.x - left) * sc;
+      const y = (wpScr.y - top) * sc;
+      // 视野外就别画了（否则会在画布边缘糊出一条残影）
+      if (x < -40 || y < -40 || x > cssW + 40 || y > cssH + 40) return;
+      ctx.save();
+      // **显式复位画布状态**：这段代码排在所有绘制之后，前面的轨迹/围栏/航点
+      // 用过虚线、透明度、线宽。不重置的话，标记会继承成「几乎看不见」。
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
+      // 深色衬底圆：卫星影像上红色三角本身对比度不够，垫一层半透明黑底就稳了
+      ctx.beginPath();
+      ctx.arc(x, y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fill();
+
+      if (kind === 'base') {
+        // 基准站：向上指的实心三角（天线符号的简化）
+        ctx.beginPath();
+        ctx.moveTo(x, y - 8);
+        ctx.lineTo(x + 7, y + 5);
+        ctx.lineTo(x - 7, y + 5);
+        ctx.closePath();
+        ctx.fillStyle = '#ff4d4d';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      } else {
+        // GGA 上报点：黄色空心圆（「告诉 caster 我在这儿」的位置，不是飞机位置）
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, Math.PI * 2);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#ffd400';
+        ctx.stroke();
+      }
+
+      // 不再在图元旁边贴文字：它会盖住地物，而且两个标记靠得近时互相打架。
+      // 坐标统一写到画布底部那一行（见下方图例），要认标记就看颜色形状：
+      // 红三角 = 基准站，黄圆环 = GGA 上报点。
+      ctx.restore();
+      void label;
+    };
+    if (rtkBase !== null) {
+      markRtk(rtkBase.lat, rtkBase.lon, 'base', 'RTK 基站');
+    }
+    if (rtkGga !== null) {
+      const tag = rtkGga.source === 'ip' ? 'GGA（IP 估算）' : rtkGga.source === 'manual' ? 'GGA（手填）' : 'GGA';
+      markRtk(rtkGga.lat, rtkGga.lon, 'gga', tag);
+    }
+
     stats.zoom = zoom;
     stats.tileZ = tileZ;
     stats.follow = follow;
@@ -820,6 +980,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     stats.trackPoints = trackPoints;
     stats.drawnTiles = drawn;
     stats.visibleWaypoints = visibleWp;
+    // 渲染层视角：标记有没有坐标。排查「面板显示有、地图没画」时看这个字段，
+    // 能立刻区分「渲染层没收到」和「收到了但画不出来」。
+    (stats as unknown as Record<string, unknown>).rtkMarks =
+      (rtkBase !== null ? 'base' : '') + (rtkGga !== null ? '+gga' : '') || 'none';
     const ts = cache.stats;
     stats.tiles.ready = ts.ready;
     stats.tiles.pending = ts.pending;
@@ -846,6 +1010,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       x: cw.x + (sx - cssW / 2) * worldPerCss,
       y: cw.y + (sy - cssH / 2) * worldPerCss
     };
+  }
+
+  /** 用户手动移动后通知外部（节流交给调用方，这里只管发） */
+  function emitView(): void {
+    options.onViewChange?.(centerWgs.lat, centerWgs.lon, zoom);
   }
 
   function setCenterFromWorld(wx: number, wy: number, tileZ: number): void {
@@ -946,7 +1115,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   }
 
   function onPointerUp(ev: PointerEvent): void {
+    const wasDragging = pointers.size === 1 && dragging;
     pointers.delete(ev.pointerId);
+    // 拖动/捏合结束才发：拖动过程中每帧都发会把 localStorage 写成漏斗
+    if (wasDragging) emitView();
     if (dragSeq > 0 && pointers.size === 0) dragSeq = 0;
     if (pointers.size === 0) dragging = false;
     if (pointers.size === 1) {
@@ -978,6 +1150,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const cwX = w.x - (mx - cssW / 2) * worldPerCss;
     const cwY = w.y - (my - cssH / 2) * worldPerCss;
     setCenterFromWorld(cwX, cwY, tileZ);
+    emitView();
   }
 
   function onDblClick(ev: MouseEvent): void {
@@ -1118,6 +1291,20 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     setFence(enabled: boolean, radiusM: number) {
       fenceEnabled = enabled;
       fenceRadiusM = radiusM;
+    },
+    centerOn(lat: number, lon: number, z?: number) {
+      centerWgs.lat = lat;
+      centerWgs.lon = lon;
+      if (z !== undefined) {
+        zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM - extraZ, Math.round(z)));
+      }
+      // 手动定位就等于放弃跟随，否则下一帧会被飞机位置拉回去
+      follow = false;
+      emitView();
+    },
+    setRtkMarks(base, gga) {
+      rtkBase = base;
+      rtkGga = gga;
     },
     setGuidedTarget(lat: number, lon: number, has: boolean) {
       guidedHas = has;

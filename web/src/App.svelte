@@ -16,6 +16,7 @@
   import { PRESETS, presetById } from './studio/presets';
   import { getPanel } from './studio/registry';
   import { clearStorage, loadFromStorage, loadFromUrl, saveToStorage, shareUrl } from './studio/storage';
+  import { migrateLayout } from './studio/panelMigration';
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { startMockSource, type MockHandle } from './lib/mock';
   import { ingestStatustext } from './studio/messagesFeed';
@@ -32,8 +33,10 @@
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
+import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
   import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
+import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   import { setStreams } from './studio/streamFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
@@ -48,7 +51,7 @@
     setSnapshotRequester
   } from './studio/replay';
   import { stats } from './state/telemetry';
-  import type { ControlFrame, VehicleInfoFrame } from './lib/decode';
+  import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
   // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
   import { noteVehicleInfo } from './lib/vehicleInfo';
 
@@ -57,9 +60,15 @@
   /** 优先级：分享链接 > 本地存储 > 预设（见 studio/storage.ts 头注释） */
   function initialLayout(): { doc: LayoutDoc; source: Source } {
     const fromUrl = loadFromUrl(location.search);
-    if (fromUrl !== null) return { doc: fromUrl, source: 'url' };
+    // 分享链接里的旧面板类型也要接住（链接可能是几天前生成的）
+    if (fromUrl !== null) return { doc: migrateLayout(fromUrl).doc, source: 'url' };
     const stored = loadFromStorage();
-    if (stored !== null) return { doc: stored, source: 'storage' };
+    if (stored !== null) {
+      const m = migrateLayout(stored);
+      // 迁移结果写回：否则每次刷新都要再算，而且用户下次打开还是旧的
+      if (m.changed) saveToStorage(m.doc);
+      return { doc: m.doc, source: 'storage' };
+    }
     return { doc: presetById('flight')!.build(), source: 'preset' };
   }
 
@@ -99,14 +108,15 @@
   });
 
   // ---- 连接管理：不重启 gcsd 就能换数据源 ----
-  /** 快捷项：现场最常用的几种，按出现频率排 */
-  const LINK_PRESETS = [
-    { label: 'SITL (tcp 5760)', source: 'tcp:127.0.0.1:5760' },
-    { label: 'UDP 监听 14550', source: 'udpin:0.0.0.0:14550' },
-    { label: 'UDP 输出 14550', source: 'udpout:127.0.0.1:14550' },
-    { label: '串口 COM3 57600', source: 'serial:COM3:57600' },
-    { label: '串口 COM7 115200', source: 'serial:COM7:115200' }
-  ];
+  //
+  // 这里**不放预设清单**。原来那五个固定项（SITL / UDP 14550 / COM3 ...）看着方便，
+  // 实际是让人在一堆跟自己无关的条目里找，而且一旦哪一项写死错了（比如 COM3 根本
+  // 不存在），点它就是一次失败的连接，还看不出错在哪。
+  //
+  // 取而代之两条路：
+  //   1. 「自动连接」—— 后端按 Mission Planner 的顺序挨个探测（TCP 5760/5763/5762 →
+  //      本机串口 115200/57600 → UDP 14550），找到哪个就连哪个，并把结果告诉你；
+  //   2. 「最近使用」—— 只记你自己连过的端点，不是我们猜的。
 
   /**
    * 用户自己加过的数据源（持久化到 localStorage）。
@@ -138,30 +148,38 @@
     }
   }
 
-  /** 切换成功后把该数据源记进自定义列表（去重，最多 20 条） */
+  /** 连接成功后把该端点记进「最近使用」（去重，最多 20 条） */
   function rememberLink(source: string): void {
     const s = source.trim();
     if (s === '') return;
-    if (LINK_PRESETS.some((p) => p.source === s)) return;
     if (linkCustom.includes(s)) return;
     saveCustomLinks([s, ...linkCustom].slice(0, 20));
   }
   let linkOpen = $state(false);
+
+
 
   // ---- 结构化连接表单 ----
   //
   // 为什么做成表单而不是让用户手打 `serial:COM14:57600`：
   // 那个格式有三种冒号、顺序还不同（`udpin:0.0.0.0:14550` vs `serial:COM:BAUD`），
   // 现场手打极易出错，而**错一个字符的表现是「连不上」，看不出错在哪**。
-  type LinkKind = 'serial' | 'tcp' | 'udpin' | 'udpout';
+  type LinkKind = 'serial' | 'btspp' | 'btle' | 'tcp' | 'udpin' | 'udpout';
   let formKind = $state<LinkKind>('serial');
   let formPort = $state('COM14');
   let formBaud = $state(57600);
   let formHost = $state('127.0.0.1');
   let formNetPort = $state(5760);
+  /** BLE 设备名（btle: 后缀） */
+  let formBt = $state('');
+  /** 扫描到的 BLE 设备（bt.devices 帧） */
+  let btDevices = $state<{ name: string; addr: string; rssi: number }[]>([]);
+  let btScanning = $state(false);
 
-  /** 本机串口（来自 serial.list） */
-  let serialPorts = $state<{ name: string; desc: string }[]>([]);
+  /** 本机串口（来自 serial.list）。kind 用来把蓝牙 SPP 口单独分出来 */
+  let serialPorts = $state<{ name: string; desc: string; kind?: string }[]>([]);
+
+  const btSppPorts = $derived(serialPorts.filter((p) => p.kind === 'bluetooth'));
 
   const BAUD_RATES = [57600, 115200, 921600, 460800, 230400, 38400] as const;
 
@@ -169,7 +187,12 @@
   const formSource = $derived.by(() => {
     switch (formKind) {
       case 'serial':
+      case 'btspp':
+        // 蓝牙 SPP 配对后就是一个 COM 口，端点写法与普通串口完全一样。
+        // 这里不另造 bt: 协议，是因为后端也确实是当串口打开的。
         return 'serial:' + formPort + ':' + formBaud;
+      case 'btle':
+        return formBt.trim() === '' ? '' : 'btle:' + formBt.trim();
       case 'tcp':
         return 'tcp:' + formHost + ':' + formNetPort;
       case 'udpin':
@@ -190,17 +213,113 @@
    */
   let controlSink: ((text: string) => boolean) | null = null;
 
+  const LINK_LABEL: Record<LinkUiState, string> = {
+    connected: 'connected',
+    connecting: 'connecting',
+    reconnecting: 'reconnecting',
+    disconnected: 'disconnected',
+    offline: 'offline',
+    mock: 'mock'
+  };
+
+  /**
+   * 链路状态 —— 来自 `link.status` 帧（1 Hz + 阶段变化时立即推送）。
+   *
+   * 为什么不复用 `ui.link`：那个是**浏览器 ↔ gcsd** 的 WebSocket 状态。
+   * 用户看到「connected」时以为飞机连上了，其实只是页面连上了本地进程。
+   * 真正的飞控链路是这一个，两者必须分开显示。
+   */
+  let ls = $state({
+    phase: 'idle' as LinkPhase,
+    endpoint: '',
+    hbAge: null as number | null,
+    vehicle: false,
+    error: ''
+  });
+
+  const PHASE_LABEL: Record<LinkPhase, string> = {
+    idle: '未连接',
+    connecting: '连接中',
+    connected: '已连接',
+    disconnected: '已断开'
+  };
+
+  /** 顶部胶囊的颜色语义：连上但飞控不说话是**警告色**，不是绿色 */
+  const phaseColor = $derived(
+    ls.phase === 'connected' ? (ls.vehicle ? 'ok' : 'warn') : ls.phase === 'connecting' ? 'wait' : 'off'
+  );
+  const phaseText = $derived(
+    ls.phase === 'connected'
+      ? ls.vehicle
+        ? '飞控在线'
+        : '无心跳'
+      : PHASE_LABEL[ls.phase]
+  );
+  const linkTip = $derived(
+    [
+      '页面 ↔ gcsd：' + (LINK_LABEL[ui.link] ?? ui.link),
+      'gcsd ↔ 飞控：' + PHASE_LABEL[ls.phase],
+      ls.endpoint ? '端点：' + ls.endpoint : '',
+      ls.hbAge === null ? '心跳：还没收到' : '心跳：' + ls.hbAge.toFixed(1) + ' 秒前',
+      ls.error ? '上次错误：' + ls.error : ''
+    ]
+      .filter((x) => x !== '')
+      .join('\n')
+  );
+
+  /**
+   * 顶部只留**一个**胶囊：把「页面 ↔ gcsd ↔ 飞控」压成一句。
+   *
+   * 原来拆成两个（一个 WS 状态 + 一个链路状态），两个都写 connected 时现场看起来
+   * 就是「同一个字段显示了两次」，而且很容易被读成「飞机连上了」。现在一句话
+   * 交代完整条链路；细节（端点、心跳秒数、上次错误）放 hover。
+   */
+  const pillText = $derived.by(() => {
+    if (ui.link === 'mock') return 'mock';
+    if (ui.link !== 'connected') return LINK_LABEL[ui.link] ?? ui.link;
+    if (ls.phase === 'connected') return ls.vehicle ? '飞控在线' : '已连接 · 无心跳';
+    if (ls.phase === 'disconnected') return '已断开 · 重连中';
+    return PHASE_LABEL[ls.phase];
+  });
+  const pillTone = $derived.by(() => {
+    if (ui.link === 'mock') return 'off';
+    if (ui.link !== 'connected') return 'off';
+    if (ls.phase === 'connected') return ls.vehicle ? 'ok' : 'warn';
+    if (ls.phase === 'connecting' || ls.phase === 'disconnected') return 'wait';
+    return 'off';
+  });
+
   /** 提交切换请求。失败时不关浮层，让用户能改输入再试。 */
   function switchLink(source: string): void {
     const s = source.trim();
-    if (s === '') return;
-    const ok = controlSink?.(JSON.stringify({ type: 'link.connect', source: s })) ?? false;
-    linkNote = ok ? '已提交：' + s : '没有可用的连接，无法提交切换';
-    if (ok) {
-      // 成功提交后记进自定义列表 —— 用户下次不用再手打
-      rememberLink(s);
-      linkOpen = false;
+    if (s === '') {
+      linkNote = '还没选端点';
+      return;
     }
+    const ok = controlSink?.(JSON.stringify({ type: 'link.connect', source: s })) ?? false;
+    linkNote = ok ? '' : '没有可用的连接，无法提交切换';
+    if (ok) {
+      rememberLink(s);
+    }
+  }
+
+  /** 断开。断开后**不会自动重连**，要用户再点一次连接。 */
+  function disconnectLink(): void {
+    const ok = controlSink?.(JSON.stringify({ type: 'link.disconnect' })) ?? false;
+    linkNote = ok ? '' : '没有可用的连接，无法断开';
+  }
+
+  /** 自动连接（对标 Mission Planner 的 AutoConnect） */
+  function autoConnect(): void {
+    switchLink('auto');
+  }
+
+  /** 扫 BLE 设备 */
+  function scanBt(): void {
+    btScanning = true;
+    controlSink?.(JSON.stringify({ type: 'bt.scan', secs: 3 }));
+    // 3 秒扫描 + 一点传输余量；后端扫完会推 bt.devices / bt.error，这里只防「一直转」
+    window.setTimeout(() => (btScanning = false), 6000);
   }
 
   /** 飞控身份的 hover 详情。板名不编——board_version 只是一串编号 */
@@ -215,15 +334,6 @@
       'uid ' + v.uid
     ].join('\n');
   }
-
-  const LINK_LABEL: Record<LinkUiState, string> = {
-    connected: 'connected',
-    connecting: 'connecting',
-    reconnecting: 'reconnecting',
-    disconnected: 'disconnected',
-    offline: 'offline',
-    mock: 'mock'
-  };
 
   function findPanel(node: LayoutNode, id: string): { type: string; config: Record<string, unknown> } | null {
     if (node.kind === 'panel') return node.id === id ? node : null;
@@ -383,6 +493,8 @@
           if (state === 'connected') requestInfo();
           // 面板 onMount 早于 WS OPEN 时那次 params.list 会被丢掉，这里补一次
           if (state === 'connected') onLinkReady();
+          // 链路状态也补问一次：hello 里带的那份可能是断线前的旧值
+          if (state === 'connected') controlSink?.(JSON.stringify({ type: 'link.status' }));
           // 任务通道只在真有飞控时可用；replay/mock 下服务端回 not_supported，
           // 所以直接按连接状态禁用编辑与上传（UI 要说明原因，而不是点了才报错）。
           setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -421,12 +533,38 @@
             } else {
               ui.lastError = frame.code + (frame.message ? ': ' + frame.message : '');
             }
+          } else if (frame.type === 'link.status') {
+            ls.phase = frame.phase;
+            ls.endpoint = frame.endpoint;
+            ls.hbAge = frame.hb_age_s;
+            ls.vehicle = frame.vehicle;
+            ls.error = frame.error;
+            // 端点也同步给「数据源」那一栏：两者本来就是同一个东西
+            if (frame.endpoint !== '') ui.endpoint = frame.endpoint;
+          } else if (frame.type === 'link.disconnected') {
+            linkNote = '已断开';
+          } else if (frame.type === 'rtk.status') {
+            ingestRtkStatus(frame);
+          } else if (frame.type === 'rtk.gps') {
+            ingestRtkGps(frame);
+          } else if (frame.type === 'bt.devices') {
+            btDevices = frame.devices;
+            btScanning = false;
+            if (frame.devices.length === 0) linkNote = '没扫到 BLE 设备：确认模块已上电、没被手机连着';
+            else if (formBt === '' && frame.devices[0] !== undefined) formBt = frame.devices[0].name;
+          } else if (frame.type === 'bt.error') {
+            btScanning = false;
+            linkNote = frame.message;
           } else if (frame.type === 'serial.ports') {
             serialPorts = frame.ports;
             // 第一次拿到列表时，如果当前值不在列表里就自动选中第一个——
             // 让用户少点一次
+            // 选一个「最可能是飞控」的口：USB 优先，其次未知，蓝牙 SPP 最后。
+            // 用户点开下拉之前就该看到一个合理的默认值。
             if (frame.ports.length > 0 && !frame.ports.some((p) => p.name === formPort)) {
-              formPort = frame.ports[0]!.name;
+              const rank = (k?: string) => (k === 'usb' ? 0 : k === 'bluetooth' ? 2 : 1);
+              const sorted = [...frame.ports].sort((a, b) => rank(a.kind) - rank(b.kind));
+              formPort = sorted[0]!.name;
             }
           } else if (frame.type === 'vehicle.info') {
             ui.vehicle = frame;
@@ -442,6 +580,12 @@
             ingestManualError(frame.code, frame.message);
           } else if (frame.type === 'statustext') {
             ingestStatustext(frame);
+          } else if (frame.type === 'command.long') {
+            ingestCommandLong(frame);
+          } else if (frame.type === 'magcal.progress') {
+            ingestMagCalProgress(frame);
+          } else if (frame.type === 'magcal.report') {
+            ingestMagCalReport(frame);
           } else if (frame.type === 'raw') {
             ingestRaw(frame);
           } else if (frame.type === 'raw.dropped') {
@@ -544,9 +688,11 @@
 </script>
 
 <main class="app">
+
   <header class="bar">
     <span class="brand">rgcs</span>
-    <span class="pill" data-state={ui.link}>{LINK_LABEL[ui.link] ?? ui.link}</span>
+    <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
+    <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
     <span class="kv"><b>RX</b> {ui.rxFps} fps</span>
     <span class="kv"><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
     <span class="kv" class:warn={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
@@ -558,36 +704,69 @@
         {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
       </span>
     {/if}
-    <span class="kv src" class:replay={ui.datasource === 'replay'}>
+    <!-- 「数据源」= gcsd 到飞控那条链路：连没连上、连在哪、心跳多久没来、上次为什么失败。 -->
+    <span
+      class="kv src"
+      class:replay={ui.datasource === 'replay'}
+      class:noheart={ui.datasource !== 'replay' && ls.phase === 'connected' && !ls.vehicle}
+    >
       <b>数据源</b>
-      {ui.datasource === 'replay' ? 'replay' : ui.datasource === 'live' ? 'live' : '—'}
-      {#if ui.endpoint}<span class="dim">({ui.endpoint})</span>{/if}
+      {#if ui.datasource === 'replay'}
+        replay
+      {:else if ls.phase === 'connected'}
+        live{ls.vehicle ? '' : ' · 无心跳'}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+      {:else}
+        {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
+      {/if}
     </span>
     {#if ui.datasource !== 'replay'}
       <span class="kv conn">
-        <button class="mini" title="切换数据源（不用重启）" onclick={() => (linkOpen = !linkOpen)}> 连接 </button>
+        <button class="mini" class:on={linkOpen} title="连接 / 断开 / 切换数据源" onclick={() => (linkOpen = !linkOpen)}>
+          连接
+        </button>
+        {#if ls.phase === 'connected'}
+          <button class="mini danger" title="断开当前链路（断开后不会自动重连）" onclick={disconnectLink}>
+            断开
+          </button>
+        {/if}
         {#if linkNote}<span class="dim">{linkNote}</span>{/if}
       </span>
     {/if}
     {#if linkOpen}
       <div class="linkpop">
         <div class="lph">
-          切换数据源
-          {#if ui.endpoint}<span class="cur">当前：{ui.endpoint}</span>{/if}
+          <b>连接</b>
+          <span class="st" data-tone={phaseColor}>{phaseText}</span>
         </div>
-        {#each LINK_PRESETS as p (p.source)}
-          <div class="lprow" class:iscur={ui.endpoint === p.source}>
-            <button class="lp" onclick={() => switchLink(p.source)}>
-              {p.label}<span class="dim">{p.source}</span>
-            </button>
-          </div>
-        {/each}
+
+        <!-- 当前状态：这是从后端实测来的，不是前端猜的 -->
+        <div class="lrow">
+          <span class="lk">端点</span>
+          <code class="lend">{ls.endpoint || '—'}</code>
+        </div>
+        <div class="lrow">
+          <span class="lk">心跳</span>
+          <span class="lv" class:warn={ls.phase === 'connected' && !ls.vehicle}>
+            {ls.hbAge === null ? '尚未收到' : ls.hbAge.toFixed(1) + ' 秒前'}
+          </span>
+        </div>
+        {#if ls.error !== ''}
+          <div class="lerr">{ls.error}</div>
+        {/if}
+
+        <div class="lpsep">自动连接</div>
+        <button class="mini wide" onclick={autoConnect}>自动连接</button>
+        <div class="fnote">
+          按 Mission Planner 的顺序探测：TCP 5760 / 5763 / 5762 → 本机串口 115200 / 57600 →
+          UDP 14550。哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
+        </div>
+
         {#if linkCustom.length > 0}
-          <div class="lpsep">自定义（可删除）</div>
+          <div class="lpsep">最近使用</div>
           {#each linkCustom as s (s)}
-            <div class="lprow" class:iscur={ui.endpoint === s}>
+            <div class="lprow" class:iscur={ls.endpoint === s}>
               <button class="lp" onclick={() => switchLink(s)}>
-                {s}<span class="dim"></span>
+                <span>{s}</span>
               </button>
               <button
                 class="lpx"
@@ -599,14 +778,17 @@
             </div>
           {/each}
         {/if}
-        <div class="lpsep">新建连接</div>
+
+        <div class="lpsep">手动连接</div>
         <div class="form">
           <label class="frow2">
             <span>方式</span>
             <select class="lpin" bind:value={formKind}>
-              <option value="serial">串口</option>
+              <option value="serial">串口 / USB</option>
+              <option value="btspp">蓝牙（SPP 串口）</option>
+              <option value="btle">蓝牙（BLE）</option>
               <option value="tcp">TCP</option>
-              <option value="udpin">UDP 监听（飞控主动发给我们）</option>
+              <option value="udpin">UDP 监听（飞控发给我们）</option>
               <option value="udpout">UDP 输出（我们发给飞控）</option>
             </select>
           </label>
@@ -614,12 +796,43 @@
           {#if formKind === 'serial'}
             <label class="frow2">
               <span>串口</span>
-              <select class="lpin" bind:value={formPort} onclick={refreshSerialPorts}>
+              <select class="lpin" bind:value={formPort} onfocus={refreshSerialPorts} onclick={refreshSerialPorts}>
                 {#if !serialPorts.some((p) => p.name === formPort)}
                   <option value={formPort}>{formPort}</option>
                 {/if}
-                {#each serialPorts as sp (sp.name)}
-                  <option value={sp.name}>{sp.name}{sp.desc ? ' · ' + sp.desc : ''}</option>
+                {#if serialPorts.some((p) => p.kind === 'usb')}
+                  <optgroup label="USB">
+                    {#each serialPorts.filter((p) => p.kind === 'usb') as sp (sp.name)}
+                      <option value={sp.name}>{sp.name}{sp.desc ? ' · ' + sp.desc : ''}</option>
+                    {/each}
+                  </optgroup>
+                {/if}
+                {#if serialPorts.some((p) => p.kind !== 'usb' && p.kind !== 'bluetooth')}
+                  <optgroup label="其它">
+                    {#each serialPorts.filter((p) => p.kind !== 'usb' && p.kind !== 'bluetooth') as sp (sp.name)}
+                      <option value={sp.name}>{sp.name}{sp.desc ? ' · ' + sp.desc : ''}</option>
+                    {/each}
+                  </optgroup>
+                {/if}
+              </select>
+            </label>
+            <label class="frow2">
+              <span>波特率</span>
+              <select class="lpin" bind:value={formBaud}>
+                {#each BAUD_RATES as b (b)}
+                  <option value={b}>{b}</option>
+                {/each}
+              </select>
+            </label>
+          {:else if formKind === 'btspp'}
+            <label class="frow2">
+              <span>蓝牙口</span>
+              <select class="lpin" bind:value={formPort} onfocus={refreshSerialPorts} onclick={refreshSerialPorts}>
+                {#if btSppPorts.length === 0}
+                  <option value={formPort}>{formPort}（没找到蓝牙串口）</option>
+                {/if}
+                {#each btSppPorts as sp (sp.name)}
+                  <option value={sp.name}>{sp.name}</option>
                 {/each}
               </select>
             </label>
@@ -631,6 +844,30 @@
                 {/each}
               </select>
             </label>
+            <div class="fnote">
+              经典蓝牙（HC-05/06、数传电台蓝牙版）要先去系统蓝牙设置里配对，
+              配对成功后 Windows 会生成一个 COM 口，就出现在上面这个列表里。
+            </div>
+          {:else if formKind === 'btle'}
+            <label class="frow2">
+              <span>设备</span>
+              <input class="lpin" list="btdevices" bind:value={formBt} placeholder="设备名，如 SpeedyBee" />
+            </label>
+            <datalist id="btdevices">
+              {#each btDevices as d (d.addr)}
+                <option value={d.name}>{d.name} · {d.addr} · {d.rssi} dBm</option>
+              {/each}
+            </datalist>
+            <div class="frow2">
+              <span></span>
+              <button class="mini wide" onclick={scanBt} disabled={btScanning}>
+                {btScanning ? '扫描中…（3 秒）' : '扫描附近的 BLE 设备'}
+              </button>
+            </div>
+            <div class="fnote">
+              BLE 没有串口，走 GATT 透传（Nordic NUS / HM-10）。
+              不用先在系统里配对，直接用这里的名字连。
+            </div>
           {:else if formKind === 'udpin'}
             <label class="frow2">
               <span>端口</span>
@@ -650,14 +887,16 @@
 
           <div class="frow2">
             <span>将连接</span>
-            <code class="fout">{formSource}</code>
+            <code class="fout">{formSource || '—'}</code>
           </div>
           <div class="frow2">
             <span></span>
-            <button class="mini wide" onclick={() => switchLink(formSource)}>连接</button>
+            <button class="mini wide" onclick={() => switchLink(formSource)} disabled={formSource === ''}>
+              {ls.phase === 'connected' ? '切换到这个端点' : '连接'}
+            </button>
           </div>
         </div>
-        <div class="lpn">切换会断开当前链路并重建。也可以直接手输完整串（格式见上）用回车确认。</div>
+        <div class="lpn">连接会先断开当前链路再重建；断开后不会自动重连，要再点一次连接。</div>
       </div>
     {/if}
     {#if ui.server}
@@ -787,12 +1026,7 @@
     align-items: baseline;
     gap: 8px;
   }
-  .cur {
-    margin-left: auto;
-    font-size: 10px;
-    color: #35d07f;
-    font-family: ui-monospace, monospace;
-  }
+
   .form {
     display: flex;
     flex-direction: column;
@@ -904,6 +1138,85 @@
     color: #9ab8d4;
   }
 
+  /* ---- 链路状态的四档配色 ----
+     绿 = 连着且有心跳，黄 = 连着但飞控不说话，蓝 = 正在连，灰 = 没连。
+     顶部胶囊和浮层标题共用一套 data-tone，免得两处颜色说法不一致。 ---- */
+  .pill[data-tone='ok'],
+  .st[data-tone='ok'] {
+    color: #35d07f;
+    border-color: #1f6b43;
+  }
+  .pill[data-tone='warn'],
+  .st[data-tone='warn'] {
+    color: #f0b429;
+    border-color: #6b5320;
+  }
+  .pill[data-tone='wait'],
+  .st[data-tone='wait'] {
+    color: #4aa3ff;
+    border-color: #1f4a6b;
+  }
+  .pill[data-tone='off'],
+  .st[data-tone='off'] {
+    color: #7b8fa1;
+  }
+  .st {
+    margin-left: auto;
+    font-size: 10px;
+    padding: 1px 6px;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+  }
+  .lrow {
+    display: grid;
+    grid-template-columns: 3rem 1fr;
+    gap: 6px;
+    align-items: baseline;
+    font-size: 11px;
+  }
+  .lk {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .lend {
+    font-size: 10px;
+    color: #8ee9b0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .lv {
+    color: #cfe3f5;
+  }
+  .lv.warn {
+    color: #f0b429;
+  }
+  .lerr {
+    font-size: 10px;
+    line-height: 1.5;
+    color: #ff9b9b;
+    background: #1d1013;
+    border: 1px solid #4a2128;
+    border-radius: 3px;
+    padding: 4px 6px;
+  }
+  .mini.danger {
+    color: #ffc9c9;
+    border-color: #4a2128;
+    background: #1d1013;
+  }
+  .mini.danger:hover {
+    background: #2a1519;
+  }
+  .mini.on {
+    border-color: #1f6b43;
+    color: #8ee9b0;
+  }
+  .src.noheart {
+    color: #f0b429;
+  }
+
+
   .bar {
     display: flex;
     flex-wrap: wrap;
@@ -971,24 +1284,8 @@
     border: 1px solid #23404f;
     font-size: 11px;
   }
-  .pill[data-state='connected'] {
-    color: #35d07f;
-    border-color: #35d07f;
-  }
-  .pill[data-state='mock'] {
-    color: #4aa3ff;
-    border-color: #4aa3ff;
-  }
-  .pill[data-state='reconnecting'],
-  .pill[data-state='connecting'] {
-    color: #ffb020;
-    border-color: #ffb020;
-  }
-  .pill[data-state='disconnected'],
-  .pill[data-state='offline'] {
-    color: #ff6b6b;
-    border-color: #ff6b6b;
-  }
+  /* 胶囊只有 data-tone 一种着色来源（见下方 [data-tone] 组），
+     这里不再按 data-state 分支：两套配色迟早会不一致。 */
 
   .btn {
     font: inherit;

@@ -20,6 +20,9 @@ desktop/binaries/
 # 本地数据与日志
 data/logs/*.tlog
 data/logs/*.bin
+data/last-link.txt
+# 瓦片磁盘缓存（可再生，不进仓库）
+data/tiles/
 !data/logs/.gitkeep
 
 # 临时日志

@@ -1,265 +1,375 @@
 <script lang="ts">
   /**
-   * 加速度计校准引导（参考 QGC 的做法，代码自己写）。
+   * 加速度计校准引导。
    *
-   * **ArduPilot 的校准是飞控主导的多步流程**，不是"发一条命令等它完成":
+   * 两套固件是**两种完全不同的流程**，这个面板不假装它们一样：
    *
-   *   1. GCS 发 PREFLIGHT_CALIBRATION(param5=1)
-   *   2. 飞控要求**油门推到最大**才继续（防止误触发的安全设计）
-   *   3. 飞控逐步提示"该把哪一面朝上"，每面确认后才进入下一面
-   *   4. 六面走完 → "Calibration successful"
+   *   PX4       地面站发一条 241 就退出画面。飞控自己检测静止、自己确认每一面、
+   *             自己进入下一面，用 [cal] 日志播报。用户摆好之后不用点任何东西。
+   *   ArduPilot 双向握手：飞控发 COMMAND_LONG(42429) 说「现在请摆第 N 面」，
+   *             用户摆好后地面站发 42429 回去，飞控采样完再发下一条。
+   *             顺序固定：水平 → 左 → 右 → 机头朝下 → 机尾朝下 → 倒扣。
    *
-   * 我们的做法：
-   *   从 STATUSTEXT 里**解析出当前步骤**（这是飞控唯一会告诉我们进度的地方），
-   *   用 ATTITUDE 实时画一个立方体，让用户看到自己的机体现在什么姿态、
-   *   和"要求的面"差多少。
+   * ## 这一版修掉的错误
    *
-   * **不做的事**：不做"自动判定摆好了"。飞控要求的是"摆好后确认"，
-   * 我们没法知道用户是不是真摆平了（SITL 里姿态也是模拟的）。
+   *   1. 命令位：PX4 曾经发 241 param6=1 —— 那个位在 PX4 上没有定义
+   *      （在 ArduPilot 上是「罗盘电机干扰」，会让桨转起来）。
+   *      加速度计两边都是 param5=1（QGC 的 CalibrationAccel）。
+   *   2. 「确认这一面」曾经发 42429，但后端没有它的 MAV_CMD 映射，
+   *      实际发出去的是 21 = NAV_WAYPOINT（飞向航点）。已修后端。
+   *   3. 进度来源：ArduPilot 4.x 用 COMMAND_LONG(42429) 通知该摆哪一面，
+   *      不是 STATUSTEXT。原来只在日志里找 "Place vehicle" 猜，猜不到就卡死。
+   *   4. 删掉了「把油门推到最大」那条提示。那句是错的，且对多旋翼危险。
    */
   import { onMount } from 'svelte';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { messages, onMessages } from '../messagesFeed';
   import { get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
+  import { calibLink, resetCalibLink } from '../calibFeed';
   import PlaneIcon from './PlaneIcon.svelte';
   import {
+    ACCELCAL_POS,
+    ACCELCAL_POS_FAILED,
+    ACCELCAL_POS_SUCCESS,
+    ACCELCAL_VEHICLE_POS,
+    CAL_CMD,
+    cancelParams,
     deviation,
     parseCalText,
+    preflightParams,
     READY_DEG,
     SIDE_HINT,
     SIDE_LABEL,
+    SIDE_TARGET,
+    wrap180,
+    sideFromAccelcalPos,
     suggestNext,
     type CalSide
   } from '../../lib/calibProtocol';
 
   const REFRESH_MS = 300;
 
-  /**
-   * 六个面。**命名与顺序照 QGC**（`PX4SensorsOrientation.js` 的 `sideIds`）。
-   *
-   * 不用 1..6 的数字：数字看不出是哪一面，而 `level/nose/left/tail/right/flipped`
-   * 一眼能对上 UI 上的标签，也直接对应飞控日志里的 `down/up/left/right/front/back`。
-   *
-   * `pos` 是 `PlaneIcon` 的姿态编号（1..6，与 `ACCELCAL_VEHICLE_POS` 一致），
-   * 只用于画图；**校准本身不按这个顺序走**——飞控接受任意顺序。
-   */
+  type Vec3 = [number, number, number];
+
+  /** 六个面。pos 是 ACCELCAL_POS（ArduPilot 方言的面编号），也是 PlaneIcon 的姿态编号 */
   const FACES: { side: CalSide; pos: number }[] = [
-    { side: 'level', pos: 1 },
-    { side: 'nose', pos: 4 },
-    { side: 'left', pos: 2 },
-    { side: 'tail', pos: 5 },
-    { side: 'right', pos: 3 },
-    { side: 'flipped', pos: 6 }
+    { side: 'level', pos: ACCELCAL_POS.level },
+    { side: 'nose', pos: ACCELCAL_POS.nose },
+    { side: 'left', pos: ACCELCAL_POS.left },
+    { side: 'tail', pos: ACCELCAL_POS.tail },
+    { side: 'right', pos: ACCELCAL_POS.right },
+    { side: 'flipped', pos: ACCELCAL_POS.flipped }
   ];
 
   let running = $state(false);
-  /** 飞控最近一次说的与校准有关的话 */
+  /** 飞控最近一次说的与校准有关的话（原话，不改写） */
   let lastFcText = $state('');
-  /** 从飞控文本推断出的当前阶段 */
-  let stage = $state<'idle' | 'wait-throttle' | 'placing' | 'done' | 'failed'>('idle');
+  let stage = $state<'idle' | 'placing' | 'done' | 'failed'>('idle');
   /**
    * 飞控正在等的面（null = 没说 / 不在校准中）。
    *
-   * 来源是 `[cal] <side> orientation detected` 这条日志——**不是我们猜的**，
-   * 飞控检测到机体停在哪一面就报哪一面。
+   * PX4 来自 [cal] <side> orientation detected；
+   * ArduPilot 来自 COMMAND_LONG(42429) 的 param1。
    */
   let wantedSide = $state<CalSide | null>(null);
-  /** 已完成的面（来自 `[cal] <side> side done`） */
+  /** 这个面是飞控点名的，还是我们按 PX4 的省力顺序建议的 */
+  let fromFirmware = $state(false);
   let doneSides = $state<CalSide[]>([]);
-  /** PX4 报的进度百分比（`[cal] progress <N>`） */
   let progress = $state(0);
-  /** 当前姿态（度）。用来算「离目标面还差多少」 */
   let curRoll = $state(0);
   let curPitch = $state(0);
-  /** 遥测里 roll/pitch 的字段下标（见 `state/telemetry.ts` 的帧布局） */
+  let busy = $state(false);
+  let note = $state('');
+  /** 飞控给的失败原因 */
+  let detail = $state('');
+  /**
+   * 重复摆放已经采集过的面（PX4 的 [cal] <side> side already completed）。
+   *
+   * 飞控不会采纳这一面，但用户看不出来 —— 他会一直保持那个姿势、以为
+   * 校正在等他。所以必须明确说「这面已经采过了，换一面」。
+   */
+  let dupWarn = $state('');
+  let px4 = $state(false);
+
+  /** 遥测里 roll/pitch 的字段下标（见 state/telemetry.ts 的帧布局） */
   const F_ROLL = 1;
   const F_PITCH = 2;
   const RAD2DEG = 180 / Math.PI;
-  /**
-   * 建议下一步摆哪一面。
-   *
-   * **飞控接受任意顺序**（QGC 源码注释原话：`The firmware accepts the sides in any order`），
-   * 所以我们只是在替用户挑一个省力的顺序：优先相邻的 90° 翻面，倒扣留最后。
-   *
-   * 飞控已经说了当前面时用它；没说就用这个建议。
-   */
-  const suggested = $derived(suggestNext(wantedSide, doneSides));
 
-  /** 全部六面做完 */
+  /** PX4 建议下一面（ArduPilot 不接受自选顺序，用它没意义） */
+  const suggested = $derived(suggestNext(wantedSide, doneSides));
   const allDone = $derived(doneSides.length >= 6);
-  let busy = $state(false);
-  let note = $state('');
-  /**
-   * 当前固件是不是 PX4。
-   *
-   * 这个面板实现的是 **ArduPilot 的六面校准状态机**（PREFLIGHT_CALIBRATION(param5=1) +
-   * 逐个 ACCELCAL_VEHICLE_POS(42429) + 从 STATUSTEXT 里解析"该摆哪一面"）。
-   * PX4 走的是另一套（commander / 传感器页，参数写入 + 重启），
-   * 在这里发同一条命令只会石沉大海——所以 PX4 时整块换成说明，不发命令。
-   */
-  let px4 = $state(false);
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let raf = 0;
+  /** 已经处理过的 COMMAND_LONG 序号，避免同一条被 tick 反复消费 */
+  let seenLongSeq = 0;
+  /**
+   * 立方体用的平滑姿态（弧度）。
+   *
+   * 直接拿 ATTITUDE 画会抖得很厉害（悬停时 roll/pitch 有 ±2° 噪声，
+   * 60 fps 下看起来像在抽搐）。一阶低通足够：目标是「看得出往哪边倾」，
+   * 不是「还原真实角速度」。
+   */
+  let rollSmooth = 0;
+  let pitchSmooth = 0;
 
   /**
-   * 从飞控文本推断阶段。
+   * 「还差多少」+「往哪边转」。
    *
-   * ArduPilot 实际会说的（4.x）：
-   *   'Starting calibration'         进入校准
-   *   'Throttle'                     要求油门推满（安全门）
-   *   'Place vehicle level ...'      该摆某一面了
-   *   'Calibration successful'       完成
-   *   'Calibration failed'           失败
+   * 只对**当前该摆的那一面**显示：六个面各写一个「差 90°」是纯噪声 ——
+   * 上一版就是这样，用户会以为六个面需要同时满足同一个姿态。
    *
-   * 这套判据是**从实测消息里归纳的**，不是抄文档——
-   * 不同版本措辞可能不同，所以用宽松匹配。
+   * 方向按 FRD 约定：roll 正 = 右倾（右翼下沉），pitch 正 = 抬头。
+   * 两轴里挑偏差大的那一个给提示 —— 人手一次只能纠正一个轴。
    */
-  /**
-   * 处理一条飞控文本。
-   *
-   * ## 两条来源
-   *
-   * **PX4 走 `[cal]` 结构化日志**（`parseCalText`）——它把每一步都说清楚了：
-   * ```
-   * [cal] calibration started: 2 accel
-   * [cal] down orientation detected          <- 飞控检测到机体停在这一面
-   * [cal] down side done, rotate to a different side
-   * [cal] progress <42>
-   * ```
-   * **PX4 不需要地面站点「下一步」**——它自己检测静止就算到位。
-   * 之前我以为要发 42429，那是把 ArduPilot 的做法套过去了。
-   *
-   * **ArduPilot 走自由文本**，措辞随版本变，只能按关键词兜（它要 GCS 发 COMMAND_ACK 才推进）。
-   */
-  function inferStage(text: string): void {
-    const t = text.toLowerCase();
-    lastFcText = text;
+  function guide(side: CalSide): string {
+    const t = SIDE_TARGET[side];
+    const dr = wrap180(t.roll - curRoll);
+    const dp = wrap180(t.pitch - curPitch);
+    if (Math.abs(dr) >= Math.abs(dp)) {
+      return '往' + (dr > 0 ? '右' : '左') + '翻 ' + Math.abs(Math.round(dr)) + '°';
+    }
+    return (dp > 0 ? '抬头 ' : '低头 ') + Math.abs(Math.round(dp)) + '°';
+  }
 
-    // ---- PX4 的结构化日志 ----
+  function markDone(side: CalSide): void {
+    if (!doneSides.includes(side)) doneSides = [...doneSides, side];
+  }
+
+  /**
+   * 处理一条飞控发来的 COMMAND_LONG。
+   *
+   * 只有 ArduPilot 会发：它把「现在该摆哪一面」当成一条命令发出来，
+   * 等地面站确认（QGC: APMSensorsComponentController::_handleCmdLongAccelcalVehiclePos）。
+   * 最后用 param1 = 16777215（SUCCESS）/ 16777216（FAILED）收尾。
+   */
+  function handleFcCommandLong(): void {
+    const f = calibLink.lastLong;
+    if (f === null || f.command !== ACCELCAL_VEHICLE_POS) return;
+    const pos = Math.round(f.param1);
+    if (pos === ACCELCAL_POS_SUCCESS) {
+      stage = 'done';
+      wantedSide = null;
+      progress = 100;
+      running = false;
+      return;
+    }
+    if (pos === ACCELCAL_POS_FAILED) {
+      stage = 'failed';
+      wantedSide = null;
+      running = false;
+      return;
+    }
+    const side = sideFromAccelcalPos(pos);
+    if (side === null) return;
+    // 飞控点到下一面 = 上一面采样完成
+    if (wantedSide !== null && wantedSide !== side) markDone(wantedSide);
+    wantedSide = side;
+    fromFirmware = true;
+    stage = 'placing';
+    running = true;
+  }
+
+  /**
+   * 处理 PX4 的 [cal] 日志。
+   *
+   * PX4 是自动的：检测到机体停在哪一面就报哪一面，我们只负责显示。
+   * 结束那条是 calibration done: accel（不是 success —— QGC 认 done）。
+   */
+  function handleCalEvent(text: string): void {
     const ev = parseCalText(text);
     switch (ev.kind) {
+      case 'detail':
+        // 非 [cal] 前缀：飞控在报失败原因（motion during calibration 等）
+        if (stage === 'placing') detail = ev.text;
+        return;
       case 'started':
         stage = 'placing';
         wantedSide = null;
+        fromFirmware = false;
         doneSides = [];
         progress = 0;
+        detail = '';
+        lastFcText = text;
         return;
       case 'side-begin':
-        stage = 'placing';
+        if (wantedSide !== null && wantedSide !== ev.side) markDone(wantedSide);
+        if (wantedSide !== ev.side) dupWarn = '';
         wantedSide = ev.side;
+        fromFirmware = true;
+        stage = 'placing';
+        lastFcText = text;
         return;
       case 'side-done':
-        if (!doneSides.includes(ev.side)) doneSides = [...doneSides, ev.side];
-        wantedSide = null;
+        markDone(ev.side);
+        if (wantedSide === ev.side) wantedSide = null;
+        lastFcText = text;
+        return;
+      case 'side-dup':
+        markDone(ev.side);
+        lastFcText = text;
+        dupWarn =
+          '「' +
+          SIDE_LABEL[ev.side] +
+          '」这一面之前已经采集过了 —— 飞控不会再采纳它。请翻到另一个还没采集的面。';
         return;
       case 'progress':
         progress = ev.percent;
         return;
+      case 'done':
+        stage = 'done';
+        running = false;
+        wantedSide = null;
+        progress = 100;
+        lastFcText = text;
+        return;
+      case 'cancelled':
+        stage = 'idle';
+        running = false;
+        wantedSide = null;
+        progress = 0;
+        lastFcText = text;
+        return;
+      case 'failed':
+        stage = 'failed';
+        running = false;
+        wantedSide = null;
+        detail = ev.reason;
+        lastFcText = text;
+        return;
       case 'none':
-        break;
+        return;
     }
+  }
 
-    // ---- 通用（含 ArduPilot 的自由文本）----
-    if (t.includes('calibration successful') || t.includes('calibration done')) {
+  /**
+   * ArduPilot 的 STATUSTEXT 兜底。
+   *
+   * 4.x 用 COMMAND_LONG 推进，但旧版本（以及 SITL 的某些路径）只发文本，
+   * 措辞是 Place vehicle level and press any key / ... on its left side ...。
+   * 文本能认出「哪一面」时也用来纠正状态，但优先级低于 42429。
+   */
+  function handleApmText(text: string): void {
+    const t = text.toLowerCase();
+    lastFcText = text;
+    if (/calibration successful|calibration done/.test(t)) {
       stage = 'done';
+      running = false;
       wantedSide = null;
       progress = 100;
-    } else if (t.includes('calibration failed')) {
+      return;
+    }
+    if (/calibration failed/.test(t)) {
       stage = 'failed';
+      running = false;
       wantedSide = null;
-    } else if (t === 'throttle' || t.includes('raise throttle') || t.includes('throttle to max')) {
-      stage = 'wait-throttle';
-      wantedSide = null;
-    } else if (t.includes('place vehicle') || t.includes('holding level') || t.includes('starting calibration')) {
-      stage = 'placing';
+      return;
+    }
+    if (!/place vehicle|press any key/.test(t)) return;
+    stage = 'placing';
+    running = true;
+    if (fromFirmware) return;
+    let side: CalSide | null = null;
+    if (/nose down/.test(t)) side = 'nose';
+    else if (/nose up/.test(t)) side = 'tail';
+    else if (/left side/.test(t)) side = 'left';
+    else if (/right side/.test(t)) side = 'right';
+    else if (/back side/.test(t)) side = 'flipped';
+    else if (/level/.test(t)) side = 'level';
+    if (side !== null) {
+      if (wantedSide !== null && wantedSide !== side) markDone(wantedSide);
+      wantedSide = side;
     }
   }
 
   function tick(): void {
     px4 = isPx4(readAutopilot());
     busy = isBusy();
-    //
-    // 实时姿态：用来算「离目标面还差多少度」。
-    //
-    // 用 `get()` 读遥测的 roll/pitch 字段（度数）。没收到遥测时返回 0，
-    // 此时偏差会算成「朝目标」，所以下面用 `hasSeen` 挡住未连接的情况。
+    if (calibLink.longSeq !== seenLongSeq) {
+      seenLongSeq = calibLink.longSeq;
+      // ArduPilot 的 42429 优先于日志推断
+      if (!px4) handleFcCommandLong();
+    }
     if (hasSeen(F_ROLL)) {
       const v = get();
-      // 遥测里是弧度，这里换度数（界面上「还差 12°」比「还差 0.21 rad」好读）
       curRoll = (v[F_ROLL] ?? 0) * RAD2DEG;
       curPitch = (v[F_PITCH] ?? 0) * RAD2DEG;
     }
     const l = commandState.last;
-    //
-    // 两条命令的回执都显示：
-    //   241  = 开始校准
-    //   42429 = 逐面确认（只有 ArduPilot 会发）
-    // 只认 241 的话，用户点了「确认这一面」看不到任何回执，像是没生效。
-    if (l !== null && (l.command === 241 || l.command === 42429)) {
-      //
-      // **超时不算失败。**
-      //
-      // PX4 对 `PREFLIGHT_CALIBRATION` 经常**不回 COMMAND_ACK**，
-      // 它用 STATUSTEXT（`[cal] calibration started: ...`）告诉大家校准开始了。
-      // 把超时显示成「失败：timeout」会让用户以为没启动，从而反复点，
-      // 而实际上飞控已经在校准了——重复发 241 还可能打断它。
-      //
-      // 所以超时时改成中性提示，把用户引到上面的飞控消息。
+    if (l !== null && (l.command === CAL_CMD || l.command === ACCELCAL_VEHICLE_POS)) {
       if (l.error !== '' && /timeout|超时/i.test(l.error)) {
-        note = '飞控没回回执（PX4 校准通常不回 ACK）。看上方飞控消息确认是否已开始。';
+        // PX4 常常不回 241 的 ACK，它用 [cal] 日志告诉我们开始了。
+        // 把超时显示成失败会让人以为没启动，从而反复点。
+        note = '飞控没回回执（PX4 校准经常不回 ACK）。以上方飞控消息为准。';
       } else if (l.error !== '') {
         note = '失败：' + l.error;
       } else {
-        note = '命令已' + (RESULT_NAMES[l.result] ?? String(l.result)) + ' · ' + Math.round(l.elapsedMs) + ' ms';
+        note =
+          '命令 ' +
+          l.command +
+          ' 已' +
+          (RESULT_NAMES[l.result] ?? String(l.result)) +
+          ' · ' +
+          Math.round(l.elapsedMs) +
+          ' ms';
       }
     }
   }
 
   function start(): void {
-    //
-    // 触发的 param 位两边不同：
-    //   ArduPilot  `241 param5=1`（六面加速度计校准）
-    //   PX4        `241 param6=1`
-    // 真机实测（PX4 1.18）：发 `241 param6=1` 被接受（result=0）。
-    sendCommand(241, px4 ? { param6: 1 } : { param5: 1 }, '加速度计校准');
-    stage = 'placing';
+    resetCalibLink();
+    seenLongSeq = 0;
+    doneSides = [];
     wantedSide = null;
+    fromFirmware = false;
+    progress = 0;
+    detail = '';
+    dupWarn = '';
+    note = '';
+    lastFcText = '';
+    stage = 'placing';
     running = true;
+    // 两边都是 param5=1（QGC: CalibrationAccel）。命令位只能从 calibProtocol 取。
+    sendCommand(CAL_CMD, preflightParams('accel6'), '加速度计校准');
   }
 
-  function confirmFace(pos: number): void {
-    //
-    // **PX4 不发任何东西。**
-    //
-    // QGC 对 PX4 的加速度计校准就是这句：`kind === "compass" ? "Rotate" : "Hold still"`
-    // ——摆到位之后界面只提示**保持不动**，飞控自己检测静止、自己确认、自己进下一面。
-    //
-    // 这一点我错了两次：先以为要按安全开关，后来以为 PX4 认 42429。
-    // 实际是**飞控全自动**，地面站只负责显示。
-    //
-    // （ArduPilot 相反：它确实要一条逐面确认命令，见下面 42429 那条。）
+  /**
+   * ArduPilot：告诉飞控「这一面摆好了」。
+   *
+   * PX4 不需要——它自己检测静止就自己确认了（QGC 对 PX4 那句就是 Hold still）。
+   */
+  function confirmSide(side: CalSide): void {
     if (px4) return;
-    sendCommand(42429, { param1: pos }, '确认面 ' + pos);
+    sendCommand(ACCELCAL_VEHICLE_POS, { param1: ACCELCAL_POS[side] }, '确认面：' + SIDE_LABEL[side]);
   }
+
+  /** 取消：PX4 用「241 全 0」，ArduPilot 也认这条（罗盘另有 42426） */
+  function cancel(): void {
+    sendCommand(CAL_CMD, cancelParams(), '取消校准');
+    running = false;
+    stage = 'idle';
+    wantedSide = null;
+    progress = 0;
+  }
+
+  const RELEVANT = /\[cal\]|calibrat|place vehicle|press any key/i;
 
   onMount(() => {
     const timer = window.setInterval(tick, REFRESH_MS);
     const off = onMessages(() => {
       const all = messages();
-      // 只看最新的几条，找与校准相关的
       for (let i = all.length - 1; i >= 0 && i >= all.length - 4; i--) {
         const m = all[i]!;
-        if (/calibr|throttle|place vehicle|level|nose|upside/i.test(m.text)) {
-          inferStage(m.text);
-          break;
-        }
+        if (!RELEVANT.test(m.text)) continue;
+        if (isPx4(readAutopilot())) handleCalEvent(m.text);
+        else handleApmText(m.text);
+        break;
       }
     });
     tick();
 
-    // 立方体绘制循环
     const draw = (): void => {
       raf = requestAnimationFrame(draw);
       const c = canvas;
@@ -286,59 +396,66 @@
     };
   });
 
-  /**
-   * 画一个按当前姿态旋转的立方体。
-   *
-   * 用等距投影（不引入 3D 库）：顶面亮、正面中、侧面暗，
-   * 这样"哪面朝上"一眼能看出来。
-   */
+  /** 按当前姿态旋转的立方体（等距投影；机头用黄箭头标出） */
   function drawCube(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     ctx.clearRect(0, 0, w, h);
     const v = get();
-    const roll = hasSeen(1) ? v[1]! : 0;
-    const pitch = hasSeen(2) ? v[2]! : 0;
+    const rollRaw = hasSeen(1) ? v[1]! : 0;
+    const pitchRaw = hasSeen(2) ? v[2]! : 0;
+    rollSmooth += (rollRaw - rollSmooth) * 0.2;
+    pitchSmooth += (pitchRaw - pitchSmooth) * 0.2;
+    const roll = rollSmooth;
+    const pitch = pitchSmooth;
     const cx = w / 2;
     const cy = h / 2;
     const s = Math.min(w, h) * 0.26;
 
-    // 旋转矩阵：先绕 Z（yaw 不用，固定为 0），再绕 Y（pitch），再绕 X（roll）
     const cr = Math.cos(roll),
       sr = Math.sin(roll);
     const cp = Math.cos(pitch),
       sp = Math.sin(pitch);
     const rot = (x: number, y: number, z: number): [number, number, number] => {
-      // 绕 X（roll）
-      let y1 = y * cr - z * sr;
-      let z1 = y * sr + z * cr;
-      // 绕 Y（pitch）
+      const y1 = y * cr - z * sr;
+      const z1 = y * sr + z * cr;
       const x2 = x * cp + z1 * sp;
       const z2 = -x * sp + z1 * cp;
       return [x2, y1, z2];
     };
-    // 等距投影
-    const proj = (p: [number, number, number]): [number, number] => [
-      cx + (p[0] - p[2]) * 0.7 * s,
-      cy + (p[1] * 1.0 - (p[0] + p[2]) * 0.35) * s
-    ];
+    // 标准等距投影：相机在 (+x, +y, -z) 方向（机头前 / 右翼 / 机身之上）。
+    // 屏幕右向与上向都是与视线正交的单位向量，所以姿态怎么转，图形都不畸变。
+    const rightV: Vec3 = [0.7071, -0.7071, 0];
+    const upV: Vec3 = [-0.4082, -0.4082, -0.8165];
+    const camV: Vec3 = [0.5774, 0.5774, -0.5774];
+    const dot3 = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const proj = (p: Vec3): [number, number] => [cx + dot3(p, rightV) * s, cy - dot3(p, upV) * s];
 
     const V: [number, number, number][] = [];
     for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) V.push(rot(x, y, z));
-    const idx = (x: number, y: number, z: number): number => (x === 1 ? 4 : 0) + (y === 1 ? 2 : 0) + (z === 1 ? 1 : 0);
+    const idx = (x: number, y: number, z: number): number =>
+      (x === 1 ? 4 : 0) + (y === 1 ? 2 : 0) + (z === 1 ? 1 : 0);
 
-    // 六个面：给每个面一个基色，按法线朝向明暗
-    const faces: { pts: number[]; color: string }[] = [
-      { pts: [idx(-1, -1, -1), idx(-1, -1, 1), idx(-1, 1, 1), idx(-1, 1, -1)], color: '#4aa3ff' },
-      { pts: [idx(1, -1, -1), idx(1, 1, -1), idx(1, 1, 1), idx(1, -1, 1)], color: '#2d6ba8' },
-      { pts: [idx(-1, 1, -1), idx(-1, 1, 1), idx(1, 1, 1), idx(1, 1, -1)], color: '#35d07f' },
-      { pts: [idx(-1, -1, -1), idx(1, -1, -1), idx(1, -1, 1), idx(-1, -1, 1)], color: '#1f7a4a' },
-      { pts: [idx(-1, -1, 1), idx(1, -1, 1), idx(1, 1, 1), idx(-1, 1, 1)], color: '#c9d7e2' },
-      { pts: [idx(-1, -1, -1), idx(-1, 1, -1), idx(1, 1, -1), idx(1, -1, -1)], color: '#5d7486' }
+    // MAVLink 是 FRD：+x = 机头，+y = 右翼，+z = 机腹（机身坐标 z 向下）
+    const faces: { pts: number[]; n: Vec3; color: string }[] = [
+      { pts: [idx(1, -1, -1), idx(1, 1, -1), idx(1, 1, 1), idx(1, -1, 1)], n: [1, 0, 0], color: '#c59a2b' },
+      { pts: [idx(-1, -1, -1), idx(-1, -1, 1), idx(-1, 1, 1), idx(-1, 1, -1)], n: [-1, 0, 0], color: '#5d7486' },
+      { pts: [idx(-1, 1, -1), idx(-1, 1, 1), idx(1, 1, 1), idx(1, 1, -1)], n: [0, 1, 0], color: '#2d6ba8' },
+      { pts: [idx(-1, -1, -1), idx(1, -1, -1), idx(1, -1, 1), idx(-1, -1, 1)], n: [0, -1, 0], color: '#4aa3ff' },
+      { pts: [idx(-1, -1, 1), idx(1, -1, 1), idx(1, 1, 1), idx(-1, 1, 1)], n: [0, 0, 1], color: '#1f7a4a' },
+      { pts: [idx(-1, -1, -1), idx(-1, 1, -1), idx(1, 1, -1), idx(1, -1, -1)], n: [0, 0, -1], color: '#35d07f' }
     ];
-    // 按平均 z 排序（远的先画）
-    const withDepth = faces.map((f) => ({
-      f,
-      z: f.pts.reduce((acc, i) => acc + V[i]![2], 0) / 4
-    }));
+    //
+    // 背面剔除：只画法线朝向相机的那三个面。
+    //
+    // 上一版把六个面全画出来、再全局 0.55 透明填充，于是背面从正面透出来 ——
+    // 屏幕上是一个被切成六个三角形的正六边形，用户第一眼根本看不出这是立方体。
+    const withDepth: { f: (typeof faces)[number]; z: number }[] = [];
+    for (const f of faces) {
+      const nr = rot(f.n[0], f.n[1], f.n[2]);
+      if (dot3(nr, camV) <= 0) continue;
+      let z = 0;
+      for (const i of f.pts) z += dot3(V[i]!, camV);
+      withDepth.push({ f, z: z / f.pts.length });
+    }
     withDepth.sort((a, b) => a.z - b.z);
     for (const { f } of withDepth) {
       ctx.beginPath();
@@ -349,17 +466,17 @@
       });
       ctx.closePath();
       ctx.fillStyle = f.color;
-      ctx.globalAlpha = 0.55;
       ctx.fill();
-      ctx.globalAlpha = 1;
       ctx.strokeStyle = '#0b131a';
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
 
-    // 机头方向标记（沿 -Z 的箭头）
-    const [hx, hy] = proj(rot(0, 0, -1.35));
-    const [tx, ty] = proj(rot(0, 0, -1.0));
+    //
+    // 机头在 +x（MAVLink FRD 的 X 前）。
+    // 上一版画在 -z 上 —— 那是机腹方向，所以箭头总是指向「下」。
+    const [hx, hy] = proj(rot(1.5, 0, 0));
+    const [tx, ty] = proj(rot(0.85, 0, 0));
     ctx.strokeStyle = '#ffb020';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -370,116 +487,118 @@
     ctx.beginPath();
     ctx.arc(hx, hy, 3, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.font = '9px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('机头', hx, hy - 9);
   }
 </script>
 
 <div class="cal">
   <div class="hdr">
     <b>加速度计校准</b>
-    <span class="dim">飞控主导六面流程</span>
+    <span class="dim">{px4 ? "PX4：飞控自动推进，摆好别动" : "ArduPilot：摆好后点该面确认"}</span>
   </div>
 
-  {#if px4}
-    <!--
-      PX4 分支：**引导照常显示，但「确认」不发命令**。
-
-      **PX4 也发 42429。**
-
-      第一版在这里 `return` 了，理由是「PX4 不处理这条命令，要按安全开关」。
-      但用户指出 **QGC 对 PX4 也是自动推进的**——那就是说 PX4 认得它，
-      我们只是没试过就下了结论。
-
-      现在两边都发；飞控不认也不会有副作用（最多回个 DENIED）。
-      安全开关那条路仍然有效，界面上两条都提。
-    -->
-    <div class="px4note">摆到位后<strong>保持不动</strong>，飞控会自己确认并进入下一面。</div>
-  {/if}
-  {#if true}
-    <div class="stage">
-      {#if stage === 'idle'}
-        <span class="dim">未开始</span>
-      {:else if stage === 'wait-throttle'}
-        <span class="warn">飞控要求：<strong>把油门推到最大</strong>（安全门，防止误触发）</span>
-      {:else if stage === 'placing'}
+  <div class="stage">
+    {#if stage === "idle"}
+      <span class="dim">未开始</span>
+    {:else if stage === "placing"}
+      {#if wantedSide !== null}
+        <span class="ok">请摆到：<strong>{SIDE_LABEL[wantedSide]}</strong>（{SIDE_HINT[wantedSide]}）</span>
+      {:else}
         <span class="ok">按提示逐个摆放六个面</span>
-      {:else if stage === 'done'}
-        <span class="ok">校准成功</span>
-      {:else if stage === 'failed'}
-        <span class="bad">校准失败</span>
       {/if}
-      {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
-    </div>
-
-    <canvas bind:this={canvas} class="cube"></canvas>
-
-    {#if progress > 0}
-      <div class="prog">
-        <div class="pbar"><div class="pfill" style="width: {progress}%"></div></div>
-        <span>{progress}%</span>
-      </div>
+    {:else if stage === "done"}
+      <span class="ok">校准成功（飞控说的）</span>
+    {:else if stage === "failed"}
+      <span class="bad">校准失败{detail !== "" ? "：" + detail : ""}</span>
     {/if}
+    {#if lastFcText !== ""}<span class="fc">{lastFcText}</span>{/if}
+  </div>
 
-    <div class="faces">
-      {#each FACES as f (f.pos)}
-        <!--
-          PX4 下这些只是**姿态图例**（disabled），不是可点的确认按钮。
-          原因见 `confirmFace` 的注释：PX4 没有逐面确认命令，要按物理安全开关。
-        -->
-        {@const dev = deviation(f.side, curRoll, curPitch)}
-        {@const ready = hasSeen(F_ROLL) && dev <= READY_DEG}
-        <!--
-          **比 QGC 多的那一栏：「还差 N°」。**
+  {#if dupWarn !== ""}
+    <div class="dup">⚠ {dupWarn}</div>
+  {/if}
 
-          QGC 只高亮「现在该摆这一面」，用户得自己判断摆没摆到位。
-          这里实时算当前姿态与该面的最大轴偏差，摆到位时按钮变绿并显示「已到位」。
-          阈值 5°（见 `READY_DEG` 的说明）。
-        -->
-        <button
-          class="face"
-          class:on={wantedSide === f.side || (wantedSide === null && suggested === f.side && running)}
-          class:ready
-          disabled={busy || !running || px4}
-          title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下）'}
-          onclick={() => confirmFace(f.pos)}
-        >
-          <!--
-            画飞机本身而不是抽象符号：QGC 就是这么做的，用户一眼能对上手里的机器。
-            `f.pos` 决定姿态，`wantedSide === f.side` 时高亮机头三角形。
-          -->
-          <PlaneIcon pos={f.pos} size={64} active={wantedSide === f.side} />
-          <span class="fl">{SIDE_LABEL[f.side]}</span>
-          {#if running && hasSeen(F_ROLL)}
-            <!--
-              到位后的文案按固件分：
-                PX4        「保持不动」——飞控在等机体稳定，用户什么都不用做
-                ArduPilot  「已到位」  ——要用户点一下确认（发 42429）
-              这正是 QGC 那句 `kind === "compass" ? "Rotate" : "Hold still"` 的做法。
-            -->
-            <span class="fd" class:ok={ready}>
-              {ready ? (px4 ? '保持不动' : '已到位') : '差 ' + dev.toFixed(0) + '°'}
-            </span>
-          {/if}
-        </button>
-      {/each}
-    </div>
-
-    {#if running}
-      <div class="count" class:done={allDone}>
-        已完成 <b>{doneSides.length}</b> / 6
-        {#if allDone}· 六面都摆过了，等飞控确认{/if}
-      </div>
+  <canvas bind:this={canvas} class="cube"></canvas>
+  <div class="att">
+    {#if hasSeen(F_ROLL)}
+      roll <b>{curRoll.toFixed(0)}°</b> · pitch <b>{curPitch.toFixed(0)}°</b>
+      <span class="dim">当前姿态 —— 要摆到哪一面、还差多少，看按钮上的提示</span>
+    {:else}
+      <span class="dim">还没收到 ATTITUDE —— 姿态相关提示暂不可用</span>
     {/if}
+  </div>
 
-    <div class="actions">
-      <button class="big" disabled={busy} onclick={start}>开始校准</button>
-      {#if note !== ''}<span class="note">{note}</span>{/if}
-    </div>
-
-    <div class="tips">
-      顺序随意，面板只管挑省力的下一个。
-      <span class="dim">SITL 上 ArduPilot 会卡在「Throttle」（需要推油门，模拟器没有遥控输入）。</span>
+  {#if progress > 0}
+    <div class="prog">
+      <div class="pbar"><div class="pfill" style="width: {progress}%"></div></div>
+      <span>飞控进度 {progress}%</span>
     </div>
   {/if}
+
+  <div class="faces">
+    {#each FACES as f (f.pos)}
+      {@const dev = deviation(f.side, curRoll, curPitch)}
+      {@const ready = hasSeen(F_ROLL) && dev <= READY_DEG}
+      <!-- 飞控点名的那一面；飞控还没说时用「省力顺序」的建议面 -->
+      {@const target = wantedSide !== null ? wantedSide === f.side : suggested === f.side}
+      {@const isDone = doneSides.includes(f.side)}
+      <button
+        class="face"
+        class:on={wantedSide === f.side}
+        class:ready
+        class:done={isDone}
+        disabled={px4 || !running || wantedSide !== f.side}
+        title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + "（摆好后点一下确认）"}
+        onclick={() => confirmSide(f.side)}
+      >
+        <PlaneIcon pos={f.pos} size={54} active={target} />
+        <span class="fl">{SIDE_LABEL[f.side]}</span>
+        <!--
+          偏差只对**当前这一面**显示：
+            · 摆到位 → 「保持不动」（PX4）/「已到位，点这里」（ArduPilot）
+            · 没到位 → 直接说往哪边翻多少度，比「差 37°」可操作
+          其它面一律不写数字：六个「差 90°」只会让人以为要同时满足六个姿态。
+        -->
+        {#if isDone}
+          <span class="fd ok">已采集</span>
+        {:else if target && running && hasSeen(F_ROLL)}
+          <span class="fd" class:ok={ready}>
+            {ready ? (px4 ? '保持不动' : '已到位，点这里') : guide(f.side)}
+          </span>
+        {/if}
+      </button>
+    {/each}
+  </div>
+
+  {#if running}
+    <div class="count" class:done={allDone}>
+      已完成 <b>{doneSides.length}</b> / 6
+      {#if fromFirmware}· 当前面由飞控点名{/if}
+    </div>
+  {/if}
+
+  <div class="actions">
+    <button class="big" disabled={busy} onclick={start}>开始校准</button>
+    {#if running}
+      <button class="big" disabled={busy} onclick={cancel}>取消</button>
+    {/if}
+    {#if note !== ""}<span class="note">{note}</span>{/if}
+  </div>
+
+  <div class="tips">
+    {#if px4}
+      PX4 是自动的：摆到位后<strong>保持不动</strong>，飞控自己采样、自己进下一面，不要点按钮。
+      顺序随意，面板只是建议一个省力的下一个。
+    {:else}
+      ArduPilot 的顺序是固定的：水平 → 左 → 右 → 机头朝下 → 机尾朝下 → 倒扣。
+      飞控每次要哪一面都会先说，摆好后点那一面确认。
+    {/if}
+    <span class="dim">桨必须拆掉。校准期间不要碰机架（飞控会因震动判失败）。</span>
+  </div>
 </div>
 
 <style>
@@ -519,9 +638,6 @@
   .stage .ok {
     color: #35d07f;
   }
-  .stage .warn {
-    color: #ffb020;
-  }
   .stage .bad {
     color: #ff6b6b;
   }
@@ -529,28 +645,36 @@
     color: #ffd479;
     font-weight: 600;
   }
+  /* 重复摆放提醒：橙色（是提醒，不是错误） */
+  .dup {
+    font-size: 11px;
+    line-height: 1.6;
+    color: #ffb020;
+    background: #241d10;
+    border: 1px solid #4a3a1d;
+    border-radius: 4px;
+    padding: 5px 8px;
+  }
   .cube {
     display: block;
     width: 100%;
-    height: 200px;
+    height: 168px;
     background: #070c11;
     border: 1px solid #16222d;
     border-radius: 4px;
   }
-  /* PX4 的 `[cal] progress <N>` */
-  .count {
+  /* 当前姿态读数：一行小字，用来确认姿态遥测到底有没有到 */
+  .att {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
     font-size: 10px;
     color: #8aa4bb;
-  }
-  .count b {
-    color: #c9d7e2;
     font-family: ui-monospace, monospace;
   }
-  .count.done {
-    color: #35d07f;
-  }
-  .count.done b {
-    color: #35d07f;
+  .att b {
+    color: #cfe3f5;
+    font-weight: 600;
   }
   .prog {
     display: flex;
@@ -588,28 +712,37 @@
     padding: 4px 4px 6px;
     cursor: pointer;
     font-size: 11px;
-    /* 六面图画得比图标大，按钮要跟着长高，否则 SVG 会顶到边框 */
-    min-height: 96px;
-  }
-  /* PX4 下这些是纯图例（disabled），别给指针光标暗示可以点 */
-  .face:disabled {
-    cursor: default;
-  }
-  .face:hover:not(:disabled) {
-    background: #182838;
+    min-height: 78px;
   }
   .face:disabled {
     opacity: 0.4;
     cursor: not-allowed;
   }
+  .face:hover:not(:disabled) {
+    background: #182838;
+  }
   .face.on {
     border-color: #35d07f;
     background: #12301f;
     color: #8ee9b0;
+    opacity: 1;
   }
-
+  .face.done {
+    border-color: #1f5a35;
+  }
   .fl {
     font-size: 10px;
+  }
+  .count {
+    font-size: 10px;
+    color: #8aa4bb;
+  }
+  .count b {
+    color: #c9d7e2;
+    font-family: ui-monospace, monospace;
+  }
+  .count.done {
+    color: #35d07f;
   }
   .actions {
     display: flex;
@@ -636,8 +769,6 @@
     font-size: 11px;
     color: #8aa4bb;
   }
-  /* "此流程为 ArduPilot 专用"——用警告底色，别让人以为是暂时没数据 */
-  /* 摆到位时变绿——这是「可以按了」的视觉信号，比读度数快 */
   .face.ready {
     background: #12301f;
     border-color: #1f5a35;
@@ -649,16 +780,6 @@
   }
   .face .fd.ok {
     color: #35d07f;
-  }
-  .px4note {
-    padding: 8px 10px;
-    font-size: 11px;
-    line-height: 1.7;
-    color: #d9c08a;
-    background: #241d10;
-    border: 1px solid #4a3a1d;
-    border-radius: 4px;
-    font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
   .tips {
     font-size: 10px;

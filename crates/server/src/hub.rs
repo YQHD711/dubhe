@@ -38,6 +38,44 @@ pub struct RawMsg {
     pub json: Arc<String>,
 }
 
+/// 链路控制命令。
+///
+/// 为什么不是「只发一个 source 字符串」：断开和连接是同一类命令。
+/// 把断开实现成发空串或魔法串，链路循环里就会多出一条只能靠注释解释的分支。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkCmd {
+    /// 换到（或重连）某个端点：tcp:... / serial:... / btle:... / auto
+    Connect(String),
+    /// 主动断开：断开后**不再自动重连**，直到下一条 Connect
+    Disconnect,
+}
+
+/// 链路当前处于哪一步 —— 界面上「连接状态」的唯一真值来源。
+///
+/// 故意把 connecting / connected / disconnected / idle 分开：
+/// connected 只代表字节流通了（串口打开、socket 建好），飞控在不在说话
+/// 要看 hb_age_s。两者混为一谈，正是「看着连着、其实没连上」的来源。
+#[derive(Debug, Clone)]
+struct LinkState {
+    phase: &'static str,
+    endpoint: String,
+    since: Instant,
+    /// 最近一次失败原因（连不上 / 端点解析不了）。成功建链时清空。
+    /// 放在状态里而不是只广播一次：刷新页面的人也要能看到上次为什么失败。
+    error: String,
+}
+
+impl Default for LinkState {
+    fn default() -> Self {
+        Self {
+            phase: "idle",
+            endpoint: String::new(),
+            since: Instant::now(),
+            error: String::new(),
+        }
+    }
+}
+
 pub struct Hub {
     state: Mutex<Aggregator>,
     frames: broadcast::Sender<Arc<Bytes>>,
@@ -55,6 +93,8 @@ pub struct Hub {
     /// 通用命令队列（proto/command.md）
     command_tx: std::sync::Mutex<Option<crate::command_cmd::CommandTx>>,
     manual_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>>,
+    /// 执行器测试（310）的高频通道。与 manual 同理：不排队、满了丢帧。
+    actuator_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>>>,
     /// GUIDED 位置目标队列（"点击飞到此处"）。同样**不排队等 ACK**，理由见 `set_guided`。
     guided_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>>>,
     /// 最后一次识别出的飞控身份（`vehicle.info` 帧）。
@@ -73,9 +113,24 @@ pub struct Hub {
     pub drop_frames: AtomicU64,
     pub clients: AtomicU64,
     no_subscriber_logged: std::sync::atomic::AtomicBool,
-    /// 运行期切换数据源：server 收 "link.connect" -> 投递新 source 字符串 -> gcsd 重建链路。
-    /// 用 mpsc 而不是 watch：切换是有序命令，不需要"最新值覆盖"语义。
-    link_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
+    /// 运行期链路控制：server 收 link.connect / link.disconnect -> 投递命令 -> gcsd 重建/断开链路。
+    /// 用 mpsc 而不是 watch：这些是有序命令，不需要「最新值覆盖」语义。
+    link_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<LinkCmd>>>,
+    /// 链路阶段（idle / connecting / connected / disconnected）。
+    link_state: std::sync::Mutex<LinkState>,
+    /// 最近一次 HEARTBEAT 的时刻。None = 这条链路上还一条心跳都没收到。
+    last_hb: std::sync::Mutex<Option<Instant>>,
+    ///
+    /// RTCM 差分流：NTRIP 客户端 → pump → `GPS_RTCM_DATA`。
+    ///
+    /// 容量小（32 片）是刻意的：RTCM 是可丢的流，积压只会增加延迟。
+    /// 满了就丢并在 `rtcm_dropped` 里计数，让人能看到「链路带宽不够」。
+    rtcm_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::rtk::RtcmPacket>>>,
+    /// 因队列满被丢掉的 RTCM 字节数
+    rtcm_dropped: AtomicU64,
+    /// 自动连接探测的取消开关。新命令一来就置 true，探测立刻收工。
+    /// 没有它，用户点了「断开」要等探测窗口跑完才理人。
+    link_cancel: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
 
 impl Hub {
@@ -94,6 +149,7 @@ impl Hub {
             mission_tx: std::sync::Mutex::new(None),
             command_tx: std::sync::Mutex::new(None),
             manual_tx: std::sync::Mutex::new(None),
+            actuator_tx: std::sync::Mutex::new(None),
             guided_tx: std::sync::Mutex::new(None),
             vehicle_info: std::sync::Mutex::new(None),
             command_seq: AtomicU64::new(1),
@@ -106,21 +162,124 @@ impl Hub {
             clients: AtomicU64::new(0),
             no_subscriber_logged: std::sync::atomic::AtomicBool::new(false),
             link_tx: std::sync::Mutex::new(None),
+            link_state: std::sync::Mutex::new(LinkState::default()),
+            last_hb: std::sync::Mutex::new(None),
+            rtcm_tx: std::sync::Mutex::new(None),
+            rtcm_dropped: AtomicU64::new(0),
+            link_cancel: std::sync::Mutex::new(None),
         })
     }
 
-    /// 由 gcsd 在启动时注入：接收"换数据源"请求。
-    pub fn set_link_sender(&self, tx: tokio::sync::mpsc::Sender<String>) {
+    /// 由 gcsd 在启动时注入：接收链路控制命令。
+    pub fn set_link_sender(&self, tx: tokio::sync::mpsc::Sender<LinkCmd>) {
         *self.link_tx.lock().expect("link_tx poisoned") = Some(tx);
+    }
+
+    fn send_link_cmd(&self, cmd: LinkCmd) -> Result<(), &'static str> {
+        let guard = self.link_tx.lock().expect("link_tx poisoned");
+        match guard.as_ref() {
+            Some(tx) => tx.try_send(cmd).map_err(|_| "busy"),
+            None => return Err("not_switchable"),
+        }?;
+        // 新命令 = 当前正在跑的自动探测作废。置 true 后探测会立刻返回，
+        // 主循环随即处理这条命令（而不是等它把十几个端点试完）。
+        if let Some(c) = self.link_cancel.lock().expect("link_cancel poisoned").as_ref() {
+            let _ = c.send(true);
+        }
+        Ok(())
+    }
+
+    /// 由 gcsd 注入：自动探测的取消开关。
+    pub fn set_link_canceller(&self, tx: tokio::sync::watch::Sender<bool>) {
+        *self.link_cancel.lock().expect("link_cancel poisoned") = Some(tx);
     }
 
     /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式 / 合成源）。
     pub fn switch_link(&self, source: String) -> Result<(), &'static str> {
-        let guard = self.link_tx.lock().expect("link_tx poisoned");
-        match guard.as_ref() {
-            Some(tx) => tx.try_send(source).map_err(|_| "busy"),
-            None => Err("not_switchable"),
+        self.send_link_cmd(LinkCmd::Connect(source))
+    }
+
+    /// 主动断开链路（断开后不自动重连）。
+    pub fn disconnect_link(&self) -> Result<(), &'static str> {
+        self.send_link_cmd(LinkCmd::Disconnect)
+    }
+
+    /// 记录链路阶段。阶段变化时立刻广播一帧，用户点了「连接」不用等下一个心跳周期。
+    pub fn set_link_phase(&self, phase: &'static str, endpoint: &str) {
+        let changed = {
+            let mut st = self.link_state.lock().expect("link_state poisoned");
+            let changed = st.phase != phase || st.endpoint != endpoint;
+            if changed {
+                st.phase = phase;
+                st.endpoint = endpoint.to_string();
+                st.since = Instant::now();
+                // 连上了就说明上次的错误不再是现状
+                if phase == "connected" {
+                    st.error.clear();
+                }
+            }
+            changed
+        };
+        // 重新建链时把心跳年龄清掉：否则新链路会被旧心跳「照亮」成 vehicle=true
+        if changed && phase != "connected" {
+            *self.last_hb.lock().expect("last_hb poisoned") = None;
         }
+        if changed {
+            self.broadcast_control(self.link_status_json().to_string());
+            // 老帧也照发：`status` 是 proto/frames.md §2.1 的既有契约，
+            // 前端的数据源判定（live / replay）读的是它。新增 link.status
+            // 是叠加，不是替换。
+            let legacy = match phase {
+                "connected" => "connected",
+                "connecting" => "connecting",
+                _ => "disconnected",
+            };
+            self.broadcast_control(
+                serde_json::json!({"type":"status","link":legacy,"endpoint":endpoint})
+                    .to_string(),
+            );
+        }
+    }
+
+    /// 记录一次失败原因。阶段不变也广播：用户刚点了「连接」，
+    /// 界面要尽快看到「为什么没连上」，而不是等下一个 1 Hz 心跳。
+    pub fn set_link_error(&self, msg: &str) {
+        {
+            let mut st = self.link_state.lock().expect("link_state poisoned");
+            st.error = msg.to_string();
+        }
+        self.broadcast_control(self.link_status_json().to_string());
+    }
+
+    /// 收到一条 HEARTBEAT。
+    pub fn note_heartbeat(&self) {
+        *self.last_hb.lock().expect("last_hb poisoned") = Some(Instant::now());
+    }
+
+    /// 距上一条心跳的秒数。None = 这条链路还没收到心跳。
+    pub fn heartbeat_age_s(&self) -> Option<f64> {
+        self.last_hb
+            .lock()
+            .expect("last_hb poisoned")
+            .map(|t| t.elapsed().as_secs_f64())
+    }
+
+    /// link.status 控制帧：阶段 + 端点 + 心跳年龄。
+    ///
+    /// vehicle 是派生量而不是独立状态：3 秒内有心跳就算飞控在线。
+    /// 单独维护一个 bool 迟早会和 hb_age 不一致。
+    pub fn link_status_json(&self) -> serde_json::Value {
+        let st = self.link_state.lock().expect("link_state poisoned").clone();
+        let hb = self.heartbeat_age_s();
+        serde_json::json!({
+            "type": "link.status",
+            "phase": st.phase,
+            "endpoint": st.endpoint,
+            "since_s": st.since.elapsed().as_secs_f64(),
+            "hb_age_s": hb,
+            "vehicle": hb.map(|a| a < 3.0).unwrap_or(false),
+            "error": st.error,
+        })
     }
 
     pub fn uptime_s(&self) -> f64 {
@@ -201,6 +360,52 @@ impl Hub {
     /// 塞进命令队列会把队列打满，导致用户的解锁/切模式命令全被拒。
     pub fn set_manual(&self, tx: tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>) {
         *self.manual_tx.lock().expect("manual_tx lock") = Some(tx);
+    }
+
+    /// 注入执行器测试通道（由 gcsd 的链路任务设置）。
+    /// 由 gcsd 在每条链路建立时注入 RTCM 通道。
+    pub fn set_rtcm(&self, tx: tokio::sync::mpsc::Sender<crate::rtk::RtcmPacket>) {
+        *self.rtcm_tx.lock().expect("rtcm_tx lock") = Some(tx);
+    }
+
+    /// 投一片（已按 QGC 规则分好片的）RTCM 给链路。
+    /// `Err` = 当前没有链路，或通道满（满了会记一次丢弃字节数）。
+    pub fn submit_rtcm(&self, packet: crate::rtk::RtcmPacket) -> Result<(), ()> {
+        let n = packet.data.len() as u64;
+        let tx = self.rtcm_tx.lock().expect("rtcm_tx lock").clone();
+        match tx {
+            Some(tx) => match tx.try_send(packet) {
+                Ok(()) => Ok(()),
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    self.rtcm_dropped.fetch_add(n, Ordering::Relaxed);
+                    Err(())
+                }
+                Err(_) => Err(()),
+            },
+            None => Err(()),
+        }
+    }
+
+    pub fn note_rtcm_drop(&self, n: u64) {
+        self.rtcm_dropped.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub fn rtcm_dropped_bytes(&self) -> u64 {
+        self.rtcm_dropped.load(Ordering::Relaxed)
+    }
+
+    pub fn set_actuator(&self, tx: tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>) {
+        *self.actuator_tx.lock().expect("actuator_tx lock") = Some(tx);
+    }
+
+    /// 提交一帧执行器测试。**不排队**：滑块按住时 10 Hz 重发，丢一帧无所谓。
+    pub fn submit_actuator(&self, test: crate::actuator_cmd::ActuatorTest) -> Result<(), String> {
+        let tx = self.actuator_tx.lock().expect("actuator_tx lock").clone();
+        let Some(tx) = tx else {
+            return Err("not_supported".into());
+        };
+        let _ = tx.try_send(test);
+        Ok(())
     }
 
     /// 提交一帧手动控制。**不排队**：满了就丢当前帧（下一帧 50 ms 后就来）。
@@ -335,10 +540,7 @@ impl Hub {
     pub fn publish_raw(&self, header: &mav_core::mavlink::MavHeader, msg: &mav_core::MavMessage) {
         // 先处理 STATUSTEXT：它的广播与 raw 订阅无关，必须在 early-return 之前。
         if let mav_core::MavMessage::STATUSTEXT(d) = msg {
-            let t = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|x| x.as_secs_f64())
-                .unwrap_or(0.0);
+            let t = now_unix();
             // severities 0..7，见 MAV_SEVERITY；未知值原样带出去让前端自己决定怎么染色。
             let text = d
                 .text
@@ -355,6 +557,78 @@ impl Hub {
                 "t": t,
             });
             self.broadcast_control(frame.to_string());
+        }
+
+        //
+        // ## 校准相关的入站消息
+        //
+        // 三样东西，都是**飞控主动说**的，地面站等不到就只能瞎猜：
+        //
+        //   1. COMMAND_LONG(42429)  ArduPilot 六面加速度计：飞控**反过来**告诉地面站
+        //      「我现在要你摆第 N 面」。QGC 就是靠这条（APMSensorsComponentController
+        //      ::_handleCmdLongAccelcalVehiclePos）。没有它，六面引导只能靠猜日志。
+        //   2. MAG_CAL_PROGRESS  ArduPilot 罗盘校准的进度（MAG_CAL_START 之后才有）。
+        //   3. MAG_CAL_REPORT    每个罗盘的最终结果（cal_status + fitness）。
+        //
+        // 这三条和 STATUSTEXT 一样**不看 raw 订阅**：它们是引导流程的输入。
+        match msg {
+            // 只转发校准引导真正需要的那一条命令。
+            //
+            // 飞控也会用 COMMAND_LONG 发别的东西（请求数据流、请求消息），
+            // 全量转发等于给每个浏览器都灌一份无用的帧。
+            //
+            // 42429 = ACCELCAL_VEHICLE_POS：ArduPilot 用它告诉地面站
+            // 「现在请摆第 N 面」，是六面引导的唯一可靠来源。
+            //
+            // 用 match guard 而不是在分支里 return —— return 会连下面的 raw
+            // 订阅广播一起跳过，raw 面板就再也看不到 COMMAND_LONG 了。
+            mav_core::MavMessage::COMMAND_LONG(d) if (d.command as u16) == 42429 => {
+                let t = now_unix();
+                let frame = serde_json::json!({
+                    "type": "command.long",
+                    "command": d.command as u16,
+                    "param1": d.param1,
+                    "param2": d.param2,
+                    "param3": d.param3,
+                    "param4": d.param4,
+                    "param5": d.param5,
+                    "param6": d.param6,
+                    "param7": d.param7,
+                    "sysid": header.system_id.min(255),
+                    "compid": header.component_id,
+                    "t": t,
+                });
+                self.broadcast_control(frame.to_string());
+            }
+            mav_core::MavMessage::MAG_CAL_PROGRESS(d) => {
+                let t = now_unix();
+                let frame = serde_json::json!({
+                    "type": "magcal.progress",
+                    "compass_id": d.compass_id,
+                    "cal_mask": d.cal_mask,
+                    "completion_pct": d.completion_pct,
+                    "cal_status": d.cal_status as u8,
+                    "t": t,
+                });
+                self.broadcast_control(frame.to_string());
+            }
+            mav_core::MavMessage::MAG_CAL_REPORT(d) => {
+                let t = now_unix();
+                let frame = serde_json::json!({
+                    "type": "magcal.report",
+                    "compass_id": d.compass_id,
+                    "cal_mask": d.cal_mask,
+                    "cal_status": d.cal_status as u8,
+                    "fitness": d.fitness,
+                    "ofs_x": d.ofs_x,
+                    "ofs_y": d.ofs_y,
+                    "ofs_z": d.ofs_z,
+                    "autosaved": d.autosaved,
+                    "t": t,
+                });
+                self.broadcast_control(frame.to_string());
+            }
+            _ => {}
         }
 
         if self.raw.receiver_count() == 0 {
@@ -454,4 +728,13 @@ impl Hub {
             })
             .collect()
     }
+}
+
+/// Unix 秒（带小数）。控制帧的时间戳统一用它，避免每处各写一遍
+/// SystemTime -> f64 的咒语（写多了必然有人写成毫秒）。
+fn now_unix() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|x| x.as_secs_f64())
+        .unwrap_or(0.0)
 }

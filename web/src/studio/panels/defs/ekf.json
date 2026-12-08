@@ -18,7 +18,7 @@
           "type": "number",
           "min": 0,
           "max": 2,
-          "help": "主 EKF 实例（0=第一个 1=第二个 2=第三个）；pdef 只给了 Range 0-2，所以用 number 不是 enum"
+          "help": "主 EKF 实例：0 = 第一个，1 = 第二个，2 = 第三个"
         },
         {
           "param": "EK3_IMU_MASK",
@@ -165,7 +165,7 @@
         },
         {
           "param": "EKF2_HGT_REF",
-          "type": "number",
+          "type": "enum",
           "help": "高度参考：气压 / 测距 / GPS / 视觉，按编号选"
         },
         {
@@ -175,7 +175,7 @@
         },
         {
           "param": "EKF2_MAG_TYPE",
-          "type": "number",
+          "type": "enum",
           "help": "罗盘融合方式，按编号选"
         }
       ]

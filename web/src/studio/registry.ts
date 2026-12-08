@@ -21,7 +21,6 @@ import ParamBackupPanel from './panels/ParamBackupPanel.svelte';
 import ActionsPanel from './panels/ActionsPanel.svelte';
 import StatusPanel from './panels/StatusPanel.svelte';
 import RcPanel from './panels/RcPanel.svelte';
-import MotorTestPanel from './panels/MotorTestPanel.svelte';
 import PidPanel from './panels/PidPanel.svelte';
 import CalibPanel from './panels/CalibPanel.svelte';
 import FencePanel from './panels/FencePanel.svelte';
@@ -29,11 +28,13 @@ import CameraPanel from './panels/CameraPanel.svelte';
 import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
 import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
+import AirframePanel from './panels/AirframePanel.svelte';
 import PreflightPanel from './panels/PreflightPanel.svelte';
 import AccelCalibPanel from './panels/AccelCalibPanel.svelte';
 import CompassCalibPanel from './panels/CompassCalibPanel.svelte';
 import JoystickPanel from './panels/JoystickPanel.svelte';
 import StreamRatesPanel from './panels/StreamRatesPanel.svelte';
+import RtkPanel from './panels/RtkPanel.svelte';
 import SpectrumPanel from './panels/SpectrumPanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
@@ -111,7 +112,24 @@ export const PANEL_ALIASES: Record<string, string> = {
   // 2026-12：`def-tuning` 与 `pid` 完全重复（都是 ATC_RAT_* 的 P/I/D），
   // 而且更弱（没有 FF/FLTD、没有分层、没有滑块、值带浮点噪声）。
   // 调参统一到 `pid`，旧存档里的 `def-tuning` 自动归并过去。
-  'def-tuning': 'pid'
+  'def-tuning': 'pid',
+  // 2026-12：罗盘 / 空速计 / 电池监控三块声明式面板并入「传感器校准」。
+  // 校准与配置是同一件事的两半（校完还要改安装朝向、偏角、分压比），
+  // 分成独立面板的结果是用户在两个面板之间来回切。
+  //
+  // 旧存档里仍是旧的 type，靠这三条别名接住 —— 面板头部会提示「已合并」。
+  // 一处面板里出现两次 calib 也无害（各自独立实例），但下面 panelMigration.ts
+  // 会在加载时把多出来的那几块换成别的面板，避免重复。
+  'def-compass': 'calib',
+  'def-airspeed': 'calib',
+  'def-battery': 'calib',
+  // 2026-12：`def-motor-test` 与 `motortest` 重复，删掉声明式那一个
+  'def-motor-test': 'motortest',
+  // 2026-12：通用「面板（可选定义）」删除——每份定义都已注册成独立面板类型，
+  // 这个入口只会让人挑到重复项。旧布局兜到参数面板。
+  panel: 'params',
+  // 2026-12：电机测试并入执行器页面
+  motortest: 'actuators'
 };
 
 export const PANELS: readonly PanelSpec[] = [
@@ -122,7 +140,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: HudPanel,
     highFrequency: true,
     group: '飞行操作',
-    description: '地平仪 / 航向带 / 速度高度带，Canvas2D 自绘'
+    description: '地平仪、航向带、速度与高度：一屏看姿态与飞行状态'
   },
   {
     type: 'camera',
@@ -131,7 +149,16 @@ export const PANELS: readonly PanelSpec[] = [
     component: CameraPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
-    description: '触发拍照 + 云台指向（MAVLINK_TARGETING）；配置项只读'
+    description: '按角度控制云台并触发拍照；相机参数只读，避免误改'
+  },
+  {
+    type: 'rtk',
+    title: 'RTK 差分',
+    defaultConfig: {},
+    component: RtkPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '规划与导航',
+    description: 'NTRIP 客户端：拉取 RTCM 差分并注入飞控；显示固定解/浮点解、基线与精度'
   },
   {
     type: 'fence',
@@ -140,7 +167,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: FencePanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
-    description: 'FENCE_ENABLE/TYPE/ACTION/RADIUS/ALT_MAX/MARGIN（圆形+高度，不含多边形）'
+    description: '围栏开关、形状、越界动作、半径与最大高度'
   },
   {
     type: 'accelcal',
@@ -149,7 +176,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: AccelCalibPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '传感器与执行器',
-    description: '六面引导 + 立方体姿态可视化；从 STATUSTEXT 解析飞控当前要求'
+    description: '逐面引导加速度计校准：立方体显示当前姿态，飞控点名哪一面就摆哪一面'
   },
   {
     type: 'compasscal',
@@ -158,7 +185,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: CompassCalibPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '传感器与执行器',
-    description: '半球轨迹图 + 8 卦限覆盖率；STATUSTEXT 解析飞控阶段'
+    description: '罗盘校准引导：半球轨迹与方向覆盖度，并显示飞控报的进度'
   },
   {
     type: 'calib',
@@ -167,7 +194,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: CalibPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
-    description: '加速度计/罗盘/水平：显示是否已校准 + 触发；物理步骤必须人做'
+    description: '传感器校准与参数一体化：安装方向、加速度计、罗盘、水平、陀螺、空速计、电池'
   },
   {
     type: 'spectrum',
@@ -176,7 +203,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: SpectrumPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '调校',
-    description: 'RAW_IMU 拉到 200 Hz 做 FFT；区分「P 太高」与「机架共振」'
+    description: '振动频谱分析：区分「增益过高」与「机架共振」'
   },
   {
     type: 'streamrates',
@@ -185,7 +212,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: StreamRatesPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '调校',
-    description: 'SRx_* 目标值与实际 RX 帧率并排；调高后能立刻看出链路有没有打满'
+    description: '消息频率：请求的频率与实际收到的频率并排，一眼看出链路是否打满'
   },
   {
     type: 'pid',
@@ -194,7 +221,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PidPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '调校',
-    description: 'Roll/Pitch/Yaw 的 P/I/D/FF/滤波，滑块范围取自 pdef，松手才写入'
+    description: '姿态环增益：横滚/俯仰/偏航的 P、I、D、前馈与滤波，拖完才写入飞控'
   },
   {
     type: 'rc',
@@ -203,7 +230,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: RcPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
-    description: 'RC1..8 实时 PWM 与中位偏移（订阅 RC_CHANNELS，不占遥测契约）'
+    description: '遥控通道实时值：8 个通道的脉宽与中位偏移'
   },
   {
     type: 'joystick',
@@ -213,26 +240,31 @@ export const PANELS: readonly PanelSpec[] = [
     // 不是 highFrequency：面板不上报 fps，标 true 会让标题栏一直显示 —
     highFrequency: false,
     group: '飞行操作',
-    description: '双摇杆（油门/偏航 + 俯仰/横滚）→ MANUAL_CONTROL；未解锁时禁用'
+    description: '虚拟摇杆：用鼠标或触摸操纵飞机；未解锁时不可用'
+  },
+  {
+    type: 'airframe',
+    title: '机架',
+    defaultConfig: {},
+    component: AirframePanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '传感器与执行器',
+    description: '选择机架类型与布局：ArduPilot 用 FRAME_CLASS + FRAME_TYPE，PX4 用 SYS_AUTOSTART；右侧示意图按当前值画出电机排布'
   },
   {
     type: 'actuators',
-    title: '执行器',
+    // 电机测试已并入这里（见下方 motortest 的注释）：装机时先分配功能、
+    // 再逐个转电机确认编号与转向、再校舵盘，三件事本来就是一串动作。
+    title: '执行器（电机 / 舵机）',
     defaultConfig: {},
     component: ActuatorsPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
-    description: 'SERVO1..32 + Relay 一起测；DO_SET_SERVO / DO_SET_RELAY'
+    description: '电机与舵机在同一页：分配输出功能、按编号或顺序转电机、校舵盘与继电器'
   },
-  {
-    type: 'motortest',
-    title: '电机测试',
-    defaultConfig: {},
-    component: MotorTestPanel as unknown as Component<PanelProps>,
-    highFrequency: false,
-    group: '传感器与执行器',
-    description: 'A/B/C/D 单电机与顺序测试（DO_MOTOR_TEST，需勾选"桨已拆除"）'
-  },
+  // `motortest` 已并入 `actuators`：电机测试只是执行器页面里的一块，
+  // 单独一页会让「通道分配 → 转电机确认 → 校舵盘」这条装机顺序被切碎。
+  // 旧布局由 PANEL_ALIASES 接到 actuators，panelMigration 会把整块换掉。
   {
     type: 'status',
     title: '状态总览',
@@ -241,7 +273,7 @@ export const PANELS: readonly PanelSpec[] = [
     // 5 Hz 轮询 + 阈值判定，低频
     highFrequency: false,
     group: '飞行操作',
-    description: '链路/电池/GPS/EKF/振动/导航/环境 七组健康度，超阈值变黄变红'
+    description: '整机健康度：链路、电池、GPS、EKF、振动、导航、环境，超出范围会变色'
   },
   {
     type: 'messages',
@@ -250,7 +282,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: MessagesPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '数据与日志',
-    description: 'STATUSTEXT（解锁失败/EKF 异常/模式切换）；不需要订阅 raw 就能收到'
+    description: '飞控消息：解锁失败、EKF 异常、模式切换等，按严重程度着色'
   },
   {
     type: 'preflight',
@@ -259,7 +291,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PreflightPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '飞行操作',
-    description: '9 项自动检查 + 飞控自己报的 PreArm 原因（两张对照）'
+    description: '起飞前检查：自动检查 9 项，并与飞控自己报的拒绝解锁原因对照'
   },
   {
     type: 'wizard',
@@ -268,7 +300,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: WizardPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '参数与机型配置',
-    description: '六项装机前检查（机架/加速度计/罗盘/失效保护/飞行模式/围栏），判断依据是真实参数'
+    description: '装机向导：机架、加速度计、罗盘、失效保护、飞行模式、围栏，逐项检查是否配好'
   },
   {
     type: 'actions',
@@ -279,7 +311,7 @@ export const PANELS: readonly PanelSpec[] = [
     // 按钮 + 5 Hz 状态，低频
     highFrequency: false,
     group: '飞行操作',
-    description: '飞行模式切换 / 解锁上锁 / 起飞降落返航 / 开始任务（走服务端白名单）'
+    description: '常用动作：切模式、解锁上锁、起飞降落返航、开始任务'
   },
   {
     type: 'map',
@@ -288,7 +320,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: MapPanel,
     highFrequency: true,
     group: '规划与导航',
-    description: '瓦片地图 + 飞机 + 轨迹 + 航点；坐标系按 provider 表处理'
+    description: '地图：飞机位置、飞行轨迹、航点与家点'
   },
   {
     type: 'plot',
@@ -317,7 +349,7 @@ export const PANELS: readonly PanelSpec[] = [
     // 低频（限流 ≤50 Hz，默认 20）：允许走 Svelte 响应式，但列表必须虚拟化
     highFrequency: false,
     group: '数据与日志',
-    description: '原始 MAVLink 消息流：原始单位、可暂停、可过滤'
+    description: '原始消息流：逐条查看飞控发出的数据，可暂停与过滤'
   },
   {
     type: 'backup',
@@ -326,7 +358,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: ParamBackupPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '参数与机型配置',
-    description: '导出/导入全量参数：先预览差异，再串行逐条写入'
+    description: '参数备份：导出/导入整套参数，写入前先看差异'
   },
   {
     type: 'log',
@@ -336,22 +368,15 @@ export const PANELS: readonly PanelSpec[] = [
     // 打开一次 3.7 MB 日志只解析 38 ms，之后是静态数据，低频
     highFrequency: false,
     group: '数据与日志',
-    description: 'DataFlash 日志：文件列表 / 消息类型 / 字段曲线（缩放平移）'
+    description: '日志分析：打开 .bin/.tlog 记录，按消息类型画曲线'
   },
   // ---- 声明式面板：每份 defs/*.json 提升成一个独立面板类型 ----
   // 好处是面板栏里能直接看到「失效保护」「电池监控」这类名字，
   // 而不是先加一个"面板"再在它的下拉里找 —— 后者没人找得到。
   // 全部共用一个渲染器（PanelEditor），差异只在 JSON。
-  {
-    type: 'def-battery',
-    title: '电池监控',
-    defaultConfig: { def: 'battery' },
-    // 全部走同一个声明式渲染器：差异只在 defs/battery.json
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    description: '声明式面板：battery（defs/battery.json）'
-  },
+  // `def-battery` 已并入「传感器校准」：电池电压/电流传感器的分压比与容量
+  // 和「有没有校准」放在同一行，才符合装机的顺序。定义仍在 defs/battery.json，
+  // 由 calib 的「电池传感器」项内嵌渲染。
   {
     type: 'def-flight-modes',
     title: '飞行模式',
@@ -360,7 +385,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: '声明式面板：flight-modes（defs/flight-modes.json）'
+    description: '六档飞行模式的映射与简单/超级简单模式'
   },
   {
     type: 'def-failsafe',
@@ -370,7 +395,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: '声明式面板：failsafe（defs/failsafe.json）'
+    description: '失控保护：遥控丢失、地面站丢失、电池低、地理围栏触发后的动作'
   },
   {
     type: 'def-rc-input',
@@ -380,18 +405,13 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: '声明式面板：rc-input（defs/rc-input.json）'
+    description: '遥控通道映射与行程校准（横滚/俯仰/油门/偏航与开关）'
   },
-  {
-    type: 'def-compass',
-    title: '罗盘',
-    defaultConfig: { def: 'compass' },
-    // 全部走同一个声明式渲染器：差异只在 defs/compass.json
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    description: '声明式面板：compass（defs/compass.json）'
-  },
+  // `def-compass` 已合并进「传感器校准」（calib）：
+  // 校准与配置是同一件事的两半 —— 校完还要改安装朝向/偏角/融合开关。
+  // 分成两个面板的结果是用户来回切，而且「校准」那个面板里看不到参数、
+  // 「罗盘」那个面板里看不到校准状态。现在 calib 里每项自带「配置参数」展开，
+  // 仍复用同一个声明式渲染器（defs/compass.json）。
   {
     type: 'def-fence',
     title: '围栏（参数）',
@@ -399,31 +419,16 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'FENCE_* 参数 + 按位依赖校验（半径需要 bit0、高度需要 bit2）'
+    description: '围栏参数：形状开关、越界动作、半径与高度，配置矛盾时写入前会拦下'
   },
-  {
-    type: 'def-airspeed',
-    title: '空速计',
-    defaultConfig: { def: 'airspeed' },
-    // 全部走同一个声明式渲染器：差异只在 defs/airspeed.json
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    description: '声明式面板：airspeed（defs/airspeed.json）'
-  },
+  // `def-airspeed` 同样并入「传感器校准」：空速计的校准与 ARSPD_* 参数
+  // 在同一行展开，不用再开第二个面板对着看。
   // `def-tuning` 已删除：它与 `pid` 面板完全重复（都是 ATC_RAT_* 的 P/I/D），
   // 而且更弱——没有 FF/FLTD、没有按控制环分层、没有滑块、值还带浮点噪声
   // （`0.10499999672`）。调参只留 `pid` 一个入口，避免「两个地方都能改同一批参数」。
-  {
-    type: 'def-motor-test',
-    title: '电机测试(DSL)',
-    defaultConfig: { def: 'motor-test' },
-    // 全部走同一个声明式渲染器：差异只在 defs/motor-test.json
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    description: '声明式面板：motor-test（defs/motor-test.json）'
-  },
+  // `def-motor-test` 已删除：它发的就是一条 DO_MOTOR_TEST，而 `motortest`
+  // （MotorTestPanel）把同一件事做得更全（强制勾选「桨已拆除」、单电机/顺序测试、
+  // 逐个电机确认转向）。两个入口干同一件事，用户只会困惑该点哪个。
   {
     type: 'def-serial',
     title: '串口与协议',
@@ -431,16 +436,18 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'SERIAL0..6 的协议与波特率（改协议会断连，面板里有警告）'
+    description: '串口与协议：每个端口的用途与波特率；改协议会断开当前连接'
   },
   {
     type: 'def-stream-rates',
-    title: '消息流速率',
+    // 名字与 `streamrates`（流速率：目标/实际）区分开：那一个看实测 Hz，
+    // 这一个写参数。ArduPilot 4.6+ 已移除 SRn_*，所以标题里点明是 PX4 那套。
+    title: '消息速率（参数）',
     defaultConfig: { def: 'stream-rates' },
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'SR0/SR1 的各类消息频率（Hz），调太高会堵链路'
+    description: '用参数设定各链路的消息频率（PX4 的 STREAM_* / MAV_n_RATE）'
   },
   {
     type: 'def-logging',
@@ -449,7 +456,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'LOG_* 后端/位掩码/缓冲'
+    description: '机载日志：存到 SD 卡还是串口、记录哪些内容、缓冲区大小'
   },
   {
     type: 'def-ekf',
@@ -458,7 +465,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'EK3 核心开关 / 数据源 / GPS 置信 / 误差门限 / 航向（常用 23 项，完整 87 项去参数面板搜）'
+    description: 'EKF 状态估计：核心开关、位置与高度来源、GPS 置信、误差门限、航向融合'
   },
   {
     type: 'def-notify',
@@ -467,7 +474,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'NTF_* LED 与蜂鸣器配置；多数机型没有这些硬件'
+    description: 'LED 与蜂鸣器提示：哪些事件发声/亮灯；多数机型没有这些硬件'
   },
   {
     type: 'def-attitude',
@@ -476,7 +483,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'ATC_ANG_* 角度环增益；内环速率环在「PID 调参」面板'
+    description: '角度环增益（外环）；速率环请到「PID 调参」'
   },
   {
     type: 'def-rtl',
@@ -485,7 +492,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'RTL_* 高度/路径/速度；单位是厘米不是米'
+    description: '返航高度、路径类型与速度（高度单位是厘米）'
   },
   {
     type: 'def-motor',
@@ -494,7 +501,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'MOT_* PWM 行程/转速门限/推力曲线；改前必须拆桨'
+    description: '电机输出：PWM 行程、起转门限、推力曲线；改前必须拆桨'
   },
   {
     type: 'def-land',
@@ -503,20 +510,18 @@ export const PANELS: readonly PanelSpec[] = [
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: 'LAND_* 下降速度与低空切换高度（单位 cm / cm·s⁻¹）'
+    description: '降落速度与低空切换高度（cm / cm·s⁻¹）'
   },
-  {
-    type: 'panel',
-    title: '面板（可选定义）',
-    // 保留这个通用入口：放了所有定义的下拉，方便临时切换
-    defaultConfig: { def: 'battery' },
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    // TODO(阶段 3): 电机测试面板不在 DSL 里做——它需要 COMMAND_LONG 这类控制动作，
-    // 现在做只会得到一个点了没反应的假按钮。等控制通道就绪再加。
-    description: '声明式参数面板：电池/飞行模式/失效保护/遥控/罗盘/空速计/调参（阶段 2 可写）'
-  },
+  // 通用 `panel`（面板（可选定义））已删除。
+  //
+  // 它的用途是「面板内部再选一份定义」，但每份 defs 早就各自注册成独立面板类型了
+  // （面板栏里直接按名字挑），所以这个入口只剩两个坏处：
+  //   1. 面板栏里多一个说不清是什么的条目；
+  //   2. 下拉里能挑到已经被合并走的定义（罗盘/空速/电池/电机测试），
+  //      正是这轮合并要消掉的重复。
+  //
+  // 旧布局里的 `panel` 由 PANEL_ALIASES 兜到 `params`（参数面板能看能改所有参数），
+  // 并由 panelMigration 换成正式类型。
   {
     type: 'scene3d',
     title: '3D 场景',
@@ -524,7 +529,7 @@ export const PANELS: readonly PanelSpec[] = [
     component: Scene3DPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '规划与导航',
-    description: 'ENU 三维视图：飞机姿态/轨迹/航点/地面网格'
+    description: '三维视图：飞机姿态、轨迹与航点'
   },
   {
     type: 'params',
@@ -536,7 +541,7 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '参数与机型配置',
     // 等于「全部参数」面板：不需要单独的配置面板，全量列表 + 搜索就是它
-    description: '全部参数（等同于参数面板）：虚拟滚动、服务端搜索、分组'
+    description: '全量参数表：按名称搜索，可查看与修改飞控的每一个参数'
   },
   {
     type: 'table',
@@ -550,7 +555,7 @@ export const PANELS: readonly PanelSpec[] = [
     // 5 Hz 的纯文本面板，允许走响应式（与 PITFALLS F2 不冲突：低频）
     highFrequency: false,
     group: '数据与日志',
-    description: '字段表（5 Hz）'
+    description: '实时数值表：所有遥测字段的当前值'
   }
 ];
 

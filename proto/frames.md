@@ -80,6 +80,27 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
   "endpoint": "tcp:127.0.0.1:5760", "mavlink_version": 2, "sysid": 1, "compid": 1 }
 ```
 
+#### `link.status`（1 Hz 常推 + 阶段变化时立即发）
+```json
+{ "type": "link.status", "phase": "connected", "endpoint": "serial:COM14:115200",
+  "since_s": 12.3, "hb_age_s": 0.4, "vehicle": true, "error": "" }
+```
+
+这是**界面「连接状态」的唯一真值**，与上面的 `status` 并存：
+
+| 字段 | 含义 |
+|---|---|
+| `phase` | `idle`（用户断开或还没连）/ `connecting` / `connected`（字节流通了）/ `disconnected`（掉线，退避重连中） |
+| `endpoint` | 当前端点；`auto` 会展开成真正连上的那个 |
+| `since_s` | 进入当前阶段多久 |
+| `hb_age_s` | 距上一条 HEARTBEAT 的秒数；`null` = 这条链路一条心跳都没收到 |
+| `vehicle` | `hb_age_s < 3` 的派生量（后端算，前端不重复算） |
+| `error` | 最近一次失败原因，建链成功后清空；放进状态而不是只发一次，刷新页面也能看到 |
+
+**为什么必须和 `status` 分开**：`connected` 只说明字节流通了——串口可以打开在一个
+什么都没接的 COM 口上，TCP 可以连上一个哑巴端口。飞控在不在说话只能看 `hb_age_s`。
+现场「界面显示已连接、其实飞机没连上」几乎都是把这两件事混成了一件事。
+
 #### `stats`（1 Hz）
 ```json
 { "type": "stats", "rx_msgs": 1234, "rx_bytes": 45678, "drop_frames": 0,
@@ -124,13 +145,78 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 { "type": "link.connect", "source": "tcp:192.168.1.10:5760" }
 ```
 客户端请求把后端接到另一个数据源。服务端**先回一帧 `link.switching`**（表示已接受、正在切），
-成功与否随后体现在 `status` 帧的 `link` 字段上。
+成功与否随后体现在 `link.status` 帧上（见 §2.3）。
+
+`source` 支持的写法：
+
+| 写法 | 含义 |
+|---|---|
+| `tcp:HOST:PORT` | 主动连（SITL 5760 / MAVProxy 5763 / 本机转发） |
+| `udpin:HOST:PORT` | 监听，等飞控先发包（QGC 约定 14550） |
+| `udpout:HOST:PORT` | 主动发 |
+| `serial:PORT:BAUD` | 串口；Windows 蓝牙 SPP 配对后也是一个 COM 口 |
+| `btle:NAME` | 低功耗蓝牙透传（Nordic NUS / HM-10），NAME 是广播名或 BD 地址 |
+| `auto` | 自动连接：见下方说明 |
+
+`auto` 是**一条命令而不是一种端点**：后端探测到具体端点后会写回状态，
+`link.status.endpoint` 显示的就是真正连上的那个（例如 `serial:COM14:115200`）。
+
+自动连接的探测规则（对齐 Mission Planner 的 AutoConnect，但并发执行）：
+
+1. `data/last-link.txt` 里记的**上次成功端点**优先试（成功建链时写入）——
+   现场重启地面站十次，九次连的还是同一个口，直接去试比探测表快两个数量级；
+2. 其余候选**分组并发**：TCP `5760/5763/5762`、每个串口的 `115200`、`57600`、
+   `UDP 14550`、其它串口。同一串口的两个波特率必须**同组串行**——
+   Windows 串口是独占的，并发打开同一个口第二个必然失败；
+3. 命中判据是**真的收到 MAVLink 起始符** `0xFD`/`0xFE`，不是「端口能打开」：
+   串口永远能打开，波特率不对只是收到乱码；
+4. 命中后**其余探测立刻取消**（future 被 drop，串口句柄与 UDP 端口当场释放），
+   否则自动连上之后 `14550` 会被自己占着，用户再手动连 UDP 就是 `os error 10048`；
+5. 探测期间收到任何 `link.connect` / `link.disconnect` 都立刻打断当前探测。
+
+实测（本机 8 个 COM 口，其中 7 个是虚拟串口）：串行探测 6 秒、且串口 `open`
+阻塞在 async 上下文时退化到 23 秒；改成 blocking 线程池 + 分组并发后 **20 毫秒**。
 
 失败时回：
 ```json
 { "type": "link.error", "code": "bad_endpoint", "message": "..." }
 ```
-`code` 有两种：`bad_endpoint`（端点格式不对）与 `bad_request`（缺 `source` 字段）。
+`code` 有四种：`bad_endpoint`（端点格式不对）、`bad_request`（缺 `source`）、
+`busy`（上一条链路命令还没处理完）、`not_switchable`（回放 / 合成源）。
+
+#### `link.disconnect` —— 主动断开
+```json
+{ "type": "link.disconnect" }
+```
+断开当前链路，并且**不再自动重连**，直到下一条 `link.connect`。
+这一点与「掉线」不同：掉线后后端仍按退避重连。服务端回广播帧 `link.disconnected`。
+
+#### `link.status` —— 查询链路状态
+```json
+{ "type": "link.status" }
+```
+服务端回一帧 `link.status`（见 §2.3）。页面刚连上时问一次，之后靠推送。
+
+#### `bt.scan` —— 扫 BLE 设备
+```json
+{ "type": "bt.scan", "secs": 3 }
+```
+3 秒左右后广播 `bt.devices`：
+```json
+{ "type": "bt.devices", "devices": [{ "name": "SpeedyBee", "addr": "AA:BB:CC:DD:EE:FF", "rssi": -62 }] }
+```
+没有蓝牙适配器时回 `{ "type": "bt.error", "code": "ble", "message": "..." }`。
+
+#### `serial.list` —— 枚举本机串口
+```json
+{ "type": "serial.list" }
+```
+回：
+```json
+{ "type": "serial.ports", "ports": [{ "name": "COM14", "desc": "USB 3185:0038", "kind": "usb" }] }
+```
+`kind` 取 `usb` / `bluetooth` / `pci` / `unknown`。界面靠它把「蓝牙 SPP 口」单独分组——
+现场最常见的卡点就是找不到配对后冒出来的那个 COM 口。
 
 > **这组帧之前完全没有写在这份文档里**（`crates/` 里有，`proto/` 里 grep 不到）。
 > 前端做数据源切换时只能去读代码——补上。
@@ -142,6 +228,8 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 | 帧 | 何时发 |
 |---|---|
 | `link.switching` | 收到 `link.connect` 后立刻发，表示开始切 |
+| `link.status` | 1 Hz 常推 + 阶段变化时立即发（见下） |
+| `link.disconnected` | 收到 `link.disconnect` 后 |
 | `command.queued` | `command.send` 入队成功，带后端分配的 `id` |
 | `raw.unsubscribed` | 收到 `raw.unsubscribe` 后的确认 |
 | `log.closed` | 日志文件关闭（切换文件或结束时） |

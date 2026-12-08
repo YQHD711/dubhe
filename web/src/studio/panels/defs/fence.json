@@ -7,21 +7,46 @@
     {
       "title": "总开关",
       "items": [
-        { "param": "FENCE_ENABLE", "type": "bool", "help": "必须打开，否则下面全部不生效" },
+        {
+          "param": "FENCE_ENABLE",
+          "type": "bool",
+          "help": "必须打开，否则下面全部不生效"
+        },
         {
           "param": "FENCE_TYPE",
           "type": "bitmask",
-          "help": "按 ArduPilot 4.x 的位定义；pdef 里这一项还是 3.x 的，所以位标签由本定义覆盖",
+          "help": "按 ArduPilot 4.x 的位定义显示（固件自带的说明仍是旧版本）",
           "bits": [
-            { "bit": 0, "text": "圆形水平围栏" },
-            { "bit": 1, "text": "多边形水平围栏" },
-            { "bit": 2, "text": "高度围栏" },
-            { "bit": 3, "text": "圆形+多边形（备用）" },
-            { "bit": 4, "text": "排除区（keep-out）" },
-            { "bit": 5, "text": "自动启用" }
+            {
+              "bit": 0,
+              "text": "圆形水平围栏"
+            },
+            {
+              "bit": 1,
+              "text": "多边形水平围栏"
+            },
+            {
+              "bit": 2,
+              "text": "高度围栏"
+            },
+            {
+              "bit": 3,
+              "text": "圆形+多边形（备用）"
+            },
+            {
+              "bit": 4,
+              "text": "排除区（keep-out）"
+            },
+            {
+              "bit": 5,
+              "text": "自动启用"
+            }
           ]
         },
-        { "param": "FENCE_ACTION", "type": "enum" }
+        {
+          "param": "FENCE_ACTION",
+          "type": "enum"
+        }
       ]
     },
     {
@@ -38,7 +63,10 @@
               "param": "FENCE_TYPE",
               "bit": 0,
               "reason": "FENCE_TYPE 没有打开「圆形围栏」（bit0）。半径写下去不会生效——先去上面把圆形围栏勾上。",
-              "cond": { "param": "FENCE_ENABLE", "neq": 0 }
+              "cond": {
+                "param": "FENCE_ENABLE",
+                "neq": 0
+              }
             }
           ]
         },
@@ -72,7 +100,10 @@
               "param": "FENCE_TYPE",
               "bit": 2,
               "reason": "FENCE_TYPE 没有打开「高度围栏」（bit2）。高度上限写下去不会生效。",
-              "cond": { "param": "FENCE_ENABLE", "neq": 0 }
+              "cond": {
+                "param": "FENCE_ENABLE",
+                "neq": 0
+              }
             }
           ]
         },
@@ -112,12 +143,12 @@
         },
         {
           "param": "GF_ACTION",
-          "type": "number",
+          "type": "enum",
           "help": "越界动作的编号：0 = 不动作、1 = 只警告、2 = 悬停、3 = 返航、4 = 终止、5 = 降落（按 PX4 的 GeofenceResult 定义）。**终止也在同一个枚举里**；ArduPilot 的 FENCE_ACTION 编号与之不同，不能照抄。固件更新后若出现新编号，以 QGC 里显示的标签为准"
         },
         {
           "param": "GF_SOURCE",
-          "type": "number",
+          "type": "enum",
           "help": "围栏距离用哪份位置数据：0 = GPS 原始位置，1 = 估计的 Home。填错会让围栏圈的位置整体偏"
         }
       ]

@@ -97,10 +97,38 @@ pub fn run() {
                         .map(|p| p.to_string_lossy().to_string())
                 });
 
+                //
+                // **数据目录也必须显式传。**
+                //
+                // gcsd 里所有 data 路径（providers.yaml / tiles 缓存 / 日志 / 参数表）
+                // 原本都相对进程 cwd，而 sidecar 的 cwd 是 `desktop/`：于是它去
+                // `desktop/data/` 找 providers.yaml —— 找不到就整块瓦片代理不启用，
+                // 地图直接空白；瓦片缓存也落在另一个目录，跟命令行版互不相干。
+                //
+                // 解析顺序：环境变量 > 仓库根的 data/（开发模式，与命令行版共享同一份
+                // 缓存）> 用户数据目录（打包后）。
+                let data_dir = std::env::var("RGCS_DATA_DIR").ok().or_else(|| {
+                    for cand in ["../data", "data"] {
+                        if let Ok(abs) = std::fs::canonicalize(cand) {
+                            if abs.join("providers.yaml").is_file() {
+                                return Some(abs.to_string_lossy().to_string());
+                            }
+                        }
+                    }
+                    app.path()
+                        .app_data_dir()
+                        .ok()
+                        .map(|p| p.join("data").to_string_lossy().to_string())
+                });
+
                 let mut cmd = app
                     .shell()
                     .sidecar("gcsd")?
                     .args(["--listen", &format!("127.0.0.1:{port}")]);
+                if let Some(dir) = &data_dir {
+                    println!("[tauri] 数据目录 {dir}");
+                    cmd = cmd.args(["--data-dir", dir]);
+                }
                 if let Some(dir) = web_dir {
                     cmd = cmd.args(["--web", &dir]);
                 } else {
@@ -163,7 +191,11 @@ pub fn run() {
                     foxglove_listen: None,
                     // pdef 在移动端需要有地方放；先允许缺失（遥测不受影响）
                     no_params: std::env::var("RGCS_NO_PARAMS").is_ok(),
-                    pdef: data_dir.join("apm.pdef.xml"),
+                    // 数据目录：Android 上就是 app_data_dir 下面（tiles / logs / pdef 都在里头）
+                    data_dir: data_dir.clone(),
+                    // None = 用 <data_dir>/apm.pdef.xml
+                    pdef: None,
+                    px4_meta: None,
                 };
                 let nav = format!("http://127.0.0.1:{port}");
                 let handle = app.handle().clone();

@@ -543,3 +543,57 @@ export const PX4_UNMAPPED_REASONS = {
     '所以做不成「点一下测 1 号电机」的参数面板。' +
     '参数清单里与电机相关的是 PWM/AUX 输出行程与 MOTFAIL_* 失效检测 —— 那些在「电机与桨」面板里。'
 } as const;
+
+/* --------------------------------------------------------------------------
+ * 执行器输出协议（PX4）
+ *
+ * 与 ArduPilot 的 MOT_PWM_TYPE / SERVO_BLH_* 是两套完全不同的参数：
+ * 名字全部来自 data/px4-params-1.18.txt，由 check-px4-params 校验存在性。
+ * ------------------------------------------------------------------------ */
+
+export const PX4_OUTPUT_PROTOCOL: readonly PanelParam[] = [
+  { name: 'DSHOT_ESC_TYPE', label: 'DShot 电调类型', hint: 'PX4 的输出协议在这里选' },
+  { name: 'DSHOT_BIDIR_EDT', label: '双向 DShot', hint: '需要电调支持遥测回传' },
+  { name: 'DSHOT_3D_ENABLE', label: '3D 模式', hint: '油门中位为零推力，反向才产生推力' }
+];
+
+/** PX4 的电机极性参数（每个电机一个，0/1 表示方向） */
+/**
+ * PX4 的 PWM 反向参数。**按组一个位掩码，没有按通道的参数** ——
+ * 这一点和 ArduPilot 的 SERVOn_REVERSED（逐通道）完全不同。
+ * 名字来自 data/px4-params-1.18.txt。
+ */
+export const PX4_PWM_REV = {
+  main: 'PWM_MAIN_REV',
+  aux: 'PWM_AUX_REV'
+} as const;
+
+/**
+ * PX4 的**定时器组**配置参数。
+ *
+ * 输出协议不是一个通道一个，而是**一组共享一个定时器**：
+ * MAIN 有 3 组（TIM0/1/2）、AUX 有 3 组，每组内部的通道协议/频率必须相同。
+ * 这也是为什么地面站不可能给出「逐通道协议」——硬件层面就不存在。
+ * 名字来自 data/px4-params-1.18.txt。
+ */
+export const PX4_PWM_TIM_GROUPS = {
+  main: ['PWM_MAIN_TIM0', 'PWM_MAIN_TIM1', 'PWM_MAIN_TIM2'],
+  aux: ['PWM_AUX_TIM0', 'PWM_AUX_TIM1', 'PWM_AUX_TIM2']
+} as const;
+
+/** PX4 的机架参数：机架编号 + 是否按机架自动写默认参数 */
+export const PX4_AIRFRAME = {
+  autoStart: 'SYS_AUTOSTART',
+  autoConfig: 'SYS_AUTOCONFIG'
+} as const;
+
+export const PX4_MOTOR_POLARITY: readonly string[] = [
+  'DSHOT_MOT_POL1',
+  'DSHOT_MOT_POL2',
+  'DSHOT_MOT_POL3',
+  'DSHOT_MOT_POL4',
+  'DSHOT_MOT_POL5',
+  'DSHOT_MOT_POL6',
+  'DSHOT_MOT_POL7',
+  'DSHOT_MOT_POL8'
+];

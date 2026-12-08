@@ -71,8 +71,8 @@
       "items": [
         {
           "param": "CAL_AIR_CMODEL",
-          "type": "number",
-          "help": "管型补偿模型编号"
+          "type": "enum",
+          "help": "空速管模型：Pitot 直管 / 1.5mm 管 / 带压降补偿。选错会让空速随速度非线性偏"
         },
         {
           "param": "CAL_AIR_TUBELEN",

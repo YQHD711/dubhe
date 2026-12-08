@@ -53,13 +53,22 @@ pub struct RunConfig {
     pub record: Option<PathBuf>,
     pub foxglove_listen: Option<SocketAddr>,
     pub no_params: bool,
-    pub pdef: PathBuf,
+    ///
+    /// 数据目录根：`providers.yaml` / `tiles/` / `logs/` / 参数表都在下面。
+    ///
+    /// **不要用相对 cwd 的 `data/`**：命令行、Tauri sidecar、计划任务的 cwd 各不相同，
+    /// 桌面壳的 sidecar cwd 是 `desktop/`，于是瓦片代理会因为找不到 providers.yaml
+    /// 而整体不启用（地图空白），日志也写到别处去。
+    pub data_dir: PathBuf,
+    /// 显式 pdef 路径；`None` = `<data_dir>/apm.pdef.xml`
+    pub pdef: Option<PathBuf>,
     ///
     /// PX4 的参数表（`data/px4-parameters.xml`，v3 格式）。
     ///
     /// 与 `pdef` 是**两套独立的文件**：pdef 是 ArduPilot 的，这份是 PX4 的。
     /// 两份都在启动时加载，固件识别出来后按固件选一份用。
-    pub px4_meta: PathBuf,
+    /// 显式 PX4 参数表路径；`None` = `<data_dir>/px4-parameters.xml`
+    pub px4_meta: Option<PathBuf>,
 }
 
 /// 初始化日志（只在第一次调用时生效；嵌入方可以先自己初始化）。
@@ -76,6 +85,27 @@ pub fn init_tracing() {
 pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     // **最先 bind**：端口被占用时不要让后面的 pdef 加载 / 录制 / 链路任务白跑，
     // 更不能先打一堆 INFO 再失败——那会让用户以为已经启动成功了（实测过）。
+    // ---- 数据目录解析 ----
+    //
+    // 这里把「相对 cwd 的三个默认路径」一次性换成「基于 data_dir 的绝对路径」，
+    // 之后整个 run() 里不再出现任何相对路径。原来那套默认值的问题是：cwd 一变
+    // （Tauri sidecar 的 cwd 是 desktop/）就全落空，而且**失败是静默的**——
+    // 瓦片代理读不到 providers.yaml 只是打一条 warn，地图就白了。
+    let data_dir = if args.data_dir.is_absolute() {
+        args.data_dir.clone()
+    } else {
+        std::path::absolute(&args.data_dir).unwrap_or_else(|_| args.data_dir.clone())
+    };
+    let pdef_path = args.pdef.clone().unwrap_or_else(|| data_dir.join("apm.pdef.xml"));
+    let px4_path = args
+        .px4_meta
+        .clone()
+        .unwrap_or_else(|| data_dir.join("px4-parameters.xml"));
+    if let Err(e) = std::fs::create_dir_all(&data_dir) {
+        tracing::warn!(dir = %data_dir.display(), error = %e, "数据目录建不了，缓存/日志可能写不进去");
+    }
+    tracing::info!(dir = %data_dir.display(), "数据目录");
+
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
         .map_err(|e| {
@@ -96,7 +126,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         info!("参数通道已关闭（--no-params）");
         None
     } else {
-        match params::load_pdef_file(&args.pdef) {
+        match params::load_pdef_file(&pdef_path) {
             Ok(idx) => {
                 //
                 // **同时加载 PX4 的参数表。**
@@ -110,11 +140,11 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 //
                 // PX4 那份缺失不算错误：没有它就用 pdef（至少名字能对上），
                 // 只是 PX4 上的人类名/单位/枚举会是空的。
-                let (px4_idx, px4_version) = match params::load_px4_meta_file(&args.px4_meta) {
+                let (px4_idx, px4_version) = match params::load_px4_meta_file(&px4_path) {
                     Ok(m) => {
                         let label = m.version_label();
                         info!(
-                            px4_meta = %args.px4_meta.display(),
+                            px4_meta = %px4_path.display(),
                             params = m.index.len(),
                             version = %label,
                             "PX4 参数元数据已加载"
@@ -124,7 +154,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                     Err(e) => {
                         info!(
                             error = %e,
-                            path = %args.px4_meta.display(),
+                            path = %px4_path.display(),
                             "未加载 PX4 参数元数据（只影响 PX4 固件的显示，ArduPilot 不受影响）"
                         );
                         (None, String::new())
@@ -133,24 +163,23 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 let handle = params::ParamsHandle::with_px4(
                     Arc::new(idx),
                     px4_idx,
-                    args.pdef.display().to_string(),
+                    pdef_path.display().to_string(),
                     px4_version,
                 );
                 info!(
-                    pdef = %args.pdef.display(),
+                    pdef = %pdef_path.display(),
                     meta = handle.meta_len(),
                     "参数通道已就绪（WS 帧：params.list / params.search，写参数阶段 1 一律 forbidden）"
                 );
                 Some(handle)
             }
             Err(e) => {
-                // 默认路径是相对的（data/apm.pdef.xml），依赖进程 cwd。
-                // 部署时常常不在项目根目录启动，所以要直接告诉用户怎么修，
-                // 而不是只丢一条 "No such file or directory"。
+                // 路径已在 run() 开头基于 --data-dir 解析过，所以这里不再提 cwd，
+                // 直接给出「文件在哪 + 用什么参数改」。
                 warn!(
                     error = %e,
-                    pdef = %args.pdef.display(),
-                    "参数元数据加载失败，参数通道关闭（遥测不受影响）。                     若不在项目根目录启动，请用 --pdef 指定路径（或 cd 到项目根）"
+                    pdef = %pdef_path.display(),
+                    "参数元数据加载失败，参数通道关闭（遥测不受影响）。请确认 --data-dir 指向的目录里有 apm.pdef.xml，或用 --pdef 指定路径"
                 );
                 None
             }
@@ -212,87 +241,110 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         let hub = hub.clone();
         let params = params.clone();
         let delay = Duration::from_secs_f64(args.reconnect_delay.max(0.2));
-        // 运行期切换数据源：WS 的 link.connect -> Hub::switch_link -> 这里收到新 source。
-        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        // 运行期链路控制：WS 的 link.connect / link.disconnect -> Hub -> 这里。
+        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(8);
         hub.set_link_sender(link_tx);
+        // 自动探测的取消开关：新命令一来 hub 就把它置 true，正在跑的并发探测立刻收工。
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        hub.set_link_canceller(cancel_tx.clone());
+
+        // 1 Hz 广播链路状态。
+        //
+        // 为什么不只在「阶段变化」时发：hb_age_s 是随时间变化的量。
+        // 只在变化时发，界面上「飞控已经 4 秒没心跳了」永远显示不出来，
+        // 用户看到的就是一个绿色的 connected 配一架死掉的飞机。
+        {
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    hub.broadcast_control(hub.link_status_json().to_string());
+                }
+            });
+        }
+
+        // spawn 里各拿一份：supervisor 要用它记「上次成功的端点」
+        let data_dir_sup = data_dir.clone();
         tokio::spawn(async move {
+            // paused = 用户主动断开。true 时**不重连**，阻塞等命令 ——
+            // 这就是「断开」与「掉线自动重连」的区别，也是这一块全部复杂度的来源。
+            let mut paused = false;
             loop {
-                hub.broadcast_control(
-                    serde_json::json!({"type":"status","link":"connecting","endpoint":ep.to_string()})
-                        .to_string(),
-                );
-                // 有切换请求就先处理：换端点、跳过一次 sleep，立刻重连新源。
-                // 有排队中的切换请求就先消化掉（比如切换时端点是坏的）
-                let mut pending: Option<String> = link_rx.try_recv().ok();
-                while let Some(src) = pending {
-                    match src.parse::<transport::Endpoint>() {
-                        Ok(next) => {
-                            info!(from = %ep, to = %next, "切换数据源");
-                            ep = next;
-                            hub.broadcast_control(
-                                serde_json::json!({"type":"status","link":"connecting",
-                                 "endpoint":ep.to_string(),"switched":true})
-                                .to_string(),
-                            );
-                        }
-                        Err(e) => {
-                            warn!(error = %e, source = %src, "切换失败：端点解析不了");
-                            hub.broadcast_control(
-                                serde_json::json!({"type":"link.error","code":"bad_endpoint",
-                                 "message":format!("端点无法解析：{e}")})
-                                .to_string(),
-                            );
-                        }
-                    }
-                    pending = link_rx.try_recv().ok();
+                // ---- 1) 先消化排队的命令（可能在探测 / 退避期间到达）----
+                while let Ok(cmd) = link_rx.try_recv() {
+                    apply_link_cmd(cmd, &mut ep, &mut paused, &hub);
                 }
-                match transport::open(&ep).await {
-                    Ok(io) => {
-                        info!("链路已建立");
-                        hub.broadcast_control(
-                            serde_json::json!({"type":"status","link":"connected","endpoint":ep.to_string()})
-                                .to_string(),
-                        );
-                        // 会话停止时 rx 会关闭，循环自然退出
-                        match pump(io, hub.clone(), params.clone(), tlog.clone(), &mut link_rx)
-                            .await
-                        {
-                            Ok(Some(next)) => {
-                                // 用户要求切换：解析新端点后立刻重连，不走退避 sleep
-                                match next.parse::<transport::Endpoint>() {
-                                    Ok(ep2) => {
-                                        info!(from = %ep, to = %ep2, "切换数据源");
-                                        ep = ep2;
-                                        hub.broadcast_control(
-                                            serde_json::json!({"type":"status","link":"connecting",
-                                             "endpoint":ep.to_string(),"switched":true})
-                                            .to_string(),
-                                        );
-                                    }
-                                    Err(e) => {
-                                        warn!(error = %e, source = %next, "切换失败：端点解析不了");
-                                        hub.broadcast_control(
-                                            serde_json::json!({"type":"link.error","code":"bad_endpoint",
-                                             "message":format!("端点无法解析：{e}")}).to_string(),
-                                        );
-                                    }
-                                }
-                                continue;
-                            }
-                            Ok(None) => {}
-                            Err(e) => warn!(error = %e, "链路中断"),
-                        }
-                        hub.broadcast_control(
-                            serde_json::json!({"type":"status","link":"disconnected","endpoint":ep.to_string()})
-                                .to_string(),
-                        );
+
+                // ---- 2) 断开状态：什么都不做，等用户 ----
+                if paused {
+                    hub.set_link_phase("idle", "");
+                    match link_rx.recv().await {
+                        None => break,
+                        Some(cmd) => apply_link_cmd(cmd, &mut ep, &mut paused, &hub),
                     }
-                    Err(e) => {
-                        warn!(error = %e, "连接失败，{}s 后重试", delay.as_secs_f32());
-                    }
+                    continue;
                 }
-                tokio::time::sleep(delay).await;
+
+                hub.set_link_phase("connecting", &ep.to_string());
+
+                // ---- 3) 建链（auto 端点在这里展开）----
+                // 每次探测前先复位，否则上一轮留下的 true 会让这轮立刻放弃
+                let _ = cancel_tx.send_replace(false);
+                let io = match open_link(&mut ep, &hub, cancel_rx.clone(), &data_dir_sup).await {
+                    OpenOutcome::Link(io) => io,
+                    // 被新命令打断：命令已在队列里，回到循环顶部立刻处理，
+                    // 既不报错也不退避 —— 报「没找到飞控」在这里是纯噪音。
+                    OpenOutcome::Cancelled => continue,
+                    OpenOutcome::NotFound => {
+                        hub.set_link_phase("disconnected", &ep.to_string());
+                        // 退避，但命令能打断：用户点「连接」不该等满退避时间
+                        tokio::select! {
+                            _ = tokio::time::sleep(delay) => {}
+                            cmd = link_rx.recv() => match cmd {
+                                None => break,
+                                Some(c) => apply_link_cmd(c, &mut ep, &mut paused, &hub),
+                            },
+                        }
+                        continue;
+                    }
+                };
+
+
+                info!(endpoint = %ep, "链路已建立");
+                remember_link(&data_dir_sup, &ep);
+                hub.set_link_phase("connected", &ep.to_string());
+
+                match pump(io, hub.clone(), params.clone(), tlog.clone(), &mut link_rx).await {
+                    Ok(PumpExit::Switch(src)) => {
+                        // 用户要求切换：解析新端点后立刻重连，不走退避
+                        apply_link_cmd(
+                            server::hub::LinkCmd::Connect(src),
+                            &mut ep,
+                            &mut paused,
+                            &hub,
+                        );
+                        continue;
+                    }
+                    Ok(PumpExit::Disconnect) => {
+                        paused = true;
+                        continue;
+                    }
+                    Ok(PumpExit::Closed) => {}
+                    Err(e) => warn!(error = %e, "链路中断"),
+                }
+                hub.set_link_phase("disconnected", &ep.to_string());
+                // 掉线：退避后自动重连（paused 已在上面处理，走不到这里）
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {}
+                    cmd = link_rx.recv() => match cmd {
+                        None => break,
+                        Some(c) => apply_link_cmd(c, &mut ep, &mut paused, &hub),
+                    },
+                }
             }
+            hub.set_link_phase("idle", "");
         });
     }
 
@@ -302,9 +354,16 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         listen: args.listen,
         token: args.token.clone(),
         web_dir: Some(args.web.clone()),
+        // 瓦片代理：数据源是仓库里的 data/providers.yaml（与前端读同一份），
+        // 缓存落在 data/tiles/（磁盘，关掉进程也在）。路径都相对进程 cwd。
+        tiles: Some(server::tiles::TileOptions {
+            providers_yaml: data_dir.join("providers.yaml"),
+            root: data_dir.join("tiles"),
+        }),
         push_hz: args.push_hz,
         // 日志分析目录：默认 data/logs（相对 cwd）。可用 --log-dir 覆盖。
-        log_dir: args.log_dir.clone(),
+        // 没显式给就用 <data-dir>/logs：日志目录同样不能依赖 cwd
+        log_dir: args.log_dir.clone().or_else(|| Some(data_dir.join("logs"))),
         params: params.clone(),
         // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
         // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）
@@ -529,6 +588,130 @@ fn broadcast_mission_items(hub: &Arc<Hub>, m: &mission::Mission) {
     );
 }
 
+/// 自动连接的探测窗口：每个候选端点最多等这么久听到 MAVLink 字节。
+///
+/// 1.2 秒是权衡：太短则刚上电的飞控（心跳 1 Hz，可能晚一拍）会被漏掉；
+/// 太长则「自动连接」在什么都没插的机器上要转半分钟。
+const AUTO_PROBE: Duration = Duration::from_millis(1200);
+
+/// 应用一条链路命令。
+///
+/// 只改「端点」和「暂停」两个变量，不碰链路本身——真断链是 pump 的返回值
+/// 和调用方决定的。这样「命令」和「链路状态」就不会有两份互相打架的真值。
+fn apply_link_cmd(
+    cmd: server::hub::LinkCmd,
+    ep: &mut transport::Endpoint,
+    paused: &mut bool,
+    hub: &Arc<Hub>,
+) {
+    match cmd {
+        server::hub::LinkCmd::Connect(src) => match src.parse::<transport::Endpoint>() {
+            Ok(next) => {
+                info!(from = %ep, to = %next, "切换数据源");
+                *ep = next;
+                *paused = false;
+            }
+            Err(e) => {
+                warn!(error = %e, source = %src, "切换失败：端点解析不了");
+                hub.set_link_error(&format!("端点无法解析：{e}"));
+            }
+        },
+        server::hub::LinkCmd::Disconnect => {
+            info!("收到断开请求：停止重连");
+            *paused = true;
+        }
+    }
+}
+
+/// 上次成功连上的端点记在这里（相对 cwd）。
+///
+/// 存在的意义只有一个：**让「自动连接」在一次成功之后变成秒连**。
+/// 探测表再并发，也快不过「直接去试上次那个口」——现场重启地面站十次，
+/// 九次连的还是同一个 USB 口。Mission Planner 也是这个行为。
+///
+/// 只记具体端点，不记 `auto` 本身：auto 是过程，不是目的地。
+/// 文件名（相对数据目录）
+const LAST_LINK_FILE: &str = "last-link.txt";
+
+fn read_last_link(data_dir: &std::path::Path) -> Option<transport::Endpoint> {
+    let s = std::fs::read_to_string(data_dir.join(LAST_LINK_FILE)).ok()?;
+    let s = s.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("auto") {
+        return None;
+    }
+    s.parse::<transport::Endpoint>().ok()
+}
+
+fn remember_link(data_dir: &std::path::Path, ep: &transport::Endpoint) {
+    if matches!(ep, transport::Endpoint::Auto) {
+    _ = data_dir;
+        return;
+    }
+    // 失败不影响连接本身：这是加速用的提示，不是状态
+    let _ = std::fs::write(data_dir.join(LAST_LINK_FILE), ep.to_string());
+}
+
+/// 建链的结果。
+///
+/// **必须区分 `NotFound` 与 `Cancelled`**：前者要报「没找到飞控」并按退避重试，
+/// 后者只是因为用户刚发了新命令，报错误信息是纯噪音——命令已经在队列里等着了。
+enum OpenOutcome {
+    Link(Box<dyn transport::Duplex>),
+    NotFound,
+    Cancelled,
+}
+
+/// 建链。
+///
+/// auto 端点在这里展开成具体端点，并把展开结果写回 `ep`——界面上就能看到
+/// 「自动连到了 serial:COM14:115200」，而不是一个抽象的 auto。
+/// 这也是 Mission Planner 的行为：自动连接成功后显示真正用的那个口。
+async fn open_link(
+    ep: &mut transport::Endpoint,
+    hub: &Arc<Hub>,
+    cancel: tokio::sync::watch::Receiver<bool>,
+    // 上次成功的端点记在数据目录里（不能依赖 cwd，见 RunConfig::data_dir）
+    data_dir: &std::path::Path,
+) -> OpenOutcome {
+    if matches!(ep, transport::Endpoint::Auto) {
+        hub.set_link_phase("connecting", "auto");
+        // 并发探测：所有候选组同时试，谁先回 MAVLink 字节就用谁
+        let mut groups = transport::auto_groups();
+        if let Some(last) = read_last_link(data_dir)
+            && !groups.iter().any(|g| g.len() == 1 && g[0] == last)
+        {
+            info!(endpoint = %last, "自动连接：上次成功的端点排到最前");
+            groups.insert(0, vec![last]);
+        }
+        info!(groups = groups.len(), "自动连接：并发探测");
+        match transport::autoconnect(&groups, AUTO_PROBE, Some(cancel.clone())).await {
+            Some(f) => {
+                info!(endpoint = %f.endpoint, "自动连接命中");
+                *ep = f.endpoint;
+                OpenOutcome::Link(f.io)
+            }
+            None if *cancel.borrow() => OpenOutcome::Cancelled,
+            None => {
+                warn!("自动连接：所有候选端点都没有 MAVLink 响应");
+                hub.set_link_error(
+                    "自动连接没找到飞控：已并发试过 TCP 5760/5763/5762、本机串口 115200/57600、UDP 14550。\
+                     请确认飞控已上电；蓝牙模块需要先在系统里配对（SPP 会生成 COM 口，BLE 用下拉里的设备名）。",
+                );
+                OpenOutcome::NotFound
+            }
+        }
+    } else {
+        match transport::open(ep).await {
+            Ok(io) => OpenOutcome::Link(io),
+            Err(e) => {
+                warn!(error = %e, endpoint = %ep, "连接失败");
+                hub.set_link_error(&e.to_string());
+                OpenOutcome::NotFound
+            }
+        }
+    }
+}
+
 /// 把一条链路上的消息泵进 hub，直到链路失效。
 ///
 /// 链路失效的判定有两种：
@@ -536,15 +719,29 @@ fn broadcast_mission_items(hub: &Arc<Hub>, m: &mission::Mission) {
 /// * **5 秒没有心跳** —— 读任务死了但发送端还活着（TCP 半开、USB 拔出）
 // MISSION_REQUEST 已被 MAVLink 标为 deprecated（2020-06，推荐 MISSION_REQUEST_INT），
 // 但老固件仍会发它，我们必须识别 —— 所以整个函数允许 deprecated。
+/// pump 为什么退出。三种原因对应外层循环里三种完全不同的后续：
+/// 换端点重连 / 停下来不重连 / 按退避重连。
+///
+/// 用枚举而不是要 `Option<String>`：`None` 到底表示「链路断了」还是
+/// 「用户要求断开」，只能靠注释说明，而这两者的行为正好相反。
+enum PumpExit {
+    /// 用户要求切到新端点
+    Switch(String),
+    /// 用户要求断开，**不重连**
+    Disconnect,
+    /// 链路自己结束了（对端关闭 / 心跳超时）
+    Closed,
+}
+
 #[allow(deprecated)]
 async fn pump(
     io: Box<dyn transport::Duplex>,
     hub: Arc<Hub>,
     params_handle: Option<params::ParamsHandle>,
     tlog: Option<Arc<tlog_rec::TlogRecorder>>,
-    // 运行期切换数据源：收到新 source 就返回给它，由外层循环重建链路。
-    link_rx: &mut tokio::sync::mpsc::Receiver<String>,
-) -> anyhow::Result<Option<String>> {
+    // 运行期链路控制：收到命令就退出，由外层循环决定重连还是停。
+    link_rx: &mut tokio::sync::mpsc::Receiver<server::hub::LinkCmd>,
+) -> anyhow::Result<PumpExit> {
     let (rd, wr) = tokio::io::split(io);
     let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
     let counters = session.counters();
@@ -584,6 +781,27 @@ async fn pump(
     let mut manual_rx: Option<tokio::sync::mpsc::Receiver<server::manual_cmd::ManualInput>> =
         Some(mrx_manual);
     let manual_sender = session.sender();
+
+    // ---- RTCM 差分注入（GPS_RTCM_DATA 233）----
+    //
+    // NTRIP 客户端在 server 里（它要发 HTTP、读裸 TCP），拿到的字节通过这个通道
+    // 送到这里，由**这条链路**的 session 发出去 —— 因为 MAVLink 的 target_system
+    // 与 sysid 只有链路自己知道。
+    //
+    // 容量 32 片：RTCM 是可丢的流，积压只会让改正数变旧（延迟比丢失更糟）。
+    let (rtx, mut rrx) = tokio::sync::mpsc::channel::<server::rtk::RtcmPacket>(32);
+    hub.set_rtcm(rtx);
+    // GPS_RTK(127) 的解算结果做 1 Hz 节流：它本身 1~5 Hz 来，逐条转发没有意义
+    let mut last_rtk_gps = std::time::Instant::now() - Duration::from_secs(60);
+
+    // ---- 执行器测试（MAV_CMD_ACTUATOR_TEST 310）----
+    // 与手动控制同一类：高频、无回执、不排队。滑块按住时 10 Hz 重发，
+    // 松手（或看门狗）发 NaN + 超时 0 停止。
+    let (atx, arx) = tokio::sync::mpsc::channel::<server::actuator_cmd::ActuatorTest>(4);
+    hub.set_actuator(atx);
+    let mut actuator_rx: Option<tokio::sync::mpsc::Receiver<server::actuator_cmd::ActuatorTest>> =
+        Some(arx);
+    let actuator_sender = session.sender();
 
     // ---- GUIDED 位置目标（"点击飞到此处"）----
     // SET_POSITION_TARGET_GLOBAL_INT(86) 是**流式 setpoint**，不是 COMMAND_LONG：
@@ -746,8 +964,43 @@ async fn pump(
                         }
                         // GUIDED 目标也要目标 sysid，但**不能**跟着 writer 走：
                         // gcsd --no-params 时 writer 是 None，上面的块根本不执行。
-                        if matches!(&f.msg, MavMessage::HEARTBEAT(_)) {
+                        // ---- GPS_RTK(127)：基线与精度的唯一来源 ----
+                        //
+                        // 注意：**这条消息里没有「fix 类型」**（那是 GPS_RAW_INT.fix_type：
+                        // 3=3D、4=DGPS、5=RTK 浮点、6=RTK 固定）。GPS_RTK 给的是
+                        // 基线长度、精度估计、整周模糊度数量——「浮点解多久了、稳不稳」
+                        // 全看这几个数。两个来源合起来才是完整的差分状态。
+                        if let MavMessage::GPS_RTK(d) = &f.msg
+                            && last_rtk_gps.elapsed() >= Duration::from_secs(1)
+                        {
+                            last_rtk_gps = std::time::Instant::now();
+                            let fix_now = hub.with_aggregator(|a| a.value(27)).await;
+                            let fix = match fix_now as u8 {
+                                6 => "fixed",
+                                5 => "float",
+                                4 => "dgps",
+                                3 => "3d",
+                                _ => "none",
+                            };
+                            hub.broadcast_control(
+                                serde_json::json!({
+                                    "type": "rtk.gps",
+                                    "fix": fix,
+                                    "nsats": d.nsats,
+                                    "baseline_mm": d.baseline_a_mm,
+                                    "accuracy_mm": d.accuracy,
+                                    "iar": d.iar_num_hypotheses,
+                                    "tow": d.tow,
+                                    "health": d.rtk_health,
+                                    "dropped_bytes": hub.rtcm_dropped_bytes(),
+                                })
+                                .to_string(),
+                            );
+                        }                        if matches!(&f.msg, MavMessage::HEARTBEAT(_)) {
                             guided_sysid = f.header.system_id as u8;
+                            // 心跳年龄是界面上「飞控到底在不在」的唯一真值：
+                            // 链路 connected 只说明字节流通了，串口对端可以是个哑巴。
+                            hub.note_heartbeat();
                         }
                         // ---- 飞控身份（vehicle.info）----
                         // 心跳带 autopilot / mavtype：版本号怎么解、固件叫什么名字，
@@ -842,6 +1095,27 @@ async fn pump(
                         z: input.z as i16,
                         r: input.r as i16,
                         buttons: 0,
+                    },
+                ));
+            }
+            // ---- 执行器测试（MAV_CMD_ACTUATOR_TEST）----
+            // param1 = 值（停止时 NaN）、param2 = 超时秒、param5 = 1000 + 输出功能号。
+            // 与 QGC 的 ActuatorTesting.cc 完全一致；发不出去就丢，下一帧 100 ms 后到。
+            test = async { actuator_rx.as_mut().expect("checked").recv().await }, if actuator_rx.is_some() => {
+                let Some(test) = test else { continue };
+                let _ = actuator_sender.try_send(mav_core::MavMessage::COMMAND_LONG(
+                    mav_core::mavlink::dialects::ardupilotmega::COMMAND_LONG_DATA {
+                        param1: test.value,
+                        param2: test.timeout_s,
+                        param3: 0.0,
+                        param4: 0.0,
+                        param5: test.function,
+                        param6: 0.0,
+                        param7: 0.0,
+                        command: mav_core::mavlink::dialects::ardupilotmega::MavCmd::MAV_CMD_ACTUATOR_TEST,
+                        target_system: 1,
+                        target_component: 0,
+                        ..Default::default()
                     },
                 ));
             }
@@ -983,10 +1257,36 @@ async fn pump(
                     );
                 }
             }
-            // 切换数据源：立刻退出当前会话，把新端点交给外层循环
-            Some(src) = link_rx.recv() => {
-                info!(source = %src, "收到切换请求，断开当前链路");
-                return Ok(Some(src));
+            // RTCM → GPS_RTCM_DATA（233）。
+            //
+            // **分片是在 server 侧做好的**（crates/server/src/rtk.rs::fragment_rtcm，
+            // 位布局照抄 QGC）：这里只负责把一片塞进 MAVLink 消息发出去。
+            // 把分片放在收流的那一侧，是因为「一条 RTCM 报文 → 几片」需要序列号
+            // 连续推进，跨任务拆开就要额外同步状态。
+            Some(pkt) = rrx.recv() => {
+                let n = pkt.data.len().min(180);
+                let mut data = [0u8; 180];
+                data[..n].copy_from_slice(&pkt.data[..n]);
+                let msg = MavMessage::GPS_RTCM_DATA(
+                    mav_core::mavlink::dialects::ardupilotmega::GPS_RTCM_DATA_DATA {
+                        flags: pkt.flags,
+                        len: n as u8,
+                        data,
+                    },
+                );
+                let _ = session.sender().send(msg).await;
+            }            // 链路控制：立刻退出当前会话，把决定权交给外层循环
+            Some(cmd) = link_rx.recv() => {
+                match cmd {
+                    server::hub::LinkCmd::Connect(src) => {
+                        info!(source = %src, "收到切换请求，断开当前链路");
+                        return Ok(PumpExit::Switch(src));
+                    }
+                    server::hub::LinkCmd::Disconnect => {
+                        info!("收到断开请求，断开当前链路");
+                        return Ok(PumpExit::Disconnect);
+                    }
+                }
             }
             _ = sec.tick() => {
                 // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃
@@ -1088,7 +1388,7 @@ async fn pump(
             "tlog 已收尾"
         );
     }
-    Ok(None)
+    Ok(PumpExit::Closed)
 }
 
 /// 把状态机的进度搬进共享句柄（server 的 1 Hz `params.progress` 就读它）。
@@ -1436,7 +1736,7 @@ mod guided_link_tests {
         let io = transport::open(&transport::Endpoint::Tcp(addr))
             .await
             .expect("连不上假飞控");
-        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(4);
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
@@ -1746,7 +2046,7 @@ mod guided_ws_tests {
         let io = transport::open(&transport::Endpoint::Tcp(veh_addr))
             .await
             .expect("连不上假飞控");
-        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(4);
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
@@ -1764,6 +2064,7 @@ mod guided_ws_tests {
             let cfg = server::ServerConfig {
                 listen: http_addr,
                 token: None,
+                tiles: None,
                 web_dir: None,
                 push_hz: 20.0,
                 params: None,
@@ -2041,7 +2342,7 @@ mod vehicle_info_link_tests {
         let io = transport::open(&transport::Endpoint::Tcp(addr))
             .await
             .expect("连不上假飞控");
-        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let (link_tx, link_rx) = tokio::sync::mpsc::channel::<server::hub::LinkCmd>(4);
         let h = hub.clone();
         // 切换通道要活到 pump 结束：提前 drop 会让它立刻以为"收到切换请求"而退出。
         tokio::spawn(async move {
@@ -2214,6 +2515,7 @@ mod vehicle_info_link_tests {
             let cfg = server::ServerConfig {
                 listen: http_addr,
                 token: None,
+                tiles: None,
                 web_dir: None,
                 push_hz: 20.0,
                 params: None,
@@ -2288,6 +2590,7 @@ mod params_coverage_ws_tests {
             let cfg = server::ServerConfig {
                 listen: addr,
                 token: None,
+                tiles: None,
                 web_dir: None,
                 push_hz: 20.0,
                 params: Some(handle),

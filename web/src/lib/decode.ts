@@ -545,10 +545,116 @@ export interface ParamsMetaUpdatedFrame {
   error?: string;
 }
 
+/**
+ * 链路阶段（`link.status` 帧）。
+ *
+ * 与 `LinkState` 的区别：那个是**浏览器到 gcsd** 的 WS 状态，
+ * 这个是 **gcsd 到飞控** 的链路状态。两个都叫 connected 是最容易误导人的地方，
+ * 界面上必须分开显示（WS 通了不等于飞控在说话）。
+ */
+export type LinkPhase = 'idle' | 'connecting' | 'connected' | 'disconnected';
+
+/** 链路状态（1 Hz 广播 + 阶段变化时立即广播 + hello 里带一份）。 */
+export interface LinkStatusFrame {
+  type: 'link.status';
+  phase: LinkPhase;
+  /** 当前端点；idle 时为空 */
+  endpoint: string;
+  /** 进入当前阶段多久了（秒） */
+  since_s: number;
+  /** 距上一条 HEARTBEAT 的秒数；null = 这条链路一条心跳都没收到 */
+  hb_age_s: number | null;
+  /** 3 秒内有心跳（后端算好的派生量，前端不再自己算） */
+  vehicle: boolean;
+  /** 最近一次失败原因，成功后清空 */
+  error: string;
+}
+
+/** 用户点了「断开」。 */
+export interface LinkDisconnectedFrame {
+  type: 'link.disconnected';
+}
+
+/** BLE 扫描结果。 */
+export interface BtDevicesFrame {
+  type: 'bt.devices';
+  devices: { name: string; addr: string; rssi: number }[];
+}
+
+export interface BtErrorFrame {
+  type: 'bt.error';
+  code: string;
+  message: string;
+}
+
+/**
+ * RTK / NTRIP 状态（`rtk.status`，1 Hz + 状态变化时）。
+ *
+ * 与 `link.status` 的区别：那个说的是**链路通不通**，这个说的是
+ * **差分数据有没有在流**。连上 caster 但一个 RTCM 帧都没收到时，
+ * 前者是 connected，后者应当报错（后端有 40 秒看门狗）。
+ */
+export interface RtkStatusFrame {
+  type: 'rtk.status';
+  /** idle / connecting / streaming / error */
+  state: string;
+  host: string;
+  port: number;
+  mount: string;
+  /** 人类可读的数据源（serial:COM14:115200 / ntrip://host:2101/MOUNT） */
+  source: string;
+  /** 累计收到的原始字节 */
+  bytes: number;
+  /** 累计解析出的 RTCM 报文条数（比 bytes 更能说明「差分真的在流」） */
+  frames: number;
+  /** 最近 5 秒平均速率 bps */
+  bps: number;
+  error: string;
+  /** GGA 来源：vehicle（飞控定位）/ manual（手填）/ ip（外网 IP）/ none（没报） */
+  gga_source: string;
+  /** 实际上报给 caster 的 GGA 位置（地图上要标出来） */
+  gga_lat: number | null;
+  gga_lon: number | null;
+  /** RTCM 明细：消息号、星座时效、基准站坐标、发送量 */
+  rtcm: RtkRtcm | null;
+  uptime_s: number;
+}
+
+/**
+ * 差分质量（`rtk.gps`，来自 GPS_RTK + GPS_RAW_INT.fix_type）。
+ *
+ * `fix` 取自 GPS_RAW_INT（GPS_RTK 里没有这个字段）：
+ * 3=3D、4=DGPS、5=RTK 浮点、6=RTK 固定。
+ */
+export interface RtkGpsFrame {
+  type: 'rtk.gps';
+  fix: 'none' | '3d' | 'dgps' | 'float' | 'fixed';
+  nsats: number;
+  baseline_mm: number;
+  accuracy_mm: number;
+  /** 整周模糊度候选数：固定解后会明显下降 */
+  iar: number;
+  tow: number;
+  health: number;
+  /** 因注入通道满而丢掉的字节（链路带宽不够时会涨） */
+  dropped_bytes: number;
+}
+
+/** RTCM 明细（`rtk.status.rtcm`），对应 MP 页面下半部分。 */
+export interface RtkRtcm {
+  msg_ids: { id: number; count: number; age_s: number }[];
+  constellations: { key: string; count: number; age_s: number | null }[];
+  base_lat: number | null;
+  base_lon: number | null;
+  base_alt: number | null;
+  base_age_s: number | null;
+  sent_bytes: number;
+}
+
 /** 本机串口列表（数据源表单用）。 */
 export interface SerialPortsFrame {
   type: 'serial.ports';
-  ports: { name: string; desc: string }[];
+  ports: { name: string; desc: string; kind?: string }[];
 }
 
 /** 删除结果。**部分失败不整体失败**：删 100 个成功 99 个时要报出那 1 个。 */
@@ -612,6 +718,56 @@ export interface CommandErrorFrame {
   message: string;
 }
 
+/**
+ * 飞控**主动发来**的 `COMMAND_LONG`（方向与 `command.send` 相反）。
+ *
+ * ArduPilot 的六面加速度计校准就是这条协议：飞控发 42429 告诉我们
+ * 「现在要你摆第 N 面」，我们摆好之后再发 42429 回去确认。
+ * 没有这条帧，六面引导只能从 STATUSTEXT 猜测——而 ArduPilot 4.x 的
+ * 提示文本随版本变，猜错一步整个流程就停住且没有任何报错。
+ */
+export interface CommandLongFrame {
+  type: 'command.long';
+  command: number;
+  param1: number;
+  param2: number;
+  param3: number;
+  param4: number;
+  param5: number;
+  param6: number;
+  param7: number;
+  sysid: number;
+  compid: number;
+  t: number;
+}
+
+/** ArduPilot 罗盘校准进度（`MAG_CAL_PROGRESS`），每个罗盘各一条 */
+export interface MagCalProgressFrame {
+  type: 'magcal.progress';
+  compass_id: number;
+  cal_mask: number;
+  /** 0..100 */
+  completion_pct: number;
+  cal_status: number;
+  t: number;
+}
+
+/** ArduPilot 罗盘校准结果（`MAG_CAL_REPORT`），**每个罗盘一条** */
+export interface MagCalReportFrame {
+  type: 'magcal.report';
+  compass_id: number;
+  cal_mask: number;
+  /** MAG_CAL_STATUS：0=ACCEPTED 1=REJECTED 2=FAILED 3=BAD_ORIENTATION 4=SUCCESS 5=BAD_RADIUS */
+  cal_status: number;
+  fitness: number;
+  ofs_x: number;
+  ofs_y: number;
+  ofs_z: number;
+  /** 1 = 已自动保存 */
+  autosaved: number;
+  t: number;
+}
+
 /** proto/replay.md §2：1 Hz 心跳。**有最多 1 秒滞后**，UI 要自己外推 */
 export interface ReplayProgressFrame {
   type: 'replay.progress';
@@ -644,6 +800,12 @@ export type ControlFrame =
   | GuidedErrorFrame
   | GuidedCancelledFrame
   | ManualErrorFrame
+  | LinkStatusFrame
+  | LinkDisconnectedFrame
+  | BtDevicesFrame
+  | BtErrorFrame
+  | RtkStatusFrame
+  | RtkGpsFrame
   | ErrorFrame
   | PongFrame
   | RawFrame
@@ -671,6 +833,9 @@ export type ControlFrame =
   | LogErrorFrame
   | CommandAckFrame
   | CommandErrorFrame
+  | CommandLongFrame
+  | MagCalProgressFrame
+  | MagCalReportFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -684,6 +849,7 @@ function str(o: Record<string, unknown>, k: string, dflt: string): string {
 }
 
 const LINK_STATES = new Set<string>(['connected', 'disconnected', 'reconnecting']);
+const PHASES = new Set<string>(['idle', 'connecting', 'connected', 'disconnected']);
 
 /**
  * 解析一条控制帧。
@@ -938,6 +1104,43 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'command.ack', id: num(o, 'id', 0), command: num(o, 'command', 0), result: num(o, 'result', 0) };
     case 'command.error':
       return { type: 'command.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'command.long':
+      return {
+        type: 'command.long',
+        command: num(o, 'command', 0),
+        param1: num(o, 'param1', 0),
+        param2: num(o, 'param2', 0),
+        param3: num(o, 'param3', 0),
+        param4: num(o, 'param4', 0),
+        param5: num(o, 'param5', 0),
+        param6: num(o, 'param6', 0),
+        param7: num(o, 'param7', 0),
+        sysid: num(o, 'sysid', 0),
+        compid: num(o, 'compid', 0),
+        t: num(o, 't', 0)
+      };
+    case 'magcal.progress':
+      return {
+        type: 'magcal.progress',
+        compass_id: num(o, 'compass_id', 0),
+        cal_mask: num(o, 'cal_mask', 0),
+        completion_pct: num(o, 'completion_pct', 0),
+        cal_status: num(o, 'cal_status', 0),
+        t: num(o, 't', 0)
+      };
+    case 'magcal.report':
+      return {
+        type: 'magcal.report',
+        compass_id: num(o, 'compass_id', 0),
+        cal_mask: num(o, 'cal_mask', 0),
+        cal_status: num(o, 'cal_status', 0),
+        fitness: num(o, 'fitness', 0),
+        ofs_x: num(o, 'ofs_x', 0),
+        ofs_y: num(o, 'ofs_y', 0),
+        ofs_z: num(o, 'ofs_z', 0),
+        autosaved: num(o, 'autosaved', 0),
+        t: num(o, 't', 0)
+      };
     case 'params.meta-updated': {
       return {
         type: 'params.meta-updated',
@@ -960,13 +1163,73 @@ export function parseControlFrame(text: string): ControlFrame | null {
         path: str(o, 'path', '')
       };
     }
-    case 'serial.ports': {
-      const raw = Array.isArray(o.ports) ? o.ports : [];
-      const ports: { name: string; desc: string }[] = [];
+    case 'link.status': {
+      const phase = str(o, 'phase', 'idle');
+      const hb = o.hb_age_s;
+      return {
+        type: 'link.status',
+        phase: (PHASES.has(phase) ? phase : 'idle') as LinkPhase,
+        endpoint: str(o, 'endpoint', ''),
+        since_s: num(o, 'since_s', 0),
+        hb_age_s: typeof hb === 'number' ? hb : null,
+        vehicle: o.vehicle === true,
+        error: str(o, 'error', '')
+      };
+    }
+    case 'link.disconnected':
+      return { type: 'link.disconnected' };
+    case 'bt.devices': {
+      const raw = Array.isArray(o.devices) ? o.devices : [];
+      const devices: { name: string; addr: string; rssi: number }[] = [];
       for (const it of raw) {
         if (it === null || typeof it !== 'object') continue;
         const r = it as Record<string, unknown>;
-        ports.push({ name: str(r, 'name', ''), desc: str(r, 'desc', '') });
+        devices.push({ name: str(r, 'name', ''), addr: str(r, 'addr', ''), rssi: num(r, 'rssi', -127) });
+      }
+      return { type: 'bt.devices', devices };
+    }
+    case 'rtk.status':
+      return {
+        type: 'rtk.status',
+        state: str(o, 'state', 'idle'),
+        host: str(o, 'host', ''),
+        port: num(o, 'port', 0),
+        mount: str(o, 'mount', ''),
+        source: str(o, 'source', ''),
+        bytes: num(o, 'bytes', 0),
+        frames: num(o, 'frames', 0),
+        bps: num(o, 'bps', 0),
+        error: str(o, 'error', ''),
+        gga_source: str(o, 'gga_source', ''),
+        gga_lat: typeof o.gga_lat === 'number' ? o.gga_lat : null,
+        gga_lon: typeof o.gga_lon === 'number' ? o.gga_lon : null,
+        rtcm: (o.rtcm as RtkRtcm | null | undefined) ?? null,
+        uptime_s: num(o, 'uptime_s', 0)
+      };
+    case 'rtk.gps': {
+      const fix = str(o, 'fix', 'none');
+      return {
+        type: 'rtk.gps',
+        fix: (['none', '3d', 'dgps', 'float', 'fixed'].includes(fix) ? fix : 'none') as RtkGpsFrame['fix'],
+        nsats: num(o, 'nsats', 0),
+        baseline_mm: num(o, 'baseline_mm', 0),
+        accuracy_mm: num(o, 'accuracy_mm', 0),
+        iar: num(o, 'iar', 0),
+        tow: num(o, 'tow', 0),
+        health: num(o, 'health', 0),
+        dropped_bytes: num(o, 'dropped_bytes', 0)
+      };
+    }
+    case 'bt.error':
+      return { type: 'bt.error', code: str(o, 'code', ''), message: str(o, 'message', '') };
+    case 'serial.ports': {
+      const raw = Array.isArray(o.ports) ? o.ports : [];
+      const ports: { name: string; desc: string; kind?: string }[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const kind = str(r, 'kind', '');
+        ports.push({ name: str(r, 'name', ''), desc: str(r, 'desc', ''), kind: kind === '' ? undefined : kind });
       }
       return { type: 'serial.ports', ports };
     }

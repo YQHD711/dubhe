@@ -29,22 +29,128 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 
 | MAV_CMD | 名称 | 用途 |
 |---|---|---|
-| 209 | `DO_MOTOR_TEST` | 电机测试（拆桨后） |
-| 241 | `PREFLIGHT_CALIBRATION` | 校准（罗盘/加速度计） |
-| 42424 | `DO_START_MAG_CAL` | 罗盘校准（ArduPilot 扩展） |
-| 246 | `PREFLIGHT_REBOOT_SHUTDOWN` | **仅允许参数 1/2/3 = 0 或 1**（关机/重启） |
-| 400 | `COMPONENT_ARM_DISARM` | 解锁/上锁 |
-| 179 | `DO_SET_HOME` | 设置 home |
-| 176 | `DO_SET_MODE` | 切模式 |
-| 300 | `MISSION_START` | 开始任务 |
 | 21 | `NAV_LAND` | 降落 |
 | 22 | `NAV_TAKEOFF` | 起飞 |
+| 176 | `DO_SET_MODE` | 切模式 |
+| 179 | `DO_SET_HOME` | 设置 home |
+| 181 | `DO_SET_RELAY` | 继电器通断（执行器测试） |
+| 183 | `DO_SET_SERVO` | 舵机 PWM（执行器测试，800..2200） |
+| 200 | `DO_DIGICAM_CONTROL` | 相机快门 |
+| 205 | `DO_MOUNT_CONTROL` | 云台角度（param7 只允许 2） |
+| 209 | `DO_MOTOR_TEST` | 电机测试（拆桨后） |
+| 241 | `PREFLIGHT_CALIBRATION` | 校准（参数位见 §2.1） |
+| 246 | `PREFLIGHT_REBOOT_SHUTDOWN` | **仅允许 param1 = 0/1 且 param2..4 = 0** |
+| 300 | `MISSION_START` | 开始任务 |
+| 400 | `COMPONENT_ARM_DISARM` | 解锁/上锁 |
+| 511 | `SET_MESSAGE_INTERVAL` | 只允许 IMU 类消息（26/27/105），1..400 Hz |
+| 42424 | `DO_START_MAG_CAL` | 罗盘校准（ArduPilot，见 §2.2） |
+| 42426 | `DO_CANCEL_MAG_CAL` | 取消罗盘校准（ArduPilot） |
+| 42429 | `ACCELCAL_VEHICLE_POS` | 加速度计逐面确认（见 §2.3） |
 
 **不在表里的一律拒绝**，包括看起来无害的。
 
-## 3. 服务端 → 客户端
+### 2.1 `PREFLIGHT_CALIBRATION`(241) 的合法参数位
 
-### `command.ack"
+**参数位就是命令本体**，发错一位是另一件完全不同的事。下表逐行照抄 QGC 的
+`Vehicle::startCalibration()`（`src/Vehicle/Vehicle.cc`）：
+
+| 用途 | 参数 | 飞控 |
+|---|---|---|
+| 陀螺 | `param1=1` | 两边 |
+| 罗盘 | `param2=1` | PX4（ArduPilot 用 42424） |
+| 气压 / 空速 | `param3=1` | 两边 |
+| 遥控 | `param4=1` | 两边 |
+| 复制配平 | `param4=2` | 两边 |
+| 加速度计六面 | `param5=1` | **两边** |
+| 水平（板子偏移） | `param5=2` | 两边 |
+| 加速度计（简单） | `param5=4` | ArduPilot |
+| 空速 | `param6=2` | PX4 |
+| 取消正在进行的校准 | **全 0** | PX4 |
+
+`param6=1`（ArduPilot 的「罗盘电机干扰校准」）**故意不放行**：它要求把油门推到
+50~75% 让桨转起来，本地面站不提供这个功能。
+
+**`param7=1` 是 ESC 电调校准**，不在本通道允许的组合里（它会让电机转起来）。
+服务端 `command_cmd.rs` 的 `check_extra` 逐位校验，不在上表的组合一律拒绝。
+
+### 2.2 `DO_START_MAG_CAL`(42424) / `DO_CANCEL_MAG_CAL`(42426)
+
+ArduPilot 的罗盘校准（QGC 用的就是这两条）：
+
+```jsonc
+{ "type": "command.send", "command": 42424,
+  "param1": 1,   // 罗盘位掩码：bit0=罗盘1 … bit2=罗盘3，1..7
+  "param2": 0,   // 失败重试次数
+  "param3": 1,   // 完成后保存
+  "param4": 0,   // 延迟启动
+  "param5": 0 }  // 完成后自动重启
+```
+
+取消用 42426（无需参数）。
+
+### 2.3 `ACCELCAL_VEHICLE_POS`(42429)
+
+ArduPilot 六面加速度计的**逐面确认**。`param1` 是面编号：
+
+| 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|
+| LEVEL | LEFT | RIGHT | NOSEDOWN | NOSEUP | BACK |
+
+注意 `5 NOSEUP` 是「机尾朝下」，`6 BACK` 是倒扣。
+
+飞控自己也用这条命令**反向**通知地面站「现在该摆哪一面」，
+并用 `param1 = 16777215`（SUCCESS）/ `16777216`（FAILED）收尾（见 §3.1）。
+
+## 3. 校准相关的服务端 → 客户端帧
+
+### 3.1 飞控主动发来的 `command.long`
+
+方向与 `command.send` 相反：飞控发 `COMMAND_LONG`，我们只读不答。
+
+```json
+{ "type": "command.long", "command": 42429, "param1": 1,
+  "param2": 0, "param3": 0, "param4": 0, "param5": 0, "param6": 0, "param7": 0,
+  "sysid": 1, "compid": 1, "t": 1731130000.5 }
+```
+
+`param1` 是浮点，比较前先取整。`16777215` / `16777216` 是收尾标记（§2.3）。
+
+### 3.2 `magcal.progress` / `magcal.report`
+
+ArduPilot 罗盘校准的进度与结果（对应 `MAG_CAL_PROGRESS` / `MAG_CAL_REPORT`）。
+它们是**引导状态机的输入**，所以与 `statustext` 一样不看 raw 订阅。
+
+```json
+{ "type": "magcal.progress", "compass_id": 0, "cal_mask": 1,
+  "completion_pct": 42, "cal_status": 0, "t": 1731130000.5 }
+{ "type": "magcal.report", "compass_id": 0, "cal_mask": 1, "cal_status": 4,
+  "fitness": 12.5, "ofs_x": -13.2, "ofs_y": 27.9, "ofs_z": -51.1,
+  "autosaved": 1, "t": 1731130012.0 }
+```
+
+`cal_status`：0=ACCEPTED 1=REJECTED 2=FAILED 3=BAD_ORIENTATION 4=SUCCESS 5=BAD_RADIUS。
+**判成功只能看 `cal_status == 4`**：进度到 100 但质量差时飞控报的是 FAILED。
+
+## 3bis. PX4 的 `[cal]` 日志
+
+PX4 的校准进度走 `STATUSTEXT`，前缀 `[cal]`：
+
+```
+[cal] calibration started: 2 accel
+[cal] down orientation detected
+[cal] down side done, rotate to a different side
+[cal] progress <42>
+[cal] calibration done: accel
+[cal] calibration cancelled
+[cal] calibration failed: <原因>
+```
+
+`[cal]` 之前的无前缀文本是失败原因（例如 `motion during calibration`），要一起显示。
+**结束语是 `calibration done:`，不是 `calibration successful`** —— PX4 不发后者。
+
+## 4. 命令回执与错误
+
+### `command.ack`
 ```json
 { "type": "command.ack", "id": 3, "command": 209, "result": 0 }
 ```
@@ -58,7 +164,7 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 { "type": "command.error", "code": "forbidden|busy|timeout|not_supported", "message": "..." }
 ```
 
-## 4. 规则
+## 5. 规则
 
 1. **白名单在服务端**，不在前端。前端隐藏按钮不算安全措施。
 2. **必须等 `COMMAND_ACK`**：发出去不等于执行了。超时 5 秒判失败。

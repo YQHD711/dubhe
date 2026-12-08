@@ -827,8 +827,8 @@ loading: 0                全部加载完成
 | 振动/IMU 分析 | 曲线面板 + VIBE 字段 | 能画；**振动值 SITL 恒为 0**，未验真实振动 |
 | 校准（状态+触发） | `CalibPanel` | 状态判定正确；**触发会改变 SITL 传感器状态，未执行** |
 | 遥控通道 | `RcPanel` | 空状态提示正确；**SITL 无 RC，数据渲染未验** |
-| 电机测试 | `MotorTestPanel` | 强制勾选"桨已拆除"；DO_MOTOR_TEST 已接受 834ms；**电机未真的转** |
-| 空速计 | `def-airspeed` | 面板正常；**Copter 默认无 ARSPD_*** （已加 note 说明） |
+| 电机测试 | `ActuatorsPanel`（已与舵机测试合并） | 强制勾选「桨已拆除」；DO_MOTOR_TEST 曾实测被接受 834ms；**电机未真的转** |
+| 空速计 | `CalibPanel` 的「空速计」项（内嵌 `defs/airspeed.json`） | 面板正常；**Copter 默认无 ARSPD_*** （已加 note 说明）。原 `def-airspeed` 面板已并入传感器校准 |
 
 ### C. 调试 —— ✅ 完成
 

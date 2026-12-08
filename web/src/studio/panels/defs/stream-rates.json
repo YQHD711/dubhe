@@ -131,16 +131,12 @@
       "items": [
         {
           "param": "MAV_0_CONFIG",
-          "type": "number",
-          "min": 0,
-          "max": 255,
+          "type": "enum",
           "help": "绑定到哪个串口（0 = 未启用）。改这个之后才会出现 MODE/RATE"
         },
         {
           "param": "MAV_0_MODE",
-          "type": "number",
-          "min": 0,
-          "max": 6,
+          "type": "enum",
           "help": "预设档：0 常规 / 1 机载 / 2 配置 / 3 最小 / 4 外部视觉 / 5 机载低带宽 / 6 Iridium"
         },
         {
@@ -163,16 +159,12 @@
       "items": [
         {
           "param": "MAV_1_CONFIG",
-          "type": "number",
-          "min": 0,
-          "max": 255,
+          "type": "enum",
           "help": "绑定到哪个串口（0 = 未启用）"
         },
         {
           "param": "MAV_1_MODE",
-          "type": "number",
-          "min": 0,
-          "max": 6,
+          "type": "enum",
           "help": "预设档：0 常规 / 1 机载 / 2 配置 / 3 最小 / 4 外部视觉 / 5 机载低带宽 / 6 Iridium"
         },
         {
@@ -195,16 +187,12 @@
       "items": [
         {
           "param": "MAV_2_CONFIG",
-          "type": "number",
-          "min": 0,
-          "max": 255,
+          "type": "enum",
           "help": "绑定到哪个串口（0 = 未启用）"
         },
         {
           "param": "MAV_2_MODE",
-          "type": "number",
-          "min": 0,
-          "max": 6,
+          "type": "enum",
           "help": "预设档"
         },
         {
@@ -227,9 +215,7 @@
       "items": [
         {
           "param": "MAV_PROTO_VER",
-          "type": "number",
-          "min": 0,
-          "max": 2,
+          "type": "enum",
           "help": "偏好的 MAVLink 版本：0 自动 / 1 v1 / 2 v2"
         },
         {
@@ -247,9 +233,7 @@
         },
         {
           "param": "MAV_TYPE",
-          "type": "number",
-          "min": 0,
-          "max": 100,
+          "type": "enum",
           "help": "对外宣告的机型（HEARTBEAT.type）"
         }
       ]

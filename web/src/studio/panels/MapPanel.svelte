@@ -16,6 +16,57 @@
   import { createMap, type MapHandle } from '../../render/map';
   import { registerPanelFps } from '../fpsBus';
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
+  import { rtk } from '../rtkFeed.svelte.ts';
+  import { noteMapCenter, noteMapPicked, mapView } from '../mapView.svelte.ts';
+  import {
+    clearTileCache,
+    formatBytes,
+    refreshTileCache,
+    tileCacheStats,
+    type TileCacheStats
+  } from '../../lib/tilesApi';
+
+  /* ---- 上次浏览的位置 ---- */
+  //
+  // 刷新页面回到北京是纯粹的浪费：现场一天盯的是同一片田，重新拉一屏瓦片
+  // 既慢又费流量。存在 localStorage 而不是布局配置里 —— 它是「这台机器的浏览
+  // 习惯」，不该跟着分享链接跑到别人车上。
+  const VIEW_KEY = 'rgcs.map.view';
+
+  interface SavedView {
+    lat: number;
+    lon: number;
+    z: number;
+  }
+
+  function loadView(): SavedView | null {
+    try {
+      const raw = localStorage.getItem(VIEW_KEY);
+      if (raw === null) return null;
+      const v = JSON.parse(raw) as Partial<SavedView>;
+      if (typeof v.lat !== 'number' || typeof v.lon !== 'number' || typeof v.z !== 'number') return null;
+      // 脏数据兜底：经纬度越界或 z 超范围直接当作没有（否则地图会画在空白处）
+      if (!Number.isFinite(v.lat) || !Number.isFinite(v.lon)) return null;
+      if (Math.abs(v.lat) > 85 || Math.abs(v.lon) > 180) return null;
+      if (v.z < 3 || v.z > 21) return null;
+      return { lat: v.lat, lon: v.lon, z: v.z };
+    } catch {
+      return null;
+    }
+  }
+
+  let viewSaveTimer = 0;
+  function saveView(lat: number, lon: number, z: number): void {
+    // 拖动时会在每次松手后调用，节流 600 ms 足够（localStorage 是同步写）
+    window.clearTimeout(viewSaveTimer);
+    viewSaveTimer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(VIEW_KEY, JSON.stringify({ lat, lon, z }));
+      } catch {
+        /* 隐私模式/配额满：不影响本次会话 */
+      }
+    }, 600);
+  }
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { sendRawFrame } from '../commandFeed';
   import { guidedState, onGuided } from '../guidedFeed';
@@ -44,7 +95,7 @@
   // updateConfig 可能是 undefined（单独渲染面板做测试时），所以用可选调用
   const setConfig = (patch: Record<string, unknown>) => updateConfig?.(patch);
   let el: HTMLCanvasElement | undefined = $state();
-  let map: MapHandle | null = null;
+  let map = $state<MapHandle | null>(null);
 
   let edit = $state(false);
   let selected = $state(0);
@@ -510,6 +561,21 @@
       const fe = getParamValue('FENCE_ENABLE') ?? 0;
       const fr = getParamValue('FENCE_RADIUS') ?? 0;
       map?.setFence(fe > 0.5, fr);
+
+      // RTK 标记的**第二道推送**：不走响应式，直接读状态对象。
+      //
+      // 上面有一个 $effect 做同样的事，按理会即时生效；但「数据到了、地图上就是没有」
+      // 这种问题排查成本太高（Svelte 的 effect 依赖收集在跨模块 $state 上比较微妙），
+      // 直接挂进已有的 1.5 秒轮询里，最坏也就延迟 1.5 秒，但一定不会漏。
+      const rtcm = rtk.rtcm;
+      map?.setRtkMarks(
+        rtcm?.base_lat != null && rtcm?.base_lon != null
+          ? { lat: rtcm.base_lat, lon: rtcm.base_lon }
+          : null,
+        rtk.gga_lat != null && rtk.gga_lon != null
+          ? { lat: rtk.gga_lat, lon: rtk.gga_lon, source: rtk.gga_source }
+          : null
+      );
     }, 1500);
     if (el === undefined) {
       window.clearInterval(fenceTimer);
@@ -520,9 +586,25 @@
     const resolved = resolveProvider(wanted);
     const zParam = params.get('z');
     const z = zParam !== null && zParam !== '' ? Number(zParam) : Number.NaN;
-    const m = createMap(el, { provider: resolved.provider, initialZoom: Number.isFinite(z) ? z : 16 });
+    // 优先级：URL 上的 ?z= （验收/分享用）> 上次浏览点 > 默认
+    const saved = loadView();
+    const m = createMap(el, {
+      provider: resolved.provider,
+      initialZoom: Number.isFinite(z) ? z : (saved?.z ?? 16),
+      initialCenter: saved !== null ? { lat: saved.lat, lon: saved.lon } : undefined,
+      onViewChange: (lat: number, lon: number, z: number) => {
+        saveView(lat, lon, z);
+        // 同步给共享 store：RTK 面板可以把「地图中心」当 GGA 上报位置
+        noteMapCenter(lat, lon, z);
+      }
+    });
     map = m;
     m.start();
+    // **只在有真实视野时才同步中心**：没保存过视野时地图会落在默认的北京，
+    // 而「地图中心」是 GGA 的来源之一——把北京当成上报位置比不报更糟。
+    // 中心为空时 mapView.ready 保持 false，RTK 面板就不会推这个值。
+    if (saved !== null) noteMapCenter(saved.lat, saved.lon, m.zoom);
+
 
     m.onAddWaypoint = (lat: number, lon: number) => {
       addWaypoint(lat, lon, missionState.selected);
@@ -580,6 +662,51 @@
 
   $effect(() => {
     map?.setEditEnabled(edit && snap.available);
+  });
+
+
+  /**
+   * RTK 标记：基准站（来自 RTCM 1005）与当前上报的 GGA 位置。
+   *
+   * **必须放在组件顶层**。放在 onMount 回调里是不生效的 —— Svelte 5 的 $effect
+   * 只能在组件初始化期间同步注册，异步回调里调用不会报错，但也不会运行。
+   * 这就是「数据都对、地图上就是不显示」的原因。
+   */
+  // 「在地图上定位」：RTK 面板请求后，把地图移过去（一次性，用 seq 去重）
+  let lastFocusSeq = 0;
+  $effect(() => {
+    const seq = mapView.focusSeq;
+    if (seq === lastFocusSeq || map === null) return;
+    const lat = mapView.focusLat;
+    const lon = mapView.focusLon;
+    if (lat === null || lon === null) return;
+    lastFocusSeq = seq;
+    map.centerOn(lat, lon, mapView.focusZoom);
+  });
+
+  /** 首次收到 RTK 基准站坐标时自动定位一次（只一次，之后不打扰用户浏览） */
+  let rtkAutoFocused = false;
+
+  $effect(() => {
+    const handle = map;
+    if (handle === null) return;
+    const rtcm = rtk.rtcm;
+    const base =
+      rtcm != null && rtcm.base_lat !== null && rtcm.base_lon !== null
+        ? { lat: rtcm.base_lat, lon: rtcm.base_lon }
+        : null;
+    const gga =
+      rtk.gga_lat !== null && rtk.gga_lon !== null
+        ? { lat: rtk.gga_lat, lon: rtk.gga_lon, source: rtk.gga_source }
+        : null;
+    handle.setRtkMarks(base, gga);
+
+    // 第一次拿到坐标就把地图移过去：否则标记很可能在视野外，「没看到」就变成了
+    // 一个查不出原因的问题（数据全对，就是看不见）。只在首次做，之后不再打断。
+    if (!rtkAutoFocused && base !== null) {
+      rtkAutoFocused = true;
+      handle.centerOn(base.lat, base.lon, 15);
+    }
   });
 
   $effect(() => {
@@ -663,6 +790,94 @@
     return out;
   });
 
+  // ---- 瓦片离线缓存（public/sw.js 存在 CacheStorage，按 来源×等级 分桶）----
+  let tileStats = $state<TileCacheStats>({
+    total: 0,
+    bytes: 0,
+    sources: [],
+    hits: 0,
+    misses: 0,
+    failed: 0,
+    prefetched: 0
+  });
+  /** 操作后的短暂提示，3 秒自动消失 */
+  let cacheNote = $state('');
+
+  /**
+   * 清空缓存必须**手打确认词**。
+   *
+   * 两步点击还是被误删过——按钮就在「更新瓦片」旁边，手一抖就进去了。
+   * 而这些瓦片是「一个区域一个区域浏览出来」的，删掉不可撤销：现场没网时，
+   * 那几片地就再也看不了了。所以改成打字确认：任何非刻意的点击都停在输入框前。
+   *
+   * 后端还会把目录移进 data/tiles/.trash 而不是直接删，误删也能手工捞回来。
+   */
+  const CLEAR_WORD = '清空';
+  let clearOpen = $state(false);
+  let clearWord = $state('');
+  let clearBusy = $state(false);
+
+  function openClear(): void {
+    clearWord = '';
+    clearOpen = true;
+  }
+
+  function cancelClear(): void {
+    clearOpen = false;
+    clearWord = '';
+  }
+
+  async function doClear(): Promise<void> {
+    if (clearWord.trim() !== CLEAR_WORD || clearBusy) return;
+    clearBusy = true;
+    const size = formatBytes(tileStats.bytes);
+    const res = await clearTileCache();
+    clearBusy = false;
+    clearOpen = false;
+    clearWord = '';
+    cacheNote =
+      res.removed > 0
+        ? '已移走 ' + res.removed + ' 张（' + size + '），可在 data/tiles/.trash 找回'
+        : '本来就是空的';
+    await refreshTileStats();
+    window.setTimeout(() => (cacheNote = ''), 6000);
+  }
+  async function refreshTileStats(): Promise<void> {
+    tileStats = await tileCacheStats();
+  }
+  onMount(() => {
+    void refreshTileStats();
+    // 10 秒刷一次就够：这是个「攒了多少」的直观量，不是精确统计。
+    const t = window.setInterval(() => void refreshTileStats(), 10000);
+    return () => window.clearInterval(t);
+  });
+
+  /** hover 明细：按来源列到等级 —— 用户能直接看出「哪一层占地方」 */
+  const tileTip = $derived(
+    [
+      '磁盘缓存 ' + tileStats.total + ' 张 / ' + formatBytes(tileStats.bytes),
+      '本次会话：命中 ' +
+        tileStats.hits +
+        ' · 回源 ' +
+        tileStats.misses +
+        ' · 失败 ' +
+        tileStats.failed +
+        ' · 预取 ' +
+        tileStats.prefetched
+    ]
+      .concat(
+        tileStats.sources.map(
+          (s) =>
+            s.site +
+            ' ' +
+            s.tiles +
+            ' 张 · ' +
+            s.levels.map((l) => (l.z < 0 ? 'z?' : 'z' + l.z) + ':' + l.tiles).join(' '),
+        )
+      )
+      .join('\n')
+  );
+
   const statusText = $derived(
     (() => {
       if (!snap.available) return '任务通道不可用（回放/离线：没有飞控可写）';
@@ -688,6 +903,63 @@
         </option>
       {/each}
     </select>
+    {#if cacheNote !== ''}<span class="cnote">{cacheNote}</span>{/if}
+
+    {#if clearOpen}
+      <!-- 清空确认面板。刻意做成「打不开就跑不掉」：不输入确认词，删除按钮是灰的 -->
+      <div class="clearpop" role="dialog" aria-label="清空瓦片缓存">
+        <div class="cptitle">清空瓦片缓存</div>
+        <div class="cpwarn">
+          将移走 <b>{tileStats.total}</b> 张 / <b>{formatBytes(tileStats.bytes)}</b>。
+          这些瓦片是按你浏览过的区域一张张下载的，重新攒回来要重新浏览一遍——
+          现场没网时等于那几片地看不了了。
+        </div>
+        <div class="cprow">
+          <span>输入 <code>{CLEAR_WORD}</code> 确认</span>
+          <input
+            class="cpin"
+            bind:value={clearWord}
+            placeholder={CLEAR_WORD}
+            autocomplete="off"
+            onkeydown={(e) => {
+              if (e.key === 'Enter') void doClear();
+              if (e.key === 'Escape') cancelClear();
+            }}
+          />
+        </div>
+        <div class="cpbtns">
+          <button class="tbb" onclick={cancelClear}>取消</button>
+          <button
+            class="tbb danger"
+            disabled={clearWord.trim() !== CLEAR_WORD || clearBusy}
+            onclick={() => void doClear()}
+          >
+            {clearBusy ? '处理中…' : '移走 ' + tileStats.total + ' 张'}
+          </button>
+        </div>
+      </div>
+    {/if}
+    <!-- 瓦片缓存计数。**单击不清空**：打开确认面板，要手打「清空」两个字才执行 -->
+    <button
+      class="tb cache"
+      class:armed={clearOpen}
+      title={tileTip + '\n\n点击查看/管理缓存（清空需要手动输入确认词）'}
+      onclick={() => (clearOpen ? cancelClear() : openClear())}
+    >
+      瓦片 {tileStats.total}
+    </button>
+    <!-- 内容更新：不删缓存，只把它标成过期，下次浏览同区域后台重拉 -->
+    <button
+      class="tb"
+      title="让已缓存的瓦片下次浏览时后台重新下载（地图源更新后用它；不会立刻清空画面）"
+      onclick={() => {
+        void refreshTileCache();
+        cacheNote = '已标记过期，下次浏览时后台更新';
+        window.setTimeout(() => (cacheNote = ''), 3000);
+      }}
+    >
+      更新瓦片
+    </button>
     <button
       class="tb"
       disabled={!snap.available}
@@ -850,6 +1122,15 @@
             }}
           >
             ＋ 在此加航点
+          </button>
+          <button
+            class="ctxitem"
+            onclick={() => {
+              if (ctxMenu !== null) noteMapPicked(ctxMenu.lat, ctxMenu.lon);
+              ctxMenu = null;
+            }}
+          >
+            设为 RTK 上报点
           </button>
           <button class="ctxitem" onclick={() => (ctxMenu = null)}>取消</button>
           {#if gotoNote !== ''}<div class="ctxnote">{gotoNote}</div>{/if}
@@ -1172,6 +1453,97 @@
     color: #06090d;
     background: #35d07f;
     border-color: #35d07f;
+  }
+  /* 瓦片缓存计数：只读信息，视觉上比按钮弱一档 */
+  .tb.cache {
+    color: #7fb6d9;
+    border-style: dashed;
+  }
+  /* 面板打开时按钮保持高亮，提示「当前在管的就是它」 */
+  .tb.cache.armed {
+    color: #ffb4b4;
+    background: #2a1519;
+    border: 1px solid #7a2f38;
+  }
+  .clearpop {
+    position: absolute;
+    top: 30px;
+    left: 8px;
+    z-index: 40;
+    width: 22rem;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #140f12;
+    border: 1px solid #4a2128;
+    border-radius: 5px;
+    box-shadow: 0 8px 24px #000a;
+  }
+  .cptitle {
+    font-size: 12px;
+    color: #ffc9c9;
+  }
+  .cpwarn {
+    font-size: 10px;
+    line-height: 1.6;
+    color: #b8a3a6;
+  }
+  .cpwarn b {
+    color: #ff9b9b;
+  }
+  .cprow {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px;
+    align-items: center;
+    font-size: 10px;
+    color: #9ab8d4;
+  }
+  .cprow code {
+    color: #ffc9c9;
+    background: #2a1519;
+    padding: 0 4px;
+    border-radius: 2px;
+  }
+  .cpin {
+    padding: 4px 6px;
+    font: inherit;
+    font-size: 11px;
+    color: #ffe4e4;
+    background: #0d0a0c;
+    border: 1px solid #4a2128;
+    border-radius: 3px;
+  }
+  .cpbtns {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .tbb {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .tbb.danger {
+    color: #ffc9c9;
+    border-color: #7a2f38;
+    background: #2a1519;
+  }
+  .tbb.danger:disabled {
+    color: #5a4a4c;
+    border-color: #2a2022;
+    background: #14100f;
+    cursor: not-allowed;
+  }
+  .cnote {
+    font-size: 10px;
+    color: #8ee9b0;
   }
   /* 地图源下拉：宽度随内容，别让它挤掉按钮 */
   .src {

@@ -80,48 +80,34 @@
       "items": [
         {
           "param": "RC_MAP_ROLL",
-          "type": "number",
-          "min": 0,
-          "max": 18,
+          "type": "enum",
           "help": "横滚对应的接收机通道号"
         },
         {
           "param": "RC_MAP_PITCH",
-          "type": "number",
-          "min": 0,
-          "max": 18
+          "type": "enum"
         },
         {
           "param": "RC_MAP_THROTTLE",
-          "type": "number",
-          "min": 0,
-          "max": 18
+          "type": "enum"
         },
         {
           "param": "RC_MAP_YAW",
-          "type": "number",
-          "min": 0,
-          "max": 18
+          "type": "enum"
         },
         {
           "param": "RC_MAP_FLTMODE",
-          "type": "number",
-          "min": 0,
-          "max": 18,
+          "type": "enum",
           "help": "6 档模式开关所在通道"
         },
         {
           "param": "RC_MAP_ARM_SW",
-          "type": "number",
-          "min": 0,
-          "max": 18,
+          "type": "enum",
           "help": "用开关解锁/上锁"
         },
         {
           "param": "RC_MAP_KILL_SW",
-          "type": "number",
-          "min": 0,
-          "max": 18,
+          "type": "enum",
           "help": "紧急停机开关（危险）"
         },
         {

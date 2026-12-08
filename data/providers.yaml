@@ -123,7 +123,24 @@ providers:
 
   # ---- 混合图（底图 + 透明注记层）----
   # 混合 = overlay_template 叠在 url_template 之上。
-  # 只有**带 alpha 通道**的图层能做叠加：实测 Esri 参考层透明像素 99.8%，符合。
+  # 只有**带 alpha 通道**的图层能做叠加。
+  #
+  # 选型实测（2026-12，z=16 成都天府 x=53980 y=24832，解码 PNG 统计 alpha）：
+  #
+  #   高德 wprd style=8      RGBA  透明 62.8% / 半透明 17.8% / 实心 19.4%   ← 可用
+  #   高德 webrd style=8     palette 无 tRNS，**整张不透明**                 ← 不可用
+  #   Esri World_Imagery               不透明（底图）                        ← 只做底图
+  #   Esri Boundaries_and_Places       RGBA 99.8% 透明（全球边界+地名）      ← 可用
+  #   Esri World_Transportation        该区域 100% 透明（中国无数据）        ← 中国不可用
+  #   OSM 全部样式（osm-de / osm-fr-hot）palette 无 tRNS，**整张不透明**     ← 不可叠加
+  #   CARTO light_only_labels          子域端点不可达；无子域端点返回 palette  ← 不可用
+  #   OpenSeaMap seamark               100% 透明（只有海上航标）              ← 内陆无用
+  #
+  # 结论：**中国境内能用的透明注记层只有高德 wprd style=8**（卫星 + 中文路网/地名），
+  # 全球范围用 Esri Boundaries_and_Places（边界 + 地名，较稀）。
+  # OSM 的「标注全、更新快」是矢量渲染的结果，raster 瓦片里没有可单独叠加的标注层；
+  # 想要「OSM 标注 + 卫星影像」只能自建瓦片服务（tilemaker/OpenMapTiles 渲染 labels-only）
+  # 或用带 key 的商业源，两者都超出当前「直连公开瓦片」的架构。
   - id: esri-hybrid
     name: Esri 混合（影像 + 边界地名）
     url_template: https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}
@@ -141,7 +158,10 @@ providers:
   - id: amap-hybrid
     name: 高德 混合（卫星 + 路网）
     url_template: https://webst0{1-4}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}
-    overlay_template: https://webrd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}
+    # 叠加层必须是**透明**注记：wprd + style=8。
+    # 早先这里写的是 webrd（同样 style=8），实测那张是 palette 图、没有 tRNS = 整张不透明，
+    # 叠上去会把卫星影像整片盖掉，看到的就是「只有路网」。
+    overlay_template: https://wprd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scl=1&style=8&x={x}&y={y}&z={z}
     crs: GCJ-02
     tile_scheme: xyz
     confidence: medium
@@ -149,6 +169,8 @@ providers:
     verified_at: 2026-12-06
     evidence: >-
       两个图层共用同一套瓦片编号（已由 amap-sat 的 evidence 佐证），叠加即得地物 + 路网。
-      注意：webrd 路网瓦片**不透明**（境外返回 179 字节空白图），叠加后会盖住卫星影像；
-      在国内因路网瓦片本身是白底路网图，视觉上等价于'高德混合'，但不是真正的透明注记。
-    notes: 国内常用；叠加层不透明，效果依赖底图被完全遮住。
+      叠加层选型实测（z=16 x=53980 y=24832，解码 PNG 统计 alpha）：
+      wprd + style=8 = RGBA，透明 62.8% / 半透明 17.8% / 实心 19.4% —— 正确的透明注记层；
+      webrd + style=8 = palette + 无 tRNS，**整张不透明**，叠上去会把卫星影像完全盖住。
+      早期版本误用了 webrd，表现为「混合图只有路网」。
+    notes: 国内常用；叠加层是透明路网，卫星影像能透出来。

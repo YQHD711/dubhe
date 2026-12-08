@@ -45,7 +45,7 @@
         {
           "param": "FS_OPTIONS",
           "type": "bitmask",
-          "help": "按位勾选；提交时合成整数（PITFALLS D2）"
+          "help": "按位勾选，勾完点应用即写入"
         },
         {
           "param": "FS_CRASH_CHECK",
@@ -71,7 +71,7 @@
       "items": [
         {
           "param": "NAV_RCL_ACT",
-          "type": "number",
+          "type": "enum",
           "help": "0=无动作 1=留待 2=返航 3=降落 4=终止"
         },
         {
@@ -108,7 +108,7 @@
       "items": [
         {
           "param": "NAV_DLL_ACT",
-          "type": "number",
+          "type": "enum",
           "help": "0=无动作 1=留待 2=返航 3=降落 4=终止"
         },
         {
@@ -140,17 +140,17 @@
         },
         {
           "param": "COM_OBL_RC_ACT",
-          "type": "number",
+          "type": "enum",
           "help": "失控保护动作编号"
         },
         {
           "param": "COM_ACT_FAIL_ACT",
-          "type": "number",
+          "type": "enum",
           "help": "某个执行器失效时的动作编号"
         },
         {
           "param": "COM_POS_LOW_ACT",
-          "type": "number",
+          "type": "enum",
           "help": "位置精度掉到阈值以下时的动作编号"
         },
         {

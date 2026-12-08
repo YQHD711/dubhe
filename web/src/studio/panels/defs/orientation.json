@@ -1,0 +1,73 @@
+{
+  "id": "orientation",
+  "title": "安装方向",
+  "vehicle": "通用",
+  "danger": "安装朝向填错会让姿态与航向整体偏 —— 最典型的后果是解锁后立即翻车，或者自稳模式下越修越偏。改完必须在室外重做一次罗盘校准，并确认 HUD 里的姿态与机身实际朝向一致。",
+  "note": "**正装 = 0，箭头朝机头、接线朝机尾、元件面朝上。** 只有飞控被转着装了才要改这一项：90/180/270 度用标准编号，非整 90 度用「自定义偏角」那三个数。",
+  "groups": [
+    {
+      "title": "飞控板安装朝向",
+      "items": [
+        {
+          "param": "AHRS_ORIENTATION",
+          "type": "enum",
+          "help": "飞控在机架上的安装方式；0 = 正装。编号含义以固件枚举为准（QGC 与 MP 的下拉顺序一致）"
+        }
+      ]
+    },
+    {
+      "title": "自定义偏角（AHRS_ORIENTATION 选「自定义」时生效）",
+      "items": [
+        {
+          "param": "AHRS_CUSTOM_ROLL",
+          "type": "number",
+          "unit": "deg",
+          "help": "绕 X 轴（机头轴）的安装偏角"
+        },
+        {
+          "param": "AHRS_CUSTOM_PIT",
+          "type": "number",
+          "unit": "deg",
+          "help": "绕 Y 轴（右翼轴）的安装偏角"
+        },
+        {
+          "param": "AHRS_CUSTOM_YAW",
+          "type": "number",
+          "unit": "deg",
+          "help": "绕 Z 轴（竖直轴）的安装偏角，也就是航向偏差"
+        }
+      ]
+    }
+  ],
+  "px4Note": "PX4 不用 AHRS_ORIENTATION：板子旋转是 **SENS_BOARD_ROT**（旋转编号，与 ArduPilot 的枚举编号不是同一套，填错含义完全不同），再叠加 **SENS_BOARD_X/Y/Z_OFF** 三个板子偏角（**弧度**，不是度）。注意 X/Y_OFF 同时也是「水平校准」（241 param5=2）写入的项——两者是同一批参数。",
+  "px4Groups": [
+    {
+      "title": "飞控板安装",
+      "items": [
+        {
+          "param": "SENS_BOARD_ROT",
+          "type": "enum",
+          "help": "板子旋转编号，含义见下拉（0 = 不旋转）。与 ArduPilot 的 AHRS_ORIENTATION 不是同一套编号，别把数字照抄过去"
+        },
+        {
+          "param": "SENS_BOARD_X_OFF",
+          "type": "number",
+          "unit": "rad",
+          "help": "绕 X 轴的板子偏角（弧度）；水平校准会写这一项"
+        },
+        {
+          "param": "SENS_BOARD_Y_OFF",
+          "type": "number",
+          "unit": "rad",
+          "help": "绕 Y 轴的板子偏角（弧度）"
+        },
+        {
+          "param": "SENS_BOARD_Z_OFF",
+          "type": "number",
+          "unit": "rad",
+          "help": "绕 Z 轴的板子偏角（弧度），即航向偏置"
+        }
+      ]
+    }
+  ]
+}

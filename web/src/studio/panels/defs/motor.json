@@ -16,7 +16,14 @@
           "max": 1200,
           "help": "电调最低 PWM；必须与电调行程一致"
         },
-        { "param": "MOT_PWM_MAX", "type": "number", "unit": "µs", "min": 1800, "max": 2200, "help": "电调最高 PWM" },
+        {
+          "param": "MOT_PWM_MAX",
+          "type": "number",
+          "unit": "µs",
+          "min": 1800,
+          "max": 2200,
+          "help": "电调最高 PWM"
+        },
         {
           "param": "MOT_PWM_TYPE",
           "type": "enum",
@@ -43,7 +50,14 @@
           "step": 0.01,
           "help": "自转的最低值，低于它会停转"
         },
-        { "param": "MOT_SPIN_MAX", "type": "number", "min": 0.5, "max": 1, "step": 0.01, "help": "最大输出比例" },
+        {
+          "param": "MOT_SPIN_MAX",
+          "type": "number",
+          "min": 0.5,
+          "max": 1,
+          "step": 0.01,
+          "help": "最大输出比例"
+        },
         {
           "param": "MOT_IDLE_SEC",
           "type": "number",
@@ -66,7 +80,11 @@
           "step": 0.01,
           "help": "悬停油门；MOT_HOVER_LEARN=2 时飞控自己学"
         },
-        { "param": "MOT_HOVER_LEARN", "type": "enum", "help": "0=不学 1=学但不用 2=学并用" },
+        {
+          "param": "MOT_HOVER_LEARN",
+          "type": "enum",
+          "help": "0=不学 1=学但不用 2=学并用"
+        },
         {
           "param": "MOT_THST_EXPO",
           "type": "number",
@@ -97,7 +115,14 @@
           "step": 0.01,
           "help": "上锁时的输出值（0 = 完全停）"
         },
-        { "param": "MOT_SAFE_TIME", "type": "number", "unit": "s", "min": 0, "max": 5, "step": 0.1 },
+        {
+          "param": "MOT_SAFE_TIME",
+          "type": "number",
+          "unit": "s",
+          "min": 0,
+          "max": 5,
+          "step": 0.1
+        },
         {
           "param": "MOT_BAT_VOLT_MAX",
           "type": "number",
@@ -107,7 +132,14 @@
           "step": 0.1,
           "help": "电压补偿的上限；0 = 关闭补偿"
         },
-        { "param": "MOT_BAT_VOLT_MIN", "type": "number", "unit": "V", "min": 0, "max": 60, "step": 0.1 }
+        {
+          "param": "MOT_BAT_VOLT_MIN",
+          "type": "number",
+          "unit": "V",
+          "min": 0,
+          "max": 60,
+          "step": 0.1
+        }
       ]
     }
   ],
@@ -177,7 +209,7 @@
         },
         {
           "param": "PWM_MAIN_FUNC1",
-          "type": "number",
+          "type": "enum",
           "help": "主输出 1 的功能（Disabled / Motor n / Offboard Actuator n …）：**电机号是这张表给的**，不是插头顺序"
         }
       ]
@@ -213,7 +245,7 @@
         },
         {
           "param": "DSHOT_TEL_CFG",
-          "type": "number",
+          "type": "enum",
           "help": "ESC 遥测回传配置的编号；以 QGC 下拉里的标签为准"
         }
       ]

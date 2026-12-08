@@ -62,9 +62,19 @@ struct Args {
     #[arg(long)]
     no_params: bool,
 
-    /// 参数元数据 pdef.xml 路径（默认 data/apm.pdef.xml，ArduPilot 官方参数文档）
-    #[arg(long, value_name = "PATH", default_value = "data/apm.pdef.xml")]
-    pdef: PathBuf,
+    ///
+    /// 数据目录：providers.yaml / 瓦片缓存 / 日志 / 参数表都在它下面。
+    ///
+    /// **为什么要显式给**：所有 data 路径默认相对进程 cwd，而 cwd 取决于谁拉起
+    /// gcsd —— 命令行、Tauri sidecar、计划任务各不相同。桌面壳的 sidecar cwd 是
+    /// `desktop/`，于是它会去 `desktop/data/` 找 providers.yaml：找不到就整块
+    /// 瓦片代理不启用，地图直接空。给一个显式目录，这一整类问题就没了。
+    #[arg(long, value_name = "DIR", default_value = "data")]
+    data_dir: PathBuf,
+
+    /// 参数元数据 pdef.xml 路径（默认 <data-dir>/apm.pdef.xml，ArduPilot 官方参数文档）
+    #[arg(long, value_name = "PATH")]
+    pdef: Option<PathBuf>,
 
     ///
     /// PX4 参数表路径（默认 data/px4-parameters.xml）。
@@ -72,8 +82,8 @@ struct Args {
     /// 与 `--pdef` 是两套独立的文件，两份都加载、按固件选一份用。
     /// **QGC 用的也是同样的文件**（它缓存在 `<UserData>/ParameterFactMetaData.xml`）——
     /// PX4 固件不通过 MAVLink 发送参数元数据，所以这份文件是唯一来源。
-    #[arg(long, value_name = "PATH", default_value = "data/px4-parameters.xml")]
-    px4_meta: PathBuf,
+    #[arg(long, value_name = "PATH")]
+    px4_meta: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -103,6 +113,7 @@ async fn main() -> anyhow::Result<()> {
         record: args.record,
         foxglove_listen: args.foxglove_listen,
         no_params: args.no_params,
+        data_dir: args.data_dir,
         pdef: args.pdef,
         px4_meta: args.px4_meta,
     })

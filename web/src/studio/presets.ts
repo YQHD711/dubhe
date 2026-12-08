@@ -97,8 +97,10 @@ export const PRESETS: readonly Preset[] = [
         [0.32, 0.34, 0.34],
         [
           panel('status'),
-          splitAt('column', [1, 1, 1], [panel('rc'), panel('motortest'), panel('calib')]),
-          splitAt('column', [1, 1, 1], [panel('def-compass'), panel('def-airspeed'), panel('def-battery')])
+          splitAt('column', [1, 1, 1], [panel('rc'), panel('actuators'), panel('calib')]),
+          // 罗盘/空速的参数已并入 calib（一体化），这里换回与传感器相关的两块：
+          // 电池监控（装机必看）与 EKF 状态（校准是否被接受，看这里）
+          splitAt('column', [1, 1, 1], [panel('airframe'), panel('def-ekf'), panel('def-failsafe')])
         ]
       )
     })
