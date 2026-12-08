@@ -15,7 +15,18 @@
   import { changePanelType, removePanel, splitPanel, validateLayout } from './studio/layout';
   import { PRESETS, PRESET_GROUPS, presetById, presetsInGroup } from './studio/presets';
   import { getPanel } from './studio/registry';
-  import { clearStorage, loadFromStorage, loadFromUrl, saveToStorage, shareUrl } from './studio/storage';
+  import {
+    clearPresetLayout,
+    clearStorage,
+    loadCurrentPresetId,
+    loadFromStorage,
+    loadFromUrl,
+    loadPresetLayout,
+    saveCurrentPresetId,
+    savePresetLayout,
+    saveToStorage,
+    shareUrl
+  } from './studio/storage';
   import { migrateLayout } from './studio/panelMigration';
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { startMockSource, type MockHandle } from './lib/mock';
@@ -27,6 +38,7 @@
     ingestParamsFrame,
     ingestParamsJson,
     setParamsSource,
+    noteAutopilot,
     setParamsTransport,
     onLinkReady,
     type ParamsSource
@@ -73,19 +85,22 @@
   }
 
   /** 优先级：分享链接 > 本地存储 > 预设（见 studio/storage.ts 头注释） */
-  function initialLayout(): { doc: LayoutDoc; source: Source } {
+  function initialLayout(): { doc: LayoutDoc; source: Source; presetId: string | null } {
     const fromUrl = loadFromUrl(location.search);
     // 分享链接里的旧面板类型也要接住（链接可能是几天前生成的）
-    if (fromUrl !== null) return { doc: migrateLayout(fromUrl).doc, source: 'url' };
+    if (fromUrl !== null) return { doc: migrateLayout(fromUrl).doc, source: 'url', presetId: null };
     const stored = loadFromStorage();
     if (stored !== null) {
       const m = migrateLayout(stored);
       // 迁移结果写回：否则每次刷新都要再算，而且用户下次打开还是旧的
       if (m.changed) saveToStorage(m.doc);
-      return { doc: m.doc, source: 'storage' };
+      // 记着「这份布局是从哪套预设改出来的」：刷新后再编辑要能写回那套的存档
+      return { doc: m.doc, source: 'storage', presetId: loadCurrentPresetId() };
     }
     const id = defaultPresetId();
-    return { doc: (presetById(id) ?? presetById('flight')!).build(), source: 'preset' };
+    const saved = loadPresetLayout(id);
+    const doc = saved ?? (presetById(id) ?? presetById('flight')!).build();
+    return { doc, source: 'preset', presetId: id };
   }
 
   const initial = initialLayout();
@@ -94,6 +109,8 @@
   let layout = $state<LayoutDoc>(initial.doc);
   let editing = $state(false);
   let layoutSource = $state<Source>(initial.source);
+  /** 当前这份布局是从哪套预设改出来的（null = 分享链接导入的自定义布局） */
+  let currentPresetId = $state<string | null>(initial.presetId);
   let hint = $state('');
 
   let ui = $state({
@@ -361,6 +378,9 @@
 
   function persist(): void {
     saveToStorage(layout);
+    // **按预设分别存**：只存「当前这一份」的话，切到别的预设再切回来，
+    // 就会用 preset.build() 重建默认值，用户刚才的编辑全没了（实测就是这么丢的）。
+    if (currentPresetId !== null) savePresetLayout(currentPresetId, layout);
     layoutSource = 'preset';
   }
 
@@ -403,7 +423,10 @@
   function applyPreset(id: string): void {
     const preset = presetById(id);
     if (preset === undefined) return;
-    layout = preset.build();
+    // 这套预设改过就用改过的，没改过才用默认布局
+    layout = loadPresetLayout(id) ?? preset.build();
+    currentPresetId = id;
+    saveCurrentPresetId(id);
     persist();
   }
 
@@ -428,7 +451,11 @@
           return;
         }
         layout = ok;
-        persist();
+        // 导入的是「别人的布局」，不挂到任何预设上，否则会把当前预设的存档覆盖掉
+        currentPresetId = null;
+        saveCurrentPresetId(null);
+        saveToStorage(layout);
+        layoutSource = 'preset';
         hint = '已导入布局';
       } catch {
         hint = '导入失败：JSON 解析错误';
@@ -455,10 +482,14 @@
   }
 
   function resetLayout(): void {
+    // 只重置**当前这一套**：别的预设的编辑不该被一起清掉
+    const id = currentPresetId ?? defaultPresetId();
+    clearPresetLayout(id);
     clearStorage();
-    const id = defaultPresetId();
     const preset = presetById(id) ?? presetById('flight')!;
     layout = preset.build();
+    currentPresetId = preset.id;
+    saveCurrentPresetId(preset.id);
     layoutSource = 'preset';
     hint = '已重置为「' + preset.name + '」预设';
   }
@@ -528,6 +559,8 @@
             if (frame.vehicle !== undefined) {
               ui.vehicle = frame.vehicle;
               noteVehicleInfo(frame.vehicle);
+              // 元数据源跟着固件走：知道是 PX4 就要按 PX4 的参数表重拉一次
+              noteAutopilot(frame.vehicle.autopilot);
             }
             // 数据流表：目标 vs 实际的「目标」那一半
             if (frame.streams !== undefined) setStreams(frame.streams);
@@ -579,6 +612,7 @@
           } else if (frame.type === 'vehicle.info') {
             ui.vehicle = frame;
             noteVehicleInfo(frame);
+            noteAutopilot(frame.autopilot);
           } else if (frame.type === 'guided.ack') {
             ingestGuidedAck(frame);
           } else if (frame.type === 'guided.error') {

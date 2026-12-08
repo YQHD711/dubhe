@@ -17,6 +17,7 @@
 
 pub mod command_link;
 pub mod log_link;
+pub mod mavftp;
 pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
@@ -153,6 +154,10 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                             version = %label,
                             "PX4 参数元数据已加载"
                         );
+                        // tracing 在 Android 上不一定进 logcat（stdout 被重定向的是 std 那一路），
+                        // 这里补一行 eprintln：现场判断「连 PX4 却显示 ArduPilot 表」时，
+                        // 第一个要看的就是这行到底有没有加载成功。
+                        eprintln!("[gcsd] PX4 元数据已加载：{} 条（{}）", m.index.len(), label);
                         (Some(Arc::new(m.index)), label)
                     }
                     Err(e) => {
@@ -161,6 +166,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                             path = %px4_path.display(),
                             "未加载 PX4 参数元数据（只影响 PX4 固件的显示，ArduPilot 不受影响）"
                         );
+                        eprintln!("[gcsd] PX4 元数据加载失败：{e}");
                         (None, String::new())
                     }
                 };
@@ -385,7 +391,19 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         push_hz: args.push_hz,
         // 日志分析目录：默认 data/logs（相对 cwd）。可用 --log-dir 覆盖。
         // 没显式给就用 <data-dir>/logs：日志目录同样不能依赖 cwd
-        log_dir: args.log_dir.clone().or_else(|| Some(data_dir.join("logs"))),
+        log_dir: {
+            let d = args.log_dir.clone().or_else(|| Some(data_dir.join("logs")));
+            // **必须先把目录建出来**：机载日志下载完成时是直接 std::fs::write 的，
+            // 目录不存在就报 No such file or directory —— 在手机上看起来像
+            // 「没有权限保存日志」（其实只是目录没建）。桌面端因为 data/logs 早就有了，
+            // 这个坑一直没露头。
+            if let Some(d) = &d
+                && let Err(e) = std::fs::create_dir_all(d)
+            {
+                warn!(error = %e, path = %d.display(), "创建日志目录失败");
+            }
+            d
+        },
         params: params.clone(),
         // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
         // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）

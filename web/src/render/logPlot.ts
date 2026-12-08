@@ -79,7 +79,7 @@ export interface LogPlotHooks {
   onCursor?: (tUs: number | null) => void;
 }
 
-type Mode = 'none' | 'select' | 'pan';
+type Mode = 'none' | 'select' | 'pan' | 'pinch';
 
 export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {}): LogPlotHandle {
   const got = canvas.getContext('2d', { alpha: false });
@@ -598,6 +598,20 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
   let panStartX = 0;
   let panFrom: Range = { min: 0, max: 0 };
 
+  // ---- 触屏手势 ----
+  //
+  // 桌面那套是「左键框选 / 右键平移 / 滚轮缩放」，手机上一条都用不了：
+  // 没有右键、没有滚轮、单指拖动只会落到「框选」分支（结果是一拖就放大一段）。
+  // 所以触摸单独一套：**单指拖 = 平移，双指 = 缩放 + 跟手平移，双击 = 复位**。
+  const touchPts = new Map<number, { x: number; y: number }>();
+  /** 捏合开始时的视口与两指距离（缩放与平移都以它为基准，避免逐帧累积误差） */
+  let pinchFrom: Range = { min: 0, max: 0 };
+  let pinchDist = 0;
+  let pinchFrac = 0.5;
+  let pinchMidX = 0;
+  let lastTapAt = 0;
+  let lastTapX = 0;
+
   function localX(ev: PointerEvent | MouseEvent | WheelEvent): number {
     return ev.clientX - canvas.getBoundingClientRect().left;
   }
@@ -623,6 +637,39 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
   function onPointerDown(ev: PointerEvent): void {
     if (series.length === 0) return;
     const x = localX(ev);
+
+    // ---- 触摸：单指平移 / 双指缩放，不进框选分支 ----
+    if (ev.pointerType === 'touch') {
+      touchPts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (touchPts.size === 1) {
+        // 双击复位（触摸没有 dblclick 的可靠路径，自己判 300 ms / 24 px）
+        const now = performance.now();
+        if (now - lastTapAt < 300 && Math.abs(ev.clientX - lastTapX) < 24) {
+          lastTapAt = 0;
+          reset();
+          mode = 'none';
+          return;
+        }
+        lastTapAt = now;
+        lastTapX = ev.clientX;
+        mode = 'pan';
+        panStartX = x;
+        panFrom = { min: view.min, max: view.max };
+      } else if (touchPts.size === 2) {
+        const pts = [...touchPts.values()];
+        const a = pts[0]!;
+        const b = pts[1]!;
+        pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+        const rect = plotRect();
+        pinchMidX = (a.x + b.x) / 2 - canvas.getBoundingClientRect().left;
+        pinchFrac = Math.min(1, Math.max(0, (pinchMidX - rect.left) / rect.width));
+        pinchFrom = { min: view.min, max: view.max };
+        mode = 'pinch';
+      }
+      canvas.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+      return;
+    }
     const y = ev.clientY - canvas.getBoundingClientRect().top;
     // 先看图例：点一下切换这条曲线的左右轴（不改数据，不用重新取数）
     for (const h of legendHits) {
@@ -652,6 +699,29 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
 
   function onPointerMove(ev: PointerEvent): void {
     const x = localX(ev);
+
+    // ---- 双指捏合：缩放锚点是两指中点，同时中点位移当平移 ----
+    if (ev.pointerType === 'touch' && touchPts.has(ev.pointerId)) {
+      touchPts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (mode === 'pinch' && touchPts.size >= 2) {
+        const pts = [...touchPts.values()];
+        const a = pts[0]!;
+        const b = pts[1]!;
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinchDist > 1 && d > 1) {
+          // 手指分开 → d 变大 → k<1 → 视口变窄（放大）
+          const k = pinchDist / d;
+          const zoomed = wheelZoom(pinchFrom, all, pinchFrac, k, MIN_SPAN_US);
+          const rect = plotRect();
+          const midX = (a.x + b.x) / 2 - canvas.getBoundingClientRect().left;
+          const panned = panBy(zoomed, all, midX - pinchMidX, rect.width);
+          view.min = panned.min;
+          view.max = panned.max;
+        }
+        ev.preventDefault();
+        return;
+      }
+    }
     // 没在拖动时：把鼠标位置换算成时刻报给上层（时间联动的地图游标）
     if (mode === 'none') {
       const rect = plotRect();
@@ -677,6 +747,25 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
 
   function onPointerUp(ev: PointerEvent): void {
     if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+
+    // 触摸：抬手后按剩余触点决定回到什么状态；捏合结束时统一取一次数
+    if (ev.pointerType === 'touch') {
+      const wasPinch = mode === 'pinch';
+      touchPts.delete(ev.pointerId);
+      if (touchPts.size === 0) {
+        mode = 'none';
+        // 拖完/捏完才取数：过程里每帧取会把 WS 打满
+        if (wasPinch || view.min !== panFrom.min || view.max !== panFrom.max) notifyView();
+      } else if (touchPts.size === 1) {
+        // 两指松开一指：继续用剩下那根平移，重新取基准
+        mode = 'pan';
+        const rest = [...touchPts.values()][0]!;
+        panStartX = rest.x - canvas.getBoundingClientRect().left;
+        panFrom = { min: view.min, max: view.max };
+      }
+      return;
+    }
+
     const wasPan = mode === 'pan';
     if (mode === 'select') {
       const rect = plotRect();
@@ -699,6 +788,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
 
   function onPointerCancel(ev: PointerEvent): void {
     if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    touchPts.delete(ev.pointerId);
     mode = 'none';
   }
 

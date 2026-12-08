@@ -141,7 +141,17 @@ object UsbSerialBridge {
         setLineCoding(conn, picked.iface.id, 115200)
 
         val sock = try {
-            DatagramSocket()
+            DatagramSocket().apply {
+                // MAVFTP burst 会把链路打到几百 KB/s：一包就是几 KB，
+                // 默认的接收缓冲（几十 KB）撑不住一次 burst，内核直接丢包 ——
+                // 丢了就要等超时重发，速度反而掉到几十 KB/s。
+                try {
+                    receiveBufferSize = 1 shl 20
+                    sendBufferSize = 1 shl 20
+                } catch (_: Throwable) {
+                    // 某些 ROM 限制上限，设不上就退回默认值，不影响可用性
+                }
+            }
         } catch (t: Throwable) {
             conn.close()
             toast(ctx, "本地 UDP 端口分配失败: " + t.message)

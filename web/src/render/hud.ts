@@ -298,7 +298,12 @@ function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number
   ctx.translate(cx, cy);
   // roll 为负：地平线反向旋转（飞机右倾，地平线左倾）
   ctx.rotate(-roll);
-  ctx.translate(0, pitch * ppd);
+  // **pitch 是弧度，ppd 是「每度多少像素」**：这里必须乘 RAD2DEG。
+  // 少了这一步，抬头 30°（0.52 rad）只把天地线推 0.52 px 而不是 96 px ——
+  // 表现就是「俯仰像被定住，动的幅度比真实小几十倍」，而下面的数字读数又正常，
+  // 于是看起来像数字和画面各说各话。梯子那一段用的是度数（deg * ppd）所以没受影响，
+  // 只有天地线这一句错了，two 者叠加更像 bug。
+  ctx.translate(0, pitch * RAD2DEG * ppd);
 
   const span = r * 4;
   ctx.fillStyle = COLOR_SKY;
@@ -391,8 +396,11 @@ function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = COLOR_ACCENT;
-  ctx.fillText(hasSeen(F_ROLL) ? format(roll * RAD2DEG, 1) + '°' : '—', cx - r * 0.62, cy + r + r * 0.22);
-  ctx.fillText(hasSeen(F_PITCH) ? format(pitch * RAD2DEG, 1) + '°' : '—', cx + r * 0.62, cy + r + r * 0.22);
+  // 读数放在圆内底部：原来写的是 cy + r + r*0.22，HUD 面板矮的时候（手机横屏只有
+  // ~240 px 高、r≈96）这行会落到画布外，数字直接看不见。圆内 0.92r 既可见又不撞飞机符号。
+  const readY = cy + r * 0.92;
+  ctx.fillText(hasSeen(F_ROLL) ? format(roll * RAD2DEG, 1) + '°' : '—', cx - r * 0.62, readY);
+  ctx.fillText(hasSeen(F_PITCH) ? format(pitch * RAD2DEG, 1) + '°' : '—', cx + r * 0.62, readY);
 }
 
 function drawHeadingTape(

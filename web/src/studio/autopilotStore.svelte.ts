@@ -15,6 +15,7 @@
  * 500 ms 够快（用户不会在半秒内切飞控），又不会让每个面板都自己起定时器。
  */
 import { readAutopilot } from '../lib/vehicleMode';
+import { paramsState } from './paramsFeed';
 
 let autopilot = $state(-1);
 
@@ -30,5 +31,12 @@ export function currentAutopilot(): number {
 }
 
 export function isPx4Now(): boolean {
-  return autopilot === 12;
+  if (autopilot === 12) return true;
+  // 兜底：遥测字段里不一定带 autopilot（Android 壳 / 某些固件组合下实测恒为 -1），
+  // 那样所有「按固件分叉」的面板都会走 ArduPilot 分支 —— PID 面板就是这样
+  // 在 PX4 上显示 ATC_RAT_*（参数不存在 → 滑块全 0）。
+  // 参数通道的 `params.meta-source` 帧是服务端**按固件**选的，比遥测更可信，
+  // 所以这里也认它。
+  const label = paramsState.metaSource?.label ?? '';
+  return label.includes('PX4');
 }

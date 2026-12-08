@@ -78,9 +78,35 @@ mod web_assets {
         Ok(())
     }
 
+    /// 参数元数据（pdef / PX4 参数表）：**没有它 gcsd 直接关掉参数通道**。
+    ///
+    /// 原文是「参数元数据加载失败，参数通道关闭（遥测不受影响）」——
+    /// 手机上表现为「飞控连上了、HUD 在动，但参数面板一片空白」。
+    /// 两份加起来约 3 MB，release 里进 .so，换掉一个不可用的功能是划算的。
+    pub fn ensure_params(data_dir: &Path) -> std::io::Result<()> {
+        static PDEF: &str = include_str!("../../data/apm.pdef.xml");
+        static PX4: &str = include_str!("../../data/px4-parameters.xml");
+        write_if_changed(&data_dir.join("apm.pdef.xml"), PDEF)?;
+        write_if_changed(&data_dir.join("px4-parameters.xml"), PX4)?;
+        Ok(())
+    }
+
+    /// 内容不同才写：这两份文件 3 MB，没必要每次启动都重刷闪存。
+    fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
+        if let Ok(old) = std::fs::read_to_string(path)
+            && old.len() == content.len()
+        {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, content)
+    }
+
     /// 瓦片代理要读 <data_dir>/providers.yaml，移动端没有 data/ 目录树，
     /// 就把仓库里那份编进 .so 释放一次（10 KB，代价可忽略）。
-    /// 不释放的话 gcsd 只会打一条 warn，**地图整块空白**、/tiles/* 全 404。
+    /// 不释放的话 gcsd 只会打一条 warn，**地图整块空白**、/tile/* 全 404。
     pub fn ensure_providers(data_dir: &Path) -> std::io::Result<()> {
         static YAML: &str = include_str!("../../data/providers.yaml");
         let p = data_dir.join("providers.yaml");
@@ -271,6 +297,10 @@ pub fn run() {
                 // 瓦片代理的 provider 表：缺了它地图就是一片空白
                 if let Err(e) = web_assets::ensure_providers(&data_dir) {
                     eprintln!("[mobile] providers.yaml 释放失败：{e}（地图会空白）");
+                }
+                // 参数元数据：缺了它 gcsd 会关掉整个参数通道
+                if let Err(e) = web_assets::ensure_params(&data_dir) {
+                    eprintln!("[mobile] 参数元数据释放失败：{e}（参数面板会空白）");
                 }
                 let cfg = gcsd::RunConfig {
                     source: std::env::var("RGCS_SOURCE")

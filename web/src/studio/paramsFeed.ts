@@ -582,6 +582,30 @@ export function onLinkReady(): void {
   if (acquireCount > 0 && allRows.length === 0) requestList();
 }
 
+let lastAutopilot = -1;
+
+/** 换飞控 / 重连时清掉判定，让下一次 `noteAutopilot` 一定重拉 */
+export function resetAutopilot(): void {
+  lastAutopilot = -1;
+}
+
+/**
+ * 固件身份确定/变化时重拉参数列表。
+ *
+ * 为什么必须重拉：gcsd 的元数据源是**跟着 autopilot 切换**的
+ * （`params::ParamsHandle::set_autopilot`：12=PX4 → px4-parameters.xml，
+ * 其它 → apm.pdef.xml）。但连接刚建立时心跳还没到，服务端按默认的 ArduPilot 回列表；
+ * 心跳到了之后服务端换了源，**前端却不会自己知道** ——
+ * 表现就是「明明连的是 PX4，参数面板里全是 ArduPilot 的参数名，值一条都对不上」。
+ */
+export function noteAutopilot(autopilot: number): void {
+  if (autopilot === lastAutopilot) return;
+  const first = lastAutopilot === -1;
+  lastAutopilot = autopilot;
+  // 首次判定也要重拉：第一条列表几乎一定是按默认源拿的
+  if (first || acquireCount > 0) requestList();
+}
+
 /** 引用计数：第一块参数面板挂载时拉一次全量，最后一块卸载时不管（服务端没有退订语义） */
 export function acquireParams(): () => void {
   acquireCount++;
