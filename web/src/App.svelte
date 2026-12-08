@@ -13,7 +13,7 @@
   import type { PanelActions } from './studio/PanelFrame.svelte';
   import type { LayoutDoc, LayoutNode } from './studio/types';
   import { changePanelType, removePanel, splitPanel, validateLayout } from './studio/layout';
-  import { PRESETS, presetById } from './studio/presets';
+  import { PRESETS, PRESET_GROUPS, presetById, presetsInGroup } from './studio/presets';
   import { getPanel } from './studio/registry';
   import { clearStorage, loadFromStorage, loadFromUrl, saveToStorage, shareUrl } from './studio/storage';
   import { migrateLayout } from './studio/panelMigration';
@@ -929,8 +929,19 @@
           <!-- 自定义布局：不给这一项的话，下拉会显示第一个预设，看起来像"切回飞行了" -->
           <option value="">自定义：{layout.name}</option>
         {/if}
-        {#each PRESETS as p (p.id)}
-          <option value={p.id}>{p.name}</option>
+        <!--
+          17 套预设平铺在一个下拉里没人找得到，按"我现在要干什么"分组（optgroup）；
+          title 给出这一页是给什么场面的，省得来回切着试。
+        -->
+        {#each PRESET_GROUPS as g (g)}
+          {@const items = presetsInGroup(g)}
+          {#if items.length > 0}
+            <optgroup label={g}>
+              {#each items as p (p.id)}
+                <option value={p.id} title={p.summary}>{p.name}</option>
+              {/each}
+            </optgroup>
+          {/if}
         {/each}
       </select>
     </label>

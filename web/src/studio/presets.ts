@@ -1,17 +1,26 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- *   飞行      —— 眼睛在窗外，扫一眼要知道姿态、位置、健康度、还能立刻切模式。
- *   调试分析  —— 协议/参数不对时用，raw 检查器 + 参数 + 曲线是主战场。
- *   传感器调校 —— 装完机第一次上电：状态、遥控、电机、罗盘、空速计。
- *   规划      —— 画航线、上传、核对（地图占大头）。
- *   日志分析  —— 落地复盘，主角是日志面板与曲线。
- *   参数调校  —— 改参数时的专用台：PID/调参/EKF/串口，左侧参数树对照。
- *   装机检查  —— 新机装好后的第一屏：向导 + 健康度 + 校准 + 遥控 + 电机。
- *   安全设置  —— 围栏/失效保护/飞行模式，起飞前逐项核对用。
+ * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，17 套）：
  *
- * 每套只放这个场景真的会看的面板。加面板的成本很低（面板栏点一下），
- * 所以默认布局要克制——塞满了反而找不到重点。
+ *   1. **每列最多 2 块面板**。三块竖排在 1080p 上每块只剩 ~280 px 高，
+ *      面板内部两行表格就开始滚动条打架——原「传感器调校」一屏 9 块正是这么挤的。
+ *   2. **主面板 ≥ 0.42**。地图 / 日志 / 曲线 / 参数是眼睛停留的地方，给它一半以上；
+ *      纯参数编辑器（decl 面板）反而要宽，一列只放一块。
+ *   3. **同屏不超过 5 块**。超过就换一份预设——预设是免费的，
+ *      挤在一屏里既看不清又要来回拖分隔条，比多按一次下拉贵得多。
+ *   4. **主次靠位置，不靠颜色**：左上是主角，右侧竖列是"看结果/改参数"的配角。
+ *
+ * 面板全集共 40 个，这份清单保证**每一个都在某个预设里有归属场景**——
+ * 新加面板时请顺手给它找个家（找不到就说明它该并进已有面板，而不是再开一页）。
+ *
+ * 找面板的顺序是「我现在要干什么」，所以预设按 5 组排列（下拉里是 optgroup）：
+ *
+ *   飞行操作   —— 眼睛在窗外，扫一眼要知道姿态、位置、健康度、还能立刻切模式
+ *   装机与校准 —— 装完机第一次上电到首飞前：机架、执行器、传感器、IMU 引导
+ *   调校与诊断 —— 改参数、看振动、查链路、扒协议
+ *   配置与安全 —— 起飞前逐项核对与长期配置
+ *   规划与数据 —— 画航线、调云台、RTK、落地复盘
  */
 
 import type { LayoutDoc, LayoutNode } from './types';
@@ -26,9 +35,34 @@ function splitAt(direction: 'row' | 'column', sizes: number[], children: LayoutN
   return { kind: 'split', id: newId(), direction, sizes, children };
 }
 
+/** 竖排两/三块的简写：写布局时 direction 全是 column，省得数括号 */
+function col(sizes: number[], children: LayoutNode[]): LayoutNode {
+  return splitAt('column', sizes, children);
+}
+
+/** 横排的简写 */
+function row(sizes: number[], children: LayoutNode[]): LayoutNode {
+  return splitAt('row', sizes, children);
+}
+
+/** 预设分组。数组顺序 = 下拉里的 optgroup 顺序 */
+export type PresetGroup = '飞行操作' | '装机与校准' | '调校与诊断' | '配置与安全' | '规划与数据';
+
+export const PRESET_GROUPS: readonly PresetGroup[] = [
+  '飞行操作',
+  '装机与校准',
+  '调校与诊断',
+  '配置与安全',
+  '规划与数据'
+];
+
 export interface Preset {
+  /** 稳定 id：写进 localStorage 的当前选择，改名可以，改 id 会让旧选择落空 */
   id: string;
   name: string;
+  group: PresetGroup;
+  /** 一句话说明这一页是给什么场面用的；下拉里的 title 与切换后的提示都用它 */
+  summary: string;
   build(): LayoutDoc;
 }
 
@@ -45,42 +79,86 @@ function plotSeries(windowS: number) {
 }
 
 export const PRESETS: readonly Preset[] = [
+  // ---------------------------------------------------------------- 飞行操作
   {
     id: 'flight',
     name: '飞行',
+    group: '飞行操作',
+    summary: '地图给 56%，右侧竖排 HUD/状态与动作/曲线：飞行时的默认页',
     build: () => ({
       version: 1,
       name: '飞行',
-      // 地图给 55%：要看航点与飞机；右列从上到下按"看多久"排：HUD → 状态 → 曲线。
-      // 动作面板放最右：切模式/解锁是低频但紧急的操作，位置固定比大小重要。
-      root: splitAt(
-        'row',
-        [0.55, 0.2, 0.25],
+      // 地图占大头；右两列各 2 块（0.22 宽 ≈ 420 px，是面板标题栏能放下 fps 的下限）。
+      // 动作面板位置固定在最右：切模式/解锁低频但紧急，靠大小找不如靠位置找。
+      root: row(
+        [0.56, 0.22, 0.22],
         [
           panel('map', { provider: 'esri-hybrid' }),
-          splitAt('column', [0.5, 1], [panel('hud'), panel('status')]),
-          splitAt('column', [0.55, 1], [panel('actions'), panel('plot', plotSeries(30))])
+          col([0.62, 0.38], [panel('hud'), panel('status')]),
+          col([0.45, 0.55], [panel('actions'), panel('plot', plotSeries(30))])
         ]
       )
     })
   },
   {
-    id: 'debug',
-    name: '调试分析',
+    id: 'attitude',
+    name: '姿态与 3D',
+    group: '飞行操作',
+    summary: '3D 视角 + HUD + 曲线 + 数值表：讲姿态/判姿态异常时用',
     build: () => ({
       version: 1,
-      name: '调试分析',
-      // 左：协议层（raw 检查器 / 曲线）。右：参数 + 数值表。
-      root: splitAt(
-        'row',
-        [0.5, 0.5],
+      name: '姿态与 3D',
+      // 3D 场景要方一点才看得出滚转，所以给 0.44 并独占一列；
+      // HUD 与曲线上下排，数值表在最右——它是"逐字段核对"的工具，只在怀疑时看一眼。
+      root: row(
+        [0.44, 0.32, 0.24],
         [
-          splitAt('column', [0.6, 1], [panel('raw'), panel('plot', plotSeries(60))]),
-          splitAt(
-            'column',
-            [0.6, 1],
-            [panel('params'), splitAt('row', [1, 1], [panel('table'), panel('def-stream-rates')])]
-          )
+          panel('scene3d'),
+          col([0.6, 0.4], [panel('hud'), panel('plot', plotSeries(30))]),
+          col([0.55, 0.45], [panel('status'), panel('table')])
+        ]
+      )
+    })
+  },
+
+  // ------------------------------------------------------------ 装机与校准
+  {
+    id: 'setup',
+    name: '装机检查',
+    group: '装机与校准',
+    summary: '向导 + 健康度 + 飞控消息 + 校准/遥控：新机组装完的第一屏',
+    build: () => ({
+      version: 1,
+      name: '装机检查',
+      // 向导放最大（它负责"告诉你下一步做什么"），旁边跟两块结果面板：
+      // status 看"哪项还没过"，messages 看"飞控刚才报了什么错"——
+      // 装机阶段最费时间的就是猜飞控为什么不高兴。
+      root: row(
+        [0.4, 0.28, 0.32],
+        [
+          panel('wizard'),
+          col([1, 1], [panel('status'), panel('messages')]),
+          col([0.55, 0.45], [panel('calib'), panel('rc')])
+        ]
+      )
+    })
+  },
+  {
+    id: 'hardware',
+    name: '执行器与机架',
+    group: '装机与校准',
+    summary: '机架选择 + 电机/舵机测试 + 遥控通道 + 电机与桨参数：拆桨上桌时用',
+    build: () => ({
+      version: 1,
+      name: '执行器与机架',
+      // 三列各 2 块以内：机架（示意图要看形状）给窄一点，
+      // 执行器最宽——它有通道列表 + 逐个转电机的按钮，挤了就会点错电机。
+      root: row(
+        [0.26, 0.36, 0.38],
+        [
+          panel('airframe'),
+          col([0.5, 0.5], [panel('rc'), panel('def-rc-input')]),
+          col([0.62, 0.38], [panel('actuators'), panel('def-motor')])
         ]
       )
     })
@@ -88,111 +166,231 @@ export const PRESETS: readonly Preset[] = [
   {
     id: 'sensors',
     name: '传感器调校',
+    group: '装机与校准',
+    summary: '健康度 + 传感器校准 + EKF3 + 消息速率：校完当场看飞控有没有接受',
     build: () => ({
       version: 1,
       name: '传感器调校',
-      // 装完机第一次上电的检查台：左边看健康度，中间看摇杆与电机，右边是传感器参数。
-      root: splitAt(
-        'row',
-        [0.32, 0.34, 0.34],
+      // 校准面板独占中间（它内部是"每项一行 + 展开参数"，本来就需要高度），
+      // 左右各 2 块以内的结果面板。原来这一页 9 块，每块 600×280，等于什么都看不清。
+      root: row(
+        [0.26, 0.48, 0.26],
+        [panel('status'), panel('calib'), col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])]
+      )
+    })
+  },
+  {
+    id: 'imu',
+    name: 'IMU 校准引导',
+    group: '装机与校准',
+    summary: '加速度计逐面引导 + 罗盘轨迹覆盖度：两块都要大图才看得懂',
+    build: () => ({
+      version: 1,
+      name: 'IMU 校准引导',
+      // 这两块都是"看图形照着摆"的面板（立方体 / 半球轨迹），
+      // 对半分正好各 950 px；三列反而会让姿态图形小到分不清面。
+      root: row([0.5, 0.5], [panel('accelcal'), panel('compasscal')])
+    })
+  },
+
+  // ------------------------------------------------------------ 调校与诊断
+  {
+    id: 'tuning',
+    name: '参数调校',
+    group: '调校与诊断',
+    summary: '参数树 + PID + 姿态环 + EKF/速率：改参数时的专用台',
+    build: () => ({
+      version: 1,
+      name: '参数调校',
+      // 调参时飞机在地上，地图/HUD 一律不放。
+      // 左侧参数树给 0.44（要能同时看到参数名与说明），右侧两组滑块各占一列。
+      root: row(
+        [0.44, 0.3, 0.26],
         [
-          panel('status'),
-          splitAt('column', [1, 1, 1], [panel('rc'), panel('actuators'), panel('calib')]),
-          // 罗盘/空速的参数已并入 calib（一体化），这里换回与传感器相关的两块：
-          // 电池监控（装机必看）与 EKF 状态（校准是否被接受，看这里）
-          splitAt('column', [1, 1, 1], [panel('airframe'), panel('def-ekf'), panel('def-failsafe')])
+          panel('params'),
+          col([0.55, 0.45], [panel('pid'), panel('def-attitude')]),
+          col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])
         ]
       )
     })
   },
   {
+    id: 'vibration',
+    name: '振动与频谱',
+    group: '调校与诊断',
+    summary: '频谱 + 长窗曲线 + 健康度：区分「增益过高」与「机架共振」',
+    build: () => ({
+      version: 1,
+      name: '振动与频谱',
+      // 频谱图横轴是频率，越宽越好；曲线给 60 s 窗口配合看"什么时候振"。
+      root: row(
+        [0.44, 0.32, 0.24],
+        [panel('spectrum'), panel('plot', plotSeries(60)), col([0.6, 0.4], [panel('status'), panel('messages')])]
+      )
+    })
+  },
+  {
+    id: 'link',
+    name: '链路诊断',
+    group: '调校与诊断',
+    summary: '原始消息 + 目标/实际流率 + 飞控消息 + 通道/数值：数据不对时先看这一页',
+    build: () => ({
+      version: 1,
+      name: '链路诊断',
+      // 诊断链路只关心"发没发、收没收到、多少次"，
+      // 所以四块里没有一块是图形——全部是列表/计数，宽度够就能读。
+      root: row(
+        [0.34, 0.34, 0.32],
+        [
+          panel('raw'),
+          col([0.5, 0.5], [panel('streamrates'), panel('messages')]),
+          col([0.55, 0.45], [panel('rc'), panel('table')])
+        ]
+      )
+    })
+  },
+  {
+    id: 'debug',
+    name: '调试分析',
+    group: '调校与诊断',
+    summary: '原始消息 + 长窗曲线 + 参数 + 消息速率参数：协议/参数不对时的主战场',
+    build: () => ({
+      version: 1,
+      name: '调试分析',
+      // 左半是"看进来的字节"，右半是"改出去的参数"，中间只留一条分隔条。
+      // 数值表这块（原来的第三列）已经挪到「链路诊断」——这里不放重复信息。
+      root: row(
+        [0.5, 0.5],
+        [
+          col([0.56, 0.44], [panel('raw'), panel('plot', plotSeries(60))]),
+          col([0.6, 0.4], [panel('params'), panel('def-stream-rates')])
+        ]
+      )
+    })
+  },
+
+  // ------------------------------------------------------------ 配置与安全
+  {
+    id: 'safety',
+    name: '安全设置',
+    group: '配置与安全',
+    summary: '围栏 / 失效保护 / 飞行模式 / 返航行为：四块缺一项就不该起飞',
+    build: () => ({
+      version: 1,
+      name: '安全设置',
+      // 2×2 而不是四列：这四块都是"标题 + 若干行参数"，单列 478 px 时
+      // 参数名会被省略号吃掉。2×2 每块 950×430，一行能放全名 + 单位 + 默认值。
+      root: col(
+        [1, 1],
+        [
+          row([1, 1], [panel('def-fence'), panel('def-failsafe')]),
+          row([1, 1], [panel('def-flight-modes'), panel('def-rtl')])
+        ]
+      )
+    })
+  },
+  {
+    id: 'preflight',
+    name: '起飞前检查',
+    group: '配置与安全',
+    summary: '检查清单 + 健康度 + 飞控消息 + 降落/虚拟摇杆：起飞前最后一屏',
+    build: () => ({
+      version: 1,
+      name: '起飞前检查',
+      // 与「安全设置」分工：那一页改配置，这一页只核对结果。
+      // 虚拟摇杆放这里是因为它要求"未解锁 + 地面"，正好是这一页的状态。
+      root: row(
+        [0.38, 0.26, 0.36],
+        [
+          panel('preflight'),
+          col([1, 1], [panel('status'), panel('messages')]),
+          col([0.5, 0.5], [panel('def-land'), panel('joystick')])
+        ]
+      )
+    })
+  },
+  {
+    id: 'paramcfg',
+    name: '参数与备份',
+    group: '配置与安全',
+    summary: '参数表 + 备份/导入 + 串口协议 + 日志记录与通知：装机完一次性配齐',
+    build: () => ({
+      version: 1,
+      name: '参数与备份',
+      // 这几块都是"改一次就不再动"的配置，同屏放着是为了改完当场导出备份。
+      root: row(
+        [0.46, 0.27, 0.27],
+        [
+          panel('params'),
+          col([0.5, 0.5], [panel('backup'), panel('def-serial')]),
+          col([0.5, 0.5], [panel('def-logging'), panel('def-notify')])
+        ]
+      )
+    })
+  },
+
+  // ------------------------------------------------------------ 规划与数据
+  {
     id: 'planner',
     name: '规划',
+    group: '规划与数据',
+    summary: '大地图 + 健康度 + 围栏绘制：画航线、画围栏、上传、核对',
     build: () => ({
       version: 1,
       name: '规划',
-      // 画航线时地图要占绝对大头；右侧放状态（确认 GPS/解锁可行）与曲线（看航向趋势）。
-      root: splitAt(
-        'row',
-        [0.72, 0.28],
-        [
-          panel('map', { provider: 'esri-hybrid' }),
-          splitAt('column', [1, 1, 1], [panel('status'), panel('def-flight-modes'), panel('def-fence')])
-        ]
+      // 画航线时地图要绝对大头；右列只放两块（健康度 + 围栏绘制），
+      // 围栏参数（def-fence）挪到「安全设置」——画和改是两件事，同屏三块会挤。
+      root: row(
+        [0.66, 0.34],
+        [panel('map', { provider: 'esri-hybrid' }), col([0.5, 0.5], [panel('status'), panel('fence')])]
+      )
+    })
+  },
+  {
+    id: 'camera',
+    name: '相机与云台',
+    group: '规划与数据',
+    summary: '地图 + 云台控制 + HUD：对着目标调角度、按快门',
+    build: () => ({
+      version: 1,
+      name: '相机与云台',
+      // 云台要边看地图边点角度，所以地图给 0.6 且与它并排，不是上下叠。
+      root: row(
+        [0.6, 0.4],
+        [panel('map', { provider: 'esri-hybrid' }), col([0.6, 0.4], [panel('camera'), panel('hud')])]
+      )
+    })
+  },
+  {
+    id: 'rtk',
+    name: '差分定位',
+    group: '规划与数据',
+    summary: '地图 + NTRIP 客户端 + 健康度：等固定解时一直盯着的一页',
+    build: () => ({
+      version: 1,
+      name: '差分定位',
+      // 固定解要等几十秒，所以这一页的重点是"一边看卫星一边看基线"，
+      // RTK 面板给到 0.36 宽，日志式的状态行不会被截断。
+      root: row(
+        [0.64, 0.36],
+        [panel('map', { provider: 'esri-hybrid' }), col([0.55, 0.45], [panel('rtk'), panel('status')])]
       )
     })
   },
   {
     id: 'log',
     name: '日志分析',
+    group: '规划与数据',
+    summary: '日志面板 + 航迹地图 + 大曲线：落地复盘',
     build: () => ({
       version: 1,
       name: '日志分析',
-      // 落地复盘：主区是日志面板与曲线；地图留着看航迹，只给 30%。
-      root: splitAt(
-        'column',
-        [1, 0.55],
-        [
-          splitAt(
-            'row',
-            [0.7, 0.15, 0.15],
-            [panel('log'), panel('map', { provider: 'esri-hybrid' }), panel('def-logging')]
-          ),
-          panel('plot', plotSeries(120))
-        ]
-      )
-    })
-  },
-  {
-    id: 'tuning',
-    name: '参数调校',
-    build: () => ({
-      version: 1,
-      name: '参数调校',
-      // 改参数时的专用台：左边参数树搜索定位，右边 PID/EKF/调参/串口四个常用组。
-      // 不放地图和 HUD —— 调参时飞机在地上，看不看姿态没意义。
-      root: splitAt(
-        'row',
-        [0.4, 0.3, 0.3],
-        [
-          panel('params'),
-          splitAt('column', [1, 1], [panel('pid'), panel('def-ekf')]),
-          splitAt('column', [1, 1], [panel('def-tuning'), panel('def-serial')])
-        ]
-      )
-    })
-  },
-  {
-    id: 'safety',
-    name: '安全设置',
-    build: () => ({
-      version: 1,
-      name: '安全设置',
-      // 起飞前逐项核对：围栏 / 失效保护 / 飞行模式 / 健康度。
-      // 四块缺一项就不该起飞，所以放一屏里。
-      root: splitAt(
-        'row',
-        [0.25, 0.25, 0.25, 0.25],
-        [panel('def-fence'), panel('def-failsafe'), panel('def-flight-modes'), panel('status')]
-      )
-    })
-  },
-  {
-    id: 'setup',
-    name: '装机检查',
-    build: () => ({
-      version: 1,
-      name: '装机检查',
-      // 新机组装完的第一屏。向导放最大——它是"告诉你下一步该做什么"的，
-      // 其余三块是它指向的工具（健康度看结果，校准/遥控/电机是它让你去做的动作）。
-      root: splitAt(
-        'row',
-        [0.36, 0.24, 0.4],
-        [
-          panel('wizard'),
-          panel('status'),
-          splitAt('column', [1, 1, 1], [panel('calib'), panel('rc'), panel('motortest')])
-        ]
+      // 上排读日志（列表要宽）配地图（航迹要方），下排曲线占满整幅宽度：
+      // 复盘的顺序就是"先挑曲线、再看它在地图上长什么样"。
+      // 地图原来只有 0.15 宽（≈290 px），航迹全挤成一团，现在给 0.3。
+      root: col(
+        [0.6, 0.4],
+        [row([0.7, 0.3], [panel('log'), panel('map', { provider: 'esri-hybrid' })]), panel('plot', plotSeries(120))]
       )
     })
   }
@@ -200,4 +398,9 @@ export const PRESETS: readonly Preset[] = [
 
 export function presetById(id: string): Preset | undefined {
   return PRESETS.find((p) => p.id === id);
+}
+
+/** 按分组取预设，给下拉渲染用（组内保持声明的顺序） */
+export function presetsInGroup(group: PresetGroup): Preset[] {
+  return PRESETS.filter((p) => p.group === group);
 }
