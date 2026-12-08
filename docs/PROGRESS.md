@@ -752,5 +752,5 @@ RESULT: 全部通过，可以提交
 | 协议类型化（`json!` 179 处 → `#[derive(Serialize)] enum` + `ts-rs` 导出） | 现在 50+ 种控制帧靠宏拼 + 前端手写 interface + 两个 grep 脚本兜底；Rust 的类型系统一次都没参与 | 中：要逐帧改，但有 `check-proto-types` 兜底 |
 | 拆 `pump()`（662 行）与 `client_loop()`（734 行） | 两个 god function 是「校准状态机被推到前端」的根因：在 700 行函数里加一条状态机太贵 | 中高：async select! 分支重排，需逐条链路实测 |
 | hub 的 13 个 `Mutex<Option<Sender>>` 收敛成 `Channels` | 现在 28 处 `lock().expect("... poisoned")`，是一类可以不存在的 panic 点 | 低-中：纯机械，但影响面广 |
-| `mcap-info.py` → `logparse --example mcap_info` | Rust 侧已有 foxglove SDK，为读归档信息多一条 `pip install` 的门槛 | 低 |
+| ~~`mcap-info.py` → `gcsd --example mcap_info`~~ | **已完成**：Rust 侧本来就有 `mcap::MessageStream`（replay.rs），为读一眼文件多装一条 `pip install` 是纯重复 | — |
 | criterion 基准取代手抄数字 | 427 MB/s、463 ms 这些结论现在只活在人手抄进 markdown 的数里 | 低 |

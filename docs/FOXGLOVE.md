@@ -278,7 +278,7 @@ pub async fn start_websocket(&self, host: &str, port: u16) -> Result<u16, Record
 > | 说错子协议 | 未说明 | 服务端回 **`HTTP 400 Missing expected sec-websocket-protocol header`**，不是静默断开 |
 > | `serverInfo.capabilities` | 可选能力数组 | `[]`（空——我们是只读端点，不开 clientPublish/services/parameters） |
 > | advertise 的 `schema` | 字符串 | **空**（WS 端点：`schemaLen=0`、`schemaName=undefined`） |
-> | MCAP 里的 schema | — | **有**：`rgcs.Telemetry` / `rgcs.LinkStatus`，`encoding=jsonschema`（`python scripts/mcap-info.py --json` 实测） |
+> | MCAP 里的 schema | — | **有**：`rgcs.Telemetry` / `rgcs.LinkStatus`，`encoding=jsonschema`（`cargo run -p gcsd --example mcap_info -- data/sitl-8s.mcap --json` 实测） |
 > | 数据频率 | 协议不规定 | `/gcs/telemetry` 实测 **10 Hz**（与 `--record` 采样率一致） |
 >
 > 用 `scripts/foxglove-probe.mjs` 可复现：
