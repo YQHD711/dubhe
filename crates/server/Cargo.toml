@@ -29,3 +29,12 @@ transport = { workspace = true }
 params = { workspace = true }
 # 瓦片代理：同步 HTTP（跑在 spawn_blocking 里），与参数元数据下载同一套用法
 ureq = { workspace = true }
+
+[dev-dependencies]
+# 本地基准（benches/frame.rs）。CI 里跑的是 tests/perf_guard.rs 的粗阈值护栏，
+# 这里给的是可追踪的中位数/置信区间——两者分工见 benches/frame.rs 文件头。
+criterion = "0.7"
+
+[[bench]]
+name = "frame"
+harness = false

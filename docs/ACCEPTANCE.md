@@ -138,6 +138,9 @@ cargo run -p logparse --release --example report -- data/logs/big-test.bin
 | **后端 CPU** | **2.0% 单核**（16 核整机 0.12%），远低于 15% 要求 | `node scripts/soak.mjs 60 3` + 任务管理器 |
 | 后端内存 | 19.7 MB（5 分钟 3 万帧后 17.4 MB，零增长） | `scripts/mem-sample.ps1` |
 | 帧编码（60 字段） | 8.1 μs（debug） | `cargo test -p server --test perf_guard -- --nocapture` |
+| 帧编码（60 字段，release） | **317 ns**（criterion 中位数，CI 不定） | `cargo bench -p server --bench frame` |
+| dirty 位图扫描（release） | **764 ps** | 同上 |
+| 参数搜索（release，5855 条） | `rll` **567 µs** / `ATC_RAT` **11.3 µs** / `batt` **257 µs** | 同上 |
 | 参数搜索（5855 条） | 1.64 ms（debug）/ <1 ms（release） | 同上 |
 | **前端 CPU** | ✅ **飞行预设 14.9% 主线程**，见 §15 | `node scripts/perf-cpu.mjs` |
 | 参数拉取归因 | 808 ms = 227 ms 飞控准备 + 581 ms 传输（其中最后 5 条停顿 400 ms） | `cargo run -p logparse --example param_rate -- <tlog>` |
