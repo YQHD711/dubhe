@@ -698,6 +698,18 @@ export interface LogFilesFrame {
 export interface LogOpenedFrame {
   type: 'log.opened';
   path: string;
+  /**
+   * 三种日志格式（proto/log.md §0）。**由魔数识别，不看扩展名**——
+   * 用户会改名，下载到一半的文件扩展名也会撒谎，所以解析结果才是真相，
+   * 界面只能用这里的值显示"这是哪种日志"，别再去看 path 的后缀。
+   */
+  kind: 'dataflash' | 'ulog' | 'tlog';
+  /** ArduPilot / PX4 / unknown：tlog 里没有"谁写的"信息，服务端不猜 */
+  autopilot: string;
+  /** 参数条数（DataFlash 的 PARM / ULog 的 parameter 段） */
+  params: number;
+  /** 时长（秒）。三种格式的绝对零点不同，但时长都准。 */
+  duration_s: number;
   records: number;
   formats: number;
   kinds: number;
@@ -718,11 +730,125 @@ export interface LogSeriesFrame {
   msg: string;
   series: LogSeriesItem[];
   downsampled: boolean;
+  /** 窗口内的**原始**点数（抽稀前）：界面据此判断还能不能再放大 */
+  total?: number;
+  /** 这次应答对应的视口窗口（绝对微秒）；没给窗口时缺省 */
+  t0?: number | null;
+  t1?: number | null;
+}
+
+/** 日志航迹（`log.track`）：[lat, lon, alt_m, t_s] */
+export interface LogTrackFrame {
+  type: 'log.track';
+  points: [number, number, number, number][];
+  /** 抽稀前的有效点数 */
+  total: number;
+  downsampled: boolean;
+  /** 没有定位时的一句中说明 */
+  note?: string;
+  /** 这份航迹对应的时间窗口（绝对微秒）；缺省 = 整段 */
+  t0?: number | null;
+  t1?: number | null;
 }
 
 export interface LogErrorFrame {
   type: 'log.error';
   code: string;
+  message: string;
+}
+
+/** 一次模式切换（ArduPilot 按机型、PX4 按 commander_state 查静态表；表里没有就给 "mode 27" 这种） */
+export interface LogModeChange {
+  /** 相对日志起点（秒） */
+  t_s: number;
+  name: string;
+}
+
+/**
+ * 飞行概要。数值取不到时一律是 **0 而不是 null**（proto/log.md §2），
+ * 缺什么由 notes 说明——所以数据层不需要 null 判断，界面也不用写 ?? 0。
+ */
+export interface LogFlightSummary {
+  airborne_s: number;
+  max_alt_m: number;
+  max_speed_ms: number;
+  distance_m: number;
+  modes: LogModeChange[];
+}
+
+/**
+ * 一条分析事件。
+ *
+ * level 保持**普通 string**（info/warn/error），不在数据层翻译成枚举：
+ * 后端以后加一档、改一档措辞时，界面不该因为映射表里没这一项就整片不显示。
+ * 颜色是界面的决定，数据层只负责把原文搬过来。
+ */
+export interface LogAnalysisEvent {
+  t_s: number;
+  level: string;
+  text: string;
+}
+
+/** 一条健康检查。同样是原始 level，理由见 LogAnalysisEvent。 */
+export interface LogAnalysisCheck {
+  level: string;
+  name: string;
+  detail: string;
+}
+
+/**
+ * 分析结果（log.analysis.data）。
+ *
+ * **刻意不在 log.open 里一起发**（proto/log.md §1）：事件可能上千条，
+ * 打开一个日志就搬一遍会把「打开很快」这个体验毁掉。界面按需请求。
+ */
+export interface LogAnalysisFrame {
+  type: 'log.analysis.data';
+  kind: string;
+  autopilot: string;
+  firmware: string;
+  duration_s: number;
+  records: number;
+  /** 消息类型条数 */
+  messages: number;
+  params: number;
+  flight: LogFlightSummary;
+  events: LogAnalysisEvent[];
+  checks: LogAnalysisCheck[];
+  /** 「取不到的值为什么是 0」这类说明，界面要原样展示，不能当警告吞掉 */
+  notes: string[];
+}
+
+/** 机载日志列表里的一项 */
+export interface LogRemoteEntry {
+  id: number;
+  size: number;
+  /** 飞控报的 Unix 秒；0 = 飞控没对时（别显示成 1970 年） */
+  time_utc: number;
+  last: boolean;
+}
+
+export interface LogRemoteEntriesFrame {
+  type: 'log.remote.entries';
+  entries: LogRemoteEntry[];
+  /** false = 只收到一部分（超时）。界面要说「列表不完整」，不能假装完整。 */
+  complete: boolean;
+}
+
+/**
+ * 下载进度（log.download.progress）。
+ *
+ * state：starting / running / done / error / cancelled（proto/log.md §2）。
+ * done 时 name 是落盘文件名，error 时 message 说明原因——
+ * 所以 message 为空是正常状态，不是缺字段。
+ */
+export interface LogDownloadProgressFrame {
+  type: 'log.download.progress';
+  id: number;
+  received: number;
+  total: number;
+  state: string;
+  name: string;
   message: string;
 }
 
@@ -859,6 +985,10 @@ export type ControlFrame =
   | LogDeletedFrame
   | LogOpenedFrame
   | LogSeriesFrame
+  | LogAnalysisFrame
+  | LogTrackFrame
+  | LogRemoteEntriesFrame
+  | LogDownloadProgressFrame
   | LogErrorFrame
   | CommandAckFrame
   | CommandErrorFrame
@@ -875,6 +1005,18 @@ function num(o: Record<string, unknown>, k: string, dflt: number): number {
 function str(o: Record<string, unknown>, k: string, dflt: string): string {
   const v = o[k];
   return typeof v === 'string' ? v : dflt;
+}
+
+/**
+ * 取一个字段当对象用；不是对象就给空对象。
+ *
+ * 嵌套对象（log.analysis.data 的 flight）在坏数据里可能是 null / 字符串 / 数组，
+ * 直接 as 断言会让 pick 到一个没有属性的对象，下一行就 undefined 崩掉——
+ * 这里统一降级成空对象，后面的 num()/str() 自然给默认值。
+ */
+function objOf(o: Record<string, unknown>, k: string): Record<string, unknown> {
+  const v = o[k];
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
 const LINK_STATES = new Set<string>(['connected', 'disconnected', 'reconnecting']);
@@ -1296,9 +1438,18 @@ export function parseControlFrame(text: string): ControlFrame | null {
         const flds = Array.isArray(r.fields) ? r.fields.filter((x): x is string => typeof x === 'string') : [];
         messages.push({ name, count: num(r, 'count', 0), fields: flds });
       }
+      // kind 是字面量联合。后端强类型保证只有三种，坏数据落回 dataflash
+      // （最常见的格式）——界面因此永远拿得到一个能查表的值，不用判空。
+      const kindRaw = str(o, 'kind', '');
+      const kind: LogOpenedFrame['kind'] = kindRaw === 'ulog' || kindRaw === 'tlog' ? kindRaw : 'dataflash';
       return {
         type: 'log.opened',
         path: str(o, 'path', ''),
+        kind,
+        // tlog 里没有「谁写的」信息，服务端不猜；缺字段同理，宁可 unknown。
+        autopilot: str(o, 'autopilot', 'unknown'),
+        params: num(o, 'params', 0),
+        duration_s: num(o, 'duration_s', 0),
         records: num(o, 'records', 0),
         formats: num(o, 'formats', 0),
         kinds: num(o, 'kinds', 0),
@@ -1324,8 +1475,119 @@ export function parseControlFrame(text: string): ControlFrame | null {
         }
         if (field !== '') series.push({ field, points });
       }
-      return { type: 'log.series.data', msg: str(o, 'msg', ''), series, downsampled: o.downsampled === true };
+      return {
+        type: 'log.series.data',
+        msg: str(o, 'msg', ''),
+        series,
+        downsampled: o.downsampled === true,
+        total: num(o, 'total', 0),
+        t0: typeof o.t0 === 'number' ? o.t0 : null,
+        t1: typeof o.t1 === 'number' ? o.t1 : null
+      };
     }
+    case 'log.track': {
+      const raw = Array.isArray(o.points) ? o.points : [];
+      const points: [number, number, number, number][] = [];
+      for (const p of raw) {
+        if (!Array.isArray(p) || p.length < 4) continue;
+        const lat = Number(p[0]);
+        const lon = Number(p[1]);
+        const alt = Number(p[2]);
+        const t = Number(p[3]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        points.push([lat, lon, Number.isFinite(alt) ? alt : 0, Number.isFinite(t) ? t : 0]);
+      }
+      return {
+        type: 'log.track',
+        points,
+        total: num(o, 'total', points.length),
+        downsampled: o.downsampled === true,
+        note: typeof o.note === 'string' ? o.note : undefined,
+        t0: typeof o.t0 === 'number' ? o.t0 : null,
+        t1: typeof o.t1 === 'number' ? o.t1 : null
+      };
+    }
+    case 'log.analysis.data': {
+      // flight 缺失/类型不对时给一份全 0 的结构（proto/log.md §2：取不到就是 0），
+      // 界面因此永远有一份能渲染的对象，不用到处判空。
+      const flightRaw = objOf(o, 'flight');
+      const modesRaw = Array.isArray(flightRaw.modes) ? flightRaw.modes : [];
+      const modes: LogModeChange[] = [];
+      for (const it of modesRaw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const name = str(r, 'name', '');
+        // 名字为空说明后端给的是空串，丢掉比留一条没有名字的模式切换更有用
+        if (name === '') continue;
+        modes.push({ t_s: num(r, 't_s', 0), name });
+      }
+      const eventsRaw = Array.isArray(o.events) ? o.events : [];
+      const events: LogAnalysisEvent[] = [];
+      for (const it of eventsRaw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        events.push({ t_s: num(r, 't_s', 0), level: str(r, 'level', ''), text: str(r, 'text', '') });
+      }
+      const checksRaw = Array.isArray(o.checks) ? o.checks : [];
+      const checks: LogAnalysisCheck[] = [];
+      for (const it of checksRaw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        checks.push({ level: str(r, 'level', ''), name: str(r, 'name', ''), detail: str(r, 'detail', '') });
+      }
+      const notes = Array.isArray(o.notes) ? o.notes.filter((x): x is string => typeof x === 'string') : [];
+      return {
+        type: 'log.analysis.data',
+        kind: str(o, 'kind', ''),
+        autopilot: str(o, 'autopilot', ''),
+        firmware: str(o, 'firmware', ''),
+        duration_s: num(o, 'duration_s', 0),
+        records: num(o, 'records', 0),
+        messages: num(o, 'messages', 0),
+        params: num(o, 'params', 0),
+        flight: {
+          airborne_s: num(flightRaw, 'airborne_s', 0),
+          max_alt_m: num(flightRaw, 'max_alt_m', 0),
+          max_speed_ms: num(flightRaw, 'max_speed_ms', 0),
+          distance_m: num(flightRaw, 'distance_m', 0),
+          modes
+        },
+        events,
+        checks,
+        notes
+      };
+    }
+    case 'log.remote.entries': {
+      const raw = Array.isArray(o.entries) ? o.entries : [];
+      const entries: LogRemoteEntry[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        entries.push({
+          id: num(r, 'id', 0),
+          size: num(r, 'size', 0),
+          time_utc: num(r, 'time_utc', 0),
+          last: r.last === true
+        });
+      }
+      return {
+        type: 'log.remote.entries',
+        entries,
+        // 缺 complete 时按**不完整**处理：宁可让用户以为列表少了几条，
+        // 也别把超时截断的列表说成完整（proto/log.md §2 的原话）。
+        complete: o.complete === true
+      };
+    }
+    case 'log.download.progress':
+      return {
+        type: 'log.download.progress',
+        id: num(o, 'id', -1),
+        received: num(o, 'received', 0),
+        total: num(o, 'total', 0),
+        state: str(o, 'state', ''),
+        name: str(o, 'name', ''),
+        message: str(o, 'message', '')
+      };
     case 'log.error':
       return { type: 'log.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'mission.progress': {
@@ -1493,12 +1755,68 @@ export function encodeLogOpen(path: string): string {
   return JSON.stringify({ type: 'log.open', path });
 }
 
-export function encodeLogSeries(msg: string, fields: string[], maxPoints = 2000): string {
-  return JSON.stringify({ type: 'log.series', msg, fields, max_points: maxPoints });
+/**
+ * 取曲线（按视口）。
+ *
+ * `t0`/`t1` 是**绝对微秒**的窗口：给了就只要这一段，窗口内点数不超过
+ * maxPoints 时服务端原样返回。放大/平移之后必须带窗口重新请求，否则拿到的
+ * 还是上一次全览抽稀的结果（见 proto/log.md 的「为什么必须有时间窗口」）。
+ */
+export function encodeLogSeries(
+  msg: string,
+  fields: string[],
+  maxPoints = 2000,
+  t0?: number | null,
+  t1?: number | null
+): string {
+  const frame: Record<string, unknown> = { type: 'log.series', msg, fields, max_points: maxPoints };
+  if (t0 != null && t1 != null && t1 > t0) {
+    frame.t0 = t0;
+    frame.t1 = t1;
+  }
+  return JSON.stringify(frame);
+}
+
+/**
+ * 请求日志航迹。给了 `t0`/`t1` 就只要那一段——
+ * 日志面板框选放大后，地图只显示对应的那截航迹（时间联动）。
+ */
+export function encodeLogTrack(maxPoints = 2000, t0?: number | null, t1?: number | null): string {
+  const frame: Record<string, unknown> = { type: 'log.track', max_points: maxPoints };
+  if (t0 != null && t1 != null && t1 > t0) {
+    frame.t0 = t0;
+    frame.t1 = t1;
+  }
+  return JSON.stringify(frame);
 }
 
 export function encodeLogClose(): string {
   return JSON.stringify({ type: 'log.close' });
+}
+
+/**
+ * 请求飞行分析（proto/log.md §1 log.analysis）。
+ *
+ * 只对**已经打开**的日志有效：没打开时后端回 log.error / not_found。
+ * 之所以做成单独一帧而不是塞进 log.open 的响应，见 LogAnalysisFrame。
+ */
+export function encodeLogAnalysis(): string {
+  return JSON.stringify({ type: 'log.analysis' });
+}
+
+/** 请求机载日志列表（走 LOG_REQUEST_LIST，必须有链路） */
+export function encodeLogRemoteList(): string {
+  return JSON.stringify({ type: 'log.remote.list' });
+}
+
+/** 下载一份机载日志到本机日志目录。一次只能下一份，服务端忙时回 busy。 */
+export function encodeLogRemoteDownload(id: number): string {
+  return JSON.stringify({ type: 'log.remote.download', id });
+}
+
+/** 取消正在进行的下载（没有下载时后端忽略，不是错误） */
+export function encodeLogRemoteCancel(): string {
+  return JSON.stringify({ type: 'log.remote.cancel' });
 }
 
 export function encodeParamsSet(name: string, value: number): string {

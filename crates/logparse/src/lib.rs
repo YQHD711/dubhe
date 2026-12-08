@@ -45,14 +45,61 @@
 //! println!("第一条 Roll = {:?}", roll.first());
 //! ```
 
+pub mod analysis;
 mod error;
 mod format;
 mod parser;
 pub mod tlog;
+pub mod ulog;
 
+pub use analysis::{
+    Analysis, Check, EventOut, Flight, ModeChange, analyze, autopilot_name, firmware_banner,
+};
 pub use error::{LogError, Result};
 pub use format::{
     FMT_PAYLOAD_LEN, FMT_RECORD_LEN, FieldKind, FieldLayout, FieldValue, Format, HEAD_BYTE1,
     HEAD_BYTE2, HEADER_LEN, TYPE_FMT, parse_value,
 };
-pub use parser::{LogFile, Message, ParseStats, parse_bytes, parse_file};
+pub use parser::{
+    EventLevel, FileKind, LogFile, Message, ParseStats, TextEvent, parse_bytes, parse_file,
+};
+
+/// 按魔数识别格式并解析（三种格式共用一条入口）。
+///
+/// 为什么不看扩展名：用户把 `.bin` 改名成 `.ulg`、或者下载到一半的文件，
+/// 扩展名都会撒谎。**魔数不会**：
+///
+/// * `0xA3 0x95`      —— ArduPilot DataFlash
+/// * `ULog` 魔数（7 字节）—— PX4 ULog
+/// * 8 字节大端时间戳后接 `0xFD`/`0xFE` —— MAVLink tlog
+///
+/// 三种都对不上就返回 `NotAnyLog`，而不是猜一个 —— 猜错会解析出"看起来正常
+/// 但字段全错"的结果，比报错糟糕得多。
+pub fn parse_any_bytes(buf: &[u8]) -> Result<LogFile> {
+    if buf.len() >= 2 && buf[0] == HEAD_BYTE1 && buf[1] == HEAD_BYTE2 {
+        return parse_bytes(buf);
+    }
+    if buf.starts_with(ulog::MAGIC) {
+        return ulog::parse_bytes(buf);
+    }
+    if buf.len() > 9 && matches!(buf[8], 0xFD | 0xFE) {
+        // 用单趟版本：tlog 动辄几十 MB，两趟转换的峰值内存是文件大小的十几倍
+        let lf = tlog::parse_to_logfile(buf);
+        if !lf.messages.is_empty() {
+            return Ok(lf);
+        }
+    }
+    Err(LogError::NotAnyLog { scanned: buf.len() })
+}
+
+/// 从文件解析（自动识别格式），并记录耗时。
+pub fn parse_any_file(path: &std::path::Path) -> Result<LogFile> {
+    let t0 = std::time::Instant::now();
+    let buf = std::fs::read(path).map_err(|source| LogError::Io {
+        path: std::path::PathBuf::from(path),
+        source,
+    })?;
+    let mut lf = parse_any_bytes(&buf)?;
+    lf.elapsed = Some(t0.elapsed());
+    Ok(lf)
+}

@@ -109,6 +109,11 @@ struct Channels {
     /// 运行期链路控制：server 收 link.connect / link.disconnect → 投递命令 →
     /// gcsd 重建/断开链路。用 mpsc 而不是 watch：这些是有序命令。
     link: Option<tokio::sync::mpsc::Sender<LinkCmd>>,
+    /// 机载日志下载（proto/log.md 的 log.remote.*）。
+    ///
+    /// 与前几个通道同一套理由：下载协议必须由**持有会话的一端**发出去，
+    /// 而收命令的是 server。容量 4 就够（列表/下载/取消，都是人手点的）。
+    log_remote: Option<crate::log_remote::LogRemoteTx>,
     /// 自动连接探测的取消开关。新命令一来就置 true，探测立刻收工。
     link_cancel: Option<tokio::sync::watch::Sender<bool>>,
 }
@@ -236,6 +241,7 @@ impl Hub {
         ch.actuator = None;
         ch.guided = None;
         ch.rtcm = None;
+        ch.log_remote = None;
     }
 
     /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式 / 合成源）。
@@ -588,6 +594,33 @@ impl Hub {
     ///
     /// 两件事一起做：存一份给后连的客户端（见字段注释），并广播给当前在线的人。
     /// 内容由 gcsd 在收到 AUTOPILOT_VERSION 后组装——这里不解析 MAVLink。
+    /// 由 gcsd 在（每条）链路建立时注入：接收机载日志下载命令。
+    pub fn set_log_remote(&self, tx: crate::log_remote::LogRemoteTx) {
+        self.channels().log_remote = Some(tx);
+    }
+
+    /// 投递一条机载日志操作。
+    ///
+    /// 三种拒绝原因对用户是完全不同的三件事，所以不合并：
+    /// * `not_supported` —— 当前数据源不是活链路（回放 / 合成源）；
+    /// * `busy` —— 队列满（连点了几次）；
+    /// * `closed` —— 链路刚断，队列接收端没了。
+    pub fn submit_log_remote(
+        &self,
+        cmd: crate::log_remote::LogRemoteCmd,
+    ) -> Result<(), &'static str> {
+        let ch = self.channels();
+        let Some(tx) = ch.log_remote.as_ref() else {
+            return Err(crate::log_remote::ERR_NOT_SUPPORTED);
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => crate::log_remote::ERR_BUSY,
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => {
+                crate::log_remote::ERR_NOT_SUPPORTED
+            }
+        })
+    }
+
     pub fn set_vehicle_info(&self, frame: serde_json::Value) {
         let text = frame.to_string();
         *self.vehicle_info.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(frame));

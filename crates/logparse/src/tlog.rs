@@ -217,6 +217,276 @@ fn message_fields(msg: &MavMessage) -> Vec<(String, String)> {
         .collect()
 }
 
+/// 单趟把 tlog 转成 LogFile —— **不保留中间 entries**。
+///
+/// 为什么值得单独写一遍：parse_bytes + to_logfile 会同时持有一份
+/// Vec<TlogEntry>（每条消息一堆 String）和一份 LogFile，实测 35 MB 的 tlog
+/// 峰值内存 454 MB（13 倍文件大小）。而界面只要 LogFile。
+/// 单趟转换把峰值压到约 3 倍文件大小，300 MB 的 tlog 才不至于把进程打爆。
+pub fn parse_to_logfile(buf: &[u8]) -> crate::parser::LogFile {
+    use crate::parser::{FileKind, LogFile};
+
+    let mut lf = LogFile::with_kind(FileKind::Tlog);
+    // 名称 -> 数值字段名（按首次出现的顺序固定下来，之后每条记录按它铺开）
+    let mut schemas: Vec<(String, Vec<String>)> = Vec::new();
+    let mut pos = 0usize;
+
+    while pos + 8 <= buf.len() {
+        let mut t8 = [0u8; 8];
+        t8.copy_from_slice(&buf[pos..pos + 8]);
+        let time_us = u64::from_be_bytes(t8);
+        pos += 8;
+        if pos >= buf.len() {
+            break;
+        }
+        // 与 parse_bytes 同一套帧长算法：不能用 MavlinkReader 推位置（它有 read-ahead）
+        let Some((frame_len, version, _header, msgid, (ps, pe))) = frame_layout(&buf[pos..]) else {
+            break;
+        };
+        if pos + frame_len > buf.len() {
+            break;
+        }
+        let payload = &buf[pos + ps..pos + pe];
+        if let Ok(msg) = MavMessage::parse(version, msgid, payload) {
+            let name = msg.message_name();
+            let sidx = match schemas.iter().position(|(n, _)| n == name) {
+                Some(i) => i,
+                None => {
+                    let cols = numeric_columns(&msg);
+                    let id = lf.formats.len() as u16;
+                    lf.upsert_format(logfile_format(id, name, &cols));
+                    schemas.push((name.to_string(), cols));
+                    schemas.len() - 1
+                }
+            };
+            let cols = &schemas[sidx].1;
+            let vals = numeric_fields(&msg);
+            let mut rec = Vec::with_capacity(cols.len() * 8);
+            for c in cols {
+                let v = vals
+                    .iter()
+                    .find(|(k, _)| k == c)
+                    .map_or(f64::NAN, |(_, v)| *v);
+                rec.extend_from_slice(&v.to_le_bytes());
+            }
+            lf.push_record(sidx as u16, time_us, &rec);
+            if name == "STATUSTEXT"
+                && let Some((text, level)) = statustext_of(&msg)
+            {
+                lf.text.push(crate::parser::TextEvent {
+                    time_us,
+                    level,
+                    text,
+                });
+            }
+        }
+        pos += frame_len;
+    }
+    lf.text.sort_by_key(|x| x.time_us);
+    lf
+}
+
+/// 只取数值字段（字符串/枚举拿不到数值，进不了曲线）。
+fn numeric_fields(msg: &MavMessage) -> Vec<(String, f64)> {
+    let Ok(v) = serde_json::to_value(msg) else {
+        return Vec::new();
+    };
+    let Some(obj) = v.as_object() else {
+        return Vec::new();
+    };
+    obj.iter()
+        .filter(|(k, _)| k.as_str() != "type")
+        .filter_map(|(k, val)| val.as_f64().map(|f| (k.clone(), f)))
+        .collect()
+}
+
+fn numeric_columns(msg: &MavMessage) -> Vec<String> {
+    numeric_fields(msg).into_iter().map(|(k, _)| k).collect()
+}
+
+/// 用一列数值字段名造格式定义（类型统一 F64，偏移就是载荷内偏移）。
+fn logfile_format(id: u16, name: &str, cols: &[String]) -> crate::format::Format {
+    use crate::format::{FieldKind, FieldLayout, Format};
+    let mut offset = 0u16;
+    let fields: Vec<FieldLayout> = cols
+        .iter()
+        .map(|c| {
+            let f = FieldLayout {
+                name: c.clone(),
+                kind: FieldKind::F64,
+                offset,
+            };
+            offset += 8;
+            f
+        })
+        .collect();
+    Format {
+        type_id: id,
+        length: offset,
+        name: name.to_string(),
+        format: "d".repeat(cols.len()),
+        columns: cols.to_vec(),
+        fields,
+        computed_length: offset,
+        unsupported: None,
+        time_field: None,
+        time_scale: 1,
+    }
+}
+
+/// STATUSTEXT 的 (文本, 级别)。severity 可能是数字，也可能是枚举名。
+fn statustext_of(msg: &MavMessage) -> Option<(String, crate::parser::EventLevel)> {
+    let v = serde_json::to_value(msg).ok()?;
+    let text = v.get("text").and_then(|x| x.as_str())?.to_string();
+    let sev = v.get("severity").map_or_else(String::new, |x| {
+        x.as_str().map_or_else(|| x.to_string(), str::to_string)
+    });
+    Some((text, statustext_level(&sev)))
+}
+
+/// 把 tlog 转成通用的 `LogFile`，让曲线/分析/UI 只有一条代码路径。
+///
+/// 为什么值得转换：`.tlog` 的字段是「消息名 + 字段名 → 原始值」，DataFlash 是
+/// 「type + 偏移 → 值」。上层要的东西其实是同一个（消息名、字段名、时间、数值）。
+/// 转换之后就**不需要**在 server / 前端各写一份 `if tlog else` 分支。
+///
+/// 三条取舍：
+///
+/// 1. **只收数值字段**。`STATUSTEXT.text` 这类字符串进不了曲线（进的是
+///    `text` 事件行），留着只会让每个记录里多 50 字节的无意义宽度。
+/// 2. **字段表按首次出现固定**。同一种消息的字段是固定的；某一条缺字段时
+///    填 NaN（画图断开），而不是填 0 —— 0 会变成一条假的"掉到零"。
+/// 3. **时间是墙钟微秒**（tlog 本来就是这个），不是开机时间。两者的
+///    时长是对的，绝对零点不同，报告里要说清楚。
+pub fn to_logfile(t: &Tlog, elapsed: Option<std::time::Duration>) -> crate::parser::LogFile {
+    use crate::format::{FieldKind, FieldLayout, Format};
+    use crate::parser::{FileKind, LogFile, TextEvent};
+
+    let mut lf = LogFile::with_kind(FileKind::Tlog);
+
+    // ---- 1) 消息名 → 字段表（只收数值字段，顺序按首次出现）----
+    let mut schemas: Vec<(String, Vec<String>)> = Vec::new();
+    for e in &t.entries {
+        if schemas.iter().any(|(n, _)| n == &e.name) {
+            continue;
+        }
+        let mut cols: Vec<String> = Vec::new();
+        for (k, v) in &e.fields {
+            if v.parse::<f64>().is_ok() && !cols.iter().any(|c| c == k) {
+                cols.push(k.clone());
+            }
+        }
+        schemas.push((e.name.clone(), cols));
+    }
+
+    // ---- 2) 字段表 → 格式定义（type_id 就是 schema 下标）----
+    for (i, (name, cols)) in schemas.iter().enumerate() {
+        let mut offset = 0u16;
+        let fields: Vec<FieldLayout> = cols
+            .iter()
+            .map(|c| {
+                let f = FieldLayout {
+                    name: c.clone(),
+                    kind: FieldKind::F64,
+                    offset,
+                };
+                offset += 8;
+                f
+            })
+            .collect();
+        let _ = lf.upsert_format(Format {
+            type_id: i as u16,
+            // 记录长度不含头：这里的偏移就是载荷内的偏移
+            length: offset,
+            name: name.clone(),
+            format: "d".repeat(cols.len()),
+            columns: cols.clone(),
+            fields,
+            computed_length: offset,
+            unsupported: None,
+            time_field: None,
+            time_scale: 1,
+        });
+    }
+
+    // ---- 3) 逐条写记录 ----
+    for e in &t.entries {
+        let Some((i, (_, cols))) = schemas.iter().enumerate().find(|(_, (n, _))| n == &e.name)
+        else {
+            continue;
+        };
+        let mut rec = Vec::with_capacity(cols.len() * 8);
+        for c in cols {
+            let v = e
+                .fields
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(c))
+                .and_then(|(_, v)| v.parse::<f64>().ok())
+                .unwrap_or(f64::NAN);
+            rec.extend_from_slice(&v.to_le_bytes());
+        }
+        lf.push_record(i as u16, e.time_us, &rec);
+    }
+
+    // ---- 4) STATUSTEXT → 文本事件 ----
+    for e in &t.entries {
+        if e.name != "STATUSTEXT" {
+            continue;
+        }
+        let Some(text) = e
+            .fields
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+            .map(|(_, v)| v.clone())
+        else {
+            continue;
+        };
+        let sev = e
+            .fields
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("severity"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        lf.text.push(TextEvent {
+            time_us: e.time_us,
+            level: statustext_level(&sev),
+            text,
+        });
+    }
+    lf.text.sort_by_key(|x| x.time_us);
+    lf.elapsed = elapsed;
+    lf
+}
+
+/// STATUSTEXT 的 severity → 级别。
+///
+/// MAVLink 的 `MAV_SEVERITY`：0 EMERGENCY / 1 ALERT / 2 CRITICAL / 3 ERROR /
+/// 4 WARNING / 5 NOTICE / 6 INFO / 7 DEBUG。serde 把它**可能**序列化成数字，
+/// 也可能序列化成 `"MAV_SEVERITY_WARNING"` 这样的名字（取决于枚举形态），
+/// 所以两条都认。
+fn statustext_level(sev: &str) -> crate::parser::EventLevel {
+    use crate::parser::EventLevel;
+    if let Ok(n) = sev.parse::<i64>() {
+        return match n {
+            0..=3 => EventLevel::Error,
+            4 => EventLevel::Warn,
+            _ => EventLevel::Info,
+        };
+    }
+    let up = sev.to_ascii_uppercase();
+    if up.contains("EMERGENCY")
+        || up.contains("ALERT")
+        || up.contains("CRITICAL")
+        || up.contains("ERROR")
+    {
+        EventLevel::Error
+    } else if up.contains("WARNING") {
+        EventLevel::Warn
+    } else {
+        EventLevel::Info
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

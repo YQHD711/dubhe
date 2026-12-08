@@ -89,6 +89,150 @@ pub enum Frame {
     /// 已主动断开（不会自动重连）。
     #[serde(rename = "link.disconnected")]
     LinkDisconnected,
+
+    // ------------------------------------------------------------------
+    // 日志（proto/log.md）。这一族是**新帧**，所以直接上强类型：
+    // 契约里说有哪些字段，这里就必须有，前端 decode.ts 也照着声明，
+    // scripts/check-frame-fields.mjs 会逐字段对一遍。
+    // ------------------------------------------------------------------
+    /// 飞行概要（log.analysis 的应答）。
+    #[serde(rename = "log.analysis.data")]
+    LogAnalysis {
+        kind: String,
+        autopilot: String,
+        firmware: String,
+        duration_s: f64,
+        records: u64,
+        messages: u64,
+        params: u64,
+        flight: LogFlight,
+        events: Vec<LogEvent>,
+        checks: Vec<LogCheck>,
+        notes: Vec<String>,
+    },
+
+    /// 机载日志列表（log.remote.list 的应答）。
+    #[serde(rename = "log.remote.entries")]
+    LogRemoteEntries {
+        entries: Vec<LogEntry>,
+        /// 收到的条数是否达到飞控报的 num_logs。false = 超时截断，界面要说"不完整"。
+        complete: bool,
+    },
+
+    /// 日志航迹（log.track 的应答）：抽稀后的 [lat, lon, alt, t_s]。
+    ///
+    /// 用 4 元数组而不是对象数组：2000 个点 × 4 个字段，对象写法会把帧撑大一倍多，
+    /// 而这条帧是在打开日志时随路径一起过来的。
+    #[serde(rename = "log.track")]
+    LogTrack {
+        points: Vec<[f64; 4]>,
+        total: u64,
+        downsampled: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+
+    /// 下载进度（推流，不是应答）。
+    #[serde(rename = "log.download.progress")]
+    LogDownloadProgress {
+        id: u16,
+        received: u64,
+        total: u64,
+        /// starting / running / done / error / cancelled
+        state: &'static str,
+        /// done 时是落盘文件名，其余为空
+        name: String,
+        /// error 时是原因
+        message: String,
+    },
+}
+
+/// 飞行概览的数值部分。
+#[derive(Debug, Clone, Serialize)]
+pub struct LogFlight {
+    pub airborne_s: f64,
+    pub max_alt_m: f64,
+    pub max_speed_ms: f64,
+    pub distance_m: f64,
+    pub modes: Vec<LogMode>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogMode {
+    pub t_s: f64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEvent {
+    pub t_s: f64,
+    pub level: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogCheck {
+    pub level: &'static str,
+    pub name: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEntry {
+    pub id: u16,
+    pub size: u32,
+    /// Unix 秒；0 = 飞控没对时
+    pub time_utc: u32,
+    pub last: bool,
+}
+
+impl Frame {
+    /// logparse 的飞行概要 -> log.analysis.data 帧。
+    pub fn log_analysis(a: &logparse::Analysis) -> Self {
+        Frame::LogAnalysis {
+            kind: a.kind.as_str().to_string(),
+            autopilot: a.autopilot.to_string(),
+            firmware: a.firmware.clone(),
+            duration_s: a.duration_s,
+            records: a.records as u64,
+            messages: a.messages as u64,
+            params: a.params as u64,
+            flight: LogFlight {
+                airborne_s: a.flight.airborne_s,
+                max_alt_m: a.flight.max_alt_m,
+                max_speed_ms: a.flight.max_speed_ms,
+                distance_m: a.flight.distance_m,
+                modes: a
+                    .flight
+                    .modes
+                    .iter()
+                    .map(|m| LogMode {
+                        t_s: m.t_s,
+                        name: m.name.clone(),
+                    })
+                    .collect(),
+            },
+            events: a
+                .events
+                .iter()
+                .map(|e| LogEvent {
+                    t_s: e.t_s,
+                    level: e.level,
+                    text: e.text.clone(),
+                })
+                .collect(),
+            checks: a
+                .checks
+                .iter()
+                .map(|c| LogCheck {
+                    level: c.level,
+                    name: c.name.clone(),
+                    detail: c.detail.clone(),
+                })
+                .collect(),
+            notes: a.notes.clone(),
+        }
+    }
 }
 
 impl Frame {
@@ -161,10 +305,96 @@ mod tests {
                 "link.error",
             ),
             (Frame::LinkDisconnected, "link.disconnected"),
+            (
+                Frame::LogRemoteEntries {
+                    entries: vec![LogEntry {
+                        id: 3,
+                        size: 1024,
+                        time_utc: 1_700_000_000,
+                        last: true,
+                    }],
+                    complete: true,
+                },
+                "log.remote.entries",
+            ),
+            (
+                Frame::LogDownloadProgress {
+                    id: 3,
+                    received: 512,
+                    total: 1024,
+                    state: "running",
+                    name: String::new(),
+                    message: String::new(),
+                },
+                "log.download.progress",
+            ),
         ];
         for (frame, want) in cases {
             let v: serde_json::Value = serde_json::from_str(&frame.to_text()).unwrap();
             assert_eq!(v["type"], want, "{}", frame.to_text());
+        }
+    }
+
+    /// log.analysis.data 的字段集合是跨进程契约：前端 LogAnalysisFrame 一个不能少。
+    #[test]
+    fn log_analysis_shape_matches_frontend_interface() {
+        let a = logparse::analysis::Analysis {
+            kind: logparse::FileKind::Ulog,
+            autopilot: "PX4",
+            firmware: "1.14.0".to_string(),
+            duration_s: 12.5,
+            records: 100,
+            messages: 7,
+            params: 900,
+            flight: logparse::analysis::Flight {
+                airborne_s: 5.0,
+                max_alt_m: 88.0,
+                max_speed_ms: 12.0,
+                distance_m: 500.0,
+                modes: vec![logparse::analysis::ModeChange {
+                    t_s: 0.0,
+                    name: "MANUAL".to_string(),
+                }],
+            },
+            events: vec![logparse::analysis::EventOut {
+                t_s: 1.0,
+                level: "warn",
+                text: "x".to_string(),
+            }],
+            checks: vec![logparse::analysis::Check {
+                level: "info",
+                name: "GPS".to_string(),
+                detail: "ok".to_string(),
+            }],
+            notes: vec!["n".to_string()],
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&Frame::log_analysis(&a).to_text()).unwrap();
+        for k in [
+            "type",
+            "kind",
+            "autopilot",
+            "firmware",
+            "duration_s",
+            "records",
+            "messages",
+            "params",
+            "flight",
+            "events",
+            "checks",
+            "notes",
+        ] {
+            assert!(v.get(k).is_some(), "缺字段 {k}");
+        }
+        assert_eq!(v["kind"], "ulog");
+        for k in [
+            "airborne_s",
+            "max_alt_m",
+            "max_speed_ms",
+            "distance_m",
+            "modes",
+        ] {
+            assert!(v["flight"].get(k).is_some(), "flight 缺 {k}");
         }
     }
 

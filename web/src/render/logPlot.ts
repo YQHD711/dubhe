@@ -5,18 +5,46 @@
  *   - plot.ts 的数据源是"实时环形缓冲 + 每帧追加"，时间轴一直在动；
  *   - 这里是"一次性拿到 N 点 + 可自由缩放平移"，时间轴是用户控制的；
  *   - 两者共享的只有"按像素列取 min/max"这个技巧，接口差异比共性大。
- *   硬塞进 plot.ts 会让那个高频路径变复杂，得不偿失。
  *
- * 量纲问题：多字段同图时，如果两条曲线的值域跨度相差 100 倍以上，
- * 画在同一个轴上小的那条会变成一条直线。所以跨度比 > 100 就自动分左右轴。
+ * ## 交互（2026-12-08 重做）
+ *
+ *   左键拖拽   —— **框选放大**：画出选区，松手就放大到那一段
+ *   右键/Shift 拖拽 —— 平移
+ *   滚轮       —— 以鼠标为锚点缩放
+ *   双击       —— 回到全览
+ *
+ * 上一版是"左键拖拽 = 平移，没有框选"，用户拖一段想看细节时界面只是整体挪动，
+ * 于是被当成"放大功能有 bug"。波形查看器里拖拽就是框选，这不需要解释。
+ *
+ * ## 放大后的一个真 bug（这一版修掉）
+ *
+ * 原来按像素列聚合只画"每列一条竖线"，列与列之间不连线。数据比像素密时看不出
+ * 问题（竖线挨着竖线）；一旦放大到点数少于像素宽度，就变成一串断开的点，
+ * 看起来像"曲线没了"。现在把列连成折线：密集时仍是竖带，稀疏时是连续曲线。
  */
 
+import {
+  aggregateColumns,
+  panBy,
+  pxToTime,
+  quantileRange,
+  selectionToRange,
+  wheelZoom,
+  type Range
+} from '../lib/plotMath';
 import type { LogSeries } from '../studio/logFeed';
 
 const COLORS = [0x4aa3ff, 0x35d07f, 0xffb020, 0xff6b6b, 0xc792ea, 0x7fd6ff];
 const COLOR_BG = '#080d13';
 const COLOR_GRID = '#16232e';
 const COLOR_DIM = '#5d7486';
+const COLOR_SEL_FILL = 'rgba(53, 208, 127, 0.14)';
+const COLOR_SEL_EDGE = 'rgba(53, 208, 127, 0.65)';
+
+/** 缩放的下限：1 ms 的窗口。再小就有意义地看单个采样点了，但那不是"看趋势"。 */
+const MIN_SPAN_US = 1000;
+/** 框选至少要拖过这么多像素才算"框选"，否则视为点击（手抖不该把视图放大）。 */
+const MIN_SELECT_PX = 6;
 
 export interface LogPlotStats {
   fps: number;
@@ -33,14 +61,27 @@ export interface LogPlotHandle {
   start(): void;
   stop(): void;
   resize(): void;
-  setSeries(list: LogSeries[]): void;
+  /**
+   * 换数据。`keepView` = 这是**同一个日志的另一个时间窗口**（按视口取数回来的），
+   * 不能动 all/view —— 否则用户刚放大到的那一段会被重置回全览。
+   */
+  setSeries(list: LogSeries[], keepView?: boolean): void;
   reset(): void;
   readStats(out: LogPlotStats): void;
   readonly fps: number;
   readonly drawMs: number;
 }
 
-export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
+/** 视图变化回调（缩放/平移/复位之后触发一次，给上层"按视口重新取数"用） */
+export interface LogPlotHooks {
+  onViewChange?: (t0: number, t1: number) => void;
+  /** 鼠标在绘图区内的时刻（绝对微秒）；移出画布时给 null。地图用它画"那一刻在哪儿" */
+  onCursor?: (tUs: number | null) => void;
+}
+
+type Mode = 'none' | 'select' | 'pan';
+
+export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {}): LogPlotHandle {
   const got = canvas.getContext('2d', { alpha: false });
   if (got === null) {
     return {
@@ -65,15 +106,26 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
   let dpr = 1;
 
   let series: LogSeries[] = [];
-  /** 全览范围（微秒） */
-  let allMin = 0;
-  let allMax = 1;
-  /** 当前视图范围（微秒） */
-  let viewMin = 0;
-  let viewMax = 1;
+  const all: Range = { min: 0, max: 1 };
+  const view: Range = { min: 0, max: 1 };
   let splitAxis = false;
+  /**
+   * 手动指定的轴归属：`true` = 右轴。
+   *
+   * 为什么需要：自动分轴只有两个轴，而真机数据经常是**三组量级**
+   * （如 BARO：Press≈96000、AltAMSL≈440、Alt≈6、I≈1）。自动把小的都丢到右轴，
+   * 结果几条小量级曲线挤在同一个轴里互相压平。点图例可以单独把某条拎到另一根轴。
+   */
+  const axisOverride = new Map<number, boolean>();
+  /** 图例每一项的点击区域（绘制时记录，命中测试用） */
+  let legendHits: { x: number; w: number; y: number; h: number; idx: number }[] = [];
+  /** 上一次绘制时每条曲线实际用的轴（点击图例时要知道"现在是左还是右"） */
+  let lastUseRight: boolean[] = [];
 
-  // 屏幕坐标是逐点即时算的：按像素列聚合本来就要一次遍历，不需要预分配坐标数组。
+  /** 列的临时缓冲：每帧复用，避免 60 fps 下的 GC 抖动。 */
+  let colX = new Int32Array(2);
+  let colLo = new Float32Array(2);
+  let colHi = new Float32Array(2);
 
   let fps = 0;
   let fpsFrames = 0;
@@ -103,6 +155,13 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     dpr = d;
     canvas.width = Math.round(w * d);
     canvas.height = Math.round(h * d);
+    // 列缓冲按像素宽度预分配（不再每帧扩容）
+    const cap = Math.max(16, cssW + 8);
+    if (colX.length < cap) {
+      colX = new Int32Array(cap);
+      colLo = new Float32Array(cap);
+      colHi = new Float32Array(cap);
+    }
   }
 
   /**
@@ -116,8 +175,19 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     return Math.max(r, m) === 0 ? 1 : Math.max(r, m);
   }
 
-  function setSeries(list: LogSeries[]): void {
+  function setSeries(list: LogSeries[], keepView = false): void {
+    // **同一份数据重复塞进来必须直接返回**：面板每 200 ms 刷一次 mirror，
+    // 如果每次都走下面这段，view 会被重置成全览 —— 用户刚框选放大出来的
+    // 那一段 200 ms 后就会跳回去，表现就是"放大功能有 bug"（真的踩到过）。
+    if (list === series) return;
+    // 曲线集合变了，手动指定的轴归属就失效了（索引会张冠李戴）
+    if (list.length !== series.length) axisOverride.clear();
     series = list;
+    if (keepView) {
+      // 只更新量纲判断（左右轴可能变），视图与全览范围保持不变
+      computeSplit(list);
+      return;
+    }
     let lo = Number.POSITIVE_INFINITY;
     let hi = Number.NEGATIVE_INFINITY;
     for (const s of list) {
@@ -129,11 +199,15 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
       lo = 0;
       hi = 1;
     }
-    allMin = lo;
-    allMax = hi;
-    viewMin = lo;
-    viewMax = hi;
-    // 量纲判断：跨度相差 100 倍以上就分左右轴
+    all.min = lo;
+    all.max = hi;
+    view.min = lo;
+    view.max = hi;
+    computeSplit(list);
+  }
+
+  /** 量纲判断：跨度相差 100 倍以上就分左右轴（只跟数据有关，与视图无关） */
+  function computeSplit(list: LogSeries[]): void {
     let minSpan = Number.POSITIVE_INFINITY;
     let maxSpan = 0;
     for (const s of list) {
@@ -144,9 +218,39 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     splitAxis = list.length > 1 && minSpan > 0 && maxSpan / minSpan > 100;
   }
 
+  /** 视图变了就通知上层（按视口重新取数），**每帧不调用**，只在用户操作后调 */
+  function notifyView(): void {
+    hooks.onViewChange?.(view.min, view.max);
+  }
+
   function reset(): void {
-    viewMin = allMin;
-    viewMax = allMax;
+    view.min = all.min;
+    view.max = all.max;
+    notifyView();
+  }
+
+  /** 采样缓冲：每帧复用，避免 60 fps 下的 GC 抖动 */
+  let sampleBuf = new Float32Array(8192);
+  function ensureScratch(n: number): Float32Array {
+    if (sampleBuf.length < n) sampleBuf = new Float32Array(n);
+    return sampleBuf;
+  }
+
+  /**
+   * 把 [a,b) 的取值放进采样缓冲（等间隔取样，最多缓冲长度个）。
+   *
+   * 为什么不拿全部：窗口里可能有几万个点，每帧排序几万个数字会掉帧；
+   * 分位范围只需要有代表性的样本，等间隔取样完全够（极端值本来也要裁）。
+   */
+  function collectSamples(s: LogSeries, a: number, b: number, buf: Float32Array): number {
+    const total = b - a;
+    if (total <= buf.length) {
+      for (let i = 0; i < total; i++) buf[i] = s.v[a + i]!;
+      return total;
+    }
+    const step = total / buf.length;
+    for (let i = 0; i < buf.length; i++) buf[i] = s.v[a + Math.floor(i * step)]!;
+    return buf.length;
   }
 
   /** 二分：第一个 t >= target 的索引 */
@@ -167,8 +271,18 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
 
   const M_LEFT = 46;
   const M_RIGHT = 46;
-  const M_TOP = 24;
+  /** 顶部留两行：图例 + 操作提示 */
+  const M_TOP = 34;
   const M_BOTTOM = 22;
+
+  function plotRect(): { left: number; width: number; height: number; top: number } {
+    return {
+      left: M_LEFT,
+      top: M_TOP,
+      width: Math.max(10, cssW - M_LEFT - M_RIGHT),
+      height: Math.max(10, cssH - M_TOP - M_BOTTOM)
+    };
+  }
 
   function draw(): void {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -184,36 +298,54 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
       return;
     }
 
-    const plotW = Math.max(10, cssW - M_LEFT - M_RIGHT);
-    const plotH = Math.max(10, cssH - M_TOP - M_BOTTOM);
-    const x0 = viewMin;
-    const x1 = viewMax;
+    const rect = plotRect();
+    const plotW = rect.width;
+    const plotH = rect.height;
+    const x0 = view.min;
+    const x1 = view.max;
     const dx = x1 - x0 || 1;
 
-    // 左右轴的取值范围
+    // ---- 左右轴的取值范围（只统计视图内的点：缩放后纵向刻度要跟着变）----
     let loL = Number.POSITIVE_INFINITY;
     let hiL = Number.NEGATIVE_INFINITY;
     let loR = Number.POSITIVE_INFINITY;
     let hiR = Number.NEGATIVE_INFINITY;
     const useRight: boolean[] = [];
-    const baseSpan = series.length > 0 ? span(series[0]!) : 1;
+    // 分轴规则：**跨度最大的那条留在左轴，量级明显更小的（差 50 倍以上）走右轴**。
+    // 旧规则是"比分母大 100 倍才走右轴"，分母又取自 series[0]——于是 BARO 的
+    // Press(≈96 kPa) 与 Alt(≈400 m) 里，Alt 被留在左轴、被 96000 的刻度压成一条线。
+    let baseSpan = 0;
+    for (const s of series) baseSpan = Math.max(baseSpan, span(s));
+    let leftColorIdx = -1;
+    let rightColorIdx = -1;
+    let anyRight = false;
+    let clippedCount = 0;
+    const scratch = ensureScratch(8192);
     for (let i = 0; i < series.length; i++) {
       const s = series[i]!;
       const sp = span(s);
-      const right = splitAxis && baseSpan > 0 && sp / baseSpan > 100;
+      const manual = axisOverride.get(i);
+      const right = manual ?? (splitAxis && baseSpan > 0 && sp > 0 && baseSpan / sp > 50);
       useRight.push(right);
-      // 只统计视图内的值域（缩放后纵向刻度要跟着变）
+      if (right) {
+        anyRight = true;
+        if (rightColorIdx < 0) rightColorIdx = i;
+      } else if (leftColorIdx < 0) {
+        leftColorIdx = i;
+      }
       const a = lowerBound(s, x0);
       const b = Math.min(s.count, lowerBound(s, x1) + 1);
-      for (let k = a; k < b; k++) {
-        const v = s.v[k]!;
-        if (right) {
-          if (v < loR) loR = v;
-          if (v > hiR) hiR = v;
-        } else {
-          if (v < loL) loL = v;
-          if (v > hiL) hiL = v;
-        }
+      if (b <= a) continue;
+      // 先取样（最多 8192 个），再用分位裁剪：一个 0 值不会把轴拉爆
+      const n = collectSamples(s, a, b, scratch);
+      const r = quantileRange(scratch, n);
+      clippedCount += r.clipped;
+      if (right) {
+        if (r.lo < loR) loR = r.lo;
+        if (r.hi > hiR) hiR = r.hi;
+      } else {
+        if (r.lo < loL) loL = r.lo;
+        if (r.hi > hiL) hiL = r.hi;
       }
     }
     if (!Number.isFinite(loL)) {
@@ -227,27 +359,38 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     }
     if (hiR === loR) hiR = loR + 1;
 
-    // 网格 + 轴刻度
+    // ---- 轴刻度 ----
+    const spanS = dx / 1e6;
+    // 单位：超过 2 分钟用分钟；低于 0.01 s 用毫秒（放大到毫秒级时标签不能全是 0）
+    const useMin = spanS >= 120;
+    const useMs = spanS < 0.02;
+    const unitDiv = useMin ? 60e6 : useMs ? 1e3 : 1e6;
+    const unitLabel = useMin ? 'min' : useMs ? 'ms' : 's';
+    // 小数位跟着跨度走：1 秒的窗口给整秒标签会重复（83/83/84），10 分钟给 3 位小数就是噪音
+    const tickDigits = useMin ? 1 : useMs ? 1 : spanS < 0.05 ? 3 : spanS < 1 ? 2 : spanS < 20 ? 1 : 0;
+    const ticks = 6;
+
     ctx.strokeStyle = COLOR_GRID;
     ctx.lineWidth = 1;
     ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = COLOR_DIM;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    const spanS = dx / 1e6;
-    const unit = spanS >= 120 ? 60 : 1;
-    const unitLabel = unit === 60 ? 'min' : 's';
-    const ticks = 6;
     for (let i = 0; i <= ticks; i++) {
       const gx = M_LEFT + (plotW * i) / ticks;
       ctx.beginPath();
       ctx.moveTo(gx, M_TOP);
       ctx.lineTo(gx, M_TOP + plotH);
       ctx.stroke();
-      const tLabel = (x0 + (dx * i) / ticks) / (unit * 1e6);
-      ctx.fillText(tLabel.toFixed(unit === 60 ? 1 : 0), gx, M_TOP + plotH + 4);
+      // 时间轴**相对日志起点**（x0 - all.min）：底部状态栏显示的也是相对时间，
+      // 两个地方用两套零点会让人以为"轴上的 8.1 分钟"和"0–377 s"不是同一段。
+      const tLabel = (x0 - all.min + (dx * i) / ticks) / unitDiv;
+      ctx.fillText(tLabel.toFixed(tickDigits), gx, M_TOP + plotH + 4);
     }
-    ctx.textAlign = 'right';
+
+    // 纵轴数字的颜色跟随"用这根轴的第一条曲线"，否则会出现"蓝色的刻度配绿色的线"
+    const leftHex = hex(COLORS[(leftColorIdx < 0 ? 0 : leftColorIdx) % COLORS.length]!);
+    const rightHex = hex(COLORS[(rightColorIdx < 0 ? 2 : rightColorIdx) % COLORS.length]!);
     ctx.textBaseline = 'middle';
     for (let i = 0; i <= 4; i++) {
       const gy = M_TOP + (plotH * i) / 4;
@@ -256,11 +399,14 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
       ctx.lineTo(M_LEFT + plotW, gy);
       ctx.stroke();
       const vL = hiL - ((hiL - loL) * i) / 4;
-      ctx.fillStyle = hex(COLORS[0]!);
+      ctx.fillStyle = leftHex;
+      ctx.textAlign = 'right';
       ctx.fillText(formatNum(vL), M_LEFT - 5, gy);
-      if (splitAxis) {
+      // 只有真有序列落在右轴时才画右轴刻度：否则会出现 0.0~1.0 这种"假轴"，
+      // 用户会以为自己漏看了一条曲线
+      if (anyRight) {
         const vR = hiR - ((hiR - loR) * i) / 4;
-        ctx.fillStyle = hex(COLORS[2]!);
+        ctx.fillStyle = rightHex;
         ctx.textAlign = 'left';
         ctx.fillText(formatNum(vR), M_LEFT + plotW + 5, gy);
         ctx.textAlign = 'right';
@@ -271,7 +417,7 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     ctx.textBaseline = 'top';
     ctx.fillText('t (' + unitLabel + ')', M_LEFT + plotW, M_TOP + plotH + 4);
 
-    // 曲线：按像素列聚合 min/max，逐列画竖线（保证尖峰不丢）
+    // ---- 曲线 ----
     let totalPoints = 0;
     for (let si = 0; si < series.length; si++) {
       const s = series[si]!;
@@ -282,71 +428,131 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
       const lo = useRight[si] === true ? loR : loL;
       const hi = useRight[si] === true ? hiR : hiL;
       const vspan = hi - lo || 1;
+      const idxCount = b - a;
+      totalPoints += idxCount;
+
       ctx.strokeStyle = hex(COLORS[si % COLORS.length]!);
       ctx.lineWidth = 1.4;
+
+      // 超出绘图区的部分裁掉（不然尖峰会画到刻度/轴标签上）。
+      // 用裁剪而不是把 y 夹到边界：夹边界会让 20 g 的尖峰看起来"顶到某条水平线"，
+      // 那是假的——它应该被裁掉，让人知道"超出量程了"。
+      ctx.save();
       ctx.beginPath();
-      // 每列最多两点（min/max），列宽 1 px
-      let col = -1;
-      let colMin = Number.POSITIVE_INFINITY;
-      let colMax = Number.NEGATIVE_INFINITY;
-      let colFirst = 0;
-      let started = false;
-      for (let k = a; k < b; k++) {
-        totalPoints++;
-        const px2 = M_LEFT + ((s.t[k]! - x0) / dx) * plotW;
-        const c = Math.round(px2);
-        const v = s.v[k]!;
-        if (c !== col) {
-          if (col >= 0 && colMin <= colMax) {
-            const y1 = M_TOP + plotH - ((colMax - lo) / vspan) * plotH;
-            const y2 = M_TOP + plotH - ((colMin - lo) / vspan) * plotH;
-            if (!started) {
-              ctx.moveTo(colFirst, y1);
-              started = true;
-            } else {
-              ctx.lineTo(colFirst, y1);
-            }
-            if (y2 !== y1) ctx.lineTo(colFirst, y2);
-          }
-          col = c;
-          colMin = v;
-          colMax = v;
-          colFirst = c;
-        } else {
-          if (v < colMin) colMin = v;
-          if (v > colMax) colMax = v;
+      ctx.rect(M_LEFT, M_TOP, plotW, plotH);
+      ctx.clip();
+
+      if (idxCount <= plotW * 1.5) {
+        // **放大后的常态：可见点数少于像素宽度。**
+        // 这时按像素列取 min/max 只会得到一串上下边界（视觉上就是阶梯/方块，
+        // 用户会当成"抽稀 bug"）。点对点连折线才是原始采样。
+        ctx.beginPath();
+        for (let k = a; k < b; k++) {
+          const px = M_LEFT + ((s.t[k]! - x0) / dx) * plotW;
+          const py = M_TOP + plotH - ((s.v[k]! - lo) / vspan) * plotH;
+          if (k === a) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
         }
+        ctx.stroke();
+        // 点很少时补小方块：一两条记录画成一条细线不容易看见
+        if (idxCount <= 200) {
+          ctx.fillStyle = hex(COLORS[si % COLORS.length]!);
+          for (let k = a; k < b; k++) {
+            const px = M_LEFT + ((s.t[k]! - x0) / dx) * plotW;
+            const py = M_TOP + plotH - ((s.v[k]! - lo) / vspan) * plotH;
+            ctx.fillRect(px - 1, py - 1, 2, 2);
+          }
+        }
+        ctx.restore();
+        continue;
       }
-      if (col >= 0 && colMin <= colMax) {
-        const y1 = M_TOP + plotH - ((colMax - lo) / vspan) * plotH;
-        const y2 = M_TOP + plotH - ((colMin - lo) / vspan) * plotH;
-        if (!started) ctx.moveTo(colFirst, y1);
-        else ctx.lineTo(colFirst, y1);
-        if (y2 !== y1) ctx.lineTo(colFirst, y2);
+
+      // 密集：按像素列取 min/max，每列一条竖线，列与列之间连起来。
+      const n = aggregateColumns(s.t, s.v, a, b, view, M_LEFT, plotW, colX, colLo, colHi);
+      if (n > 0) {
+        ctx.beginPath();
+        let prevY = Number.NaN;
+        for (let c = 0; c < n; c++) {
+          const px = colX[c]!;
+          const yTop = M_TOP + plotH - ((colHi[c]! - lo) / vspan) * plotH;
+          const yBot = M_TOP + plotH - ((colLo[c]! - lo) / vspan) * plotH;
+          if (c === 0) {
+            ctx.moveTo(px, yTop);
+          } else {
+            // 从上一列的末端连到本列的顶端：连续，且不会横穿整条曲线
+            ctx.lineTo(px, Number.isNaN(prevY) ? yTop : prevY);
+            ctx.lineTo(px, yTop);
+          }
+          if (yBot !== yTop) ctx.lineTo(px, yBot);
+          prevY = yBot;
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
+      ctx.restore();
     }
 
-    // 图例
+    // ---- 图例 ----
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
     let lx = M_LEFT + 4;
+    legendHits = [];
     for (let si = 0; si < series.length; si++) {
       const s = series[si]!;
+      const label = s.field + (useRight[si] === true ? ' (右)' : ' (左)');
+      const w = 11 + ctx.measureText(label).width;
       ctx.fillStyle = hex(COLORS[si % COLORS.length]!);
       ctx.fillRect(lx, 8, 8, 8);
-      const label = s.field + (useRight[si] === true ? ' (右)' : '');
       ctx.fillText(label, lx + 11, 12);
-      lx += 11 + ctx.measureText(label).width + 14;
+      // 点击区域比文字略大一点（8px 高的小字，鼠标很难精准命中）
+      legendHits.push({ x: lx - 2, w: w + 8, y: 2, h: 20, idx: si });
+      lx += w + 14;
     }
 
+    // ---- 操作提示（第二行，淡色；用户第一次看到"拖拽 = 框选"全靠这一行）----
+    ctx.fillStyle = '#37505f';
+    ctx.textBaseline = 'middle';
+    const hint = '拖拽框选放大 · 右键拖拽平移 · 滚轮缩放 · 双击复位';
+    ctx.fillText(hint, M_LEFT + 4, M_TOP - 8);
+    // 有被裁掉的离群值时明说：用户看到"某条曲线贴边/断头"才知道是量程而不是数据没了
+    if (clippedCount > 0) {
+      const w = ctx.measureText(hint).width;
+      ctx.fillStyle = '#5d7486';
+      ctx.fillText('· ' + clippedCount + ' 点超出量程已裁剪', M_LEFT + 12 + w, M_TOP - 8);
+    }
+
+    // ---- 框选中的选区 ----
+    if (mode === 'select' && Math.abs(selTo - selFrom) >= 1) {
+      const a = Math.min(selFrom, selTo);
+      const b = Math.max(selFrom, selTo);
+      ctx.fillStyle = COLOR_SEL_FILL;
+      ctx.fillRect(a, M_TOP, b - a, plotH);
+      ctx.strokeStyle = COLOR_SEL_EDGE;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(a + 0.5, M_TOP);
+      ctx.lineTo(a + 0.5, M_TOP + plotH);
+      ctx.moveTo(b - 0.5, M_TOP);
+      ctx.lineTo(b - 0.5, M_TOP + plotH);
+      ctx.stroke();
+      // 选区顶部的起止时刻（相对全览起点，与左下角的时间轴同单位）
+      const tA = pxToTime(view, a, M_LEFT, plotW);
+      const tB = pxToTime(view, b, M_LEFT, plotW);
+      // 选区顶部显示"这一段有多长"（相对），与时间轴同一套表述
+      const text = ((tB - tA) / unitDiv).toFixed(tickDigits) + ' ' + unitLabel;
+      ctx.fillStyle = COLOR_SEL_EDGE;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(text, (a + b) / 2, M_TOP + 2);
+    }
+
+    lastUseRight = useRight;
     stats.series = series.length;
     stats.points = totalPoints;
     stats.spanS = spanS;
     stats.split = splitAxis;
-    stats.viewFromS = (x0 - allMin) / 1e6;
-    stats.viewToS = (x1 - allMin) / 1e6;
+    stats.viewFromS = (x0 - all.min) / 1e6;
+    stats.viewToS = (x1 - all.min) / 1e6;
   }
 
   function formatNum(v: number): string {
@@ -384,68 +590,125 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
   }
 
   // ---- 交互 ----
-  let dragging = false;
-  let dragX = 0;
-  let dragFrom = 0;
-  let dragTo = 0;
+  let mode: Mode = 'none';
+  /** 选区两端（canvas 内坐标，像素） */
+  let selFrom = 0;
+  let selTo = 0;
+  /** 平移起点 */
+  let panStartX = 0;
+  let panFrom: Range = { min: 0, max: 0 };
+
+  function localX(ev: PointerEvent | MouseEvent | WheelEvent): number {
+    return ev.clientX - canvas.getBoundingClientRect().left;
+  }
+
+  function clampToPlot(x: number): number {
+    const rect = plotRect();
+    return Math.min(rect.left + rect.width, Math.max(rect.left, x));
+  }
 
   function onWheel(ev: WheelEvent): void {
     ev.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const mx = ev.clientX - rect.left;
-    const plotW = Math.max(10, cssW - M_LEFT - M_RIGHT);
-    const frac = Math.max(0, Math.min(1, (mx - M_LEFT) / plotW));
-    const anchor = viewMin + (viewMax - viewMin) * frac;
+    const rect = plotRect();
+    const mx = localX(ev);
+    const frac = (mx - rect.left) / rect.width;
     const k = ev.deltaY > 0 ? 1.25 : 0.8;
-    let lo = anchor - (anchor - viewMin) * k;
-    let hi = anchor + (viewMax - anchor) * k;
-    // 至少保留 1 ms 的窗口，最多不超过全览
-    if (hi - lo < 1000) return;
-    if (lo < allMin) {
-      hi += allMin - lo;
-      lo = allMin;
-    }
-    if (hi > allMax) {
-      lo -= hi - allMax;
-      hi = allMax;
-    }
-    viewMin = Math.max(allMin, lo);
-    viewMax = Math.min(allMax, hi);
+    const next = wheelZoom(view, all, frac, k, MIN_SPAN_US);
+    const changed = next.min !== view.min || next.max !== view.max;
+    view.min = next.min;
+    view.max = next.max;
+    if (changed) notifyView();
   }
 
   function onPointerDown(ev: PointerEvent): void {
-    dragging = true;
-    dragX = ev.clientX;
-    dragFrom = viewMin;
-    dragTo = viewMax;
+    if (series.length === 0) return;
+    const x = localX(ev);
+    const y = ev.clientY - canvas.getBoundingClientRect().top;
+    // 先看图例：点一下切换这条曲线的左右轴（不改数据，不用重新取数）
+    for (const h of legendHits) {
+      if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+        // 首次点击：按"当前实际归属"取反（而不是按默认值取反，否则第一次点会没反应）
+        const nowRight = axisOverride.get(h.idx) ?? lastUseRight[h.idx] ?? false;
+        axisOverride.set(h.idx, !nowRight);
+        canvas.style.cursor = 'pointer';
+        return;
+      }
+    }
+    // 右键 / Shift+左键 = 平移；左键 = 框选
+    if (ev.button === 2 || ev.shiftKey || ev.button === 1) {
+      mode = 'pan';
+      panStartX = x;
+      panFrom = { min: view.min, max: view.max };
+    } else if (ev.button === 0) {
+      mode = 'select';
+      selFrom = clampToPlot(x);
+      selTo = selFrom;
+    } else {
+      return;
+    }
     canvas.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
   }
 
   function onPointerMove(ev: PointerEvent): void {
-    if (!dragging) return;
-    const plotW = Math.max(10, cssW - M_LEFT - M_RIGHT);
-    const dUs = ((ev.clientX - dragX) / plotW) * (dragTo - dragFrom);
-    let lo = dragFrom - dUs;
-    let hi = dragTo - dUs;
-    if (lo < allMin) {
-      hi += allMin - lo;
-      lo = allMin;
+    const x = localX(ev);
+    // 没在拖动时：把鼠标位置换算成时刻报给上层（时间联动的地图游标）
+    if (mode === 'none') {
+      const rect = plotRect();
+      const inside = x >= rect.left && x <= rect.left + rect.width;
+      hooks.onCursor?.(inside ? pxToTime(view, x, rect.left, rect.width) : null);
+      return;
     }
-    if (hi > allMax) {
-      lo -= hi - allMax;
-      hi = allMax;
+    if (mode === 'select') {
+      selTo = clampToPlot(x);
+    } else {
+      const rect = plotRect();
+      const next = panBy(panFrom, all, x - panStartX, rect.width);
+      view.min = next.min;
+      view.max = next.max;
     }
-    viewMin = lo;
-    viewMax = hi;
+    ev.preventDefault();
+  }
+
+  /** 鼠标离开画布：游标失效（否则地图上会一直留着一个"过期的一刻"） */
+  function onPointerLeave(): void {
+    hooks.onCursor?.(null);
   }
 
   function onPointerUp(ev: PointerEvent): void {
-    dragging = false;
     if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    const wasPan = mode === 'pan';
+    if (mode === 'select') {
+      const rect = plotRect();
+      const next = selectionToRange(view, all, rect.left, rect.width, selFrom, selTo, {
+        minPx: MIN_SELECT_PX,
+        minSpanUs: MIN_SPAN_US
+      });
+      if (next !== null) {
+        view.min = next.min;
+        view.max = next.max;
+        // 框选放大之后按新视口重新取数：这样放大看到的是**原始采样**
+        notifyView();
+      }
+      // 选区太窄（点击/手抖）：什么都不做。绝不"点一下就跳一下"。
+    }
+    mode = 'none';
+    // 平移松开才通知一次：拖动过程中每帧都取数会把 WS 打满
+    if (wasPan) notifyView();
+  }
+
+  function onPointerCancel(ev: PointerEvent): void {
+    if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    mode = 'none';
   }
 
   function onDblClick(): void {
     reset();
+  }
+
+  function onContextMenu(ev: MouseEvent): void {
+    // 右键用来平移，不能弹出浏览器菜单
+    ev.preventDefault();
   }
 
   let raf = 0;
@@ -465,9 +728,11 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('dblclick', onDblClick);
+    canvas.addEventListener('contextmenu', onContextMenu);
+    canvas.addEventListener('pointerleave', onPointerLeave);
     raf = requestAnimationFrame(frame);
   }
 
@@ -484,9 +749,11 @@ export function createLogPlot(canvas: HTMLCanvasElement): LogPlotHandle {
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);
-    canvas.removeEventListener('pointercancel', onPointerUp);
+    canvas.removeEventListener('pointercancel', onPointerCancel);
     canvas.removeEventListener('wheel', onWheel);
     canvas.removeEventListener('dblclick', onDblClick);
+    canvas.removeEventListener('contextmenu', onContextMenu);
+    canvas.removeEventListener('pointerleave', onPointerLeave);
   }
 
   return {

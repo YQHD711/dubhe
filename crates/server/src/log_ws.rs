@@ -63,7 +63,9 @@ pub fn list_files(state: &LogState) -> Value {
         let p = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("");
-        if !matches!(ext, "bin" | "tlog" | "mcap") {
+        // 扩展名白名单：**必须与 import/delete 两处一致**。少了 ulg，
+        // 现象是"下载完了但列表里没有"——因为下载产物就叫 remote-*.ulg。
+        if !matches!(ext, "bin" | "ulg" | "tlog" | "mcap") {
             continue;
         }
         let Ok(md) = e.metadata() else { continue };
@@ -89,7 +91,7 @@ pub fn list_files(state: &LogState) -> Value {
 /// **这是整个后端唯一会真的删用户文件的地方**，所以限制写死、不做成可配置：
 ///
 ///   1. 每个名字都走 `resolve`（与读取同一条路径校验：拒绝绝对路径与 `..`）
-///   2. **只允许删除这三种扩展名**——即使目录里混进了别的东西也不会被误删
+///   2. **只允许删除这四种扩展名**——即使目录里混进了别的东西也不会被误删
 ///   3. 必须是普通文件（不是目录、不是符号链接指向的外部文件）
 ///
 /// 返回成功与失败两份清单。**部分失败不整体失败**：
@@ -98,7 +100,7 @@ pub fn list_files(state: &LogState) -> Value {
 /// 正在被解析的文件不允许删除：Windows 上会因为文件被占用而失败，
 /// 但与其让用户看到一句莫名其妙的「拒绝访问」，不如直接说清原因。
 pub fn delete_files(state: &LogState, names: &[String]) -> Value {
-    const ALLOWED_EXT: [&str; 3] = ["bin", "tlog", "mcap"];
+    const ALLOWED_EXT: [&str; 4] = ["bin", "ulg", "tlog", "mcap"];
     let mut removed: Vec<String> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
 
@@ -114,7 +116,7 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
             .and_then(|x| x.to_str())
             .unwrap_or("");
         if !ALLOWED_EXT.contains(&ext) {
-            failed.push(json!({"name":name,"reason":format!("不允许删除 .{ext} 文件")}));
+            failed.push(json!({"name":name,"reason":format!("不允许删除 .{ext} 文件（只允许 .bin/.ulg/.tlog/.mcap）")}));
             continue;
         }
         let path = match resolve(state.dir(), name) {
@@ -153,6 +155,9 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
 }
 
 /// 解析并缓存。**在 spawn_blocking 里调用**。
+///
+/// 格式按**魔数**识别（logparse::parse_any_file），不看扩展名：
+/// 用户会把 .bin 改名成 .ulg，下载到一半的文件扩展名也会撒谎。
 pub fn open(state: &LogState, rel: &str) -> Value {
     let path = match resolve(state.dir(), rel) {
         Ok(p) => p,
@@ -160,9 +165,11 @@ pub fn open(state: &LogState, rel: &str) -> Value {
     };
 
     let t0 = std::time::Instant::now();
-    let log = match logparse::parse_file(&path) {
+    let log = match logparse::parse_any_file(&path) {
         Ok(l) => l,
-        Err(e) => return json!({"type":"log.error","code":"bad_format","message":e.to_string()}),
+        Err(e) => {
+            return json!({"type":"log.error","code":"bad_format","message":friendly_parse_error(&e)});
+        }
     };
     let parse_ms = t0.elapsed().as_millis() as u64;
 
@@ -188,9 +195,14 @@ pub fn open(state: &LogState, rel: &str) -> Value {
     let out = json!({
         "type": "log.opened",
         "path": path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
+        "kind": log.kind.as_str(),
+        // tlog 的"谁写的"不在格式里，要从固件横幅认（见 logparse::analysis）
+        "autopilot": logparse::analysis::autopilot_name(&log),
         "records": log.record_count(),
         "formats": log.formats.len(),
         "kinds": messages.len(),
+        "params": log.params.len(),
+        "duration_s": (log.duration_s() * 100.0).round() / 100.0,
         "parse_ms": parse_ms,
         "messages": messages,
         // 末尾截断是掉电，不是解析失败（PITFALLS A8）
@@ -204,8 +216,106 @@ pub fn open(state: &LogState, rel: &str) -> Value {
     out
 }
 
-/// 按像素列 min/max 抽稀：保留尖峰。**在 spawn_blocking 里调用**。
-pub fn series(state: &LogState, msg: &str, fields: &[String], max_points: usize) -> Value {
+/// 把解析器的错误翻成人能看懂的一句话。
+///
+/// 解析器的错误串是给开发者看的（带字节数、魔数），而用户看到的应该是
+/// "这个文件是什么、我们能读什么"——否则他会以为日志功能坏了。
+fn friendly_parse_error(e: &logparse::LogError) -> String {
+    match e {
+        logparse::LogError::NotAnyLog { scanned } => format!(
+            "认不出这个文件（前 {scanned} 字节既不是 ArduPilot DataFlash 记录头、\
+             也不是 PX4 ULog 魔数、也不是 tlog 帧）。支持 .bin / .ulg / .tlog；\
+             .mcap 是飞行录制的回放文件，不是飞控日志，不能在这里打开"
+        ),
+        logparse::LogError::NotUlog { .. } => {
+            "文件头不是 ULog 魔数：这可能是被别的工具改过的日志，或下载只下了一半".to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+/// 飞行概要。**在 spawn_blocking 里调用**（要遍历几万条记录）。
+pub fn analysis(state: &LogState) -> Result<crate::frames::Frame, Value> {
+    let guard = state.current.lock().expect("log lock");
+    let Some(cur) = guard.as_ref() else {
+        return Err(json!({"type":"log.error","code":"not_found","message":"还没有打开日志"}));
+    };
+    Ok(crate::frames::Frame::log_analysis(&logparse::analyze(
+        &cur.log,
+    )))
+}
+
+/// 把外部文件写进日志目录（HTTP POST /logs/import）。
+///
+/// 这是整个后端**第二个**写文件的入口（第一个是删除），所以四条限制写死：
+///   1. 名字只取最后一段（剥掉目录分隔符与 ..），扩展名白名单；
+///   2. 大小上限 512 MB；
+///   3. 先写 .part 再改名：中途失败不会在列表里留下一个"看起来完整"的半文件；
+///   4. 只写不读：写完由前端自己发 log.list。
+pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (u16, String)> {
+    const ALLOWED_EXT: [&str; 4] = ["bin", "ulg", "tlog", "mcap"];
+    const MAX_BYTES: usize = 512 * 1024 * 1024;
+
+    if body.is_empty() {
+        return Err((400, "请求体是空的".to_string()));
+    }
+    if body.len() > MAX_BYTES {
+        return Err((413, format!("文件太大（{} 字节，上限 512 MB）", body.len())));
+    }
+
+    // 只取最后一段：/ 与 \ 都要剥（Windows 用户会用反斜杠），再挡 ..
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if base.is_empty() || base.contains("..") {
+        return Err((400, "文件名不合法".to_string()));
+    }
+    let ext = std::path::Path::new(&base)
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !ALLOWED_EXT.contains(&ext.as_str()) {
+        return Err((
+            400,
+            format!("不支持的扩展名 .{ext}（只收 .bin / .ulg / .tlog / .mcap）"),
+        ));
+    }
+
+    let dir = state.dir();
+    let target = dir.join(&base);
+    // 目录必须存在且是目录：日志目录被删掉时给一句人话，而不是 io 错误
+    if !dir.is_dir() {
+        return Err((
+            500,
+            format!("日志目录不存在：{}（用 --log-dir 指定）", dir.display()),
+        ));
+    }
+    let part = dir.join(format!(".{base}.part"));
+    std::fs::write(&part, body).map_err(|e| (500, format!("写文件失败：{e}")))?;
+    std::fs::rename(&part, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        (500, format!("改名失败：{e}"))
+    })?;
+    tracing::info!(name = %base, bytes = body.len(), "已导入日志文件");
+    Ok(json!({"ok": true, "name": base, "size": body.len()}))
+}
+
+/// 取曲线。**按视口取数**：给定时间窗口就只返回这一段，窗口内点数不超过
+/// max_points 时原样返回（一个点都不抽）。**在 spawn_blocking 里调用**。
+///
+/// 为什么要窗口：抽稀一旦做成"打开文件时一次性做掉"，放大后就再也拿不回原始采样——
+/// 用户看到的是"点越放越稀、变成阶梯"（这个坑踩过，见 proto/log.md 的说明）。
+pub fn series_window(
+    state: &LogState,
+    msg: &str,
+    fields: &[String],
+    max_points: usize,
+    window: Option<(u64, u64)>,
+) -> Value {
     let guard = state.current.lock().expect("log lock");
     let Some(cur) = guard.as_ref() else {
         return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
@@ -216,46 +326,249 @@ pub fn series(state: &LogState, msg: &str, fields: &[String], max_points: usize)
             "message":format!("日志里没有 {msg} 消息")});
     }
 
-    let max_points = max_points.clamp(64, 20000);
+    let max_points = max_points.clamp(64, 40000);
     let mut series = Vec::new();
     let mut downsampled = false;
+    // total 是**窗口内**的原始点数（抽稀前）：界面据此判断"还能不能再放大"
+    let mut total: usize = 0;
     for f in fields {
         let raw = log.series(msg, f);
         if raw.is_empty() {
             // 字段名可能大小写不一致，logparse 已做大小写不敏感；到这里就是真没有
             continue;
         }
-        let pts = if raw.len() <= max_points {
-            raw
+        // 1) 先裁窗口（只拷贝这一段，不整段复制）
+        let sliced = slice_window(&raw, window);
+        let n = sliced.len();
+        total = total.max(n);
+        // 2) 窗口内点数不超过预算就不抽稀 —— **这就是"放大后看到原始采样"**
+        let pts = if n <= max_points {
+            sliced
         } else {
             downsampled = true;
-            // 按桶取 min/max：等间隔抽样会抹平尖峰，而尖峰恰恰是调试最关心的
-            let bucket = (raw.len() as f64 / (max_points as f64 / 2.0)).ceil() as usize;
-            let mut out = Vec::with_capacity(max_points);
-            for chunk in raw.chunks(bucket.max(1)) {
-                let (mut lo, mut hi) = (chunk[0], chunk[0]);
-                for &p in chunk {
-                    if p.1 < lo.1 {
-                        lo = p;
-                    }
-                    if p.1 > hi.1 {
-                        hi = p;
-                    }
-                }
-                out.push(lo);
-                if hi.0 != lo.0 {
-                    out.push(hi);
-                }
-            }
-            out
+            downsample(&sliced, max_points)
         };
         series.push(json!({"field": f, "points": pts}));
     }
 
-    json!({"type":"log.series.data","msg":msg,"series":series,"downsampled":downsampled})
+    json!({"type":"log.series.data","msg":msg,"series":series,
+        "downsampled":downsampled,"total":total,
+        "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
+}
+
+/// 裁出时间窗口内的点。
+///
+/// 两端各多带一个点：否则窗口起点落在两个采样之间时，曲线的第一段会缺一截
+/// （放大后"左边那条线短一截"看起来就像渲染 bug）。
+fn slice_window(raw: &[(u64, f64)], window: Option<(u64, u64)>) -> Vec<(u64, f64)> {
+    match window {
+        Some((t0, t1)) if t1 > t0 => {
+            let start = lower_bound(raw, t0);
+            let end = lower_bound(raw, t1);
+            // 窗口整个落在数据之前/之后：返回空，不要"多带一个点"带出一个孤零零的端点
+            if start >= raw.len() || (end == 0 && start == 0 && raw[0].0 > t1) {
+                return Vec::new();
+            }
+            let a = start.saturating_sub(1);
+            let b = (end + 1).min(raw.len());
+            if b > a {
+                raw[a..b].to_vec()
+            } else {
+                Vec::new()
+            }
+        }
+        _ => raw.to_vec(),
+    }
+}
+
+/// 二分：第一个 t >= target 的下标。
+fn lower_bound(raw: &[(u64, f64)], target: u64) -> usize {
+    let (mut lo, mut hi) = (0usize, raw.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if raw[mid].0 < target {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// 按桶取 min/max 抽稀。**输出必须仍然按时间升序**。
+///
+/// ## 这里曾经埋了一个"放大后曲线变成阶梯/空白"的 bug
+///
+/// 第一版把每桶的 min 和 max **按值的顺序** push 出去（先最小值、后最大值）。
+/// 同一个桶里 max 的时刻可能早于 min，于是输出的时间戳在局部是倒序的：
+///
+/// * 前端按时间做二分查找（lowerBound）会直接失效——框选放大后窗口里"一个点都没有"；
+/// * 按数组顺序连线会画出折返的锯齿/阶梯，看起来像抽稀把数据弄坏了。
+///
+/// 修法：同一桶内按**时间**顺序输出两个极值。桶之间本来就是时间递增的
+/// （原始记录按文件顺序、即时间顺序），所以整体仍单调。
+fn downsample(raw: &[(u64, f64)], max_points: usize) -> Vec<(u64, f64)> {
+    let bucket = (raw.len() as f64 / (max_points as f64 / 2.0)).ceil() as usize;
+    let mut out = Vec::with_capacity(max_points);
+    for chunk in raw.chunks(bucket.max(1)) {
+        let (mut lo, mut hi) = (chunk[0], chunk[0]);
+        for &p in chunk {
+            if p.1 < lo.1 {
+                lo = p;
+            }
+            if p.1 > hi.1 {
+                hi = p;
+            }
+        }
+        if lo.0 == hi.0 {
+            out.push(lo);
+        } else if lo.0 < hi.0 {
+            out.push(lo);
+            out.push(hi);
+        } else {
+            out.push(hi);
+            out.push(lo);
+        }
+    }
+    out
+}
+
+/// 日志航迹（`log.track` 的应答）：**抽稀到 max_points 的 [{lat,lon,alt,t}]**。
+///
+/// 为什么要单独一帧而不是让前端自己拼：三种格式的位置消息名字、单位、
+/// 甚至坐标缩放都不一样（DataFlash 的 L 类型是 deg*1e7、tlog 是 int32 deg*1e7、
+/// ULog 直接是 double 度）。让前端各写一份等于把三套坑搬到三处。
+///
+/// 抽稀用**等间隔取点**（不是 min/max）：航迹要的是形状，不是极值。
+/// `window`：可选的绝对时间窗口（微秒）。给了就只返回这一段——
+/// 日志面板框选放大后地图只显示那一段航迹（时间联动）。
+pub fn track(state: &LogState, max_points: usize, window: Option<(u64, u64)>) -> Value {
+    let guard = state.current.lock().expect("log lock");
+    let Some(cur) = guard.as_ref() else {
+        return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
+    };
+    let log = &cur.log;
+    // 三种格式的位置来源（lat, lon, alt；alt 缺失时给 NaN）
+    let (lat, lon, alt) = match log.kind {
+        logparse::FileKind::Ulog => (
+            log.series("vehicle_global_position", "lat"),
+            log.series("vehicle_global_position", "lon"),
+            log.series("vehicle_global_position", "alt"),
+        ),
+        logparse::FileKind::Tlog => {
+            let conv = |v: Vec<(u64, f64)>| -> Vec<(u64, f64)> {
+                v.into_iter().map(|(t, x)| (t, x / 1e7)).collect()
+            };
+            (
+                conv(log.series("GLOBAL_POSITION_INT", "lat")),
+                conv(log.series("GLOBAL_POSITION_INT", "lon")),
+                log.series("GLOBAL_POSITION_INT", "relative_alt")
+                    .into_iter()
+                    .map(|(t, v)| (t, v / 1000.0))
+                    .collect(),
+            )
+        }
+        logparse::FileKind::DataFlash => (
+            log.series("GPS", "Lat"),
+            log.series("GPS", "Lng"),
+            log.series("GPS", "Alt"),
+        ),
+    };
+    let n = lat.len().min(lon.len());
+    if n == 0 {
+        return json!({"type":"log.track","points":[],"total":0,"downsampled":false,
+            "note":"这份日志没有定位数据（GPS / GLOBAL_POSITION_INT / vehicle_global_position 都是空）"});
+    }
+    // (0,0) 是"还没定位"的占位值，算进航迹会拉出一条横跨整个地球的线；
+    // 给了窗口就同时按时间裁（时间联动用）
+    let valid: Vec<usize> = (0..n)
+        .filter(|&i| {
+            let (la, lo) = (lat[i].1, lon[i].1);
+            let t = lat[i].0;
+            la.is_finite()
+                && lo.is_finite()
+                && (la.abs() > 1e-6 || lo.abs() > 1e-6)
+                && window.is_none_or(|(t0, t1)| t >= t0 && t <= t1)
+        })
+        .collect();
+    let total = valid.len();
+    if total == 0 {
+        return json!({"type":"log.track","points":[],"total":0,"downsampled":false,
+            "note":"日志里的定位全是 (0,0)：当时没有拿到 GPS 定位"});
+    }
+    let max_points = max_points.clamp(64, 20000);
+    let stride = total.div_ceil(max_points).max(1);
+    let mut points: Vec<[f64; 4]> = Vec::with_capacity((total / stride) + 1);
+    for (k, &i) in valid.iter().enumerate() {
+        // 末尾那个点一定保留：航迹的最后位置是"飞机停在哪儿"，最难被抽掉
+        if k % stride != 0 && k + 1 != total {
+            continue;
+        }
+        let a = alt.get(i).map_or(f64::NAN, |p| p.1);
+        points.push([lat[i].1, lon[i].1, a, lat[i].0 as f64 / 1e6]);
+    }
+    json!({"type":"log.track","points":points,"total":total,
+        "downsampled":stride > 1,
+        // 回显窗口：前端据此判断这份航迹对应哪一段（窗口外的旧数据不能拿来画）
+        "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
 }
 
 pub fn close(state: &LogState) -> Value {
     *state.current.lock().expect("log lock") = None;
     json!({"type":"log.closed"})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{downsample, slice_window};
+
+    /// 抽稀后的点必须按时间升序（前端靠这个做二分查找与连线）。
+    #[test]
+    fn downsample_keeps_time_order() {
+        // 造一个"桶内最大值出现得比最小值早"的序列：这样第一版会输出倒序
+        let mut raw: Vec<(u64, f64)> = Vec::new();
+        for i in 0..1000u64 {
+            // 每 10 个点里，第 1 个是最小、第 9 个是最大
+            let v = if i % 10 == 1 {
+                -1.0
+            } else if i % 10 == 9 {
+                1.0
+            } else {
+                0.0
+            };
+            raw.push((i * 1000, v));
+        }
+        let out = downsample(&raw, 100);
+        assert!(out.len() <= 101, "点数应受 max_points 约束：{}", out.len());
+        for w in out.windows(2) {
+            assert!(w[0].0 <= w[1].0, "时间戳倒序：{:?} -> {:?}", w[0], w[1]);
+        }
+        // 极值必须保住（抽稀的意义就在这里）
+        assert!(out.iter().any(|p| p.1 == -1.0));
+        assert!(out.iter().any(|p| p.1 == 1.0));
+    }
+
+    /// 窗口裁剪：只留区间内的点，两端各多带一个（接边），且不给窗口就整段返回。
+    #[test]
+    fn slice_window_keeps_endpoints_for_continuity() {
+        let raw: Vec<(u64, f64)> = (0..10u64).map(|i| (i * 100, i as f64)).collect();
+        let w = slice_window(&raw, Some((250, 450)));
+        // 250..450 内的点是 300/400；两端各多带 200 与 500
+        let ts: Vec<u64> = w.iter().map(|p| p.0).collect();
+        assert_eq!(ts, vec![200, 300, 400, 500]);
+        // 不给窗口：原样
+        assert_eq!(slice_window(&raw, None).len(), raw.len());
+        // 空窗口（区间外）：返回空，而不是 panic
+        assert!(slice_window(&raw, Some((10_000, 20_000))).is_empty());
+    }
+
+    #[test]
+    fn downsample_handles_single_sample_buckets() {
+        let raw: Vec<(u64, f64)> = (0..10u64).map(|i| (i, i as f64)).collect();
+        let out = downsample(&raw, 1000);
+        assert_eq!(out.len(), raw.len());
+        for w in out.windows(2) {
+            assert!(w[0].0 < w[1].0);
+        }
+    }
 }

@@ -203,11 +203,19 @@
 
 ## 阶段 4：日志分析（目标 1–2 个月）
 
-- T4-001 DataFlash `.bin` 解析器（按消息类型**可高并发拆分**）
-- T4-002 `.tlog` 解析
-- T4-003 曲线图（uPlot）
-- T4-004 地图回放
+- T4-001 DataFlash `.bin` 解析器（按消息类型**可高并发拆分**） ✅
+- T4-002 `.tlog` 解析 ✅（单趟转 LogFile，34.7 MB 峰值 62 MB / 0.74 s）
+- T4-003 曲线图（uPlot） ✅
+- T4-004 地图回放 🟡（回放走 MCAP；日志驱动的航迹回放未做）
+- T4-005 **PX4 ULog `.ulg` 解析** ✅（与 pyulog 读数交叉核对：sample.ulg 的
+  `sensor_combined` 17,070 条、`vehicle_attitude` 6,461 条、参数 493 个完全一致）
+- T4-006 **机载日志下载** ✅（LOG_REQUEST_LIST/ENTRY/REQUEST_DATA/DATA + 进度 + 取消；
+  落盘扩展名按首包魔数；假飞控 `scripts/fake-log-vehicle.mjs` 9/9 验收）
+- T4-007 **飞行概要分析** ✅（时长/解锁/高度/速度/里程/模式/检查/事件，三种格式统一）
+- T4-008 **外部文件导入** ✅（`POST /logs/import`，浏览器直接传 `.bin/.ulg/.tlog/.mcap`）
 - **验收**：用团队历史日志，与 MP 解析结果对比，消息条数与关键字段一致
+  🟡 我们做到的：三格式解析不崩、条数与关键字段经 pyulog 交叉核对；
+  仍缺 **MP 自己的解析输出**（外部条件，见 ACCEPTANCE §31）
 
 ---
 

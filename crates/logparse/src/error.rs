@@ -25,6 +25,14 @@ pub enum LogError {
     /// FMT 记录自身损坏（载荷不足 86 字节）。
     #[error("FMT 记录损坏：需要 {need} 字节，实际只有 {got} 字节")]
     MalformedFormat { need: usize, got: usize },
+
+    /// 文件头不是 ULog 魔数（`ULog\x01\x12\x35`）。
+    #[error("不是 PX4 ULog 日志：文件头不是 ULog 魔数（{scanned} 字节）")]
+    NotUlog { scanned: usize },
+
+    /// 三种已知格式都对不上（DataFlash / ULog / tlog）。
+    #[error("无法识别的日志格式：{scanned} 字节内没有 DataFlash 记录头、ULog 魔数或 tlog 帧")]
+    NotAnyLog { scanned: usize },
 }
 
 pub type Result<T> = std::result::Result<T, LogError>;

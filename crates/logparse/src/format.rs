@@ -57,6 +57,12 @@ pub enum FieldKind {
     Char64,
     /// 'a' `int16[32]`
     I16x32,
+    /// 任意宽度的原始字节（ULog 的 `char[N]`、不展开的数组）。
+    ///
+    /// DataFlash 的字段宽度全是固定几种，用不上它；ULog 的 `char[12]` 这种
+    /// 宽度由格式串现算，没有对应的字符码，所以留一个带宽度参数的变体。
+    /// 取值一律给 `Bytes`（`series()` 跳过）。
+    Raw(u16),
 }
 
 impl FieldKind {
@@ -108,6 +114,7 @@ impl FieldKind {
             Self::Char16 => 16,
             Self::Char64 => 64,
             Self::I16x32 => 64,
+            Self::Raw(n) => n,
         }
     }
 
@@ -115,7 +122,7 @@ impl FieldKind {
     pub const fn is_bytes(self) -> bool {
         matches!(
             self,
-            Self::Char4 | Self::Char16 | Self::Char64 | Self::I16x32
+            Self::Char4 | Self::Char16 | Self::Char64 | Self::I16x32 | Self::Raw(_)
         )
     }
 }
@@ -154,7 +161,9 @@ pub fn parse_value(kind: FieldKind, raw: &[u8]) -> FieldValue {
         K::I32Div100 => FieldValue::F64(i32_at(0) as f64 / 100.0),
         K::U32Div100 => FieldValue::F64(u32_at(0) as f64 / 100.0),
         K::LatLon1e7 => FieldValue::F64(i32_at(0) as f64 / 1e7),
-        K::Char4 | K::Char16 | K::Char64 | K::I16x32 => FieldValue::Bytes(raw[..need].to_vec()),
+        K::Char4 | K::Char16 | K::Char64 | K::I16x32 | K::Raw(_) => {
+            FieldValue::Bytes(raw[..need].to_vec())
+        }
     }
 }
 
@@ -199,7 +208,13 @@ pub struct FieldLayout {
 /// 一条 FMT 记录展开成的消息格式。
 #[derive(Debug, Clone)]
 pub struct Format {
-    pub type_id: u8,
+    /// 消息 type。
+    ///
+    /// **是 u16 而不是 u8**：DataFlash 的 type 只占一个字节（0x80 = FMT），
+    /// 但 PX4 ULog 的 msg_id 天生是 u16（每条订阅一个 id，多实例日志很容易
+    /// 超过 255）。统一成 u16 之后，两种格式可以共用同一张格式表与同一套
+    /// 取数 API，代价只是 DataFlash 路径多一次 u16::from。
+    pub type_id: u16,
     /// FMT 里声明的记录长度（**含 3 字节头**）。跳记录以它为准，因为固件
     /// 写入的字节数就是它；格式串推出来的长度只用来交叉校验。
     pub length: u16,
@@ -230,7 +245,7 @@ impl Format {
                 got: payload.len(),
             });
         }
-        let type_id = payload[0];
+        let type_id = u16::from(payload[0]);
         let length = u16::from(payload[1]);
         let name = cstr(&payload[2..6]);
         let format = cstr(&payload[6..22]);

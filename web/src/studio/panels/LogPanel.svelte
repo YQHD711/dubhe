@@ -1,8 +1,14 @@
 <script lang="ts">
   /**
-   * 日志分析面板（proto/log.md）。
+   * 日志分析面板（proto/log.md v2）。
    *
-   * 三块：文件列表 → 消息类型列表 → 曲线。曲线绘制在 render/logPlot.ts（独立于实时 Plot 面板）。
+   * 四个入口汇在这一个面板里：
+   *   1. **机载**：从飞控下载日志（LOG_REQUEST_LIST / LOG_REQUEST_DATA），进度条 + 取消；
+   *   2. **文件**：本机日志目录里的文件（打开 / 排序 / 分组 / 批量删除）；
+   *   3. **导入**：把用户随便哪个目录里的 .bin/.ulg/.tlog 传进日志目录（POST /logs/import）；
+   *   4. **分析**：飞行概要（时长/高度/速度/里程/模式/检查/事件），三种格式统一。
+   *
+   * 曲线绘制在 render/logPlot.ts（独立于实时 Plot 面板）。
    *
    * 注意 truncated_tail：末尾掉电截断是**正常现象**（PITFALLS A8），这里显示成一条中性提示，
    * 不报错、不变红——把它当错误会让人以为日志文件坏了。
@@ -12,27 +18,47 @@
   import { createLogPlot, type LogPlotHandle, type LogPlotStats } from '../../render/logPlot';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
+  import type { LogSeries } from '../logFeed';
   import {
+    addSeriesGroup,
+    cancelRemoteDownload,
     closeLog,
     defaultFields,
     formatBytes,
+    importFile,
     logState,
     openFile,
+    removeGroup,
+    requestAnalysis,
     requestDelete,
     requestList,
-    requestSeries
+    requestRemoteDownload,
+    requestRemoteList,
+    requestSeries,
+    restoreView,
+    setActiveFields,
+    setActiveGroup,
+    requestViewport,
+    seriesKeepView,
+    setPointsBudget,
+    setCursor,
+    setMapLinked
   } from '../logFeed';
 
   let { panelId }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
   let plot: LogPlotHandle | null = null;
 
-  let tab = $state<'files' | 'msgs'>('files');
+  /** 侧栏页签：机载下载 / 本机文件 / 消息列表 */
+  let tab = $state<'remote' | 'files' | 'msgs'>('files');
+  /** 主区域是否显示分析（否则显示曲线） */
+  let showAnalysis = $state(false);
+
   /**
    * 文件排序。
    *
    * 为什么需要：日志目录跑久了会有几十上百个文件，
-   * 默认顺序是后端 `readdir` 的原始顺序（不保证），
+   * 默认顺序是后端 readdir 的原始顺序（不保证），
    * 找"最近那次飞行"或"最大的那个"都要翻。
    */
   let sortBy = $state<'mtime' | 'size' | 'name'>('mtime');
@@ -43,12 +69,15 @@
    */
   //
   // **必须用 SvelteSet 而不是 $state(new Set())**：
-  // 后者只有整体替换才触发更新，`picked.add()` 改的是同一个对象，界面不会动。
-  // SvelteSet 直接代理 add/delete/clear。
+  // 后者只有整体替换才触发更新，picked.add() 改的是同一个对象，界面不会动。
   // SvelteSet 本身已经是响应式的，**不要**再套 $state（lint 会报 no-unnecessary-state-wrap）
   const picked = new SvelteSet<string>();
   /** 确认弹层是否展开 */
   let confirmDel = $state(false);
+  /** 正在导入文件（大文件传输要几秒，按钮要转） */
+  let importing = $state(false);
+  /** 隐藏的 file input */
+  let fileEl: HTMLInputElement | undefined = $state();
 
   function togglePick(name: string): void {
     if (picked.has(name)) picked.delete(name);
@@ -62,6 +91,18 @@
     confirmDel = false;
   }
 
+  async function onPickFile(e: Event): Promise<void> {
+    const inp = e.currentTarget as HTMLInputElement;
+    const f = inp.files?.[0];
+    if (f === undefined) return;
+    importing = true;
+    await importFile(f);
+    importing = false;
+    // 清掉 value：否则再选同一个文件不会触发 change（用户会以为"点了没反应"）
+    inp.value = '';
+    refresh();
+  }
+
   /**
    * 按日期分组（YYYY-MM-DD）。
    *
@@ -71,8 +112,7 @@
   const byDay = $derived.by(() => {
     // 用数组 + 线性查找而不是 Map：
     // 文件数量级是几十上百，线性查找比 Map 的开销差别可以忽略；
-    // 而在 `$derived` 里用 `new Map` 会被 lint 判为「应该用 SvelteMap」——
-    // 这里根本不需要响应式，是局部累加。
+    // 而在 $derived 里用 new Map 会被 lint 判为「应该用 SvelteMap」。
     const groups: [string, { name: string; size: number; mtime: number }[]][] = [];
     const find = (k: string) => groups.find((g) => g[0] === k);
     for (const f of sortedFiles) {
@@ -99,6 +139,27 @@
     const p2 = (n: number): string => String(n).padStart(2, '0');
     return p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
   }
+
+  /** 秒 -> 1:23:45 / 12.3 s */
+  function fmtDur(s: number): string {
+    if (!Number.isFinite(s) || s <= 0) return '—';
+    if (s < 60) return s.toFixed(1) + ' s';
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = Math.floor(s % 60);
+    const p2 = (n: number): string => String(n).padStart(2, '0');
+    return h > 0 ? h + ':' + p2(m) + ':' + p2(sec) : m + ':' + p2(sec);
+  }
+
+  /** 数值 + 单位；0 表示"日志里没有这个量"，显示成 — 而不是 0.0（那是假数据） */
+  function fmtNum(v: number, unit: string): string {
+    if (!Number.isFinite(v) || v === 0) return '—';
+    return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;
+  }
+
+  /** 上一次推给画布的曲线数组（只比较引用：logFeed 每帧都会换新数组） */
+  let lastSeries: LogSeries[] | null = null;
+
   let fps = $state(0);
   let drawMs = $state(0);
   let shownPoints = $state(0);
@@ -110,6 +171,10 @@
     available: false,
     files: logState.files,
     path: '',
+    kind: '' as string,
+    autopilot: '',
+    durationS: 0,
+    paramCount: 0,
     records: 0,
     formats: 0,
     kinds: 0,
@@ -122,7 +187,13 @@
     error: '',
     seriesMs: 0,
     downsampled: false,
-    seriesCount: 0
+    seriesCount: 0,
+    groups: logState.groups,
+    activeGroup: 0,
+    mapLinked: logState.mapLinked,
+    analysis: logState.analysis,
+    remote: { entries: logState.remote.entries, complete: false, loading: false, error: '' },
+    download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' }
   });
 
   const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
@@ -138,11 +209,21 @@
     return arr;
   });
 
+  /** 下载中（有进度可显示） */
+  const downloading = $derived(snap.download.state === 'starting' || snap.download.state === 'running');
+  const dlPct = $derived(
+    snap.download.total > 0 ? Math.min(100, (snap.download.received / snap.download.total) * 100) : 0
+  );
+
   function refresh(): void {
     snap = {
       available: logState.available,
       files: logState.files,
       path: logState.path,
+      kind: logState.kind,
+      autopilot: logState.autopilot,
+      durationS: logState.durationS,
+      paramCount: logState.paramCount,
       records: logState.records,
       formats: logState.formats,
       kinds: logState.kinds,
@@ -155,15 +236,56 @@
       error: logState.error,
       seriesMs: logState.seriesMs,
       downsampled: logState.downsampled,
-      seriesCount: logState.series.length
+      seriesCount: logState.series.length,
+      // 组是普通数组里的普通对象：拷一份引用够了，但每项都换新对象才能触发更新
+      groups: logState.groups.map((g) => ({
+        msg: g.msg,
+        fields: g.fields.slice(),
+        series: g.series,
+        loading: g.loading
+      })),
+      activeGroup: logState.activeGroup,
+      mapLinked: logState.mapLinked,
+      analysis: logState.analysis,
+      // 每一项都重新建对象：logState.remote 是普通对象，直接塞引用的话
+      // 它内部字段变化不一定能让本面板的 $state 快照刷新。
+      remote: {
+        entries: logState.remote.entries,
+        complete: logState.remote.complete,
+        loading: logState.remote.loading,
+        error: logState.remote.error
+      },
+      download: { ...logState.download }
     };
-    if (plot !== null) plot.setSeries(logState.series);
+    // **只在曲线数据真的换了才 setSeries**：这个函数每 200 ms 调一次，
+    // 而 setSeries 会把视图重置成全览。无条件调用 = 用户框选放大出来的那段
+    // 200 ms 后自己跳回去（"放大有 bug" 的真因）。
+    if (plot !== null && logState.series !== lastSeries) {
+      lastSeries = logState.series;
+      // keepView：这批数据是"同一个日志的另一个时间窗口"（按视口取数），
+      // 不能把用户刚放大到的视图重置回全览
+      plot.setSeries(logState.series, seriesKeepView);
+    }
     if (logState.path !== '') tab = 'msgs';
+  }
+
+  /**
+   * 视口变化 → 按新窗口取数（去抖 180 ms）。
+   *
+   * 为什么要去抖：拖拽平移会连续触发；框选松手只触发一次但滚轮会连发。
+   * 每帧都发 log.series 会把 WS 打满，而且服务端要重新遍历记录。
+   */
+  let viewTimer = 0;
+  function onViewChange(t0: number, t1: number): void {
+    window.clearTimeout(viewTimer);
+    viewTimer = window.setTimeout(() => {
+      requestViewport(t0, t1);
+    }, 180);
   }
 
   onMount(() => {
     if (el === undefined) return;
-    const p = createLogPlot(el);
+    const p = createLogPlot(el, { onViewChange, onCursor: setCursor });
     plot = p;
     p.start();
     const unregister = registerPanelFps(panelId, () => p.fps);
@@ -179,6 +301,8 @@
       viewToS: 0
     };
     const poll = window.setInterval(() => {
+      // 取数预算跟绘图区像素宽度走（2×：每列可能要 min+max 两个点）
+      if (el !== undefined) setPointsBudget(el.getBoundingClientRect().width);
       refresh();
       p.readStats(stats);
       fps = Math.round(stats.fps);
@@ -188,6 +312,8 @@
       viewRange = stats.viewFromS.toFixed(1) + '–' + stats.viewToS.toFixed(1) + ' s';
     }, 200);
 
+    // 先尝试恢复上次打开的日志与字段（刷新页面后不该从零开始）
+    restoreView();
     requestList();
     refresh();
 
@@ -209,8 +335,22 @@
     if (snap.msg === '') return;
     const next = snap.fields.includes(f) ? snap.fields.filter((x) => x !== f) : [...snap.fields, f];
     if (next.length === 0) return;
-    requestSeries(snap.msg, next);
+    // 只改「当前组」：其它组的曲线不重新请求（否则点一下 chip 全部重算一遍）
+    setActiveFields(next);
     refresh();
+  }
+
+  /** 格式徽标：用户一眼要知道"这是哪个固件的日志" */
+  function kindLabel(kind: string, autopilot: string): string {
+    if (kind === 'dataflash') return 'ArduPilot DataFlash';
+    if (kind === 'ulog') return 'PX4 ULog';
+    if (kind === 'tlog') return 'MAVLink tlog' + (autopilot === 'ArduPilot' ? '（ArduPilot）' : '');
+    return kind;
+  }
+
+  /** 检查项颜色：error 红、warn 黄、info 灰 */
+  function lvClass(level: string): string {
+    return 'lv-' + (level === 'error' || level === 'warn' ? level : 'info');
   }
 </script>
 
@@ -225,19 +365,49 @@
     >
       刷新
     </button>
+    <button class="tb" onclick={() => fileEl?.click()} disabled={importing} title="把 .bin/.ulg/.tlog 传进日志目录">
+      {importing ? '导入中…' : '导入'}
+    </button>
+    <input bind:this={fileEl} type="file" accept=".bin,.ulg,.tlog,.mcap" onchange={onPickFile} style="display:none" />
     {#if snap.path !== ''}
       <button
         class="tb"
         onclick={() => {
           closeLog();
+          showAnalysis = false;
           tab = 'files';
           refresh();
         }}
       >
         关闭
       </button>
-      <span class="tag">{snap.path}</span>
-      <span class="kv">{snap.records} 记录 · {snap.kinds} 类 · 解析 {snap.parseMs} ms</span>
+      <span class="tag" title={snap.path}>{snap.path}</span>
+      <span class="badge">{kindLabel(snap.kind, snap.autopilot)}</span>
+      <button
+        class="tb"
+        class:on={showAnalysis}
+        onclick={() => {
+          showAnalysis = !showAnalysis;
+          if (showAnalysis) requestAnalysis();
+        }}
+        title="飞行概要：时长/高度/速度/里程/模式/检查/事件"
+      >
+        分析
+      </button>
+      <button
+        class="tb"
+        class:on={snap.mapLinked}
+        onclick={() => {
+          setMapLinked(!snap.mapLinked);
+          refresh();
+        }}
+        title="框选曲线后地图只显示那一段航迹（时间联动）；关掉则地图始终显示整段"
+      >
+        地图联动
+      </button>
+      <span class="kv">
+        {snap.records} 记录 · {snap.kinds} 类 · {snap.paramCount} 参数 · 解析 {snap.parseMs} ms
+      </span>
     {/if}
     <span class="grow"></span>
     <span class="stat">{fps} fps · {drawMs} ms · {shownPoints} 点{snap.downsampled ? '（已抽稀）' : ''}</span>
@@ -255,12 +425,75 @@
   <div class="body">
     <div class="side">
       <div class="tabs">
+        <button class="tab" class:on={tab === 'remote'} onclick={() => (tab = 'remote')}>机载</button>
         <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>文件</button>
         <button class="tab" class:on={tab === 'msgs'} onclick={() => (tab = 'msgs')}>消息</button>
       </div>
-      {#if tab === 'files'}
+
+      {#if tab === 'remote'}
+        <div class="rlhead">
+          <button
+            class="tb"
+            onclick={() => {
+              requestRemoteList();
+              refresh();
+            }}
+            disabled={snap.remote.loading}
+          >
+            {snap.remote.loading ? '读取中…' : '列出机载日志'}
+          </button>
+          {#if snap.remote.entries.length > 0}
+            <span class="dim">{snap.remote.entries.length} 份</span>
+          {/if}
+        </div>
+
+        {#if downloading}
+          <div class="dl">
+            <div class="dlrow">
+              <span>#{snap.download.id} 下载中</span>
+              <span class="grow"></span>
+              <button class="tb danger" onclick={() => cancelRemoteDownload()}>取消</button>
+            </div>
+            <div class="pbar"><div class="pfill" style="width:{dlPct}%"></div></div>
+            <div class="dim">
+              {formatBytes(snap.download.received)} / {formatBytes(snap.download.total)}
+              （{dlPct.toFixed(0)}%）
+            </div>
+          </div>
+        {:else if snap.download.state === 'done'}
+          <div class="note ok">已下载：{snap.download.name}（已出现在「文件」页签）</div>
+        {:else if snap.download.state === 'error'}
+          <div class="note err">下载失败：{snap.download.message}</div>
+        {:else if snap.download.state === 'cancelled'}
+          <div class="note">已取消下载</div>
+        {/if}
+
+        {#if !snap.remote.complete && snap.remote.entries.length > 0}
+          <div class="note">列表不完整（飞控没有回全部条目，可能超时）——能看到的这份就是全部。</div>
+        {/if}
+        {#if snap.remote.entries.length === 0}
+          <div class="empty">
+            点「列出机载日志」向飞控要列表。下载下来的文件直接进日志目录， 出现在「文件」页签里，不用再拷来拷去。
+          </div>
+        {/if}
+        {#each snap.remote.entries as e (e.id)}
+          <div class="frow">
+            <button
+              class="item"
+              onclick={() => {
+                requestRemoteDownload(e.id);
+                refresh();
+              }}
+            >
+              <span class="nm">#{e.id}{e.last ? ' ·最新' : ''}</span>
+              <span class="meta">{e.time_utc > 0 ? fmtDate(e.time_utc) : '无对时'}</span>
+              <span class="sub">{formatBytes(e.size)}</span>
+            </button>
+          </div>
+        {/each}
+      {:else if tab === 'files'}
         {#if snap.files.length === 0}
-          <div class="empty">日志目录里没有可解析的文件</div>
+          <div class="empty">日志目录里没有可解析的文件（可以点上面的「导入」把外部文件放进来）</div>
         {/if}
         <div class="sortbar">
           <span class="dim">共 {snap.files.length} 个 · {formatBytes(totalBytes)}</span>
@@ -310,7 +543,7 @@
         {#if confirmDel}
           <div class="confirm">
             <b>删除 {picked.size} 个文件，共 {formatBytes(pickedBytes)}？</b>
-            <span class="dim">**没有垃圾桶，删了就没了。** 只允许删 .bin / .tlog / .mcap。</span>
+            <span class="dim">**没有垃圾桶，删了就没了。** 只允许删 .bin / .ulg / .tlog / .mcap。</span>
             <div class="cbtn">
               <button class="tb danger" onclick={doDelete}>确认删除</button>
               <button class="tb" onclick={() => (confirmDel = false)}>取消</button>
@@ -322,27 +555,176 @@
           <div class="empty">先打开一个日志文件</div>
         {/if}
         {#each snap.messages as m (m.name)}
-          <button class="item" class:on={snap.msg === m.name} onclick={() => pickMsg(m.name)}>
-            <span class="nm">{m.name}</span>
-            <span class="sub">{m.count}</span>
-          </button>
+          <div class="frow">
+            <button class="item" class:on={snap.msg === m.name} onclick={() => pickMsg(m.name)}>
+              <span class="nm">{m.name}</span>
+              <span class="sub">{m.count}</span>
+            </button>
+            <button
+              class="addbtn"
+              title="把这组字段叠到图上（和当前曲线一起对齐看）"
+              onclick={() => {
+                addSeriesGroup(m.name, defaultFields(m.name));
+                refresh();
+              }}
+            >
+              ＋
+            </button>
+          </div>
         {/each}
       {/if}
     </div>
 
     <div class="main">
-      <div class="cw"><canvas bind:this={el}></canvas></div>
-      {#if snap.msg !== ''}
-        <div class="fields">
-          <span class="flabel">{snap.msg} 字段：</span>
-          {#each snap.messages.find((m) => m.name === snap.msg)?.fields ?? [] as f (f)}
-            <button class="chip" class:on={snap.fields.includes(f)} onclick={() => toggleField(f)}>{f}</button>
-          {/each}
-          <span class="grow"></span>
-          {#if split}<span class="split">量纲差距大 · 已分左右轴</span>{/if}
-          <span class="dim">{viewRange}</span>
+      {#if showAnalysis}
+        <div class="an">
+          {#if snap.analysis === null}
+            <div class="empty">
+              {snap.path === '' ? '先打开一个日志文件' : '正在分析…（事件多的日志要几百毫秒）'}
+            </div>
+          {:else}
+            <div class="anhead">
+              <span class="fw">{snap.analysis.firmware === '' ? '固件版本未知' : snap.analysis.firmware}</span>
+              <span class="grow"></span>
+              <span class="dim">
+                {snap.analysis.records} 记录 · {snap.analysis.messages} 类 · {snap.analysis.params} 参数
+              </span>
+            </div>
+
+            <div class="cards">
+              <div class="card">
+                <span class="cl">总时长</span><span class="cv">{fmtDur(snap.analysis.duration_s)}</span>
+              </div>
+              <div class="card">
+                <span class="cl">解锁时长</span><span class="cv">{fmtDur(snap.analysis.flight.airborne_s)}</span>
+              </div>
+              <div class="card">
+                <span class="cl">最大高度</span><span class="cv">{fmtNum(snap.analysis.flight.max_alt_m, 'm')}</span>
+              </div>
+              <div class="card">
+                <span class="cl">最大地速</span><span class="cv">
+                  {fmtNum(snap.analysis.flight.max_speed_ms, 'm/s')}
+                </span>
+              </div>
+              <div class="card">
+                <span class="cl">航迹里程</span><span class="cv">{fmtNum(snap.analysis.flight.distance_m, 'm')}</span>
+              </div>
+            </div>
+
+            {#if snap.analysis.flight.modes.length > 0}
+              <div class="sec">
+                <div class="slabel">模式变化（{snap.analysis.flight.modes.length}）</div>
+                <div class="modes">
+                  {#each snap.analysis.flight.modes as m, i (i)}
+                    <span class="mode">{m.t_s.toFixed(1)}s <b>{m.name}</b></span>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
+            <div class="sec">
+              <div class="slabel">
+                检查（{snap.analysis.checks.length}）
+              </div>
+              {#if snap.analysis.checks.length === 0}
+                <div class="dim">没有问题需要说</div>
+              {/if}
+              {#each snap.analysis.checks as c, i (i)}
+                <div class="check">
+                  <span class={lvClass(c.level)}>{c.level}</span>
+                  <b>{c.name}</b>
+                  <span class="ctext">{c.detail}</span>
+                </div>
+              {/each}
+            </div>
+
+            <div class="sec grow2">
+              <div class="slabel">事件（{snap.analysis.events.length}）</div>
+              {#if snap.analysis.events.length === 0}
+                <div class="dim">这份日志没有文本事件</div>
+              {/if}
+              <div class="events">
+                {#each snap.analysis.events as e, i (i)}
+                  <div class="ev">
+                    <span class="et">{e.t_s.toFixed(1)}s</span>
+                    <span class={lvClass(e.level)}>{e.level}</span>
+                    <span class="etext">{e.text}</span>
+                  </div>
+                {/each}
+              </div>
+            </div>
+
+            {#if snap.analysis.notes.length > 0}
+              <div class="sec">
+                <div class="slabel">说明</div>
+                {#each snap.analysis.notes as n, i (i)}
+                  <div class="note2">· {n}</div>
+                {/each}
+              </div>
+            {/if}
+          {/if}
         </div>
       {/if}
+      <!--
+        canvas **必须常驻**：它一旦被 #if 销毁重建，createLogPlot 里那个 handle
+        仍然指着一个已经脱离文档的旧 canvas —— 现象是「切到分析再切回来，
+        曲线还在画（画在看不见的旧 canvas 上），但框选/缩放全都没反应」。
+        所以用 CSS 隐藏而不是条件渲染。
+      -->
+      <div class="plotwrap" class:hidden={showAnalysis}>
+        <div class="cw"><canvas bind:this={el}></canvas></div>
+        {#if snap.groups.length > 0}
+          <div class="groups">
+            <span class="glabel">曲线组：</span>
+            {#each snap.groups as g, i (g.msg + '|' + i)}
+              <span class="gchip" class:on={i === snap.activeGroup} class:loading={g.loading}>
+                <button
+                  class="gname"
+                  title="点这里切到这一组，下面的字段 chip 就是改它的"
+                  onclick={() => {
+                    setActiveGroup(i);
+                    refresh();
+                  }}
+                >
+                  {g.msg}
+                </button>
+                <span class="gf">{g.fields.join('·')}</span>
+                <button
+                  class="gx"
+                  title="从图上移除这一组"
+                  onclick={() => {
+                    removeGroup(i);
+                    refresh();
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            {/each}
+            <button
+              class="tb"
+              title="把当前消息的当前字段再叠一组（可跨消息比较）"
+              onclick={() => {
+                addSeriesGroup(snap.msg, snap.fields);
+                refresh();
+              }}
+            >
+              ＋ 叠一组
+            </button>
+          </div>
+        {/if}
+        {#if snap.msg !== ''}
+          <div class="fields">
+            <span class="flabel">{snap.msg} 字段：</span>
+            {#each snap.messages.find((m) => m.name === snap.msg)?.fields ?? [] as f (f)}
+              <button class="chip" class:on={snap.fields.includes(f)} onclick={() => toggleField(f)}>{f}</button>
+            {/each}
+            <span class="grow"></span>
+            {#if split}<span class="split">量纲差距大 · 已分左右轴</span>{/if}
+            <span class="dim">{viewRange}</span>
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 </div>
@@ -374,9 +756,26 @@
     padding: 2px 8px;
     cursor: pointer;
   }
+  .tb:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
   .tag {
     color: #4aa3ff;
     font-size: 10px;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* 格式徽标：一眼看出这是 ArduPilot / PX4 / tlog */
+  .badge {
+    font-size: 9px;
+    color: #06090d;
+    background: #4aa3ff;
+    border-radius: 7px;
+    padding: 0 6px;
+    white-space: nowrap;
   }
   .kv {
     color: #5d7486;
@@ -403,6 +802,11 @@
     background: #1a0a0a;
     border-color: #4a1212;
   }
+  .note.ok {
+    color: #35d07f;
+    background: #06180f;
+    border-color: #12512f;
+  }
   .body {
     flex: 1 1 auto;
     min-height: 0;
@@ -411,9 +815,9 @@
   .side {
     /*
       240px 是量出来的最小值：
-        勾选框 16 + 文件名（`bad-truncated.bin` 这种 17 字符约 110px）
+        勾选框 16 + 文件名（bad-truncated.bin 这种 17 字符约 110px）
         + 日期 44 + 大小 40 + 间隙 ≈ 220。
-      168px 时文件名被截成 `bad-empty_...`，而文件名恰恰是用户唯一能辨认的东西。
+      168px 时文件名被截成 bad-empty_...，而文件名恰恰是用户唯一能辨认的东西。
     */
     width: 240px;
     min-width: 240px;
@@ -432,6 +836,7 @@
     position: sticky;
     top: 0;
     background: #080d13;
+    z-index: 1;
   }
   .tab {
     flex: 1 1 auto;
@@ -447,6 +852,38 @@
   .tab.on {
     color: #35d07f;
     border-color: #1b2a36;
+  }
+  .rlhead {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+  }
+  .dl {
+    padding: 4px 6px;
+    border-bottom: 1px solid #101a24;
+    background: #0a1620;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .dlrow {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: #8ea4b5;
+  }
+  .pbar {
+    height: 5px;
+    background: #0d1a24;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .pfill {
+    height: 100%;
+    background: #35d07f;
+    transition: width 120ms linear;
   }
   .item {
     display: flex;
@@ -506,7 +943,7 @@
     min-width: 0;
   }
   /*
-    `min-width: 0` 是关键：flex 子项的默认 min-width 是 auto，
+    min-width: 0 是关键：flex 子项的默认 min-width 是 auto，
     内容（长文件名）撑不下时不会收缩，而是把整行撑宽——
     表现就是左侧面板被挤成一条、排序按钮竖排。
   */
@@ -579,12 +1016,23 @@
     padding: 8px 6px;
     color: #3f5567;
     font-size: 10px;
+    line-height: 1.6;
   }
   .main {
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
     flex-direction: column;
+  }
+  .plotwrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* 隐藏而不是卸载：canvas 一被重建，画布 handle 就指向旧元素了 */
+  .plotwrap.hidden {
+    display: none;
   }
   .cw {
     flex: 1 1 auto;
@@ -597,6 +1045,75 @@
     height: 100%;
     touch-action: none;
     cursor: crosshair;
+  }
+  .groups {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-top: 1px solid #101a24;
+    flex-wrap: wrap;
+    max-height: 52px;
+    overflow-y: auto;
+  }
+  .glabel {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .gchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border: 1px solid #1b2a36;
+    border-radius: 8px;
+    padding: 0 4px 0 2px;
+    background: #0a1219;
+    font-size: 10px;
+  }
+  .gchip.on {
+    border-color: #4aa3ff;
+  }
+  /* 等待服务端应答时整组变暗：能看出"这组还没数据"，而不是以为它是平的 */
+  .gchip.loading {
+    opacity: 0.55;
+  }
+  .gname {
+    font: inherit;
+    color: #4aa3ff;
+    background: transparent;
+    border: none;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .gf {
+    color: #8ea4b5;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gx {
+    font: inherit;
+    color: #8a5a5a;
+    background: transparent;
+    border: none;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .gx:hover {
+    color: #ff6b6b;
+  }
+  .addbtn {
+    font: inherit;
+    font-size: 10px;
+    color: #4aa3ff;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 0 4px;
+    cursor: pointer;
+    flex: 0 0 auto;
   }
   .fields {
     flex: 0 0 auto;
@@ -636,5 +1153,139 @@
     color: #3f5567;
     font-size: 10px;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- 分析视图 ---------- */
+  .an {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .anhead {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .fw {
+    color: #cfe3f5;
+    font-size: 11px;
+  }
+  .cards {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 4px;
+    padding: 4px 10px;
+    min-width: 84px;
+  }
+  .cl {
+    color: #5d7486;
+    font-size: 9px;
+  }
+  .cv {
+    color: #35d07f;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .sec {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  /* 事件区吃掉剩余高度：它是用户会往下滚动找东西的那一块 */
+  .sec.grow2 {
+    flex: 1 1 auto;
+    min-height: 90px;
+  }
+  .slabel {
+    color: #5d7486;
+    font-size: 10px;
+    border-bottom: 1px solid #101a24;
+    padding-bottom: 1px;
+  }
+  .modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 2px 0;
+  }
+  .mode {
+    color: #6d8496;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mode b {
+    color: #cfe3f5;
+  }
+  .check {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 10px;
+    color: #8ea4b5;
+  }
+  .check b {
+    color: #cfe3f5;
+    flex: 0 0 auto;
+  }
+  .ctext {
+    color: #8ea4b5;
+    word-break: break-all;
+  }
+  .events {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 100%;
+  }
+  .ev {
+    display: flex;
+    gap: 6px;
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .et {
+    color: #4d6373;
+    font-variant-numeric: tabular-nums;
+    flex: 0 0 46px;
+    text-align: right;
+  }
+  .etext {
+    color: #8ea4b5;
+    word-break: break-all;
+  }
+  .lv-info {
+    flex: 0 0 40px;
+    color: #5d7486;
+    font-size: 9px;
+  }
+  .lv-warn {
+    flex: 0 0 40px;
+    color: #ffb020;
+    font-size: 9px;
+  }
+  .lv-error {
+    flex: 0 0 40px;
+    color: #ff6b6b;
+    font-size: 9px;
+  }
+  .note2 {
+    color: #5d7486;
+    font-size: 10px;
+    line-height: 1.6;
   }
 </style>

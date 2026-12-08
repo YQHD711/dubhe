@@ -11,17 +11,25 @@
  */
 
 import {
+  encodeLogAnalysis,
   encodeLogClose,
   encodeLogList,
   encodeLogOpen,
+  encodeLogRemoteCancel,
+  encodeLogRemoteDownload,
+  encodeLogRemoteList,
   encodeLogSeries,
+  encodeLogTrack,
   parseControlFrame,
   type ControlFrame,
+  type LogAnalysisFrame,
   type LogDeletedFrame,
   type LogFileInfo,
   type LogMessageInfo,
   type LogOpenedFrame,
-  type LogSeriesFrame
+  type LogRemoteEntry,
+  type LogSeriesFrame,
+  type LogTrackFrame
   // 显式 .ts 扩展名：这个模块要能被 node 直接 import（验收脚本用 node 驱动它），
   // 而 node 的 ESM 解析不支持省略扩展名。tsconfig 已开 allowImportingTsExtensions。
 } from '../lib/decode.ts';
@@ -36,6 +44,52 @@ export interface LogSeries {
   max: number;
 }
 
+/**
+ * 分析结果。去掉帧上的 `type` 字段：状态里的对象是**数据**不是帧，
+ * 留着一个恒等于 log.analysis.data 的字段只会让人以为还能用它做收窄。
+ */
+export type LogAnalysis = Omit<LogAnalysisFrame, 'type'>;
+
+/**
+ * 图上的一组曲线：一个消息 + 它被选中的字段。
+ *
+ * 为什么要有"组"而不是一个 (msg, fields)：日志排查经常要把**不同消息**放在同一张图里
+ * 对齐看（姿态 vs 期望姿态、电流 vs 油门、GPS 高度 vs 气压高度）。只允许一个消息时，
+ * 用户只能开两个面板对着看，时间轴还要自己找。
+ */
+export interface SeriesGroup {
+  msg: string;
+  fields: string[];
+}
+
+/** 组 + 它已经拿到的数据（数据是前端缓存的：删掉别的组不需要重新请求） */
+export interface SeriesGroupState extends SeriesGroup {
+  series: LogSeries[];
+  /** 还在等服务端回数据 */
+  loading: boolean;
+}
+
+/** 最多几组 / 最多几条曲线。曲线颜色只有 6 个，再多就会重色、分不清谁是谁。 */
+const MAX_GROUPS = 3;
+const MAX_CURVES = 6;
+
+/** 刷新页面后恢复现场用的键 */
+const STORE_KEY = 'rgcs.log.view.v1';
+
+/** 一次机载下载的进度（proto/log.md §2 log.download.progress） */
+export interface LogDownloadState {
+  /** -1 = 还没下过任何一份 */
+  id: number;
+  received: number;
+  total: number;
+  /** starting / running / done / error / cancelled，空串 = 没在下载 */
+  state: string;
+  /** done 时的落盘文件名 */
+  name: string;
+  /** error 时的原因；其余状态为空串是正常的，不是缺字段 */
+  message: string;
+}
+
 export const logState = {
   /** 上一次删除成功的条数（给 UI 一句「已删除 N 个」的反馈） */
   lastDeleted: 0,
@@ -43,6 +97,49 @@ export const logState = {
   available: false,
   files: [] as LogFileInfo[],
   path: '',
+  /** 日志格式（proto/log.md §0），由魔数识别，**不是**扩展名；空串 = 还没打开过 */
+  kind: '' as LogOpenedFrame['kind'] | '',
+  /** ArduPilot / PX4 / unknown（tlog 没有"谁写的"信息） */
+  autopilot: '',
+  durationS: 0,
+  paramCount: 0,
+  /**
+   * 分析结果。null = 还没请求。
+   * **换日志时必须清掉**：把上一个日志的事件留在新日志界面上，是最容易骗人的 bug。
+   */
+  analysis: null as LogAnalysis | null,
+  /**
+   * 日志航迹（给地图用）。Float64 经纬度：47.3977419 用 float32 只剩 7 位有效数字，
+   * 放大到街区级会明显偏移。
+   */
+  track: {
+    lat: new Float64Array(0),
+    lon: new Float64Array(0),
+    alt: new Float32Array(0),
+    /** 每个点的绝对微秒（与曲线同一坐标系，时间联动靠它） */
+    t: new Float64Array(0),
+    count: 0,
+    total: 0,
+    note: '',
+    /** 这份航迹对应的窗口；null = 整段 */
+    window: null as { t0: number; t1: number } | null
+  },
+  /**
+   * 地图是否跟着日志的时间窗口走（默认开）。
+   *
+   * 关掉之后框选只影响曲线，地图保持整段航迹——排查"地图一直在跳"时用。
+   */
+  mapLinked: true,
+  /** 曲线上的时间游标（绝对微秒）；null = 没有 */
+  cursorUs: null as number | null,
+  /** 机载日志列表（log.remote.entries） */
+  remote: { entries: [] as LogRemoteEntry[], complete: false, loading: false, error: '' },
+  /** 下载进度（log.download.progress） */
+  download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' } as LogDownloadState,
+  /** 图上所有组（最多 3 组 / 共 6 条曲线） */
+  groups: [] as SeriesGroupState[],
+  /** 正在编辑字段的那一组（字段 chip 作用在它身上） */
+  activeGroup: 0,
   records: 0,
   formats: 0,
   kinds: 0,
@@ -61,11 +158,26 @@ export const logState = {
 
 let transport: ((text: string) => boolean) | null = null;
 
+/**
+ * 把状态挂到 window 上：现场排查和探针脚本用。
+ *
+ * 为什么留一个"生产代码里也有"的调试钩子：日志面板的状态是模块级单例，
+ * 出问题时用户只能说"我拖了没反应"，而我们没法从 DOM 反推它的内部状态。
+ * 有了这个，一条 Runtime.evaluate 就能看到 path/groups/loading 到底卡在哪。
+ * 它只是读取引用，不产生任何副作用。
+ */
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).__rgcsLog = logState;
+}
+
 export function setLogTransport(fn: ((text: string) => boolean) | null): void {
   transport = fn;
   // 面板的 onMount 比 App 的 onMount 早（Svelte 子先于父），所以首次 requestList()
   // 往往发生在 transport 还没设好之前。这里补发一次，否则界面永远显示"没有可用的连接"。
-  if (fn !== null && pendingList) {
+  if (fn === null) return;
+  // 恢复现场优先：先试着把上次打开的日志打开
+  tryRestore();
+  if (pendingList) {
     pendingList = false;
     requestList();
   }
@@ -99,6 +211,14 @@ export function requestList(): void {
 /** 连接建立后补一次 list：面板首次请求时链路还没 connected，sendControl 会返回 false */
 export function onLogLinkReady(): void {
   if (transport === null) return;
+  // 刷新页面后第一件事是恢复上次的日志与字段，而不是只补一次文件列表
+  if (pendingRestore !== null) {
+    tryRestore();
+    if (pendingRestore !== null) {
+      // 还发不出去：等下一次 setLogTransport / onLogLinkReady
+      return;
+    }
+  }
   if (pendingList || logState.files.length === 0) {
     pendingList = false;
     logState.error = '';
@@ -106,10 +226,121 @@ export function onLogLinkReady(): void {
   }
 }
 
-export function openFile(path: string): void {
+/**
+ * 打开一份日志。返回 false 表示控制帧没发出去（链路还没就绪）——
+ * 刷新恢复靠这个返回值判断"要不要留着重试"，不然会把 log.open 丢进虚空。
+ */
+export function openFile(path: string): boolean {
   logState.error = '';
   logState.loading = true;
-  send(encodeLogOpen(path));
+  // 立刻丢掉上一个日志的分析结果：这里不发请求，但要马上让界面上的
+  // 事件/检查/概要变空。等 log.opened 回来再清就晚了——那几百毫秒里
+  // 用户看到的是上一条飞行的事件列表，而这正是最容易被截图当证据的坑。
+  logState.analysis = null;
+  // 曲线也立刻清空：旧文件的曲线挂在界面上，会让人以为新文件已经有数据了。
+  // （恢复现场时这些组会在 log.opened 里按存档重建。）
+  logState.groups = [];
+  logState.series = [];
+  logState.msg = '';
+  logState.fields = [];
+  inflight = null;
+  queue = [];
+  seriesWindow = null;
+  seriesKeepView = false;
+  return send(encodeLogOpen(path));
+}
+
+/**
+ * 请求飞行分析（proto/log.md §1）。
+ *
+ * 事件可能上千条，所以不在 log.open 里一起发——由界面按需触发。
+ * 没打开日志时后端回 log.error / not_found，这里不用先判 logState.path：
+ * 判了反而会和服务端的「一次只缓存一个日志」状态不一致。
+ */
+export function requestAnalysis(): void {
+  logState.error = '';
+  send(encodeLogAnalysis());
+}
+
+/**
+ * 请求日志航迹（给地图画）。
+ *
+ * 由面板在 `log.opened` 之后自动发一次：2000 个点约 100 KB，一次够用；
+ * 不做视口取数（地图缩放到街区级时航迹点密度已经远超屏幕像素）。
+ */
+export function requestTrack(): void {
+  send(encodeLogTrack(2000));
+}
+
+/** 请求机载日志列表（走 LOG_REQUEST_LIST，必须有链路） */
+export function requestRemoteList(): void {
+  logState.remote.loading = true;
+  logState.remote.error = '';
+  // 发不出去就别让界面一直转圈：send() 已经把原因写进 logState.error 了。
+  if (!send(encodeLogRemoteList())) logState.remote.loading = false;
+}
+
+/**
+ * 下载一份机载日志。
+ *
+ * 先把进度状态清成 starting：否则上一份下载的「done + 文件名」会挂着，
+ * 界面看起来像这份已经下完了。真实进度由 log.download.progress 覆盖。
+ */
+export function requestRemoteDownload(id: number): void {
+  logState.download = { id, received: 0, total: 0, state: 'starting', name: '', message: '' };
+  send(encodeLogRemoteDownload(id));
+}
+
+/** 取消进行中的下载（没有下载时服务端忽略，不是错误） */
+export function cancelRemoteDownload(): void {
+  send(encodeLogRemoteCancel());
+}
+
+/**
+ * 把用户本地的一个日志文件导入日志目录（proto/log.md §3）。
+ *
+ * 为什么需要这个端点：桌面壳/浏览器拿到的文件在用户随便哪个目录里，
+ * 没有它就得先手动拷进 data/logs —— 而这恰恰是最容易忘、然后以为
+ * 「日志功能坏了」的一步。
+ *
+ * 三个实现要点：
+ *   1. 请求体是**原始字节**，不是 multipart；文件名只走 query。
+ *   2. 文件名必须 encodeURIComponent —— 「2026-01-02 flight.ulg」这种
+ *      带空格/中文的名字原样拼进 URL 会 400，而且报错文本和文件名无关，
+ *      极难查。
+ *   3. 失败原因要带 **HTTP 状态 + 响应文本**：只说「导入失败」等于没说，
+ *      413（超过 512 MB）和 400（扩展名不在白名单）是完全不同的两件事。
+ *
+ * @returns 是否导入成功（调用方据此决定要不要提示用户）
+ */
+export async function importFile(file: File): Promise<boolean> {
+  logState.error = '';
+  let res: Response;
+  try {
+    res = await fetch('/logs/import?name=' + encodeURIComponent(file.name), {
+      method: 'POST',
+      body: file
+    });
+  } catch (e) {
+    // fetch 只在网络层失败时 reject（服务没起、CORS、连接断开），没有状态码
+    logState.error = '导入失败：' + (e instanceof Error ? e.message : String(e));
+    return false;
+  }
+  if (!res.ok) {
+    // 读不到响应体不影响结论：状态码本身就是最有用的信息
+    let detail = '';
+    try {
+      detail = (await res.text()).trim();
+    } catch {
+      detail = '';
+    }
+    logState.error = '导入失败：HTTP ' + res.status + (detail === '' ? '' : '：' + detail.slice(0, 300));
+    return false;
+  }
+  // 成功响应是 {ok, name, size}，前端不需要它——文件名由服务端清洗过，
+  // 以 log.list 回来的为准（§3 规则 1：name 只取文件名部分）。
+  requestList();
+  return true;
 }
 
 /**
@@ -124,25 +355,311 @@ export function requestDelete(names: string[]): void {
   send(JSON.stringify({ type: 'log.delete', names }));
 }
 
-export function requestSeries(msg: string, fields: string[], maxPoints = 2000): void {
+/**
+ * 一次要多少点：**跟绘图区像素宽度走**（2 倍是因为一列可能要 min+max 两个点）。
+ *
+ * 面板 resize 时通过 setPointsBudget(px) 更新。给多了只是白传，给少了曲线会糊。
+ */
+let pointsBudget = 1800;
+
+export function setPointsBudget(plotWidthPx: number): void {
+  const next = Math.round(Math.max(400, Math.min(8000, plotWidthPx * 2)));
+  if (next !== pointsBudget) pointsBudget = next;
+}
+
+/**
+ * 当前请求的视口窗口（绝对微秒）。null = 整段。
+ *
+ * 放大/平移之后必须带窗口重新请求——否则拿到的还是上一次全览抽稀的结果，
+ * 放大只能看到抽稀后的点（"越放越稀、变阶梯"就是这么来的）。
+ */
+let seriesWindow: { t0: number; t1: number } | null = null;
+
+/** 最近一次数据是不是"同一个日志、只是换了窗口"（面板据此决定要不要保住视图） */
+export let seriesKeepView = false;
+
+/** 待请求的组下标（**串行**发：服务端的应答只带 msg，并发就分不清谁是谁） */
+let queue: number[] = [];
+let inflight: number | null = null;
+
+function curveCount(): number {
+  return logState.groups.reduce((n, g) => n + g.fields.length, 0);
+}
+
+function rebuildSeries(): void {
+  logState.series = logState.groups.flatMap((g) => g.series);
+}
+
+/** 把面板的 msg/fields 同步成「当前组」的，字段 chip 靠它高亮 */
+function syncActive(): void {
+  const g = logState.groups[logState.activeGroup];
+  if (g === undefined) {
+    logState.msg = '';
+    logState.fields = [];
+    return;
+  }
+  logState.msg = g.msg;
+  logState.fields = g.fields.slice();
+}
+
+function persistView(): void {
+  try {
+    const groups: SeriesGroup[] = logState.groups.map((g) => ({ msg: g.msg, fields: g.fields }));
+    localStorage.setItem(STORE_KEY, JSON.stringify({ path: logState.path, groups }));
+  } catch {
+    // 隐私模式 / 配额满：记不下来不影响本次使用
+  }
+}
+
+function pump(): void {
+  while (inflight === null && queue.length > 0) {
+    const i = queue.shift()!;
+    const g = logState.groups[i];
+    if (g === undefined) continue;
+    inflight = i;
+    logState.seriesAt = performance.now();
+    const w = seriesWindow;
+    if (!send(encodeLogSeries(g.msg, g.fields, pointsBudget, w?.t0, w?.t1))) {
+      inflight = null;
+      g.loading = false;
+    }
+  }
+}
+
+/**
+ * 设置整张图的组（替换语义）。
+ *
+ * 校验放在这里而不是每个调用点：组数 / 曲线数 / 重复组都要挡，而调用点有三个
+ * （点消息、加一组、刷新后恢复）。
+ */
+export function setGroups(next: SeriesGroup[]): boolean {
+  const groups = next.filter((g) => g.msg !== '' && g.fields.length > 0);
+  if (groups.length === 0) {
+    logState.groups = [];
+    logState.series = [];
+    syncActive();
+    return true;
+  }
+  if (groups.length > MAX_GROUPS) {
+    logState.error = '最多同时看 ' + MAX_GROUPS + ' 组字段（再多就分不清颜色了）';
+    return false;
+  }
+  const curves = groups.reduce((n, g) => n + g.fields.length, 0);
+  if (curves > MAX_CURVES) {
+    logState.error = '最多同时看 ' + MAX_CURVES + ' 条曲线（选中的字段太多了）';
+    return false;
+  }
+  logState.error = '';
+  // 换一组曲线 = 重新开始：视口回到整段（新数据的一次请求必须拿全览）
+  seriesWindow = null;
+  seriesKeepView = false;
+  logState.groups = groups.map((g) => ({
+    msg: g.msg,
+    fields: g.fields.slice(),
+    series: [],
+    loading: true
+  }));
+  logState.activeGroup = Math.min(logState.activeGroup, logState.groups.length - 1);
+  syncActive();
+  queue = logState.groups.map((_, i) => i);
+  inflight = null;
+  pump();
+  persistView();
+  return true;
+}
+
+/**
+ * 替换成只有这一组（点消息列表时的默认行为）。
+ *
+ * 第三个参数是历史签名里的 max_points；抽稀点数现在由 DEFAULT_MAX_POINTS 统一给，
+ * 保留形参是为了不改动所有调用点。
+ */
+export function requestSeries(msg: string, fields: string[]): void {
   if (msg === '' || fields.length === 0) {
     logState.series = [];
     return;
   }
-  logState.error = '';
-  logState.seriesAt = performance.now();
-  logState.msg = msg;
+  logState.activeGroup = 0;
+  setGroups([{ msg, fields }]);
+}
+
+/** 再叠一组（不同消息或不同字段放同一张图里对齐看） */
+export function addSeriesGroup(msg: string, fields: string[]): boolean {
+  if (msg === '' || fields.length === 0) return false;
+  const same = logState.groups.find(
+    (g) => g.msg === msg && g.fields.length === fields.length && g.fields.every((f) => fields.includes(f))
+  );
+  if (same !== undefined) {
+    logState.error = '这组字段已经在图上了';
+    return false;
+  }
+  const next: SeriesGroup[] = logState.groups.map((g) => ({ msg: g.msg, fields: g.fields }));
+  next.push({ msg, fields });
+  // 新增的这组成为当前组，用户接着调它的字段
+  logState.activeGroup = next.length - 1;
+  if (!setGroups(next)) {
+    logState.activeGroup = Math.max(0, next.length - 2);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 视口变化 → 按新窗口重新取数（**这是"放大后能看到原始采样"的关键**）。
+ *
+ * 同一日志只是换窗口，所以 setSeries 必须保住视图（keepView）：否则每次
+ * 重新取数都会把用户的缩放掉回全览，表现就是"一放大就弹回去"。
+ */
+export function requestViewport(t0: number, t1: number): void {
+  if (logState.groups.length === 0) return;
+  if (!(t1 > t0)) return;
+  const next = { t0: Math.round(t0), t1: Math.round(t1) };
+  if (seriesWindow !== null && Math.abs(seriesWindow.t0 - next.t0) < 1 && Math.abs(seriesWindow.t1 - next.t1) < 1) {
+    return;
+  }
+  seriesWindow = next;
+  seriesKeepView = true;
+  queue = logState.groups.map((_, i) => i);
+  pump();
+  // 时间联动：地图只显示这一段航迹（关闭联动时不发，地图保持整段）
+  if (logState.mapLinked) send(encodeLogTrack(1200, next.t0, next.t1));
+}
+
+/** 开关"地图跟着时间窗口走"。重新打开时立刻按当前窗口补一次航迹 */
+export function setMapLinked(v: boolean): void {
+  logState.mapLinked = v;
+  if (v) {
+    const w = seriesWindow;
+    send(encodeLogTrack(1200, w?.t0, w?.t1));
+  } else {
+    // 关联动 = 回到整段航迹
+    send(encodeLogTrack(2000));
+  }
+}
+
+/**
+ * 曲线上的时间游标：地图据此画"那一刻飞机在哪儿"。
+ *
+ * 只在值真的变了才写状态，避免 pointermove 每像素都触发 Svelte 更新。
+ */
+export function setCursor(timeUs: number | null): void {
+  const next = timeUs === null ? null : Math.round(timeUs);
+  if (next === logState.cursorUs) return;
+  logState.cursorUs = next;
+}
+
+export function removeGroup(i: number): void {
+  if (i < 0 || i >= logState.groups.length) return;
+  logState.groups.splice(i, 1);
+  if (logState.groups.length === 0) {
+    logState.series = [];
+    logState.activeGroup = 0;
+    syncActive();
+    persistView();
+    return;
+  }
+  logState.activeGroup = Math.min(i, logState.groups.length - 1);
+  syncActive();
+  rebuildSeries();
+  persistView();
+}
+
+export function setActiveGroup(i: number): void {
+  if (i < 0 || i >= logState.groups.length) return;
+  logState.activeGroup = i;
+  syncActive();
+}
+
+/** 改当前组的字段（chip 点击后调用）：只重发这一组，其它组用缓存 */
+export function setActiveFields(fields: string[]): void {
+  const g = logState.groups[logState.activeGroup];
+  if (g === undefined || fields.length === 0) return;
+  if (curveCount() - g.fields.length + fields.length > MAX_CURVES) {
+    logState.error = '最多同时看 ' + MAX_CURVES + ' 条曲线';
+    return;
+  }
+  g.fields = fields.slice();
+  g.loading = true;
   logState.fields = fields.slice();
-  send(encodeLogSeries(msg, fields, maxPoints));
+  logState.error = '';
+  queue = [logState.activeGroup];
+  pump();
+  persistView();
+}
+
+/**
+ * 从 localStorage 恢复上次打开的日志与字段选择。
+ *
+ * 为什么必须有：面板状态在刷新后全丢，用户要重新找文件、重新点字段——
+ * 而调试时刷新页面是高频动作（改布局、改参数、重连）。
+ */
+export function restoreView(): void {
+  if (typeof localStorage === 'undefined') return;
+  let v: { path?: string; groups?: SeriesGroup[] } | null = null;
+  try {
+    v = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null');
+  } catch {
+    v = null;
+  }
+  if (v === null || typeof v.path !== 'string' || v.path === '') return;
+  pendingRestore = {
+    path: v.path,
+    groups: Array.isArray(v.groups) ? v.groups : []
+  };
+  // transport 可能已经就绪（刷新时 App 先建连、面板后挂载），两条路径都要能走
+  tryRestore();
+}
+
+/** 建链之后该恢复什么：待恢复的日志优先于「补一次 list」 */
+let pendingRestore: { path: string; groups: SeriesGroup[] } | null = null;
+
+/**
+ * 已经发出 log.open、等 log.opened 时用来重建曲线组的存档。
+ *
+ * **必须与 pendingRestore 分开**：pendingRestore 在"发送成功"那一刻就要清掉
+ * （否则会重复发送），但它的 groups 要等到 log.opened 才能用。第一版把两者
+ * 合成一个变量，结果是"文件恢复了、字段选择丢了"——只看文件名会以为没问题。
+ */
+let restorePlan: { path: string; groups: SeriesGroup[] } | null = null;
+
+/**
+ * 尝试把存档里的日志打开。
+ *
+ * **发送成功才清 pendingRestore**：App 里 setLogTransport 与"连上"是两个时刻，
+ * 面板 onMount 又可能早于两者。任一处调用它都安全，失败就留着等下一次机会——
+ * 这条路径失败过一次（刷新后永远是空白面板），原因正是"清得太早"。
+ */
+function tryRestore(): void {
+  if (pendingRestore === null || transport === null) return;
+  const plan = pendingRestore;
+  if (openFile(plan.path)) {
+    pendingRestore = null;
+    restorePlan = plan;
+  }
 }
 
 export function closeLog(): void {
   send(encodeLogClose());
   logState.path = '';
   logState.messages = [];
+  logState.groups = [];
+  logState.activeGroup = 0;
+  inflight = null;
+  queue = [];
+  seriesWindow = null;
+  seriesKeepView = false;
   logState.series = [];
   logState.msg = '';
   logState.fields = [];
+  // 关掉之后没有「当前日志」，分析结果和格式摘要一并清掉，
+  // 否则界面还挂着上一个文件的概要，像是还有东西打开着。
+  logState.analysis = null;
+  logState.kind = '';
+  logState.autopilot = '';
+  logState.durationS = 0;
+  logState.paramCount = 0;
+  // 存空 path：下次刷新不该把已经关掉的日志又打开
+  persistView();
 }
 
 /** 默认选前 3 个数值字段：TimeUS 是 X 轴，不选它 */
@@ -160,12 +677,24 @@ export function defaultFields(msg: string): string[] {
 
 function toSeries(item: { field: string; points: [number, number][] }): LogSeries {
   const n = item.points.length;
+  // **保底：按时间排序。** 协议上 points 应当升序，但抽稀实现早期版本是把每桶的
+  // min/max 按"值的顺序"吐出来的，时间戳局部倒序；前端照单全收会画出折返锯齿，
+  // 而二分查找在这种数据上直接失效（框选放大后一个点都不出来）。
+  // 代价一次 O(n) 检查，只有真的乱序才排序。
+  let ordered = true;
+  for (let i = 1; i < n; i++) {
+    if (item.points[i]![0] < item.points[i - 1]![0]) {
+      ordered = false;
+      break;
+    }
+  }
+  const points = ordered ? item.points : item.points.slice().sort((a, b) => a[0] - b[0]);
   const t = new Float64Array(n);
   const v = new Float32Array(n);
   let mn = Number.POSITIVE_INFINITY;
   let mx = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < n; i++) {
-    const p = item.points[i]!;
+    const p = points[i]!;
     t[i] = p[0];
     v[i] = p[1];
     if (p[1] < mn) mn = p[1];
@@ -205,6 +734,13 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       const f = frame as LogOpenedFrame;
       logState.loading = false;
       logState.path = f.path;
+      logState.kind = f.kind;
+      logState.autopilot = f.autopilot;
+      logState.durationS = f.duration_s;
+      logState.paramCount = f.params;
+      // openFile() 里已经清过一次；这里再清一次是因为服务端可能自己换掉
+      // 当前日志（例如下载完成后自动打开），那条路径不经过 openFile()。
+      logState.analysis = null;
       logState.records = f.records;
       logState.formats = f.formats;
       logState.kinds = f.kinds;
@@ -213,19 +749,132 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       // 按条数降序：用户最想看的通常是量最大的那几类
       logState.messages = f.messages.slice().sort((a, b) => b.count - a.count);
       logState.error = '';
-      const first = logState.messages[0];
-      if (first !== undefined) requestSeries(first.name, defaultFields(first.name));
+      // ---- 恢复现场：优先用刷新前存档的组 ----
+      //
+      // 存档里的消息可能已经不在这个文件里（用户换了文件、文件被覆盖），
+      // 所以逐组过滤：名字对不上就丢掉，而不是请求一个不存在的消息
+      // （那会得到 log.error，把界面弄成红的）。
+      const saved = restorePlan;
+      restorePlan = null;
+      const restored: SeriesGroup[] =
+        saved !== null && saved.path === f.path
+          ? saved.groups
+              .filter(
+                (g) =>
+                  typeof g.msg === 'string' &&
+                  Array.isArray(g.fields) &&
+                  g.fields.length > 0 &&
+                  logState.messages.some((m) => m.name === g.msg)
+              )
+              .map((g) => ({
+                msg: g.msg,
+                fields: g.fields.filter((x) => typeof x === 'string')
+              }))
+          : [];
+      // 航迹随日志一起要：地图画的是这份日志飞过的路
+      requestTrack();
+      if (restored.length > 0) {
+        logState.activeGroup = 0;
+        setGroups(restored);
+      } else {
+        const first = logState.messages[0];
+        if (first !== undefined) requestSeries(first.name, defaultFields(first.name));
+      }
+      return true;
+    }
+    case 'log.track': {
+      const f = frame as LogTrackFrame;
+      const n = f.points.length;
+      const lat = new Float64Array(n);
+      const lon = new Float64Array(n);
+      const alt = new Float32Array(n);
+      const t = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = f.points[i]!;
+        lat[i] = p[0];
+        lon[i] = p[1];
+        alt[i] = p[2];
+        t[i] = p[3] * 1e6; // 秒 → 微秒，与曲线时间同单位
+      }
+      logState.track = {
+        lat,
+        lon,
+        alt,
+        t,
+        count: n,
+        total: f.total,
+        note: f.note ?? '',
+        window: f.t0 != null && f.t1 != null ? { t0: f.t0, t1: f.t1 } : null
+      };
       return true;
     }
     case 'log.series.data': {
       const f = frame as LogSeriesFrame;
-      logState.series = f.series.map(toSeries);
+      // 串行协议：这条响应属于 inflight 那一组
+      const which = inflight;
+      inflight = null;
+      if (which !== null && logState.groups[which] !== undefined) {
+        const g = logState.groups[which]!;
+        if (g.msg !== f.msg) {
+          // 应答与请求不匹配：宁可空着也不要把 A 的曲线挂到 B 上（颜色会骗人）
+          logState.error = '曲线应答与请求不匹配（期望 ' + g.msg + '，收到 ' + f.msg + '）';
+        } else {
+          g.series = f.series.map(toSeries);
+        }
+        g.loading = false;
+      }
       logState.downsampled = f.downsampled;
       logState.seriesMs = logState.seriesAt > 0 ? +(performance.now() - logState.seriesAt).toFixed(1) : 0;
+      rebuildSeries();
+      pump();
+      return true;
+    }
+    case 'log.analysis.data': {
+      const f = frame as LogAnalysisFrame;
+      // 整块替换（而不是逐字段合并）：分析结果是一个快照，
+      // 与上一份混着用会出现「事件是这份的、概要是那份的」。
+      logState.analysis = {
+        kind: f.kind,
+        autopilot: f.autopilot,
+        firmware: f.firmware,
+        duration_s: f.duration_s,
+        records: f.records,
+        messages: f.messages,
+        params: f.params,
+        flight: f.flight,
+        events: f.events,
+        checks: f.checks,
+        notes: f.notes
+      };
+      logState.error = '';
+      return true;
+    }
+    case 'log.remote.entries':
+      logState.remote.entries = frame.entries;
+      logState.remote.complete = frame.complete;
+      logState.remote.loading = false;
+      logState.remote.error = '';
+      return true;
+    case 'log.download.progress': {
+      const wasDone = logState.download.state === 'done';
+      logState.download = {
+        id: frame.id,
+        received: frame.received,
+        total: frame.total,
+        state: frame.state,
+        name: frame.name,
+        message: frame.message
+      };
+      // 下载产物直接落在日志目录里（§4 规则 6），所以 done 之后刷新列表就是
+      // 「它到了」。只从非 done 跨进 done 时刷新一次：进度帧可能重复，
+      // 每帧都发 log.list 会把 WS 刷成噪音。
+      if (frame.state === 'done' && !wasDone) requestList();
       return true;
     }
     case 'log.error':
       logState.loading = false;
+      // 机载列表超时/未支持也是走 log.error 回来的，别让界面一直转圈。
+      logState.remote.loading = false;
       logState.error = frame.code + (frame.message ? '：' + frame.message : '');
       return true;
     default:

@@ -45,6 +45,8 @@ const COLOR_MISSION_LINK = 'rgba(74,163,255,0.75)';
 
 const COLOR_TILE_PENDING = '#121d28';
 const COLOR_TRACK = '#35d07f';
+/** 日志航迹：橙色虚线，和实时轨迹（绿色实线）区分 */
+const COLOR_LOG_TRACK = '#ffb020';
 const COLOR_WAYPOINT = '#ffb020';
 const COLOR_AIRCRAFT = '#ffffff';
 const COLOR_TEXT = '#c9d7e2';
@@ -93,6 +95,16 @@ export interface MapHandle {
   /** 读统计（写进调用方给的对象，零分配） */
   readStats(out: MapStats): void;
   setTrackVisible(v: boolean): void;
+  /**
+   * 设置日志航迹（来自 log.track）。count=0 即清除，并自动把视野调到这条航迹。
+   *
+   * **必须用 Float64Array**：经纬度 47.3977419 用 float32 只剩 7 位有效数字，
+   * 放大到街区级会明显偏移（航点已经因此踩过一次）。
+   */
+  setLogTrack(lat: Float64Array, lon: Float64Array, count: number, fit?: boolean | 'auto'): void;
+  setLogTrackVisible(v: boolean): void;
+  /** 曲线游标位置：地图上标一个点（"那一刻飞机在哪儿"）。lat=null 清除。 */
+  setLogCursor(lat: number | null, lon: number | null): void;
   /**
    * 任务航点。**必须用 Float64Array**：经纬度 47.3977419 用 float32 只剩 7 位有效数字，
    * 转成 int32（×1e7）后与飞控比对就对不上了（proto/mission.md §5 要求精确相等）。
@@ -235,6 +247,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       pushWaypoint() {},
       readStats() {},
       setTrackVisible() {},
+      setLogTrack() {},
+      setLogTrackVisible() {},
+      setLogCursor() {},
       setMission() {},
       setSelected() {},
       setEditEnabled() {}
@@ -374,6 +389,16 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   const wpWorldY = new Float32Array(MAX_WAYPOINTS);
   const trackWorldX = new Float32Array(TRACK_CAPACITY);
   const trackWorldY = new Float32Array(TRACK_CAPACITY);
+
+  // ---- 日志航迹（来自文件，与实时轨迹分开画）----
+  const logTrack = { lat: new Float64Array(0), lon: new Float64Array(0), count: 0 };
+  let logTrackWorldX = new Float32Array(0);
+  let logTrackWorldY = new Float32Array(0);
+  let logTrackKey = '';
+  let logTrackDirty = true;
+  let logTrackVisible = true;
+  /** 曲线游标对应的位置（null = 不画）。地图上画"那一刻飞机在哪儿" */
+  const logCursor = { lat: Number.NaN, lon: Number.NaN };
   let wpKey = '';
   let trackKey = '';
   let wpDirty = true;
@@ -403,6 +428,19 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       const w = lonLatToWorldPx(p.lat, p.lon, tileZ);
       trackWorldX[i] = w.x;
       trackWorldY[i] = w.y;
+    }
+  }
+
+  function ensureLogTrackProjection(tileZ: number): void {
+    const key = provider.id + ':' + tileZ;
+    if (!logTrackDirty && key === logTrackKey) return;
+    logTrackKey = key;
+    logTrackDirty = false;
+    for (let i = 0; i < logTrack.count; i++) {
+      const p = wgs84ToProvider(logTrack.lat[i]!, logTrack.lon[i]!, provider.crs);
+      const w = lonLatToWorldPx(p.lat, p.lon, tileZ);
+      logTrackWorldX[i] = w.x;
+      logTrackWorldY[i] = w.y;
     }
   }
 
@@ -783,6 +821,63 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         ctx.stroke();
       }
       trackPoints = track.count;
+    }
+
+    // ---- 日志航迹（打开日志后画的"那天飞过的路"）----
+    if (logTrackVisible && logTrack.count > 1) {
+      ensureLogTrackProjection(tileZ);
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < logTrack.count; i++) {
+        const sx = (logTrackWorldX[i]! - left) * sc;
+        const sy = (logTrackWorldY[i]! - top) * sc;
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+        if (!started) {
+          ctx.moveTo(sx, sy);
+          started = true;
+        } else {
+          ctx.lineTo(sx, sy);
+        }
+      }
+      if (started) {
+        ctx.strokeStyle = COLOR_LOG_TRACK;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // 起点（绿）/ 终点（红）：第一眼要回答"从哪儿起飞、停在哪儿"
+      const marks: [number, string][] = [
+        [0, '#35d07f'],
+        [logTrack.count - 1, '#ff6b6b']
+      ];
+      for (const m of marks) {
+        const sx = (logTrackWorldX[m[0]]! - left) * sc;
+        const sy = (logTrackWorldY[m[0]]! - top) * sc;
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+        ctx.fillStyle = m[1];
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // ---- 曲线游标（时间联动）：白圈 + 中心点 ----
+    if (Number.isFinite(logCursor.lat) && Number.isFinite(logCursor.lon)) {
+      projectWorld(logCursor.lat, logCursor.lon, tileZ, tmpWorld);
+      const cx = (tmpWorld.x - left) * sc;
+      const cy = (tmpWorld.y - top) * sc;
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
     }
 
     // ---- 航点 ----
@@ -1350,6 +1445,63 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     },
     setTrackVisible(v: boolean) {
       trackVisible = v;
+    },
+    setLogTrack(lat: Float64Array, lon: Float64Array, count: number, fit: boolean | 'auto' = true) {
+      const n = Math.min(count, lat.length, lon.length);
+      // 拷贝：调用方（logState）下一份日志会换数组，持引用会画到别人的数据上
+      logTrack.lat = lat.slice(0, n);
+      logTrack.lon = lon.slice(0, n);
+      logTrack.count = n;
+      logTrackWorldX = new Float32Array(n);
+      logTrackWorldY = new Float32Array(n);
+      logTrackDirty = true;
+      // fit=false：只把航迹画上去，不动用户当前视野（"实时 + 日志"同时看的场景）
+      if (n === 0 || fit === false) return;
+      // 视野跟随：算 bbox 中心 + 逐级试出一个刚好装下的级别
+      let minLat = 90;
+      let maxLat = -90;
+      let minLon = 180;
+      let maxLon = -180;
+      for (let i = 0; i < n; i++) {
+        const la = logTrack.lat[i]!;
+        const lo = logTrack.lon[i]!;
+        if (la < minLat) minLat = la;
+        if (la > maxLat) maxLat = la;
+        if (lo < minLon) minLon = lo;
+        if (lo > maxLon) maxLon = lo;
+      }
+      const midLat = (minLat + maxLat) / 2;
+      const midLon = (minLon + maxLon) / 2;
+      if (fit === 'auto') {
+        // 只在"当前视野里看不到这条航迹"时才挪视野。
+        // 判据用米：视口尺寸 = 像素 × 每像素米数（zoom 决定），比经纬度差直观。
+        const mPerPx = (40075016.686 * Math.cos((centerWgs.lat * Math.PI) / 180)) / (256 * 2 ** zoom);
+        const dxm = (midLon - centerWgs.lon) * 111320 * Math.cos((centerWgs.lat * Math.PI) / 180);
+        const dym = (midLat - centerWgs.lat) * 110540;
+        const inView = Math.abs(dxm) <= (cssW * mPerPx) / 2 && Math.abs(dym) <= (cssH * mPerPx) / 2;
+        if (inView) return;
+      }
+      centerWgs.lat = midLat;
+      centerWgs.lon = midLon;
+      let best = MIN_ZOOM;
+      for (let z = MAX_ZOOM; z >= MIN_ZOOM; z--) {
+        const a = lonLatToWorldPx(minLat, minLon, z);
+        const b = lonLatToWorldPx(maxLat, maxLon, z);
+        if (Math.abs(b.x - a.x) <= cssW * 0.8 && Math.abs(b.y - a.y) <= cssH * 0.8) {
+          best = z;
+          break;
+        }
+      }
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, best));
+      follow = false;
+      options.onViewChange?.(centerWgs.lat, centerWgs.lon, zoom);
+    },
+    setLogTrackVisible(v: boolean) {
+      logTrackVisible = v;
+    },
+    setLogCursor(lat: number | null, lon: number | null) {
+      logCursor.lat = lat === null ? Number.NaN : lat;
+      logCursor.lon = lon === null ? Number.NaN : lon;
     },
     setMission(
       lat: Float64Array,

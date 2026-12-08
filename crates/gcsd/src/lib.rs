@@ -16,6 +16,7 @@
 //! 4. 断线重连
 
 pub mod command_link;
+pub mod log_link;
 pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
@@ -270,6 +271,12 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
 
         // spawn 里各拿一份：supervisor 要用它记「上次成功的端点」
         let data_dir_sup = data_dir.clone();
+        // 机载日志落盘目录：必须与 server 的日志分析目录**同一个**，
+        // 否则下载完在「本机文件」里看不到（这是最容易让人以为下载失败的一步）。
+        let log_dir_sup = args
+            .log_dir
+            .clone()
+            .unwrap_or_else(|| data_dir.join("logs"));
         tokio::spawn(async move {
             // paused = 用户主动断开。true 时**不重连**，阻塞等命令 ——
             // 这就是「断开」与「掉线自动重连」的区别，也是这一块全部复杂度的来源。
@@ -318,7 +325,16 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 remember_link(&data_dir_sup, &ep);
                 hub.set_link_phase("connected", &ep.to_string());
 
-                match pump(io, hub.clone(), params.clone(), tlog.clone(), &mut link_rx).await {
+                match pump(
+                    io,
+                    hub.clone(),
+                    params.clone(),
+                    tlog.clone(),
+                    log_dir_sup.clone(),
+                    &mut link_rx,
+                )
+                .await
+                {
                     Ok(PumpExit::Switch(src)) => {
                         // 用户要求切换：解析新端点后立刻重连，不走退避
                         apply_link_cmd(
@@ -758,6 +774,8 @@ async fn pump(
     hub: Arc<Hub>,
     params_handle: Option<params::ParamsHandle>,
     tlog: Option<Arc<tlog_rec::TlogRecorder>>,
+    // 机载日志下载的落盘目录（与 server 的日志分析目录同一个）
+    log_dir: PathBuf,
     // 运行期链路控制：收到命令就退出，由外层循环决定重连还是停。
     link_rx: &mut tokio::sync::mpsc::Receiver<server::hub::LinkCmd>,
 ) -> anyhow::Result<PumpExit> {
@@ -868,6 +886,16 @@ async fn pump(
     let mut uploader: Option<mission::transfer::Uploader> = None;
     let mut mission_cached: mission::Mission = mission::Mission::new();
 
+    // ---- 机载日志下载（proto/log.md 的 log.remote.*）----
+    //
+    // 协议本身在 log_link::LogTransfer 里（可以脱离链路单测）；这里只做三件事：
+    // 建队列、把入站 LOG_* 消息喂进去、每秒 tick 一次超时。
+    let (ltx, lrx) = tokio::sync::mpsc::channel::<server::log_remote::LogRemoteCmd>(4);
+    hub.set_log_remote(ltx);
+    let mut log_transfer = log_link::LogTransfer::new(session.sender(), hub.clone(), log_dir);
+    let mut log_remote_rx: Option<tokio::sync::mpsc::Receiver<server::log_remote::LogRemoteCmd>> =
+        Some(lrx);
+
     // ---- 参数写入（阶段 2）----
     // 写入必须由持有会话的一方做（要发 PARAM_SET 并等 PARAM_VALUE），所以队列在这里建，
     // 把**发送端**注册到 hub 供 server 投递。链路断开后这个 sender 会变成 Closed，
@@ -976,7 +1004,13 @@ async fn pump(
                                 }
                             }
                         }
+                        // ---- 机载日志传输（LOG_ENTRY / LOG_DATA）----
+                        // 状态机自己判断这条消息属不属于它（不认识的直接返回 false）。
+                        log_transfer.on_message(&f.msg).await;
                         // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
+                        if matches!(f.msg, MavMessage::HEARTBEAT(_)) {
+                            log_transfer.set_sysid(f.header.system_id as u8);
+                        }
                         if let (Some(w), MavMessage::HEARTBEAT(_)) = (writer.as_ref(), &f.msg) {
                             w.set_sysid(f.header.system_id as u8);
                             commander.set_sysid(f.header.system_id as u8);
@@ -1162,6 +1196,11 @@ async fn pump(
                 send_goto_target(&guided_sender, guided_sysid, &target);
                 guided_hold = Some((target, std::time::Instant::now() + server::guided_cmd::HOLD));
             }
+            // ---- 机载日志下载命令（proto/log.md log.remote.*）----
+            cmd = async { log_remote_rx.as_mut().expect("checked").recv().await }, if log_remote_rx.is_some() => {
+                let Some(cmd) = cmd else { continue };
+                log_transfer.submit(cmd).await;
+            }
             // ---- 通用命令（proto/command.md）----
             cmd = async { command_rx.as_mut().expect("checked").recv().await }, if command_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
@@ -1319,6 +1358,8 @@ async fn pump(
                 }
             }
             _ = sec.tick() => {
+                // 机载日志下载：列表静默超时 / 分段重传（协议细节在 log_link.rs）
+                log_transfer.tick().await;
                 // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃
                 if mission_idle.elapsed() > std::time::Duration::from_secs(3) {
                     if let Some(d) = downloader.as_mut() {
@@ -1776,7 +1817,7 @@ mod guided_link_tests {
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
-            let _ = pump(io, h, None, None, &mut lr).await;
+            let _ = pump(io, h, None, None, std::env::temp_dir(), &mut lr).await;
         });
         let _link_tx = link_tx; // 保持切换通道活着
 
@@ -2086,7 +2127,7 @@ mod guided_ws_tests {
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
-            let _ = pump(io, h, None, None, &mut lr).await;
+            let _ = pump(io, h, None, None, std::env::temp_dir(), &mut lr).await;
         });
         let _link_tx = link_tx;
 
@@ -2384,7 +2425,7 @@ mod vehicle_info_link_tests {
         tokio::spawn(async move {
             let mut lr = link_rx;
             let keep = link_tx;
-            let _ = pump(io, h, None, None, &mut lr).await;
+            let _ = pump(io, h, None, None, std::env::temp_dir(), &mut lr).await;
             drop(keep);
         });
         (hub, rx, ctl)

@@ -14,6 +14,7 @@
    */
   import { onMount } from 'svelte';
   import { createMap, type MapHandle } from '../../render/map';
+  import { logState } from '../logFeed';
   import { registerPanelFps } from '../fpsBus';
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
   import { rtk } from '../rtkFeed.svelte.ts';
@@ -96,6 +97,46 @@
   const setConfig = (patch: Record<string, unknown>) => updateConfig?.(patch);
   let el: HTMLCanvasElement | undefined = $state();
   let map = $state<MapHandle | null>(null);
+
+  /**
+   * 地图上显示哪份数据。
+   *
+   * - `live`：飞控实时轨迹 + 飞机（打开日志也不抢视野）
+   * - `log` ：日志航迹（橙色虚线），视野自动调到这份航迹
+   * - `both`：两者都画（默认）
+   *
+   * 为什么要有这个开关：打开日志后地图会自动跳到日志航迹，用户想切回"飞机现在在哪儿"
+   * 时没有出口——只能关掉日志。持久化到布局，刷新后保持。
+   */
+  /** 日志航迹点数（模板里要显示/控制显隐，必须是 $state 才会跟着变） */
+  let trackCount = $state(0);
+  let dataSource = $state<'live' | 'log' | 'both'>(
+    config.logTrack === 'live' || config.logTrack === 'log'
+      ? config.logTrack
+      : config.logTrack === 'both'
+        ? 'both'
+        : 'both'
+  );
+
+  function setDataSource(v: 'live' | 'log' | 'both'): void {
+    dataSource = v;
+    setConfig({ logTrack: v });
+    if (map === null) return;
+    if (v === 'live') {
+      // 切回实时：清掉日志航迹，并把视野还给飞机（有飞机才跟）
+      map.setLogTrack(new Float64Array(0), new Float64Array(0), 0);
+      map.setLogTrackVisible(false);
+      map.setTrackVisible(true);
+      map.recenter();
+      map.setFollow(true);
+      return;
+    }
+    map.setLogTrackVisible(true);
+    // 日志 / 两者：重新推一次航迹。只有"日志"模式才抢视野；"两者"保留用户当前视野
+    const t = logState.track;
+    map.setLogTrack(t.lat, t.lon, t.count, v === 'log' ? true : 'auto');
+    if (v === 'log') map.setFollow(false);
+  }
 
   let edit = $state(false);
   let selected = $state(0);
@@ -646,8 +687,64 @@
     const poll = window.setInterval(refresh, 200);
     refresh();
 
+    /**
+     * 日志航迹：打开日志后自动画到地图上（橙色虚线 + 起终点）。
+     *
+     * 只在**数组引用变化**时推给画布：logState.track 每份日志才换一次，
+     * 每 200 ms 重推一次会让地图每次都重算投影（2000 个点）。
+     */
+    /**
+     * 曲线游标 → 地图上的位置。
+     *
+     * 用二分在航迹的时间轴（升序）里找最近点：游标是连续时间，航迹是离散采样，
+     * 取最近点比插值更诚实（"那一刻最近的定位点"）。
+     */
+    let lastCursor: number | null | undefined = undefined;
+    const cursorTimer = window.setInterval(() => {
+      const t = logState.cursorUs;
+      if (t === lastCursor) return;
+      lastCursor = t;
+      if (t === null || dataSource === 'live') {
+        m.setLogCursor(null, null);
+        return;
+      }
+      const tr = logState.track;
+      if (tr.count === 0) {
+        m.setLogCursor(null, null);
+        return;
+      }
+      let lo = 0;
+      let hi = tr.count - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (tr.t[mid]! < t) lo = mid + 1;
+        else hi = mid;
+      }
+      // 与左邻比较，取更近的那个
+      let idx = lo;
+      if (idx > 0 && Math.abs(tr.t[idx - 1]! - t) <= Math.abs(tr.t[idx]! - t)) idx -= 1;
+      m.setLogCursor(tr.lat[idx]!, tr.lon[idx]!);
+    }, 120);
+
+    let lastTrackLat: Float64Array | null = null;
+    const trackTimer = window.setInterval(() => {
+      const t = logState.track;
+      trackCount = t.count;
+      if (t.lat === lastTrackLat) return;
+      lastTrackLat = t.lat;
+      // 数据源是"实时"时就不把日志航迹推给画布：用户明确表示现在只看飞机
+      if (dataSource === 'live') return;
+      m.setLogTrackVisible(true);
+      // 只有"日志"模式才抢视野；"两者"保留用户当前看的范围
+      // 日志模式：总是对齐到航迹；两者模式：只在"现在根本看不到这条航迹"时才挪视野
+      m.setLogTrack(t.lat, t.lon, t.count, dataSource === 'log' ? true : 'auto');
+      refresh();
+    }, 300);
+
     return () => {
       window.clearInterval(poll);
+      window.clearInterval(trackTimer);
+      window.clearInterval(cursorTimer);
       window.clearInterval(fenceTimer);
       releaseParams();
       unregister();
@@ -885,18 +982,33 @@
 
 <div class="mp">
   <div class="bar">
-    <!-- 地图源选择：改 config.provider 会持久化到布局里 -->
+    <!--
+      地图源选择：改 config.provider 会持久化到布局里。
+
+      **必须是受控 select（value 绑定到"当前真正在用的 provider"）**：
+      原来只在 option 上写 selected={config.provider === pv.id}，布局里没存 provider 时
+      一个都不匹配，浏览器默认显示第一项（OSM），而地图实际用的是 amap-road ——
+      用户会以为"下拉里只有一个源"或者"选了没用"。
+    -->
     <select
       class="src"
-      title="地图源（混合图 = 底图 + 透明注记层）"
+      title="地图源（混合图 = 底图 + 透明注记层）。中国境内必须选 GCJ-02 的源，否则位置整体偏移约 500 m"
+      value={map?.provider.id ?? config.provider ?? ''}
       onchange={(e) => setConfig({ provider: (e.currentTarget as HTMLSelectElement).value })}
     >
       {#each PROVIDERS as pv (pv.id)}
-        <option value={pv.id} selected={config.provider === pv.id}>
-          {pv.name}{pv.overlayTemplate ? '（混合）' : ''}
-        </option>
+        <option value={pv.id}>{pv.name}{pv.overlayTemplate ? '（混合）' : ''}</option>
       {/each}
     </select>
+    {#if trackCount > 0}
+      <!-- 数据源：飞控实时 / 日志航迹 / 两者。没有日志时整组不出现（不占位置） -->
+      <span class="seg" title="地图上画哪份数据：飞控实时轨迹 / 日志航迹 / 两者">
+        <button class="tbb" class:on={dataSource === 'live'} onclick={() => setDataSource('live')}> 实时 </button>
+        <button class="tbb" class:on={dataSource === 'log'} onclick={() => setDataSource('log')}> 日志 </button>
+        <button class="tbb" class:on={dataSource === 'both'} onclick={() => setDataSource('both')}> 两者 </button>
+        <span class="dots">{trackCount} 点</span>
+      </span>
+    {/if}
     {#if cacheNote !== ''}<span class="cnote">{cacheNote}</span>{/if}
 
     {#if clearOpen}
@@ -1533,6 +1645,30 @@
     border-color: #2a2022;
     background: #14100f;
     cursor: not-allowed;
+  }
+  /* 数据源分段控件：三个按钮连成一条，选中项高亮（比下拉少一次点击） */
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    border: 1px solid #1b2a36;
+    border-radius: 4px;
+    padding: 1px;
+  }
+  .seg .tbb {
+    border: none;
+    background: transparent;
+    padding: 1px 7px;
+    border-radius: 3px;
+  }
+  .seg .tbb.on {
+    background: #1b3550;
+    color: #cfe3f5;
+  }
+  .seg .dots {
+    color: #5d7486;
+    font-size: 10px;
+    padding: 0 6px 0 2px;
   }
   .cnote {
     font-size: 10px;

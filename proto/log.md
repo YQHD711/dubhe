@@ -1,14 +1,30 @@
-# 日志分析通道 v1（控制面）
+# 日志通道 v2（控制面）
 
-> 阶段 4。把 `crates/logparse`（DataFlash）与 MCAP 解析结果送到前端曲线/回放面板。
+> 阶段 4 收尾。三件事：**从飞控下载日志**、**打开本机日志**（ArduPilot DataFlash / PX4 ULog / MAVLink tlog）、
+> **分析日志**（飞行概要 + 事件 + 健康检查）。
 >
 > 只有 Lead 能改这个文件。
 
 ---
 
+## 0. 三种日志，三套格式，一个读法
+
+| 扩展名 | 谁写的 | 格式 | `kind` |
+|---|---|---|---|
+| `.bin` | ArduPilot 飞控 | DataFlash（`0xA3 0x95` 记录头 + FMT 表） | `dataflash` |
+| `.ulg` | PX4 飞控 | ULog（`ULog\x01\x12\x35` 魔数 + 定义段 + 数据段） | `ulog` |
+| `.tlog` | **地面站**（MP / MAVProxy / 我们） | 8 字节大端时间戳 + 一个完整 MAVLink 帧 | `tlog` |
+
+**格式按魔数识别，不看扩展名**（用户会改名，下载到一半的文件扩展名也会撒谎）。
+三种格式在服务端统一成同一个「格式表 + 记录流」模型，所以曲线/分析/界面只有一条代码路径。
+
+`.tlog` 的时间是**墙钟微秒**，`.bin`/`.ulg` 是开机时间。时长都准，绝对零点不同。
+
+---
+
 ## 1. 客户端 → 服务端
 
-### `log.list` —— 列出可解析的日志
+### `log.list` —— 列出本机日志目录里的文件
 ```json
 { "type": "log.list" }
 ```
@@ -20,16 +36,88 @@
 `path` 是**相对路径**，只允许在服务端配置的日志目录（默认 `data/logs`）内。
 **绝对路径与 `..` 一律拒绝** —— 这是唯一可能的目录穿越点。
 
-### `log.series` —— 取几条曲线
+### `log.series` —— 取几条曲线（**按视口**）
 ```json
-{ "type": "log.series", "msg": "ATT", "fields": ["Roll", "Pitch"], "max_points": 2000 }
+{ "type": "log.series", "msg": "ATT", "fields": ["Roll", "Pitch"],
+  "max_points": 1800, "t0": 110377000, "t1": 241337384 }
 ```
 字段名**大小写不敏感**（DataFlash 里是 `Roll`，用户可能输入 `roll`）。
+
+`t0` / `t1` 是**可选的绝对时间窗口**（微秒，与 `points` 的时间戳同一坐标系）。
+
+## 为什么必须有时间窗口（2026-12-08 改）
+
+第一版只有 `max_points`：打开文件时按 4000 点**一次性抽稀**，之后前端无论怎么缩放，
+手里都是这 4000 个点。框选放大到 1/30 的窗口后，窗口里只剩一百多个点——
+**原始采样已经丢了，再也拿不回来**，看起来就是「曲线变稀、变阶梯、像抽稀坏了」。
+
+现在按视口取数：
+
+- 全览：`t0`/`t1` 给整段范围，服务端按像素列取 min/max 抽到 `max_points`；
+- 放大/平移：界面带着**新的窗口**重新请求，窗口内点数 ≤ `max_points` 就**原样返回，一个点都不抽**；
+- 于是「放大后看到的是真实采样」与「全览时传得动」同时成立。
+
+`max_points` 建议给 `2 × 绘图区像素宽度`（2 倍是因为每列可能要 min 和 max 两个点）。
+
+### `log.analysis` —— 飞行概要 + 事件 + 健康检查
+```json
+{ "type": "log.analysis" }
+```
+只对**已经打开**的日志有效；没有打开时回 `log.error` / `code = "not_found"`。
+结果可能上千条事件，所以**不在 `log.open` 里一起发**，由界面按需请求。
+
+### `log.track` —— 日志里的航迹（给地图用）
+```json
+{ "type": "log.track", "max_points": 2000, "t0": 494529977, "t1": 521147589 }
+```
+`t0`/`t1` 可选，与 `log.series` 同一套语义：给了就只返回这一段。
+日志面板框选放大后带着新窗口重新请求，**地图就只显示那一段航迹**（时间联动）。
+服务端按三种格式各自的位置消息取点（DataFlash `GPS.Lat/Lng/Alt`、tlog
+`GLOBAL_POSITION_INT`、ULog `vehicle_global_position`），**等间隔抽稀**到 `max_points`
+（航迹要的是形状，不是极值，所以不用 min/max）。
+
+应答：
+```json
+{ "type": "log.track", "points": [[47.3977419, 8.5456940, 488.2, 12.4], ...],
+  "total": 8834, "downsampled": true, "note": "（没有定位时才有这句）" }
+```
+- `points` 是 `[lat, lon, alt_m, t_s]`；**用数组不是对象**：2000 个点 × 4 字段，
+  对象写法会把帧撑大一倍多，而这条帧是随日志一起过来的
+- `total` 是抽稀前的有效点数（`(0,0)` 的"未定位占位"已剔除）
+- `t0`/`t1` 回显窗口；缺省（等于 `null`）= 整段
+- `downsampled` 为真表示按 `max_points` 等间隔抽稀过
+
+### `log.delete` —— 批量删除本机日志
+```json
+{ "type": "log.delete", "names": ["old.bin"] }
+```
+
+### `log.remote.list` —— 请飞控报出机载日志列表
+```json
+{ "type": "log.remote.list" }
+```
+走 MAVLink 的 `LOG_REQUEST_LIST`（ArduPilot 与 PX4 都实现这套传输协议）。
+**必须有链路**（没有链路回 `log.error` / `code = "not_supported"`）。
+
+### `log.remote.download` —— 下载一个机载日志到本机日志目录
+```json
+{ "type": "log.remote.download", "id": 3 }
+```
+`id` 来自 `log.remote.entries`。一次只能下一份（`busy`）。
+落盘文件名由服务端决定（`remote-YYYYMMDD-HHMMSS-<id>.<扩展名>`），扩展名**看首包的魔数**：
+ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记一条 note。
+
+### `log.remote.cancel` —— 取消正在进行的下载
+```json
+{ "type": "log.remote.cancel" }
+```
 
 ### `log.close`
 ```json
 { "type": "log.close" }
 ```
+
+---
 
 ## 2. 服务端 → 客户端
 
@@ -42,30 +130,113 @@
 ```json
 { "type": "log.opened",
   "path": "sample.bin",
+  "kind": "dataflash",
+  "autopilot": "ArduPilot",
   "records": 93772,
   "formats": 187,
   "kinds": 65,
+  "params": 812,
+  "duration_s": 634.2,
   "parse_ms": 40,
   "messages": [ { "name": "ATT", "count": 1310, "fields": ["TimeUS","DesRoll","Roll"] } ],
   "truncated_tail": true }
 ```
-`truncated_tail` 表示文件末尾有掉电截断（**正常现象**，不是解析失败，见 PITFALLS A8）。
+- `kind` = `dataflash` / `ulog` / `tlog`
+- `autopilot` = `ArduPilot` / `PX4` / `unknown`（tlog 里没有"谁写的"信息，不猜）
+- `truncated_tail` 表示文件末尾有掉电截断（**正常现象**，不是解析失败，见 PITFALLS A8）
 
 ### `log.series.data`
 ```json
-{ "type": "log.series.data", "msg": "ATT",
+{ "type": "log.series.data", "msg": "ATT", "total": 1310, "t0": 110377000, "t1": 241337384,
   "series": [ { "field": "Roll", "points": [[110377000, 0.13], [110477000, -0.27]] } ],
   "downsampled": true }
 ```
-- `points` 是 `[time_us, value]`，time_us 是 DataFlash 的 `TimeUS`（开机微秒）
-- `downsampled` 为真表示按 `max_points` 抽稀过
+- `points` 是 `[time_us, value]`，**按时间升序**（前端靠这个做二分查找与连线；
+  抽稀每桶取 min/max 时必须按时间顺序输出，不是按值的顺序——这条踩过，见 PITFALLS A13）
+- `total` 是这个窗口里的**原始点数**（抽稀前）。界面可据此判断"还能不能再放大"
+- `t0`/`t1` 原样回显窗口，便于界面确认这批数据属于哪个视口
+- `downsampled` 为真表示按 `max_points` 抽稀过（按像素列取 min/max，保留尖峰）
+- 取不到数值的字段（字符串/数组）**不出现在 `series` 里**，而不是给一条全 0 的假曲线
+
+### `log.analysis.data`
+```json
+{ "type": "log.analysis.data",
+  "kind": "ulog",
+  "autopilot": "PX4",
+  "firmware": "1.14.0 (px4_fmu-v6x)",
+  "duration_s": 123.4,
+  "records": 200312,
+  "messages": 118,
+  "params": 1420,
+  "flight": {
+    "airborne_s": 61.2,
+    "max_alt_m": 120.5,
+    "max_speed_ms": 18.2,
+    "distance_m": 1203.4,
+    "modes": [ { "t_s": 0.0, "name": "MANUAL" }, { "t_s": 12.3, "name": "AUTO_MISSION" } ]
+  },
+  "events": [ { "t_s": 3.0, "level": "warn", "text": "EKF variance" } ],
+  "checks": [ { "level": "warn", "name": "GPS", "detail": "全程未取得 3D 定位" } ],
+  "notes": [ "时间轴是地面站墙钟（tlog），与飞控开机时间不同" ] }
+```
+- `level` = `info` / `warn` / `error`（`events` 与 `checks` 都是）
+- `flight` 的数值取不到时是 `0`（不是 `null`），并在 `notes` 里说明缺什么
+- `events` 最多 1000 条（按时序，超出截尾并在 `notes` 里说明）
+- `modes` 的 `name` 来自静态模式表（ArduPilot 按机型、PX4 按 `commander_state`）；
+  表里没有的值原样以数字给出，例如 `"mode 27"`
+
+### `log.remote.entries` —— 机载日志列表
+```json
+{ "type": "log.remote.entries",
+  "entries": [ { "id": 3, "size": 1234567, "time_utc": 1700000000, "last": true } ],
+  "complete": true }
+```
+- `time_utc` 是飞控报的 Unix 秒（0 = 飞控没对时）
+- `complete = false` 表示只收到一部分（超时），界面要说"列表不完整"而不是假装完整
+
+### `log.download.progress` —— 下载进度
+```json
+{ "type": "log.download.progress", "id": 3, "received": 655360, "total": 1234567,
+  "state": "running", "name": "", "message": "" }
+```
+- `state` = `starting` / `running` / `done` / `error` / `cancelled`
+- `done` 时 `name` 是落盘文件名（随后界面自己发 `log.list` 刷新），`message` 为空
+- `error` 时 `message` 说明原因（超时 / 序号错乱 / 写盘失败）
+
+### `log.deleted`
+```json
+{ "type": "log.deleted", "removed": ["old.bin"], "failed": [ { "name": "x.bin", "reason": "文件正在被解析" } ] }
+```
 
 ### `log.error`
 ```json
-{ "type": "log.error", "code": "not_found|denied|bad_format|busy", "message": "..." }
+{ "type": "log.error", "code": "not_found", "message": "..." }
+```
+`code` 取值：`not_found` / `denied` / `bad_format` / `busy` / `not_supported` / `timeout` / `internal`
+
+---
+
+## 3. HTTP：把外部文件放进日志目录
+
+`POST /logs/import?name=<文件名>`，请求体是**原始字节**（不是 multipart），成功回 JSON：
+
+```json
+{ "ok": true, "name": "2026-01-02 flight.ulg", "size": 4321987 }
 ```
 
-## 3. 规则
+规则：
+
+1. `name` 只取**文件名部分**（`/`、`\\`、`..` 一律剥掉），扩展名白名单 `.bin` / `.ulg` / `.tlog` / `.mcap`；
+2. 上限 512 MB（超过回 413）；
+3. 同名覆盖（用户重新导入同一份文件时不该报错）；
+4. 只写不读：写完后前端自己发 `log.list`。
+
+**为什么需要**：桌面壳/浏览器拿到的文件在用户的随便哪个目录里。没有这个端点，用户得先手动
+把日志拷进 `data/logs`——而这恰恰是最容易被忘掉、然后以为"日志功能坏了"的一步。
+
+---
+
+## 4. 规则
 
 1. **路径白名单**：只接受相对路径，解析后必须仍在日志目录内（canonicalize 后比较前缀）。
    任何绝对路径、`..`、符号链接逃逸一律 `denied`。
@@ -73,3 +244,17 @@
 3. **解析放阻塞线程**（`spawn_blocking`）：4 MB 文件 40 ms，放 async 线程里会卡住整个 WS。
 4. **抽稀按像素列取 min/max**（与 Plot 面板一致），不要等间隔抽样 —— 那会抹平尖峰。
 5. 回放模式（`--source mcap:`）也能用日志通道：两者互不干扰（回放是遥测源，日志是文件分析）。
+6. **下载产物直接进日志目录**，所以下载完不用拷来拷去；但下载**不做**解压/转换 ——
+   落盘的就是飞控发出来的字节，与 MP/QGC 下载到的东西逐字节一致。
+7. **删除（`log.delete`）与导入（`/logs/import`）是仅有的两个写操作**，都只作用于日志目录。
+
+### 0.1 三种格式的内存与耗时（实测，release）
+
+| 格式 | 文件 | 解析 | 峰值内存 |
+|---|---|---|---|
+| DataFlash | 82.6 MB | 274 ms | ≈ 文件大小 × 2（blob + 记录索引）|
+| ULog | 4.5 MB | 9–16 ms | ≈ 文件大小 × 1.2 |
+| tlog | 34.7 MB | 737 ms | **62 MB**（单趟转换；两趟版本是 454 MB）|
+
+> tlog 是**地面站**录的链路全量帧，同一次飞行它比飞控内部日志大一个数量级。
+> 分析飞行本身优先用 `.bin` / `.ulg`；tlog 用来回答「当时界面看到了什么」。

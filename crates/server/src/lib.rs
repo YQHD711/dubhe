@@ -9,6 +9,7 @@ pub mod command_cmd;
 pub mod frames;
 pub mod guided_cmd;
 pub mod hub;
+pub mod log_remote;
 pub mod log_ws;
 pub mod manual_cmd;
 pub mod mission_cmd;
@@ -93,6 +94,58 @@ pub(crate) struct AppState {
     tiles: Option<Arc<crate::tiles::TileStore>>,
     /// RTK / NTRIP 注入服务
     rtk: Option<Arc<crate::rtk::RtkService>>,
+}
+
+/// POST /logs/import?name=<文件名>（proto/log.md §3）。
+///
+/// 请求体是**原始字节**（不是 multipart）：浏览器直接 fetch(file) 就能发，
+/// 不需要给 axum 加 multipart feature，也不需要在前端拼 boundary。
+///
+/// ## 谁能调
+///
+/// 这是唯一一个会**写**日志目录的 HTTP 端点。规则与 POST /shutdown 一致：
+/// 只接受回环来源，或者带对 token 的请求（--listen 0.0.0.0 时局域网里的
+/// 浏览器要能导入日志，但那必须凭 token，不能靠"能连上"）。
+async fn log_import_handler(
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ImportQuery>,
+    body: axum::body::Bytes,
+) -> (axum::http::StatusCode, String) {
+    let token_ok = match state.token.as_deref() {
+        None => true,
+        Some(want) => q.token.as_deref() == Some(want),
+    };
+    if !addr.ip().is_loopback() && !token_ok {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            json!({"ok": false, "error": "只允许本机导入，或带上正确的 token"}).to_string(),
+        );
+    }
+    let name = q.name.unwrap_or_default();
+    let log = state.log.clone();
+    let out =
+        tokio::task::spawn_blocking(move || crate::log_ws::import_file(&log, &name, &body)).await;
+    match out {
+        Ok(Ok(v)) => (axum::http::StatusCode::OK, v.to_string()),
+        Ok(Err((code, msg))) => (
+            axum::http::StatusCode::from_u16(code).unwrap_or(axum::http::StatusCode::BAD_REQUEST),
+            json!({"ok": false, "error": msg}).to_string(),
+        ),
+        Err(_) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok": false, "error": "写盘任务异常"}).to_string(),
+        ),
+    }
+}
+
+/// POST /logs/import 的查询参数。
+#[derive(serde::Deserialize)]
+pub(crate) struct ImportQuery {
+    /// 文件名（只取最后一段，扩展名白名单）
+    name: Option<String>,
+    /// --listen 0.0.0.0 时局域网浏览器要带它
+    token: Option<String>,
 }
 
 /// POST /shutdown：请进程自己收尾退出。
@@ -206,6 +259,13 @@ pub async fn serve_on(
         .route("/rtk/stop", axum::routing::post(rtk::stop_handler))
         .route("/rtk/status", get(rtk::status_handler))
         .route("/rtk/gga", axum::routing::post(rtk::gga_point_handler))
+        // 日志导入（proto/log.md §3）：原始字节进日志目录。
+        // 默认 body 上限是 2 MB，日志动辄几十 MB，必须显式放宽。
+        .route(
+            "/logs/import",
+            axum::routing::post(log_import_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
         .route("/shutdown", axum::routing::post(shutdown_handler))
         .with_state(state);
 
@@ -857,9 +917,37 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     .map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect())
                                     .unwrap_or_default();
                                 let max_points = v.get("max_points").and_then(|x| x.as_u64()).unwrap_or(2000) as usize;
+                                // 视口窗口（可选）：给了就只返回这一段，窗口内点数
+                                // 不超过预算时原样返回 —— 放大后看到的是真实采样
+                                let t0 = v.get("t0").and_then(|x| x.as_u64());
+                                let t1 = v.get("t1").and_then(|x| x.as_u64());
+                                let window = match (t0, t1) {
+                                    (Some(a), Some(b)) if b > a => Some((a, b)),
+                                    _ => None,
+                                };
                                 let log = st.log.clone();
                                 let out = match tokio::task::spawn_blocking(move || {
-                                    crate::log_ws::series(&log, &msg, &fields, max_points)
+                                    crate::log_ws::series_window(&log, &msg, &fields, max_points, window)
+                                }).await {
+                                    Ok(v) => v,
+                                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // 日志航迹（给地图用）：抽稀后的 [{lat,lon,alt,t}]
+                            "log.track" => {
+                                if !authed { continue }
+                                let max_points = v.get("max_points").and_then(|x| x.as_u64()).unwrap_or(2000) as usize;
+                                // 可选时间窗口：日志框选后地图只显示那一段（时间联动）
+                                let t0 = v.get("t0").and_then(|x| x.as_u64());
+                                let t1 = v.get("t1").and_then(|x| x.as_u64());
+                                let window = match (t0, t1) {
+                                    (Some(a), Some(b)) if b > a => Some((a, b)),
+                                    _ => None,
+                                };
+                                let log = st.log.clone();
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::track(&log, max_points, window)
                                 }).await {
                                     Ok(v) => v,
                                     Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
@@ -870,6 +958,51 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if !authed { continue }
                                 let out = crate::log_ws::close(&st.log);
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // 飞行概要（proto/log.md §2 log.analysis.data）。
+                            // 要遍历几万条记录，放阻塞线程；事件最多 1000 条，帧不大。
+                            "log.analysis" => {
+                                if !authed { continue }
+                                let log = st.log.clone();
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::analysis(&log)
+                                }).await {
+                                    Ok(Ok(frame)) => frame.to_text(),
+                                    Ok(Err(v)) => v.to_string(),
+                                    Err(_) => json!({"type":"log.error","code":"busy",
+                                        "message":"解析线程异常"}).to_string(),
+                                };
+                                if send_text(&mut socket, &out).await.is_err() { break }
+                            }
+                            // ---- 机载日志下载（LOG_REQUEST_* 那条协议）----
+                            //
+                            // 命令要交给**持有链路会话的一端**（gcsd 的链路任务）：
+                            // target_system 与 MAVLink 版本只有它知道。
+                            "log.remote.list" | "log.remote.download" | "log.remote.cancel" => {
+                                if !authed { continue }
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                let cmd = match kind {
+                                    "log.remote.list" => crate::log_remote::LogRemoteCmd::List,
+                                    "log.remote.cancel" => crate::log_remote::LogRemoteCmd::Cancel,
+                                    _ => {
+                                        let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(u64::MAX);
+                                        if id > u64::from(u16::MAX) {
+                                            let out = json!({"type":"log.error","code":"not_found",
+                                                "message":"日志编号不合法"});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                            continue;
+                                        }
+                                        crate::log_remote::LogRemoteCmd::Download { id: id as u16 }
+                                    }
+                                };
+                                if let Err(code) = st.hub.submit_log_remote(cmd) {
+                                    let message = match code {
+                                        "busy" => "上一个日志请求还没处理完",
+                                        _ => "当前数据源不是活链路（回放/合成源），下载不了机载日志",
+                                    };
+                                    let out = json!({"type":"log.error","code":code,"message":message});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
                             }
                             // ---- 任务（阶段 3）----
                             "mission.download" | "mission.current" | "mission.upload" => {

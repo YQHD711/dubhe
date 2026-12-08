@@ -1294,3 +1294,172 @@ powershell -File scripts/bench-groundstations.ps1 -App edge           # 空白�
 * 我方 `--synth` 是 50 Hz 合成流（ATTITUDE 50 Hz + 位置 20 Hz），比真机消息种类少
   （真机 60+ 种）。后端 0.27% 是这个负载下的数字。
 * 未在 4K / 高分屏测；未区分独显与核显；地图瓦片未下载（离线状态）。
+
+---
+
+## 31. 日志：下载 / 打开 / 分析（三种格式，2026-12-08）
+
+### 前置
+
+```bash
+# 日志目录里放三份真机日志（data/logs 已被 .gitignore 排除，只在本机）
+#   sample.bin       ArduPlane V4.7.0-dev   3.7 MB
+#   apm-copter.bin   ArduCopter V4.6.2      3.5 MB
+#   apm-fw.tlog      ArduPlane V4.7.0-dev   1.2 MB
+#   sample.ulg       PX4 (pyulog 上游样本)  4.0 MB
+#   px4-log40.ulg    PX4 1.14 (QGC 下载)     4.5 MB
+cd rgcs
+cargo build --release -p gcsd
+cargo run -q --release -p logparse --example analyze -- data/logs/<file>   # 单文件体检
+```
+
+### 31.1 三种格式解析（真机日志）
+
+| 文件 | 格式 | 大小 | 解析 | 记录 | 消息种类 | 参数 | 时长 |
+|---|---|---|---|---|---|---|---|
+| `sample.bin` | DataFlash | 3.71 MB | 54 ms | 93,585 | 65 | 1,064 | 131.0 s |
+| `apm-copter.bin` | DataFlash | 3.46 MB | 10 ms | 85,330 | 81 | 1,081 | 392.9 s |
+| 82.6 MB ArduCopter | DataFlash | 82.6 MB | **274 ms** | 2,555,515 | 78 | 1,056 | 517.6 s |
+| `sample.ulg` | ULog | 3.87 MB | 11 ms | 64,542 | 15 | 493 | 179.4 s |
+| `px4-log40.ulg` | ULog | 4.45 MB | 16 ms | 78,146 | 101 | 1,122 | 726.0 s |
+| `apm-fw.tlog` | tlog | 1.24 MB | 81 ms | 33,911 | 33 | 0（链路没传过参数） | 302.3 s |
+| 34.7 MB tlog | tlog | 34.7 MB | **737 ms**（峰值 62 MB） | 478,031 | 38 | 0 | 4,314.6 s |
+
+**ULog 与 pyulog 交叉核对**（\`cargo test -p logparse -- --nocapture\`）：
+`sample.ulg` 的 `sensor_combined` 17,070 条、`vehicle_attitude` 6,461 条、参数 493 个、
+第一条 `vehicle_attitude.q[0] = 0.9545906` 与 pyulog 完全一致；三个真机 .ulg 的
+`resync / unknown_type / truncated` 全为 0（记录宽度含 `_padding` 算对了）。
+
+### 31.2 机载日志下载（假飞控，可重复）
+
+```bash
+# 终端 1：假飞控（只实现 LOG_* 那几条消息，服务两份文件）
+node scripts/fake-log-vehicle.mjs 5770 data/logs/sample.ulg data/logs/sample.bin
+# 终端 2：地面站连上去
+./target/release/gcsd --source tcp:127.0.0.1:5770 --listen 127.0.0.1:8098 --log-dir data/logs
+# 终端 3：验收
+node scripts/log-download-probe.mjs ws://127.0.0.1:8098/ws 0   # ULog  9/9 PASS
+node scripts/log-download-probe.mjs ws://127.0.0.1:8098/ws 1   # .bin  9/9 PASS
+```
+
+实测输出（节选）：
+
+```
+[ok]   收到机载日志列表  — 2 条，complete=true
+[ok]   下载完成  — remote-20261208-101102-0.ulg（9000/9000 字节，2 帧进度）
+[ok]   落盘字节数与飞控报的一致  — 9000 vs 9000
+[ok]   扩展名按首包魔数决定  — remote-20261208-101102-0.ulg
+[ok]   下载产物出现在日志目录  — remote-20261208-101102-0.ulg（9000 字节）
+[ok]   下载产物能被打开  — kind=ulog autopilot=PX4 记录=45
+```
+
+> **这条验收的边界**：验的是**协议状态机**（分片、偏移连续、重传去重、落盘命名、
+> 进度帧、下完能被打开），不是真机 USB / 数传的吞吐。真机下载仍缺一次
+> 「插上一架飞机点下载」的验证。
+
+### 31.3 打开 + 分析（WS 契约，37/37 PASS）
+
+```bash
+./target/release/gcsd --synth --listen 127.0.0.1:8099 --log-dir data/logs
+node scripts/log-probe.mjs ws://127.0.0.1:8099/ws   # 默认跑 5 个文件
+```
+
+每个文件都走 `log.list → log.open → log.series → log.analysis`，并断言：
+格式（按魔数）、记录数、时长、参数表、曲线非空、分析有检查项、固件版本可读。
+
+```
+--- apm-fw.tlog ---
+[ok]   log.open 识别格式为 tlog  — kind=tlog autopilot=ArduPilot
+[note] tlog 是链路视角，参数表 0 个（取决于当时是否传过参数）
+RESULT: PASS（37 条）
+```
+
+分析结果举例（`sample.bin`，ArduPlane）：
+
+```
+时长 131.04 s / 解锁 106.5 s / 最大高度 511.8 m / 最大地速 17.75 m/s / 里程 1060.89 m
+模式: 0.9s FBWA -> 8.7s AUTO -> 76.9s MANUAL -> 77.8s FBWA
+检查: [warn] 解析完整性（失步 12 字节 / 1 条不完整记录）、[info] 末尾截断
+```
+
+### 31.4 HTTP 导入（把任意目录的文件传进日志目录）
+
+```bash
+curl -X POST --data-binary @/tmp/flight.ulg 'http://127.0.0.1:8099/logs/import?name=flight.ulg'
+# {"ok":true,"name":"flight.ulg","size":4321987}
+curl -X POST --data-binary @/tmp/evil.exe 'http://127.0.0.1:8099/logs/import?name=evil.exe'
+# HTTP 400（扩展名白名单 .bin/.ulg/.tlog/.mcap）
+```
+
+规则：只接受回环来源，或带对 `token` 的请求；上限 512 MB；先写 `.part` 再改名。
+
+### 31.5 门禁
+
+| 检查 | 结果 |
+|---|---|
+| `cargo test -p logparse` | 6（单元）+ 10（DataFlash）+ 16（ULog）+ 1（doc）= 33 全绿 |
+| `cargo test -p gcsd` | 31 全绿（含 4 条下载状态机：未列表拒绝 / 空取消 / 分片推进+去重 / 偏移跳变对齐）|
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 告警 |
+| `pnpm test`（前端） | 49 全绿（新增 18 条日志解码用例）|
+| `node scripts/check-proto-types.mjs` | OK：文档声称的 76 种帧，代码里都有 |
+| `node scripts/check-frame-fields.mjs` | OK：含新增的 `log.analysis.data`（11 字段）/`log.remote.entries`/`log.download.progress` |
+
+### 31.6 明确**没有**验证的
+
+| 项 | 为什么 |
+|---|---|
+| 真机 USB/数传下载吞吐 | 手上没有可连的飞控；只用假飞控验了协议 |
+| 与 Mission Planner 的解析结果逐字段对比 | 仍缺 **MP 的日志解析输出**（外部条件，同 §0 的其余四项）|
+| `.mcap` 打开 | 列表/导入/删除都允许 `.mcap`，但 `log.open` 会明确回 `bad_format` 并说「这是回放文件，不是飞控日志」——回放走 `--source mcap:` |
+| 地图上的航迹回放 | T4-004 仍是 🟡：日志驱动的航迹回放没做 |
+
+
+### 31.7 曲线按视口取数（2026-12-08 追加）
+
+| 场景 | 点数 | downsampled |
+|---|---|---|
+| 全览（377 s） | ≤ 1800（= 2 × 绘图区像素宽） | true |
+| 框选到 18 s | **4107（原始采样）** | **false** |
+
+回归：`node scripts/log-panel-probe.mjs` 24/24 PASS，其中两条专门钉这件事：
+「放大后按视口重新取数（原始采样）」「放大后窗口里有点」。
+
+
+### 31.8 左右轴与日志航迹（2026-12-08 追加）
+
+**分轴规则**（改过一次，原实现是反的）：
+
+| | 旧 | 现 |
+|---|---|---|
+| 基准 | `series[0]` 的跨度 | 所有曲线里**最大**的跨度 |
+| 判定 | 比基准**大** 100 倍才进右轴 | 比基准**小** 50 倍就进右轴 |
+| 无右轴数据 | 仍画 0~1 的假刻度 | 不画右轴 |
+| 轴范围 | 绝对 min/max（一个 0 值就把曲线压平） | 0.5%~99.5% 分位裁剪，超范围点数在图例旁注明 |
+
+失败案例（用户报障）：BARO 的 `Press≈96000 Pa` 与 `Alt≈400 m`，旧规则把 Alt 留在左轴，
+被 96000 的刻度压成一条线 → 看起来「分了轴但什么都没画」。
+
+**图例可点击切换左右轴**：自动分轴只有两根轴，而真机数据常有三组量级
+（Press / AltAMSL / Alt）。点图例把某条曲线拎到另一根轴，标签实时显示 `(左)` / `(右)`。
+
+**日志航迹上地图**：打开日志后自动请求 `log.track`（抽稀到 2000 点），
+地图面板画橙色虚线 + 绿色起点 / 红色终点，并**自动把视野调到这条航迹**。
+实测 `apm-copter.bin`：605 个有效点，抽稀 303 点，地图落到 z18。
+
+
+### 31.9 日志 ↔ 地图 时间联动（2026-12-08 追加）
+
+框选曲线 → 地图只显示那一段航迹（`log.track` 支持 `t0`/`t1`，与 `log.series` 同一套窗口语义）。
+
+| 动作 | 结果（`apm-copter.bin`，CDP 实测） |
+|---|---|
+| 打开日志 | 航迹 **605 点**，`window = null`（整段） |
+| 框选 7.6–34.2 s | 航迹 **133 点**，`window = {t0:494529977, t1:521147589}` |
+| 鼠标停在曲线上 | `cursorUs = 503111978`，地图在该时刻的定位点画一个白圈 |
+
+三条规则：
+1. **只在看不到航迹时才挪视野**（`fit: 'auto'`）：两者模式下框选不会把你正在看的地方拽走，
+   但如果当前视野里根本没有这条航迹（比如刚打开日志），会自动 fit 过去；
+2. **`地图联动` 开关**在日志面板工具条，关掉后框选只影响曲线，地图保持整段；
+3. 游标用**二分找最近的定位点**（不插值）："那一刻最近的定位点"比伪造位置诚实。
+
