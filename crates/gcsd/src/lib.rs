@@ -625,8 +625,11 @@ fn apply_link_cmd(
                 // 必须在这里补发：只写 link.status.error 的话，用户点了「连接」之后
                 // 界面当场没有任何反馈，要等下一帧 1 Hz 状态推送才看到一行灰字。
                 hub.broadcast_control(
-                    serde_json::json!({"type":"link.error","code":"bad_endpoint","message": msg})
-                        .to_string(),
+                    server::frames::Frame::LinkError {
+                        code: "bad_endpoint",
+                        message: msg,
+                    }
+                    .to_text(),
                 );
             }
         },

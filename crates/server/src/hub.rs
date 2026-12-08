@@ -240,7 +240,7 @@ impl Hub {
     /// 记录链路阶段。阶段变化时立刻广播一帧，用户点了「连接」不用等下一个心跳周期。
     pub fn set_link_phase(&self, phase: &'static str, endpoint: &str) {
         let changed = {
-            let mut st = self.link_state.lock().expect("link_state poisoned");
+            let mut st = self.link_state.lock().unwrap_or_else(|e| e.into_inner());
             let changed = st.phase != phase || st.endpoint != endpoint;
             if changed {
                 st.phase = phase;
@@ -255,7 +255,7 @@ impl Hub {
         };
         // 重新建链时把心跳年龄清掉：否则新链路会被旧心跳「照亮」成 vehicle=true
         if changed && phase != "connected" {
-            *self.last_hb.lock().expect("last_hb poisoned") = None;
+            *self.last_hb.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         if changed {
             self.broadcast_control(self.link_status_json().to_string());
@@ -268,7 +268,11 @@ impl Hub {
                 _ => "disconnected",
             };
             self.broadcast_control(
-                serde_json::json!({"type":"status","link":legacy,"endpoint":endpoint}).to_string(),
+                crate::frames::Frame::Status {
+                    link: legacy,
+                    endpoint: endpoint.to_string(),
+                }
+                .to_text(),
             );
         }
     }
@@ -277,7 +281,7 @@ impl Hub {
     /// 界面要尽快看到「为什么没连上」，而不是等下一个 1 Hz 心跳。
     pub fn set_link_error(&self, msg: &str) {
         {
-            let mut st = self.link_state.lock().expect("link_state poisoned");
+            let mut st = self.link_state.lock().unwrap_or_else(|e| e.into_inner());
             st.error = msg.to_string();
         }
         self.broadcast_control(self.link_status_json().to_string());
@@ -285,14 +289,14 @@ impl Hub {
 
     /// 收到一条 HEARTBEAT。
     pub fn note_heartbeat(&self) {
-        *self.last_hb.lock().expect("last_hb poisoned") = Some(Instant::now());
+        *self.last_hb.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
 
     /// 距上一条心跳的秒数。None = 这条链路还没收到心跳。
     pub fn heartbeat_age_s(&self) -> Option<f64> {
         self.last_hb
             .lock()
-            .expect("last_hb poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .map(|t| t.elapsed().as_secs_f64())
     }
 
@@ -300,18 +304,26 @@ impl Hub {
     ///
     /// vehicle 是派生量而不是独立状态：3 秒内有心跳就算飞控在线。
     /// 单独维护一个 bool 迟早会和 hb_age 不一致。
-    pub fn link_status_json(&self) -> serde_json::Value {
-        let st = self.link_state.lock().expect("link_state poisoned").clone();
+    pub fn link_status_frame(&self) -> crate::frames::Frame {
+        let st = self
+            .link_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let hb = self.heartbeat_age_s();
-        serde_json::json!({
-            "type": "link.status",
-            "phase": st.phase,
-            "endpoint": st.endpoint,
-            "since_s": st.since.elapsed().as_secs_f64(),
-            "hb_age_s": hb,
-            "vehicle": hb.map(|a| a < 3.0).unwrap_or(false),
-            "error": st.error,
-        })
+        crate::frames::Frame::LinkStatus {
+            phase: st.phase,
+            endpoint: st.endpoint,
+            since_s: st.since.elapsed().as_secs_f64(),
+            hb_age_s: hb,
+            vehicle: hb.map(|a| a < 3.0).unwrap_or(false),
+            error: st.error,
+        }
+    }
+
+    /// 同上，但给需要「往对象里插一份」的调用方（`hello` 帧的 `link` 字段）。
+    pub fn link_status_json(&self) -> serde_json::Value {
+        serde_json::to_value(self.link_status_frame()).expect("帧序列化")
     }
 
     pub fn uptime_s(&self) -> f64 {
@@ -352,11 +364,14 @@ impl Hub {
     ///
     /// 用 `std::sync::Mutex` 而不是 tokio 的：临界区只有一次赋值/克隆，没有 await。
     pub fn set_replay(&self, ctl: Arc<crate::replay_ctl::ReplayCtl>) {
-        *self.replay.lock().expect("replay lock") = Some(ctl);
+        *self.replay.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctl);
     }
 
     pub fn replay(&self) -> Option<Arc<crate::replay_ctl::ReplayCtl>> {
-        self.replay.lock().expect("replay lock").clone()
+        self.replay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 注册参数写入队列（`gcsd` 在 live 链路下调用）。
@@ -547,7 +562,7 @@ impl Hub {
     /// 内容由 gcsd 在收到 AUTOPILOT_VERSION 后组装——这里不解析 MAVLink。
     pub fn set_vehicle_info(&self, frame: serde_json::Value) {
         let text = frame.to_string();
-        *self.vehicle_info.lock().expect("vehicle_info lock") = Some(Arc::new(frame));
+        *self.vehicle_info.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(frame));
         let _ = self.control.send(Arc::new(text));
     }
 
@@ -555,7 +570,10 @@ impl Hub {
     ///
     /// 给新连接用（`hello` 里带一份），前端不必等到下一次广播。
     pub fn vehicle_info(&self) -> Option<Arc<serde_json::Value>> {
-        self.vehicle_info.lock().expect("vehicle_info lock").clone()
+        self.vehicle_info
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn subscribe_raw(&self) -> broadcast::Receiver<RawMsg> {

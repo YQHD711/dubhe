@@ -6,6 +6,7 @@
 
 pub mod actuator_cmd;
 pub mod command_cmd;
+pub mod frames;
 pub mod guided_cmd;
 pub mod hub;
 pub mod log_ws;
@@ -269,7 +270,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
     } else {
         let _ = send_text(
             &mut socket,
-            &json!({"type":"auth_required","proto":1}).to_string(),
+            &crate::frames::Frame::AuthRequired { proto: 1 }.to_text(),
         )
         .await;
     }
@@ -453,12 +454,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                         {
                             let ty = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
                             if !authed && ty != "auth" && ty != "ping" {
-                                let out = json!({
-                                    "type": "error",
-                                    "code": "auth_failed",
-                                    "message": "需要先发送 auth 帧（{\"type\":\"auth\",\"token\":\"...\"}）"
-                                });
-                                if send_text(&mut socket, &out.to_string()).await.is_err() {
+                                let out = crate::frames::Frame::Error {
+                                    code: "auth_failed",
+                                    message: Some(
+                                        "需要先发送 auth 帧（{\"type\":\"auth\",\"token\":\"...\"}）"
+                                            .to_string(),
+                                    ),
+                                };
+                                if send_text(&mut socket, &out.to_text()).await.is_err() {
                                     break;
                                 }
                                 continue;
@@ -472,13 +475,24 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     authed = true;
                                     if !send_hello(&mut socket, &st.hub).await { break }
                                 } else {
-                                    let _ = send_text(&mut socket, &json!({"type":"error","code":"auth_failed","message":"token 不正确"}).to_string()).await;
+                                    let _ = send_text(
+                                        &mut socket,
+                                        &crate::frames::Frame::Error {
+                                            code: "auth_failed",
+                                            message: Some("token 不正确".to_string()),
+                                        }
+                                        .to_text(),
+                                    )
+                                    .await;
                                 }
                             }
                             "ping" => {
                                 let t = v.get("t").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                                let pong = json!({"type":"pong","t":t,"server_t":st.hub.uptime_s()});
-                                if send_text(&mut socket, &pong.to_string()).await.is_err() { break }
+                                let pong = crate::frames::Frame::Pong {
+                                    t,
+                                    server_t: st.hub.uptime_s(),
+                                };
+                                if send_text(&mut socket, &pong.to_text()).await.is_err() { break }
                             }
                             "raw.subscribe" => {
                                 if !authed { continue }
@@ -520,7 +534,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                             "frames": s.frames,
                                         })
                                     }
-                                    None => json!({"type":"error","code":"not_replay","message":"当前数据源不是回放"}),
+                                    None => serde_json::to_value(
+                                        crate::frames::Frame::Error {
+                                            code: "not_replay",
+                                            message: Some("当前数据源不是回放".to_string()),
+                                        }
+                                        .clone(),
+                                    )
+                                    .expect("帧序列化"),
                                 };
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
@@ -538,7 +559,15 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                                      "rate": s.rate});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 } else {
-                                    let _ = send_text(&mut socket, &json!({"type":"error","code":"not_replay"}).to_string()).await;
+                                    let _ = send_text(
+                                        &mut socket,
+                                        &crate::frames::Frame::Error {
+                                            code: "not_replay",
+                                            message: None,
+                                        }
+                                        .to_text(),
+                                    )
+                                    .await;
                                 }
                             }
                             // ---- 运行期切换数据源（连接管理）----
@@ -547,25 +576,32 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             "link.connect" => {
                                 let src = v.get("source").and_then(|x| x.as_str()).unwrap_or("").trim();
                                 if src.is_empty() {
-                                    let e = json!({"type":"link.error","code":"bad_request",
-                                        "message":"source 不能为空，例如 tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550"});
-                                    if send_text(&mut socket, &e.to_string()).await.is_err() { break }
+                                    let e = crate::frames::Frame::LinkError {
+                                        code: "bad_request",
+                                        message: "source 不能为空，例如 tcp:127.0.0.1:5760 / serial:COM7:57600 / udpin:0.0.0.0:14550".to_string(),
+                                    };
+                                    if send_text(&mut socket, &e.to_text()).await.is_err() { break }
                                     continue;
                                 }
                                 // 语法校验交给 gcsd 的链路循环（server 不依赖 transport，避免耦合）。
                                 // 非法端点会经 link.error/bad_endpoint 回来，UI 照样能看到原因。
                                 match st.hub.switch_link(src.to_string()) {
                                     Ok(()) => {
-                                        let out = json!({"type":"link.switching","endpoint":src});
-                                        st.hub.broadcast_control(out.to_string());
+                                        let out = crate::frames::Frame::LinkSwitching {
+                                            endpoint: src.to_string(),
+                                        };
+                                        st.hub.broadcast_control(out.to_text());
                                     }
                                     Err(code) => {
                                         let msg = match code {
                                             "busy" => "上一次切换还没处理完",
                                             _ => "当前数据源不支持切换（回放 / 合成源）",
                                         };
-                                        let out = json!({"type":"link.error","code":code,"message":msg});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        let out = crate::frames::Frame::LinkError {
+                                            code,
+                                            message: msg.to_string(),
+                                        };
+                                        if send_text(&mut socket, &out.to_text()).await.is_err() { break }
                                     }
                                 }
                             }
@@ -573,16 +609,19 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             "link.disconnect" => {
                                 match st.hub.disconnect_link() {
                                     Ok(()) => {
-                                        let out = json!({"type":"link.disconnected"});
-                                        st.hub.broadcast_control(out.to_string());
+                                        let out = crate::frames::Frame::LinkDisconnected;
+                                        st.hub.broadcast_control(out.to_text());
                                     }
                                     Err(code) => {
                                         let msg = match code {
                                             "busy" => "上一次链路操作还没处理完",
                                             _ => "当前数据源不支持断开（回放 / 合成源）",
                                         };
-                                        let out = json!({"type":"link.error","code":code,"message":msg});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        let out = crate::frames::Frame::LinkError {
+                                            code,
+                                            message: msg.to_string(),
+                                        };
+                                        if send_text(&mut socket, &out.to_text()).await.is_err() { break }
                                     }
                                 }
                             }
