@@ -31,3 +31,8 @@ data/logs/*.bin
 *.user
 *.suo
 .DS_Store
+# 临时脚本（探索/验证用，不进仓库）
+.tmp/
+
+# CodeGraph 索引（本地知识图谱，8 MB 二进制；各人自己 codegraph init 生成）
+.codegraph/
