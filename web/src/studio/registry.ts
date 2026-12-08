@@ -249,7 +249,8 @@ export const PANELS: readonly PanelSpec[] = [
     component: AirframePanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
-    description: '选择机架类型与布局：ArduPilot 用 FRAME_CLASS + FRAME_TYPE，PX4 用 SYS_AUTOSTART；右侧示意图按当前值画出电机排布'
+    description:
+      '选择机架类型与布局：ArduPilot 用 FRAME_CLASS + FRAME_TYPE，PX4 用 SYS_AUTOSTART；右侧示意图按当前值画出电机排布'
   },
   {
     type: 'actuators',

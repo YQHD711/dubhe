@@ -211,9 +211,7 @@
         markDone(ev.side);
         lastFcText = text;
         dupWarn =
-          '「' +
-          SIDE_LABEL[ev.side] +
-          '」这一面之前已经采集过了 —— 飞控不会再采纳它。请翻到另一个还没采集的面。';
+          '「' + SIDE_LABEL[ev.side] + '」这一面之前已经采集过了 —— 飞控不会再采纳它。请翻到另一个还没采集的面。';
         return;
       case 'progress':
         progress = ev.percent;
@@ -431,8 +429,7 @@
 
     const V: [number, number, number][] = [];
     for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) V.push(rot(x, y, z));
-    const idx = (x: number, y: number, z: number): number =>
-      (x === 1 ? 4 : 0) + (y === 1 ? 2 : 0) + (z === 1 ? 1 : 0);
+    const idx = (x: number, y: number, z: number): number => (x === 1 ? 4 : 0) + (y === 1 ? 2 : 0) + (z === 1 ? 1 : 0);
 
     // MAVLink 是 FRD：+x = 机头，+y = 右翼，+z = 机腹（机身坐标 z 向下）
     const faces: { pts: number[]; n: Vec3; color: string }[] = [
@@ -498,27 +495,27 @@
 <div class="cal">
   <div class="hdr">
     <b>加速度计校准</b>
-    <span class="dim">{px4 ? "PX4：飞控自动推进，摆好别动" : "ArduPilot：摆好后点该面确认"}</span>
+    <span class="dim">{px4 ? 'PX4：飞控自动推进，摆好别动' : 'ArduPilot：摆好后点该面确认'}</span>
   </div>
 
   <div class="stage">
-    {#if stage === "idle"}
+    {#if stage === 'idle'}
       <span class="dim">未开始</span>
-    {:else if stage === "placing"}
+    {:else if stage === 'placing'}
       {#if wantedSide !== null}
         <span class="ok">请摆到：<strong>{SIDE_LABEL[wantedSide]}</strong>（{SIDE_HINT[wantedSide]}）</span>
       {:else}
         <span class="ok">按提示逐个摆放六个面</span>
       {/if}
-    {:else if stage === "done"}
+    {:else if stage === 'done'}
       <span class="ok">校准成功（飞控说的）</span>
-    {:else if stage === "failed"}
-      <span class="bad">校准失败{detail !== "" ? "：" + detail : ""}</span>
+    {:else if stage === 'failed'}
+      <span class="bad">校准失败{detail !== '' ? '：' + detail : ''}</span>
     {/if}
-    {#if lastFcText !== ""}<span class="fc">{lastFcText}</span>{/if}
+    {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
   </div>
 
-  {#if dupWarn !== ""}
+  {#if dupWarn !== ''}
     <div class="dup">⚠ {dupWarn}</div>
   {/if}
 
@@ -552,7 +549,7 @@
         class:ready
         class:done={isDone}
         disabled={px4 || !running || wantedSide !== f.side}
-        title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + "（摆好后点一下确认）"}
+        title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下确认）'}
         onclick={() => confirmSide(f.side)}
       >
         <PlaneIcon pos={f.pos} size={54} active={target} />
@@ -586,7 +583,7 @@
     {#if running}
       <button class="big" disabled={busy} onclick={cancel}>取消</button>
     {/if}
-    {#if note !== ""}<span class="note">{note}</span>{/if}
+    {#if note !== ''}<span class="note">{note}</span>{/if}
   </div>
 
   <div class="tips">

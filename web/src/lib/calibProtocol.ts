@@ -156,7 +156,11 @@ export function parseCalText(raw: string): CalEvent {
 
   // calibration done: <type>
   if (lower.startsWith('calibration done')) {
-    const t = body.slice('calibration done'.length).replace(/^[:\s]+/, '').trim().toLowerCase();
+    const t = body
+      .slice('calibration done'.length)
+      .replace(/^[:\s]+/, '')
+      .trim()
+      .toLowerCase();
     const calType: CalType =
       t === 'accel' || t === 'mag' || t === 'gyro' || t === 'airspeed' || t === 'level' || t === 'baro'
         ? (t as CalType)
@@ -167,7 +171,10 @@ export function parseCalText(raw: string): CalEvent {
   // calibration cancelled / failed[: reason]
   if (lower.startsWith('calibration cancelled')) return { kind: 'cancelled' };
   if (lower.startsWith('calibration failed')) {
-    const reason = body.slice('calibration failed'.length).replace(/^[:\s]+/, '').trim();
+    const reason = body
+      .slice('calibration failed'.length)
+      .replace(/^[:\s]+/, '')
+      .trim();
     return { kind: 'failed', reason };
   }
 

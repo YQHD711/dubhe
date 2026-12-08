@@ -14,12 +14,7 @@
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
   // 校准命令**只能**从这里构造：参数位写错就是另一件事，而界面上看不出来。
-  import {
-    CAL_CMD,
-    DO_START_MAG_CAL,
-    preflightParams,
-    startMagCalParams
-  } from '../../lib/calibProtocol';
+  import { CAL_CMD, DO_START_MAG_CAL, preflightParams, startMagCalParams } from '../../lib/calibProtocol';
   //
   // 引导面板：它们各自是自包含的（有自己的「开始校准」按钮、STATUSTEXT 解析、
   // 姿态/覆盖绘制）。这里只做入口，点开就展开，不重复实现一遍。
@@ -138,8 +133,7 @@
       probes: [],
       cmd: 0,
       params: {},
-      physical:
-        '飞控在机架上的安装朝向：正装保持 0；转着装必须设成对应编号，否则姿态与航向整体偏',
+      physical: '飞控在机架上的安装朝向：正装保持 0；转着装必须设成对应编号，否则姿态与航向整体偏',
       polarity: 'nonzero',
       done: null,
       noTrigger: true,
@@ -401,9 +395,9 @@
         {:else if it.done === null}
           <span class="tag unk">参数未就绪</span>
         {:else if it.done}
-          <span class="tag ok">{it.doneLabel ?? "已校准"}</span>
+          <span class="tag ok">{it.doneLabel ?? '已校准'}</span>
         {:else}
-          <span class="tag bad">{it.undoneLabel ?? "未校准"}</span>
+          <span class="tag bad">{it.undoneLabel ?? '未校准'}</span>
         {/if}
         <span class="grow"></span>
         {#if it.key === 'accel' || it.key === 'compass'}
@@ -447,7 +441,7 @@
           >
             {cfgOpen[it.key] === true ? '收起配置' : '配置参数'}
           </button>
-          <span class="dim">{it.cfgHint ?? "参数与校准同一处"}</span>
+          <span class="dim">{it.cfgHint ?? '参数与校准同一处'}</span>
         </div>
         {#if cfgOpen[it.key] === true}
           <div class="cfg">
@@ -470,8 +464,8 @@
 
   {#if busy}
     <div class="note run">
-      命令已发出，等待飞控回应。校准通常要几十秒到几分钟：飞控先回「已接受」，
-      之后才真正开始采样 —— 实时进度看对应传感器的引导面板。
+      命令已发出，等待飞控回应。校准通常要几十秒到几分钟：飞控先回「已接受」， 之后才真正开始采样 ——
+      实时进度看对应传感器的引导面板。
     </div>
   {/if}
 

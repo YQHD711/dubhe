@@ -187,11 +187,7 @@
 
   /** 转向文案：正值是顺时针（从上方看），这是 NED 的 yaw 正向 */
   const turnDirection = $derived(
-    yawRateDps > TURN_DEADBAND
-      ? '顺时针'
-      : yawRateDps < -TURN_DEADBAND
-        ? '逆时针'
-        : '未在转动'
+    yawRateDps > TURN_DEADBAND ? '顺时针' : yawRateDps < -TURN_DEADBAND ? '逆时针' : '未在转动'
   );
 
   /** PX4 的六面位掩码：SENS_MAG_SIDES 是新名字，CAL_MAG_SIDES 是旧名字 */
@@ -457,7 +453,8 @@
     curSide = null;
   }
 
-  const RELEVANT = /\[cal\]|compass calibrat|mag calibrat|start compass|calibration failed|calibration successful|calibration done/i;
+  const RELEVANT =
+    /\[cal\]|compass calibrat|mag calibrat|start compass|calibration failed|calibration successful|calibration done/i;
 
   onMount(() => {
     const release = acquireParams();
@@ -582,14 +579,14 @@
   <div class="hdr">
     <b>罗盘校准</b>
     <span class="dim">
-      {px4 ? "PX4：六面引导，每面绕竖直轴转一圈（飞控自动确认）" : "ArduPilot：连续转圈，进度看 MAG_CAL_PROGRESS"}
+      {px4 ? 'PX4：六面引导，每面绕竖直轴转一圈（飞控自动确认）' : 'ArduPilot：连续转圈，进度看 MAG_CAL_PROGRESS'}
     </span>
   </div>
 
   <div class="stage">
-    {#if stage === "idle"}
+    {#if stage === 'idle'}
       <span class="dim">未开始</span>
-    {:else if stage === "rotating"}
+    {:else if stage === 'rotating'}
       {#if px4 && curSide !== null}
         <span class="warn">当前面：<strong>{SIDE_LABEL[curSide]}</strong> —— {MAG_SIDE_HINT[curSide]}</span>
       {:else if px4}
@@ -597,13 +594,13 @@
       {:else}
         <span class="warn">把机举起来，绕三个轴连续转动，直到进度到 100%</span>
       {/if}
-    {:else if stage === "done"}
-      <span class="ok">校准成功{rebootNeeded ? " —— 必须重启飞控才生效" : ""}</span>
-    {:else if stage === "failed"}
-      <span class="bad">校准失败{rebootNeeded ? " —— 重启后重试" : ""}</span>
+    {:else if stage === 'done'}
+      <span class="ok">校准成功{rebootNeeded ? ' —— 必须重启飞控才生效' : ''}</span>
+    {:else if stage === 'failed'}
+      <span class="bad">校准失败{rebootNeeded ? ' —— 重启后重试' : ''}</span>
     {/if}
     {#if progress !== null}<span class="pct">进度 {progress}%</span>{/if}
-    {#if lastFcText !== ""}<span class="fc">{lastFcText}</span>{/if}
+    {#if lastFcText !== ''}<span class="fc">{lastFcText}</span>{/if}
   </div>
 
   <!--
@@ -617,13 +614,13 @@
       <div
         class="ring"
         class:full={turnDeg >= TURN_FULL}
-        style={"--p:" + ((Math.min(turnDeg, TURN_FULL) / TURN_FULL) * 100).toFixed(1) + "%"}
+        style={'--p:' + ((Math.min(turnDeg, TURN_FULL) / TURN_FULL) * 100).toFixed(1) + '%'}
       ></div>
       <div class="tinfo">
         <div class="tmain">
           {#if curSide !== null}
             <span class="arrow" class:back={yawRateDps < -TURN_DEADBAND}>
-              {yawRateDps < -TURN_DEADBAND ? "↺" : "↻"}
+              {yawRateDps < -TURN_DEADBAND ? '↺' : '↻'}
             </span>
             <span>保持「{SIDE_LABEL[curSide]}」，绕<strong>竖直轴</strong>转一圈</span>
           {:else}
@@ -643,7 +640,7 @@
     </div>
   {/if}
 
-  {#if dupWarn !== ""}
+  {#if dupWarn !== ''}
     <div class="dup">⚠ {dupWarn}</div>
   {/if}
 
@@ -656,10 +653,10 @@
     <div class="sides">
       {#each sides as s (s)}
         {@const st = sideState[s]}
-        <div class="side" class:cur={curSide === s} class:done={st === "completed"}>
+        <div class="side" class:cur={curSide === s} class:done={st === 'completed'}>
           <span class="sn">{SIDE_LABEL[s]}</span>
           <span class="ss">
-            {st === "completed" ? "已采集" : st === "in-progress" ? "转动中…" : "待摆"}
+            {st === 'completed' ? '已采集' : st === 'in-progress' ? '转动中…' : '待摆'}
           </span>
         </div>
       {/each}
@@ -687,7 +684,7 @@
   <div class="cover">
     <span class="dim">方向覆盖（参考）</span>
     {#each octantOn as on, i (i)}
-      <span class="cell" class:on={on} title={"卦限 " + (i + 1)}></span>
+      <span class="cell" class:on title={'卦限 ' + (i + 1)}></span>
     {/each}
     <span class="num">{covered}/8</span>
     <span class="dim">采样 {sampleCount}</span>
@@ -706,7 +703,7 @@
       完成时高亮成琥珀色。
     -->
     <RebootButton highlight={rebootNeeded} />
-    {#if note !== ""}<span class="note">{note}</span>{/if}
+    {#if note !== ''}<span class="note">{note}</span>{/if}
   </div>
 
   <div class="tips">
@@ -718,13 +715,14 @@
       <div class="dim">结束是 <code>[cal] calibration done: mag</code>。PX4 不发 calibration successful。</div>
     {:else}
       <div>
-        <b>ArduPilot 的做法：</b>命令是 <code>42424 DO_START_MAG_CAL</code>（不是 241）。
-        举着机连续绕三个轴转，进度来自 <code>MAG_CAL_PROGRESS</code>，
-        结果来自 <code>MAG_CAL_REPORT</code> 的 fitness 与 cal_status。
+        <b>ArduPilot 的做法：</b>命令是 <code>42424 DO_START_MAG_CAL</code>（不是 241）。 举着机连续绕三个轴转，进度来自
+        <code>MAG_CAL_PROGRESS</code>， 结果来自 <code>MAG_CAL_REPORT</code> 的 fitness 与 cal_status。
       </div>
       <div class="dim">开始前会先发 42426 清掉上一轮残留报告，否则新校准会被旧报告瞬间判成完成。</div>
     {/if}
-    <div class="dim">下面那张图是本地面站按 roll/pitch 自己画的参考，不是飞控的判据。校准期间远离金属与大电流线缆，桨必须拆掉。</div>
+    <div class="dim">
+      下面那张图是本地面站按 roll/pitch 自己画的参考，不是飞控的判据。校准期间远离金属与大电流线缆，桨必须拆掉。
+    </div>
   </div>
 </div>
 

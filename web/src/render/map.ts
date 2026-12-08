@@ -553,8 +553,6 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-
-
   }
 
   /** 命中测试：返回 seq（1 起），0 = 没命中。读上一帧的屏幕缓存。 */
@@ -703,9 +701,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       for (let tx = tx0; tx <= tx1; tx++) {
         const dx = (tx * TILE_SIZE - left) * sc;
         const dy = (ty * TILE_SIZE - top) * sc;
-        const pri = Math.round(
-          (Math.hypot(dx + tileCss / 2 - midX, dy + tileCss / 2 - midY) / diagPx) * 100
-        );
+        const pri = Math.round((Math.hypot(dx + tileCss / 2 - midX, dy + tileCss / 2 - midY) / diagPx) * 100);
         const entry = cache.get(provider, tileZ, tx, ty, 'base', pri);
         if (entry === undefined && pf.length < 288) pf.push(tx, ty, pri);
         if (entry === undefined || entry.img === null) {
@@ -887,9 +883,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         const dLon = ((rtkGga.lon - rtkBase.lon) * Math.PI) / 180;
         const a =
           Math.sin(dLat / 2) ** 2 +
-          Math.cos((rtkBase.lat * Math.PI) / 180) *
-            Math.cos((rtkGga.lat * Math.PI) / 180) *
-            Math.sin(dLon / 2) ** 2;
+          Math.cos((rtkBase.lat * Math.PI) / 180) * Math.cos((rtkGga.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
         const d = 2 * R * Math.asin(Math.sqrt(a));
         parts.push(d < 1000 ? '相距 ' + d.toFixed(0) + ' m' : '相距 ' + (d / 1000).toFixed(1) + ' km');
       }

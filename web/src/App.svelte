@@ -33,10 +33,10 @@
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
-import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
+  import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
   import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
-import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
+  import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   import { setStreams } from './studio/streamFeed';
   import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
@@ -157,8 +157,6 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   }
   let linkOpen = $state(false);
 
-
-
   // ---- 结构化连接表单 ----
   //
   // 为什么做成表单而不是让用户手打 `serial:COM14:57600`：
@@ -248,13 +246,7 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   const phaseColor = $derived(
     ls.phase === 'connected' ? (ls.vehicle ? 'ok' : 'warn') : ls.phase === 'connecting' ? 'wait' : 'off'
   );
-  const phaseText = $derived(
-    ls.phase === 'connected'
-      ? ls.vehicle
-        ? '飞控在线'
-        : '无心跳'
-      : PHASE_LABEL[ls.phase]
-  );
+  const phaseText = $derived(ls.phase === 'connected' ? (ls.vehicle ? '飞控在线' : '无心跳') : PHASE_LABEL[ls.phase]);
   const linkTip = $derived(
     [
       '页面 ↔ gcsd：' + (LINK_LABEL[ui.link] ?? ui.link),
@@ -688,7 +680,6 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
 </script>
 
 <main class="app">
-
   <header class="bar">
     <span class="brand">rgcs</span>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
@@ -721,7 +712,12 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
     </span>
     {#if ui.datasource !== 'replay'}
       <span class="kv conn">
-        <button class="mini" class:on={linkOpen} title="连接 / 断开 / 切换数据源" onclick={() => (linkOpen = !linkOpen)}>
+        <button
+          class="mini"
+          class:on={linkOpen}
+          title="连接 / 断开 / 切换数据源"
+          onclick={() => (linkOpen = !linkOpen)}
+        >
           连接
         </button>
         {#if ls.phase === 'connected'}
@@ -757,8 +753,8 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
         <div class="lpsep">自动连接</div>
         <button class="mini wide" onclick={autoConnect}>自动连接</button>
         <div class="fnote">
-          按 Mission Planner 的顺序探测：TCP 5760 / 5763 / 5762 → 本机串口 115200 / 57600 →
-          UDP 14550。哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
+          按 Mission Planner 的顺序探测：TCP 5760 / 5763 / 5762 → 本机串口 115200 / 57600 → UDP
+          14550。哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
         </div>
 
         {#if linkCustom.length > 0}
@@ -845,8 +841,8 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
               </select>
             </label>
             <div class="fnote">
-              经典蓝牙（HC-05/06、数传电台蓝牙版）要先去系统蓝牙设置里配对，
-              配对成功后 Windows 会生成一个 COM 口，就出现在上面这个列表里。
+              经典蓝牙（HC-05/06、数传电台蓝牙版）要先去系统蓝牙设置里配对， 配对成功后 Windows 会生成一个 COM
+              口，就出现在上面这个列表里。
             </div>
           {:else if formKind === 'btle'}
             <label class="frow2">
@@ -865,8 +861,7 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
               </button>
             </div>
             <div class="fnote">
-              BLE 没有串口，走 GATT 透传（Nordic NUS / HM-10）。
-              不用先在系统里配对，直接用这里的名字连。
+              BLE 没有串口，走 GATT 透传（Nordic NUS / HM-10）。 不用先在系统里配对，直接用这里的名字连。
             </div>
           {:else if formKind === 'udpin'}
             <label class="frow2">
@@ -1215,7 +1210,6 @@ import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   .src.noheart {
     color: #f0b429;
   }
-
 
   .bar {
     display: flex;

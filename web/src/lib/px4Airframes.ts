@@ -75,7 +75,7 @@ export const PX4_AIRFRAMES: readonly Px4Airframe[] = [
   { id: 60001, name: 'Uuv Hippocampus' },
   { id: 60002, name: 'Uuv Bluerov2 Heavy' },
   { id: 70000, name: 'Atmos' },
-  { id: 70001, name: 'Atmos Dual' },
+  { id: 70001, name: 'Atmos Dual' }
 ];
 
 /** 按编号找一个机架名；找不到就返回编号本身 */

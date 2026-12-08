@@ -50,15 +50,8 @@
       "generator": {
         "kind": "multi_instance",
         "prefix": "COMPASS",
-        "suffixes": [
-          "OFS_X",
-          "OFS_Y",
-          "OFS_Z"
-        ],
-        "instances": [
-          2,
-          3
-        ]
+        "suffixes": ["OFS_X", "OFS_Y", "OFS_Z"],
+        "instances": [2, 3]
       }
     }
   ],

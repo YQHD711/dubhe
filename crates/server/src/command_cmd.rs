@@ -261,7 +261,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 42424 {
         let mask = params[0];
         if !(1.0..=7.0).contains(&mask) || mask.fract() != 0.0 {
-            return Err(format!("DO_START_MAG_CAL 的罗盘掩码必须在 1..7，收到 {mask}"));
+            return Err(format!(
+                "DO_START_MAG_CAL 的罗盘掩码必须在 1..7，收到 {mask}"
+            ));
         }
         if !near(params[1], 0.0) {
             return Err("DO_START_MAG_CAL 的 param2（重试次数）固定为 0".into());
@@ -273,7 +275,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             ));
         }
         if !near(params[3], 0.0) || !near(params[4], 0.0) {
-            return Err("DO_START_MAG_CAL 不支持延迟启动 / 自动重启（param4、param5 必须为 0）".into());
+            return Err(
+                "DO_START_MAG_CAL 不支持延迟启动 / 自动重启（param4、param5 必须为 0）".into(),
+            );
         }
     }
     if command == 246 {
@@ -415,7 +419,10 @@ mod tests {
         // PX4 空速
         assert!(parse(&json!({"command": 241, "param6": 2})).is_ok());
         // 全 0 = 取消正在进行的校准
-        assert!(parse(&json!({"command": 241})).is_ok(), "全 0 是取消校准，必须放行");
+        assert!(
+            parse(&json!({"command": 241})).is_ok(),
+            "全 0 是取消校准，必须放行"
+        );
     }
 
     #[test]
@@ -453,5 +460,4 @@ mod tests {
         assert!(parse(&json!({"command": 42429, "param1": 0})).is_err());
         assert!(parse(&json!({"command": 42429, "param1": 7})).is_err());
     }
-
 }

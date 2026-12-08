@@ -16,14 +16,7 @@
    * 因此写入前会要求勾选确认，页面上也有常驻警告。
    */
   import { onMount } from 'svelte';
-  import {
-    acquireParams,
-    getParamMeta,
-    getParamValue,
-    paramsState,
-    submitWrite,
-    writeStateOf
-  } from '../paramsFeed';
+  import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_AIRFRAME } from '../../lib/paramNames';
   // 机架编号表由 PX4 的 airframes 定义文件生成（SYS_AUTOSTART 没有枚举，只能静态表）
@@ -37,7 +30,6 @@
   let frameClass = $state<number | null>(null);
   let frameType = $state<number | null>(null);
   let autoStart = $state<number | null>(null);
-
 
   function setParam(name: string, value: number): void {
     if (!submitWrite(name, value)) {
@@ -77,16 +69,13 @@
   <div class="hdr">
     <b>机架</b>
     <span class="dim">
-      {px4
-        ? 'PX4：SYS_AUTOSTART 机架编号'
-        : 'ArduPilot：FRAME_CLASS（几轴）+ FRAME_TYPE（布局）'}
+      {px4 ? 'PX4：SYS_AUTOSTART 机架编号' : 'ArduPilot：FRAME_CLASS（几轴）+ FRAME_TYPE（布局）'}
     </span>
   </div>
 
   <div class="warn">
     <strong>改机架是重动作。</strong>
-    改完必须：重新做加速度计与罗盘校准 → 逐个确认电机编号与转向 → 再解锁检查。
-    电机接错或转向不对会在起飞瞬间翻车。
+    改完必须：重新做加速度计与罗盘校准 → 逐个确认电机编号与转向 → 再解锁检查。 电机接错或转向不对会在起飞瞬间翻车。
   </div>
 
   {#if paramsState.stage === 'idle' && frameClass === null && autoStart === null}
@@ -113,8 +102,7 @@
           </label>
           <div class="dim small">
             编号表由 PX4 固件的机架定义文件（<code>ROMFS/.../init.d/airframes/&lt;编号&gt;_&lt;名字&gt;</code>）生成，
-            共 {PX4_AIRFRAMES.length} 项 —— 参数元数据里 <code>SYS_AUTOSTART</code> 只有范围没有枚举，
-            所以下拉选项只能是这份静态表。
+            共 {PX4_AIRFRAMES.length} 项 —— 参数元数据里 <code>SYS_AUTOSTART</code> 只有范围没有枚举， 所以下拉选项只能是这份静态表。
             改了编号之后，若 SYS_AUTOCONFIG = 1，飞控下次上电会按新机架重写一批默认参数。
           </div>
           <label class="frow">

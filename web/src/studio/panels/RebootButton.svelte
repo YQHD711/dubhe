@@ -54,7 +54,7 @@
   title="MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN(246) param1=1"
   onclick={click}
 >
-  {armed ? "再点一次确认重启" : "重启飞控"}
+  {armed ? '再点一次确认重启' : '重启飞控'}
 </button>
 
 <style>

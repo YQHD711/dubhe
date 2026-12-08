@@ -34,9 +34,7 @@ use tracing::{debug, info, warn};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    #[error(
-        "无法解析端点 {0:?}（支持 tcp: / udpin: / udpout: / serial: / btle: / auto / file:）"
-    )]
+    #[error("无法解析端点 {0:?}（支持 tcp: / udpin: / udpout: / serial: / btle: / auto / file:）")]
     BadEndpoint(String),
     #[error("蓝牙错误: {0}")]
     Ble(String),
@@ -51,7 +49,10 @@ pub enum Endpoint {
     Tcp(SocketAddr),
     UdpIn(SocketAddr),
     UdpOut(SocketAddr),
-    Serial { port: String, baud: u32 },
+    Serial {
+        port: String,
+        baud: u32,
+    },
     /// BLE 透传：值是设备名或 BD 地址（见 `ble` 模块）
     Ble(String),
     /// 自动连接：按 Mission Planner 的顺序依次探测，找到第一个有 MAVLink 字节的就用
@@ -272,7 +273,6 @@ pub async fn replay_tlog(path: &std::path::Path) -> Result<Box<dyn Duplex>, Tran
 
     Ok(Box::new(client))
 }
-
 
 // ============================================================================
 // 自动连接（对标 Mission Planner 的 AutoConnect）

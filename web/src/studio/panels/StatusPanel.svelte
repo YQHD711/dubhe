@@ -161,18 +161,8 @@
           : '单节约 ' + perCell!.toFixed(2) + ' V（按 ' + CELL_COUNT + 'S 估）'
       ),
       cell('电流', fmt(curr, 1, ' A'), 'ok', '实时放电电流'),
-      cell(
-        '电池温度',
-        fmt(zeroIsMissing(read(v, F_BATT_TEMP)), 1, ' °C'),
-        'ok',
-        '来自 BATTERY_STATUS（不是飞控板温）'
-      ),
-      cell(
-        '单节最高',
-        fmt(zeroIsMissing(read(v, F_CELL_MAX)), 3, ' V'),
-        'ok',
-        'BATTERY_STATUS 里最高的一节'
-      ),
+      cell('电池温度', fmt(zeroIsMissing(read(v, F_BATT_TEMP)), 1, ' °C'), 'ok', '来自 BATTERY_STATUS（不是飞控板温）'),
+      cell('单节最高', fmt(zeroIsMissing(read(v, F_CELL_MAX)), 3, ' V'), 'ok', 'BATTERY_STATUS 里最高的一节'),
       cell(
         '单节最低',
         fmt(zeroIsMissing(read(v, F_CELL_MIN)), 3, ' V'),
@@ -284,12 +274,7 @@
       cell('温度', fmt(temp, 0, ' °C'), 'ok', '飞控板载传感器'),
       cell('遥控 RSSI', fmt(rssi, 0, '%'), rssi === null ? 'unknown' : rssi < 30 ? 'warn' : 'ok', '来自 RC 通道'),
       cell('气压', fmt(zeroIsMissing(read(v, F_PRESS)), 1, ' hPa'), 'ok', 'SCALED_PRESSURE.press_abs'),
-      cell(
-        '气压高度',
-        fmt(read(v, F_PRESS_ALT), 1, ' m'),
-        'ok',
-        '按国际标准大气换算，不是 EKF 高度'
-      )
+      cell('气压高度', fmt(read(v, F_PRESS_ALT), 1, ' m'), 'ok', '按国际标准大气换算，不是 EKF 高度')
     ];
 
     // ---- 飞控内部 ----
@@ -297,8 +282,7 @@
     const health = read(v, F_SENS_HEALTH);
     const present = read(v, F_SENS_PRESENT);
     const drop = read(v, F_DROP);
-    const errSum =
-      (read(v, F_ERR1) ?? 0) + (read(v, F_ERR2) ?? 0) + (read(v, F_ERR3) ?? 0) + (read(v, F_ERR4) ?? 0);
+    const errSum = (read(v, F_ERR1) ?? 0) + (read(v, F_ERR2) ?? 0) + (read(v, F_ERR3) ?? 0) + (read(v, F_ERR4) ?? 0);
     // 哪些传感器报了不健康：present 里有、health 里没有的那些位
     /**
      * 逐项健康判断，但**先自检飞控有没有按标准语义填这三个位掩码**。
@@ -312,13 +296,10 @@
      *   present ∩ health == 0 且 present != 0  → 认为该固件不提供逐项健康，只显示「未提供」；
      *   否则按标准语义列出异常项。
      */
-    const healthUsable =
-      health !== null && present !== null && present !== 0 && (health & present) !== 0;
+    const healthUsable = health !== null && present !== null && present !== 0 && (health & present) !== 0;
     const unhealthy = !healthUsable
       ? []
-      : SENSOR_BITS.filter(
-          (s) => (present & s.bit) !== 0 && (health & s.bit) === 0
-        ).map((s) => s.name);
+      : SENSOR_BITS.filter((s) => (present & s.bit) !== 0 && (health & s.bit) === 0).map((s) => s.name);
     const sysCells: Cell[] = [
       cell(
         'CPU 占用',

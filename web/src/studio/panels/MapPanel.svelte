@@ -569,9 +569,7 @@
       // 直接挂进已有的 1.5 秒轮询里，最坏也就延迟 1.5 秒，但一定不会漏。
       const rtcm = rtk.rtcm;
       map?.setRtkMarks(
-        rtcm?.base_lat != null && rtcm?.base_lon != null
-          ? { lat: rtcm.base_lat, lon: rtcm.base_lon }
-          : null,
+        rtcm?.base_lat != null && rtcm?.base_lon != null ? { lat: rtcm.base_lat, lon: rtcm.base_lon } : null,
         rtk.gga_lat != null && rtk.gga_lon != null
           ? { lat: rtk.gga_lat, lon: rtk.gga_lon, source: rtk.gga_source }
           : null
@@ -604,7 +602,6 @@
     // 而「地图中心」是 GGA 的来源之一——把北京当成上报位置比不报更糟。
     // 中心为空时 mapView.ready 保持 false，RTK 面板就不会推这个值。
     if (saved !== null) noteMapCenter(saved.lat, saved.lon, m.zoom);
-
 
     m.onAddWaypoint = (lat: number, lon: number) => {
       addWaypoint(lat, lon, missionState.selected);
@@ -663,7 +660,6 @@
   $effect(() => {
     map?.setEditEnabled(edit && snap.available);
   });
-
 
   /**
    * RTK 标记：基准站（来自 RTCM 1005）与当前上报的 GGA 位置。
@@ -836,9 +832,7 @@
     clearOpen = false;
     clearWord = '';
     cacheNote =
-      res.removed > 0
-        ? '已移走 ' + res.removed + ' 张（' + size + '），可在 data/tiles/.trash 找回'
-        : '本来就是空的';
+      res.removed > 0 ? '已移走 ' + res.removed + ' 张（' + size + '），可在 data/tiles/.trash 找回' : '本来就是空的';
     await refreshTileStats();
     window.setTimeout(() => (cacheNote = ''), 6000);
   }
@@ -872,7 +866,7 @@
             ' ' +
             s.tiles +
             ' 张 · ' +
-            s.levels.map((l) => (l.z < 0 ? 'z?' : 'z' + l.z) + ':' + l.tiles).join(' '),
+            s.levels.map((l) => (l.z < 0 ? 'z?' : 'z' + l.z) + ':' + l.tiles).join(' ')
         )
       )
       .join('\n')
@@ -911,8 +905,7 @@
         <div class="cptitle">清空瓦片缓存</div>
         <div class="cpwarn">
           将移走 <b>{tileStats.total}</b> 张 / <b>{formatBytes(tileStats.bytes)}</b>。
-          这些瓦片是按你浏览过的区域一张张下载的，重新攒回来要重新浏览一遍——
-          现场没网时等于那几片地看不了了。
+          这些瓦片是按你浏览过的区域一张张下载的，重新攒回来要重新浏览一遍—— 现场没网时等于那几片地看不了了。
         </div>
         <div class="cprow">
           <span>输入 <code>{CLEAR_WORD}</code> 确认</span>

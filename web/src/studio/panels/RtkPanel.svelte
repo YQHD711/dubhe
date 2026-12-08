@@ -68,9 +68,7 @@
       }
       const v = parsed;
       return {
-        mode: (['ntrip', 'serial', 'udp-host', 'udp-client', 'tcp-client'] as const).includes(
-          v.mode as RtkMode
-        )
+        mode: (['ntrip', 'serial', 'udp-host', 'udp-client', 'tcp-client'] as const).includes(v.mode as RtkMode)
           ? (v.mode as RtkMode)
           : def.mode,
         serialPort: typeof v.serialPort === 'string' ? v.serialPort : def.serialPort,
@@ -219,9 +217,7 @@
     none: '无定位'
   };
   const fixText = $derived(FIX_TEXT[rtk.gps?.fix ?? 'none'] ?? '—');
-  const fixTone = $derived(
-    rtk.gps?.fix === 'fixed' ? 'ok' : rtk.gps?.fix === 'float' ? 'warn' : 'off'
-  );
+  const fixTone = $derived(rtk.gps?.fix === 'fixed' ? 'ok' : rtk.gps?.fix === 'float' ? 'warn' : 'off');
 
   function fmtBps(n: number): string {
     if (n <= 0) return '—';
@@ -234,8 +230,17 @@
 <div class="rtk">
   <div class="head">
     <span class="title">RTK 差分（NTRIP）</span>
-    <span class="st" data-tone={streaming ? 'ok' : rtk.state === 'error' ? 'bad' : rtk.state === 'connecting' ? 'wait' : 'off'}>
-      {rtk.state === 'idle' ? '未连接' : rtk.state === 'connecting' ? '连接中…' : rtk.state === 'streaming' ? '接收中' : '错误'}
+    <span
+      class="st"
+      data-tone={streaming ? 'ok' : rtk.state === 'error' ? 'bad' : rtk.state === 'connecting' ? 'wait' : 'off'}
+    >
+      {rtk.state === 'idle'
+        ? '未连接'
+        : rtk.state === 'connecting'
+          ? '连接中…'
+          : rtk.state === 'streaming'
+            ? '接收中'
+            : '错误'}
     </span>
   </div>
 
@@ -284,7 +289,7 @@
     <div class="cell">
       <span class="k">GGA 来源</span>
       <span class="v" data-tone={rtk.gga_source === 'vehicle' ? 'ok' : rtk.gga_source === 'none' ? 'off' : 'warn'}>
-        {({ vehicle: '飞控定位', manual: '手填坐标', ip: '外网 IP（城市级）', none: '未上报' })[rtk.gga_source] ?? '—'}
+        {{ vehicle: '飞控定位', manual: '手填坐标', ip: '外网 IP（城市级）', none: '未上报' }[rtk.gga_source] ?? '—'}
       </span>
     </div>
     <div class="cell">
@@ -299,7 +304,10 @@
     <div class="consts">
       {#each rtk.rtcm.constellations as c (c.key)}
         <span class="cdot" data-on={c.age_s !== null && c.age_s < 30}></span>
-        <span class="cname">{({ gps: 'GPS', glonass: '格洛纳斯', galileo: '伽利略', sbas: 'SBAS', qzss: 'QZSS', beidou: '北斗' })[c.key] ?? c.key}</span>
+        <span class="cname">
+          {{ gps: 'GPS', glonass: '格洛纳斯', galileo: '伽利略', sbas: 'SBAS', qzss: 'QZSS', beidou: '北斗' }[c.key] ??
+            c.key}
+        </span>
         <span class="cage">{c.age_s === null ? '—' : c.age_s.toFixed(1) + 's'}</span>
       {/each}
       <span class="cdot" data-on={rtk.rtcm.base_age_s !== null && rtk.rtcm.base_age_s < 60}></span>
@@ -333,22 +341,19 @@
     <div class="src">已注入飞控 <code>{(rtk.rtcm.sent_bytes / 1024).toFixed(1)} KB</code></div>
     <div class="btns">
       {#if rtk.rtcm.base_lat !== null && rtk.rtcm.base_lon !== null}
-        <button
-          class="btn"
-          onclick={() => requestMapFocus(rtk.rtcm!.base_lat!, rtk.rtcm!.base_lon!, 15)
-          }>在地图上看基准站</button>
+        <button class="btn" onclick={() => requestMapFocus(rtk.rtcm!.base_lat!, rtk.rtcm!.base_lon!, 15)}>
+          在地图上看基准站
+        </button>
       {/if}
       {#if rtk.gga_lat !== null && rtk.gga_lon !== null}
-        <button class="btn" onclick={() => requestMapFocus(rtk.gga_lat!, rtk.gga_lon!, 16)}>
-          在地图上看 GGA 点
-        </button>
+        <button class="btn" onclick={() => requestMapFocus(rtk.gga_lat!, rtk.gga_lon!, 16)}> 在地图上看 GGA 点 </button>
       {/if}
     </div>
   {/if}
   <div class="hint">
     注入走 MAVLink <code>GPS_RTCM_DATA</code>（标准）；ArduPilot 另有
-    <code>GPS_INJECT_DATA</code> 可透传任意字节，目标由 <code>GPS_INJECT_TO</code> 决定。
-    差分生效后飞控的 <code>fix_type</code> 会从 3 跳到 5（浮点）或 6（固定）。
+    <code>GPS_INJECT_DATA</code> 可透传任意字节，目标由 <code>GPS_INJECT_TO</code> 决定。 差分生效后飞控的
+    <code>fix_type</code> 会从 3 跳到 5（浮点）或 6（固定）。
   </div>
 
   <div class="sep">数据源</div>
@@ -363,10 +368,12 @@
     </label>
 
     {#if form.mode === 'serial'}
-      <label><span>串口</span>
+      <label>
+        <span>串口</span>
         <input bind:value={form.serialPort} placeholder="COM14" autocomplete="off" />
       </label>
-      <label><span>波特率</span>
+      <label>
+        <span>波特率</span>
         <select bind:value={form.baud}>
           {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600] as b (b)}
             <option value={b}>{b}</option>
@@ -375,41 +382,52 @@
       </label>
       <div class="hint">串口直连 RTK 接收机的输出口（通常 57600 或 115200）。</div>
     {:else if form.mode === 'udp-host'}
-      <label><span>本地端口</span>
+      <label>
+        <span>本地端口</span>
         <input type="number" bind:value={form.port} />
       </label>
       <div class="hint">在本机这个端口上等待数据（通常是另一台设备/手机 App 发过来）。</div>
     {:else if form.mode === 'udp-client'}
-      <label><span>远端主机</span>
+      <label>
+        <span>远端主机</span>
         <input bind:value={form.host} placeholder="192.168.1.10" autocomplete="off" />
       </label>
-      <label><span>远端端口</span>
+      <label>
+        <span>远端端口</span>
         <input type="number" bind:value={form.port} />
       </label>
     {:else if form.mode === 'tcp-client'}
-      <label><span>远端主机</span>
+      <label>
+        <span>远端主机</span>
         <input bind:value={form.host} placeholder="192.168.1.10" autocomplete="off" />
       </label>
-      <label><span>远端端口</span>
+      <label>
+        <span>远端端口</span>
         <input type="number" bind:value={form.port} />
       </label>
     {:else}
-      <label><span>服务器</span>
+      <label>
+        <span>服务器</span>
         <input bind:value={form.host} placeholder="rtk.example.com" autocomplete="off" />
       </label>
-      <label><span>端口</span>
+      <label>
+        <span>端口</span>
         <input type="number" bind:value={form.port} />
       </label>
-      <label><span>挂载点</span>
+      <label>
+        <span>挂载点</span>
         <input bind:value={form.mount} placeholder="RTCM32_GGB" autocomplete="off" />
       </label>
-      <label><span>账号</span>
+      <label>
+        <span>账号</span>
         <input bind:value={form.user} autocomplete="off" />
       </label>
-      <label><span>密码</span>
+      <label>
+        <span>密码</span>
         <input type="password" bind:value={form.pass} autocomplete="off" />
       </label>
-      <label><span>GGA 来源</span>
+      <label>
+        <span>GGA 来源</span>
         <select bind:value={form.ggaMode}>
           <option value="auto">自动（飞控→手填→地图→IP）</option>
           <option value="vehicle">飞控定位</option>
@@ -420,20 +438,38 @@
         </select>
       </label>
       {#if form.ggaMode === 'manual'}
-        <label><span>纬度</span>
-          <input type="number" step="0.000001" value={form.ggaLat} oninput={(e) => (form.ggaLat = Number((e.currentTarget as HTMLInputElement).value))} />
+        <label>
+          <span>纬度</span>
+          <input
+            type="number"
+            step="0.000001"
+            value={form.ggaLat}
+            oninput={(e) => (form.ggaLat = Number((e.currentTarget as HTMLInputElement).value))}
+          />
         </label>
-        <label><span>经度</span>
-          <input type="number" step="0.000001" value={form.ggaLon} oninput={(e) => (form.ggaLon = Number((e.currentTarget as HTMLInputElement).value))} />
+        <label>
+          <span>经度</span>
+          <input
+            type="number"
+            step="0.000001"
+            value={form.ggaLon}
+            oninput={(e) => (form.ggaLon = Number((e.currentTarget as HTMLInputElement).value))}
+          />
         </label>
-        <label><span>海拔 m</span>
-          <input type="number" value={form.ggaAlt} oninput={(e) => (form.ggaAlt = Number((e.currentTarget as HTMLInputElement).value))} />
+        <label>
+          <span>海拔 m</span>
+          <input
+            type="number"
+            value={form.ggaAlt}
+            oninput={(e) => (form.ggaAlt = Number((e.currentTarget as HTMLInputElement).value))}
+          />
         </label>
       {/if}
       {#if form.ggaMode === 'map-center'}
         <div class="hint">
-          跟随地图中心：拖动地图即更新上报位置。
-          当前 <code>{mapView.ready ? mapView.centerLat.toFixed(5) + ', ' + mapView.centerLon.toFixed(5) : '地图还没就绪'}</code>
+          跟随地图中心：拖动地图即更新上报位置。 当前 <code>
+            {mapView.ready ? mapView.centerLat.toFixed(5) + ', ' + mapView.centerLon.toFixed(5) : '地图还没就绪'}
+          </code>
         </div>
       {:else if form.ggaMode === 'map-picked'}
         <div class="hint">
@@ -451,20 +487,19 @@
     {#if streaming || rtk.state === 'connecting'}
       <button class="btn danger" disabled={busy} onclick={disconnect}>断开</button>
     {:else}
-      <button class="btn" disabled={busy || !canConnect} onclick={connect}>
-        连接
-      </button>
+      <button class="btn" disabled={busy || !canConnect} onclick={connect}> 连接 </button>
     {/if}
     {#if rtk.note !== ''}<span class="note">{rtk.note}</span>{/if}
   </div>
 
   {#if isPx4Now()}
     <div class="hint px4">
-      当前是 PX4：PX4 用 <code>GPS_RTCM_DATA</code> 接收差分，链路与上面一致；
-      但 <code>GPS_INJECT_TO</code> 是 ArduPilot 的参数，PX4 上不存在。
+      当前是 PX4：PX4 用 <code>GPS_RTCM_DATA</code> 接收差分，链路与上面一致； 但 <code>GPS_INJECT_TO</code> 是 ArduPilot
+      的参数，PX4 上不存在。
     </div>
   {/if}
 </div>
+
 <style>
   .rtk {
     display: flex;
@@ -491,15 +526,28 @@
     border-radius: 999px;
     font-size: 10px;
   }
-  .st[data-tone='ok'] { color: #35d07f; border-color: #1f6b43; }
-  .st[data-tone='wait'] { color: #4aa3ff; border-color: #1f4a6b; }
-  .st[data-tone='bad'] { color: #ff6b6b; border-color: #6b2128; }
-  .st[data-tone='off'] { color: #7b8fa1; }
+  .st[data-tone='ok'] {
+    color: #35d07f;
+    border-color: #1f6b43;
+  }
+  .st[data-tone='wait'] {
+    color: #4aa3ff;
+    border-color: #1f4a6b;
+  }
+  .st[data-tone='bad'] {
+    color: #ff6b6b;
+    border-color: #6b2128;
+  }
+  .st[data-tone='off'] {
+    color: #7b8fa1;
+  }
   .src {
     font-size: 10px;
     color: #6c8399;
   }
-  .src code { color: #9ab8d4; }
+  .src code {
+    color: #9ab8d4;
+  }
   .err {
     font-size: 10px;
     line-height: 1.5;
@@ -523,19 +571,37 @@
     border: 1px solid #1b2a36;
     border-radius: 3px;
   }
-  .k { font-size: 9px; color: #5d7486; }
-  .v { font-size: 12px; color: #cfe3f5; }
-  .v[data-tone='ok'] { color: #35d07f; }
-  .v[data-tone='warn'] { color: #f0b429; }
-  .v[data-tone='off'] { color: #7b8fa1; }
-  .v.bad { color: #ff6b6b; }
+  .k {
+    font-size: 9px;
+    color: #5d7486;
+  }
+  .v {
+    font-size: 12px;
+    color: #cfe3f5;
+  }
+  .v[data-tone='ok'] {
+    color: #35d07f;
+  }
+  .v[data-tone='warn'] {
+    color: #f0b429;
+  }
+  .v[data-tone='off'] {
+    color: #7b8fa1;
+  }
+  .v.bad {
+    color: #ff6b6b;
+  }
   .hint {
     font-size: 10px;
     line-height: 1.6;
     color: #6c8399;
   }
-  .hint code { color: #9ab8d4; }
-  .hint.px4 { color: #7f8f9d; }
+  .hint code {
+    color: #9ab8d4;
+  }
+  .hint.px4 {
+    color: #7f8f9d;
+  }
   .sep {
     margin-top: 4px;
     padding-top: 5px;
@@ -554,7 +620,10 @@
     align-items: center;
     gap: 6px;
   }
-  .form label > span { font-size: 10px; color: #5d7486; }
+  .form label > span {
+    font-size: 10px;
+    color: #5d7486;
+  }
   .form input:not([type='checkbox']) {
     font: inherit;
     font-size: 11px;
@@ -568,7 +637,9 @@
     grid-template-columns: auto 1fr;
     align-items: center;
   }
-  .form label.chk span { color: #8aa4bb; }
+  .form label.chk span {
+    color: #8aa4bb;
+  }
   .consts {
     display: flex;
     flex-wrap: wrap;
@@ -583,9 +654,17 @@
     background: #7a2f38;
     border: 1px solid #4a2128;
   }
-  .cdot[data-on='true'] { background: #35d07f; border-color: #1f6b43; }
-  .cname { color: #8aa4bb; }
-  .cage { color: #5d7486; margin-right: 8px; }
+  .cdot[data-on='true'] {
+    background: #35d07f;
+    border-color: #1f6b43;
+  }
+  .cname {
+    color: #8aa4bb;
+  }
+  .cage {
+    color: #5d7486;
+    margin-right: 8px;
+  }
   .msgs {
     display: flex;
     flex-wrap: wrap;
@@ -601,9 +680,16 @@
     border: 1px solid #1b2a36;
     border-radius: 3px;
   }
-  .msg i { color: #5d7486; font-style: normal; }
-  .msg.stale { opacity: 0.45; }
-  .dim { color: #5d7486; }
+  .msg i {
+    color: #5d7486;
+    font-style: normal;
+  }
+  .msg.stale {
+    opacity: 0.45;
+  }
+  .dim {
+    color: #5d7486;
+  }
   .dist {
     margin-left: 6px;
     color: #8ee9b0;
@@ -625,8 +711,20 @@
     border-radius: 3px;
     cursor: pointer;
   }
-  .btn:hover:not(:disabled) { background: #1d2c3a; }
-  .btn:disabled { color: #5a6a76; cursor: not-allowed; }
-  .btn.danger { color: #ffc9c9; background: #1d1013; border-color: #4a2128; }
-  .note { font-size: 10px; color: #8ee9b0; }
+  .btn:hover:not(:disabled) {
+    background: #1d2c3a;
+  }
+  .btn:disabled {
+    color: #5a6a76;
+    cursor: not-allowed;
+  }
+  .btn.danger {
+    color: #ffc9c9;
+    background: #1d1013;
+    border-color: #4a2128;
+  }
+  .note {
+    font-size: 10px;
+    color: #8ee9b0;
+  }
 </style>

@@ -49,10 +49,7 @@ pub fn parse(v: &serde_json::Value) -> Result<ActuatorTest, String> {
             timeout_s: 0.0,
         });
     }
-    let value = v
-        .get("value")
-        .and_then(|x| x.as_f64())
-        .ok_or("缺 value")? as f32;
+    let value = v.get("value").and_then(|x| x.as_f64()).ok_or("缺 value")? as f32;
     if !value.is_finite() || !(-2000.0..=2000.0).contains(&value) {
         return Err(format!("value 必须是 -2000..2000 的有限数，收到 {value}"));
     }
