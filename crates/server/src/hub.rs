@@ -113,6 +113,14 @@ struct Channels {
     link_cancel: Option<tokio::sync::watch::Sender<bool>>,
 }
 
+/// HEARTBEAT 里学到的链路身份（`status` 帧要带出去）。
+#[derive(Default, Clone)]
+struct LinkIdentity {
+    mavlink_version: u8,
+    sysid: u8,
+    compid: u8,
+}
+
 pub struct Hub {
     state: Mutex<Aggregator>,
     frames: broadcast::Sender<Arc<Bytes>>,
@@ -143,6 +151,8 @@ pub struct Hub {
     no_subscriber_logged: std::sync::atomic::AtomicBool,
     /// 链路阶段（idle / connecting / connected / disconnected）。
     link_state: std::sync::Mutex<LinkState>,
+    /// 链路身份（MAVLink 版本 / sysid / compid）。心跳学到之前全是 0。
+    identity: std::sync::Mutex<LinkIdentity>,
     /// 最近一次 HEARTBEAT 的时刻。None = 这条链路上还一条心跳都没收到。
     last_hb: std::sync::Mutex<Option<Instant>>,
     /// 因队列满被丢掉的 RTCM 字节数
@@ -173,6 +183,7 @@ impl Hub {
             clients: AtomicU64::new(0),
             no_subscriber_logged: std::sync::atomic::AtomicBool::new(false),
             link_state: std::sync::Mutex::new(LinkState::default()),
+            identity: std::sync::Mutex::new(LinkIdentity::default()),
             last_hb: std::sync::Mutex::new(None),
             rtcm_dropped: AtomicU64::new(0),
         })
@@ -267,10 +278,19 @@ impl Hub {
                 "connecting" => "connecting",
                 _ => "disconnected",
             };
+            let id = self
+                .identity
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             self.broadcast_control(
                 crate::frames::Frame::Status {
                     link: legacy,
                     endpoint: endpoint.to_string(),
+                    mavlink_version: id.mavlink_version,
+                    sysid: id.sysid,
+                    compid: id.compid,
+                    mode: None,
                 }
                 .to_text(),
             );
@@ -285,6 +305,14 @@ impl Hub {
             st.error = msg.to_string();
         }
         self.broadcast_control(self.link_status_json().to_string());
+    }
+
+    /// 记录链路身份（由 gcsd 收到 HEARTBEAT 时调用）。
+    pub fn set_link_identity(&self, mavlink_version: u8, sysid: u8, compid: u8) {
+        let mut id = self.identity.lock().unwrap_or_else(|e| e.into_inner());
+        id.mavlink_version = mavlink_version;
+        id.sysid = sysid;
+        id.compid = compid;
     }
 
     /// 收到一条 HEARTBEAT。

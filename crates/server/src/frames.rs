@@ -49,10 +49,21 @@ pub enum Frame {
 
     /// 老链路状态帧（proto/frames.md §2.1）。前端判定 live / replay 读的是它，
     /// 新增的 `link.status` 是叠加而不是替换。
+    ///
+    /// `mavlink_version` / `sysid` / `compid` 从 HEARTBEAT 学到：**没收到心跳时是 0**
+    /// （0 是 MAVLink 里不存在的 sysid，`decode.ts` 的 interface 因此不能把它们当"一定有"；
+    /// 但也不能不发——前端 interface 声明了它们，不发就是类型撒谎，这条是
+    /// `scripts/check-frame-fields.mjs` 检出来的）。
     #[serde(rename = "status")]
     Status {
         link: &'static str,
         endpoint: String,
+        mavlink_version: u8,
+        sysid: u8,
+        compid: u8,
+        /// §3 field 43 mode_name 的字符串落点；契约里可选，缺失就不显示
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
 
     /// 界面「连接状态」的唯一真值。`vehicle` 是派生量（3 秒内有心跳），
@@ -118,6 +129,10 @@ mod tests {
                 Frame::Status {
                     link: "connected",
                     endpoint: "tcp:127.0.0.1:5760".into(),
+                    mavlink_version: 2,
+                    sysid: 1,
+                    compid: 1,
+                    mode: None,
                 },
                 "status",
             ),

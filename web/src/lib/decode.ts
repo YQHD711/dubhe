@@ -224,6 +224,12 @@ export interface StatustextFrame {
 }
 
 /** §2.1 error */
+/** 连接刚打开、还没鉴权时服务端先发这一条。 */
+export interface AuthRequiredFrame {
+  type: 'auth_required';
+  proto: number;
+}
+
 export interface ErrorFrame {
   type: 'error';
   code: string;
@@ -575,6 +581,24 @@ export interface LinkDisconnectedFrame {
   type: 'link.disconnected';
 }
 
+/** 已接受切换请求，正在切；结果随后体现在 link.status 上。 */
+export interface LinkSwitchingFrame {
+  type: 'link.switching';
+  endpoint: string;
+}
+
+/**
+ * 链路命令被拒。code 取 bad_request / bad_endpoint / busy / not_switchable。
+ *
+ * 与 `ErrorFrame` 分开：那个是"连接级"错误（鉴权），这个是"这条链路命令"的错误，
+ * 界面上应该显示在连接面板旁边而不是当成全局错误弹窗。
+ */
+export interface LinkErrorFrame {
+  type: 'link.error';
+  code: string;
+  message: string;
+}
+
 /** BLE 扫描结果。 */
 export interface BtDevicesFrame {
   type: 'bt.devices';
@@ -802,6 +826,9 @@ export type ControlFrame =
   | ManualErrorFrame
   | LinkStatusFrame
   | LinkDisconnectedFrame
+  | LinkSwitchingFrame
+  | LinkErrorFrame
+  | AuthRequiredFrame
   | BtDevicesFrame
   | BtErrorFrame
   | RtkStatusFrame

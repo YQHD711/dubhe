@@ -47,7 +47,7 @@ Step '7/9 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm
 Step '8/9 check-dsl-types' $root { node scripts/check-dsl-types.mjs } 3
 # 契约文档声称的帧类型 vs 代码里实际处理的字符串。
 # 上一轮核的是数字（容量/超时），这一轮核帧名——两者都是"文档说了但代码没有"的重灾区。
-Step '9/9 check-proto-types' $root { node scripts/check-proto-types.mjs } 4
+Step '9/9 check-proto-types + check-frame-fields' $root { node scripts/check-proto-types.mjs; if ($LASTEXITCODE -eq 0) { node scripts/check-frame-fields.mjs } } 4
 
 Write-Host ''
 if ($fail.Count -eq 0) {

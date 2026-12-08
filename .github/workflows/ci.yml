@@ -32,6 +32,13 @@ jobs:
         run: cargo test --workspace
       - name: build
         run: cargo build --workspace --release
+      # 契约检查：文档/前端/后端三方一致性。以前只在 pre-commit 里跑，
+      # 所以「本地门禁与 CI 完全对齐」这句话本身不成立（CI 少这三项）。
+      - name: contract checks
+        run: |
+          node scripts/check-dsl-types.mjs
+          node scripts/check-proto-types.mjs
+          node scripts/check-frame-fields.mjs
 
   # Linux aarch64（Jetson Orin）交叉编译：用 zigbuild，不需要 Docker
   linux-arm64:

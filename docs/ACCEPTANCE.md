@@ -180,7 +180,8 @@ gcsd 从发 REQUEST_LIST 到收齐:  808 ms
 | 本地门禁与 CI 完全对齐 | 9 项全过 | `powershell -File scripts/pre-commit.ps1` |
 
 9 项 = cargo fmt --check / clippy -D warnings / cargo test / pnpm test（前端单测）/
-pnpm format:check / pnpm lint / pnpm check+build / check-dsl-types / check-proto-types。
+pnpm format:check / pnpm lint / pnpm check+build / check-dsl-types /
+check-proto-types + check-frame-fields（帧名 + 已类型化帧的字段）。
 
 > 2026-12 复核：此前这份表写的是「6 项」，而脚本早就是 8 项；实际跑一遍发现
 > `clippy -D warnings` 是**红的**（21 条 warning：transport 2 / server 15 / gcsd 4）。

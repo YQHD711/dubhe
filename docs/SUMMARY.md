@@ -102,6 +102,7 @@
 7 pnpm check + build
 8 check-dsl-types      参数名/类型 vs pdef
 9 check-proto-types    帧类型/错误码 vs 代码
+  └ check-frame-fields 已类型化帧的字段 vs decode.ts interface
 ```
 
 后两项是**文档与代码的一致性检查**——它们防的是「JSON/Markdown 都合法、build 也过，但说的是假的」。

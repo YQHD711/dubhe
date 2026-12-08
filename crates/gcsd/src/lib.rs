@@ -1022,6 +1022,15 @@ async fn pump(
                             // 心跳年龄是界面上「飞控到底在不在」的唯一真值：
                             // 链路 connected 只说明字节流通了，串口对端可以是个哑巴。
                             hub.note_heartbeat();
+                            // status 帧要带链路身份（旧前端读它判定 live/replay）。
+                            hub.set_link_identity(
+                                match f.version {
+                                    mav_core::MavlinkVersion::V1 => 1,
+                                    mav_core::MavlinkVersion::V2 => 2,
+                                },
+                                f.header.system_id as u8,
+                                f.header.component_id,
+                            );
                         }
                         // ---- 飞控身份（vehicle.info）----
                         // 心跳带 autopilot / mavtype：版本号怎么解、固件叫什么名字，
