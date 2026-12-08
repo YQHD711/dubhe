@@ -1223,6 +1223,29 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11px;
   }
+  /*
+    下拉必须**左对齐**：值列本身是右对齐（数字列的习惯），但 .c-val 的
+    text-align: right 会被 select 继承，连带把展开的选项列表也右对齐——
+    选项一多就成了参差不齐的一堆右括号，读起来比英文还累。
+  */
+  select.c-val.edit {
+    text-align: left;
+    cursor: pointer;
+    padding-right: 2px;
+    /*
+      值列只有 90px，而「5 · 使用外部航向传感器（4.1+ 已弃用，见 EK3_SRCn_YAW）」
+      这类选项很长。Chrome 的下拉弹层宽度跟 select 走，不给最小宽度就会被截成
+      「5 · 使用外部…」。编辑态允许它压住右边的单位列几秒——比截断更有用。
+    */
+    min-width: 200px;
+    position: relative;
+    z-index: 5;
+  }
+  select.c-val.edit option {
+    text-align: left;
+    background: #0a1218;
+    color: #cfe3f5;
+  }
   .wline {
     padding: 3px 8px;
     font-size: 11px;

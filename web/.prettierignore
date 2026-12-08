@@ -3,3 +3,7 @@ dist
 node_modules
 # 锁文件由 pnpm 生成，格式化只会制造无意义的 diff
 pnpm-lock.yaml
+# 翻译数据的构建产物：由 scripts/build-i18n.mjs 从 data/i18n/zh/*.json 生成。
+# 让 prettier 也参与格式化会形成"生成 → 格式化 → 再生成"的来回拉锯，
+# 每次改翻译都产生一次无关 diff。翻译数据本身在 JSON 里审。
+src/lib/i18n/zh.generated.ts
