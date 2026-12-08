@@ -745,12 +745,26 @@ RESULT: 全部通过，可以提交
 > 教训：**「门禁全绿」必须是一次真实执行的输出，不能是上一次的结论**。
 > 这次四处红都不是新引入的——它们红了很久，只是没人跑那四步。
 
-## 仍未做（按价值排序，留待下轮）
+## 收尾这一轮的清单（同日下半场）
 
-| 项 | 为什么值得做 | 风险 |
+| 项 | 状态 | 交付 |
 |---|---|---|
-| 协议类型化（`json!` 179 处 → `#[derive(Serialize)] enum` + `ts-rs` 导出） | 现在 50+ 种控制帧靠宏拼 + 前端手写 interface + 两个 grep 脚本兜底；Rust 的类型系统一次都没参与 | 中：要逐帧改，但有 `check-proto-types` 兜底 |
-| 拆 `pump()`（662 行）与 `client_loop()`（734 行） | 两个 god function 是「校准状态机被推到前端」的根因：在 700 行函数里加一条状态机太贵 | 中高：async select! 分支重排，需逐条链路实测 |
-| hub 的 13 个 `Mutex<Option<Sender>>` 收敛成 `Channels` | 现在 28 处 `lock().expect("... poisoned")`，是一类可以不存在的 panic 点 | 低-中：纯机械，但影响面广 |
-| ~~`mcap-info.py` → `gcsd --example mcap_info`~~ | **已完成**：Rust 侧本来就有 `mcap::MessageStream`（replay.rs），为读一眼文件多装一条 `pip install` 是纯重复 | — |
-| criterion 基准取代手抄数字 | 427 MB/s、463 ms 这些结论现在只活在人手抄进 markdown 的数里 | 低 |
+| `mcap-info.py` → Rust | **完成** | `cargo run -p gcsd --example mcap_info -- <file.mcap> [--n 5] [--json]`；`--json` 字段与旧 Python 版一致；`scripts/mcap-info.py` 已删 |
+| criterion 基准 | **完成** | `benches/frame.rs`（帧编码 / dirty 扫描 / 参数搜索）。release 实测 317 ns / 764 ps，参数搜索 `rll` 567 µs、`ATC_RAT` 11.3 µs、`batt` 257 µs，已写进 ACCEPTANCE |
+| hub 通道收敛 | **完成** | 9 个 `Mutex<Option<Sender>>` → 一个 `Channels`；28 处 `expect("... poisoned")` 清零（含 link_state / last_hb / replay / vehicle_info 的 9 处）；新增 `clear_link_channels()` 供 pump 退出时整体清空 |
+| 协议类型化 | **完成第一批** | `server/src/frames.rs`：`#[serde(tag = "type")]` 的 `Frame` 枚举覆盖 8 种连接/错误帧 + 3 个契约测试；其余 43 种按文件头的形状逐个迁 |
+| 字段级契约检查 | **完成（新增能力）** | `scripts/check-frame-fields.mjs`：拿 `frames.rs` 的类型定义当事实来源，与 `decode.ts` 逐字段比对。**首次运行抓出两处真缺陷**：① `status` 帧的 mavlink_version / sysid / compid 前端声明了而后端从不发（已补实现）；② auth_required / link.switching / link.error 三帧前端根本没有 interface（已补） |
+| CI 真正对齐 | **完成** | CI 补 `check-dsl-types` / `check-proto-types` / `check-frame-fields`——此前这三条只在 pre-commit 里跑，「与 CI 完全对齐」这句话本身不成立 |
+
+## 仍未做：拆两个 god function（需要一次能端到端验证的窗口）
+
+| 位置 | 现状 | 拆法 |
+|---|---|---|
+| `gcsd/src/lib.rs` `pump()` | **662 行**，一个 `select!` 里塞了参数状态机 / 通用命令 / 手动控制 / RTCM / 执行器 / GUIDED / 心跳 / 重连 | 先抽 `struct LinkCtx`（session / param_svc / commander / 各 sender / hold 状态），再把 8 个 `select!` 分支各自变成 `async fn handle_xxx(&mut LinkCtx, ...)`。分支之间没有共享可变状态，只有 ctx |
+| `server/src/lib.rs` `client_loop()` | **734 行**，所有 WS 控制帧内联在 match 里 | 先抽 `struct ClientCtx`（socket / authed / hub / params），再把每个 `"xxx" =>` 分支变成 `async fn on_xxx(&mut ClientCtx, &Value) -> Flow`。有了 `Frame` 类型之后这一步才划算——分派可以按类型而不是字符串 |
+
+**为什么这一轮不做**：这两个函数是「链路上的每条消息」与「每个 WS 控制帧」的唯一入口，
+而手上唯一的端到端手段 `regression.mjs` / `ui-smoke.mjs` 都要 SITL。
+在没有 SITL 的机器上改 1300 行 async 分派，只能得到「它编译过了」——比不拆更危险。
+拆之前先把 `transport-e2e.mjs`（自起 gcsd，不需要 SITL）扩成覆盖四条链路命令，
+让拆分有一张回归网。
