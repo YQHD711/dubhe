@@ -511,4 +511,23 @@
   .val.unknown {
     color: #5d7486;
   }
+  /* ---- 窄屏（横屏手机）----
+     414 px 宽的面板里，11rem 的列只能排一列，每块之间 6 px 空隙 + 1.6 行高
+     一屏就只剩三行。压到 8.5rem 两列、行高 1.35，能多看一半。 */
+  @media (max-width: 1100px), (max-height: 700px) {
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+      gap: 4px;
+    }
+    .blk {
+      padding: 4px 6px;
+    }
+    .bt {
+      font-size: 10px;
+      margin-bottom: 2px;
+    }
+    .cell {
+      line-height: 1.35;
+    }
+  }
 </style>

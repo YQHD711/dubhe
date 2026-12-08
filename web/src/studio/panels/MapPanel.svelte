@@ -910,6 +910,27 @@
   let clearWord = $state('');
   let clearBusy = $state(false);
 
+  /**
+   * 窄屏（手机横屏 / 小平板，< 1100 CSS px）：
+   * 原来工具栏一排 9 个按钮，在 986 px 宽里会把地图本身挤成一条缝。
+   * 所以窄屏只留「图源 + 瓦片数 + 跟随/回中」，任务相关（更新/下载/编辑/上传/清空）
+   * 收进「⋯」里；航点列表在非编辑态也不显示（编辑才需要它和图并排）。
+   */
+  let narrow = $state(false);
+  let toolsOpen = $state(false);
+
+  onMount(() => {
+    // 横屏手机：CSS 宽度约 986–1220、高度只有 ~549。只看宽度会在某些 1.5K 屏上漏判，
+    // 所以再加一条「高度小于 700」——桌面窗口几乎没有这么矮的。
+    const mq = window.matchMedia('(max-width: 1100px), (max-height: 700px)');
+    const apply = () => {
+      narrow = mq.matches;
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  });
+
   function openClear(): void {
     clearWord = '';
     clearOpen = true;
@@ -980,7 +1001,7 @@
   );
 </script>
 
-<div class="mp">
+<div class="mp" class:edit>
   <div class="bar">
     <!--
       地图源选择：改 config.provider 会持久化到布局里。
@@ -1053,47 +1074,60 @@
     >
       瓦片 {tileStats.total}
     </button>
+    <!--- 窄屏：任务相关的五个按钮默认收起，点「⋯」展开 --->
+    {#if narrow}
+      <button
+        class="tb"
+        class:on={toolsOpen}
+        title="任务工具：更新瓦片 / 下载 / 编辑 / 上传 / 清空"
+        onclick={() => (toolsOpen = !toolsOpen)}
+      >
+        ⋯
+      </button>
+    {/if}
     <!-- 内容更新：不删缓存，只把它标成过期，下次浏览同区域后台重拉 -->
-    <button
-      class="tb"
-      title="让已缓存的瓦片下次浏览时后台重新下载（地图源更新后用它；不会立刻清空画面）"
-      onclick={() => {
-        void refreshTileCache();
-        cacheNote = '已标记过期，下次浏览时后台更新';
-        window.setTimeout(() => (cacheNote = ''), 3000);
-      }}
-    >
-      更新瓦片
-    </button>
-    <button
-      class="tb"
-      disabled={!snap.available}
-      onclick={() => {
-        requestDownload();
-        refresh();
-      }}
-    >
-      下载
-    </button>
-    <button
-      class="tb"
-      class:on={edit}
-      disabled={!snap.available}
-      onclick={() => {
-        edit = !edit;
-      }}
-    >
-      编辑
-    </button>
-    <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
-    <button
-      class="tb warn"
-      disabled={!snap.available || !edit || badParams.length > 0}
-      title={badParams.length > 0 ? '参数越界：' + String(badParams[0]) + '（先修好再上传）' : ''}
-      onclick={onUploadClick}
-    >
-      上传
-    </button>
+    {#if !narrow || toolsOpen}
+      <button
+        class="tb"
+        title="让已缓存的瓦片下次浏览时后台重新下载（地图源更新后用它；不会立刻清空画面）"
+        onclick={() => {
+          void refreshTileCache();
+          cacheNote = '已标记过期，下次浏览时后台更新';
+          window.setTimeout(() => (cacheNote = ''), 3000);
+        }}
+      >
+        更新瓦片
+      </button>
+      <button
+        class="tb"
+        disabled={!snap.available}
+        onclick={() => {
+          requestDownload();
+          refresh();
+        }}
+      >
+        下载
+      </button>
+      <button
+        class="tb"
+        class:on={edit}
+        disabled={!snap.available}
+        onclick={() => {
+          edit = !edit;
+        }}
+      >
+        编辑
+      </button>
+      <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
+      <button
+        class="tb warn"
+        disabled={!snap.available || !edit || badParams.length > 0}
+        title={badParams.length > 0 ? '参数越界：' + String(badParams[0]) + '（先修好再上传）' : ''}
+        onclick={onUploadClick}
+      >
+        上传
+      </button>
+    {/if}
     <span class="grow"></span>
     <!-- 飞机居中 / 跟随：飞行时最常用的两个动作，放工具栏右侧固定位置 -->
     <button
@@ -1117,16 +1151,18 @@
     >
       回中
     </button>
-    <button
-      class="tb"
-      disabled={!snap.available || !edit}
-      onclick={() => {
-        clearLocal();
-        refresh();
-      }}
-    >
-      清空
-    </button>
+    {#if !narrow || toolsOpen}
+      <button
+        class="tb"
+        disabled={!snap.available || !edit}
+        onclick={() => {
+          clearLocal();
+          refresh();
+        }}
+      >
+        清空
+      </button>
+    {/if}
     <span class="grow"></span>
     <span class="cnt">
       本地 <b>{snap.localCount}</b> / 飞控 <b>{snap.remoteCount}</b>
@@ -1998,5 +2034,21 @@
     display: flex;
     gap: 8px;
     margin-top: 10px;
+  }
+  /* ---- 窄屏（手机横屏）----
+     986 px 宽里，航点列表占掉 40% 之后地图只剩一条缝；
+     非编辑态把列表收起，编辑时再让它出来（编辑本来就要列表和图并排）。 */
+  @media (max-width: 1100px), (max-height: 700px) {
+    .mp:not(.edit) .wplist {
+      display: none;
+    }
+    .mp .bar {
+      gap: 4px;
+      padding: 3px 5px;
+    }
+    .mp .tb {
+      padding: 2px 6px;
+      font-size: 10px;
+    }
   }
 </style>

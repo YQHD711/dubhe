@@ -11,8 +11,26 @@ web/.vite/
 # 产物
 /dist/
 desktop/target/
-desktop/gen/
 desktop/binaries/
+
+# Tauri Android 工程：**源码要进仓库**。
+# 里面有几处必须保留的手工改动（AndroidManifest 的 USB host 与明文白名单、
+# MainActivity 的 insets/USB 分发、UsbSerialBridge.kt、network_security_config.xml、
+# themes.xml 的深色窗口背景、app/build.gradle.kts 的 compileSdk）。
+# 一旦整目录被忽略，换台机器 / 重跑 `tauri android init` 就全丢，而且症状是
+# "USB 不弹窗、地图空白、界面被状态栏挡"这类很难联想到根因的问题。
+# 所以只忽略构建产物与每次打包都会被重新拷贝的东西。
+desktop/gen/android/build/
+desktop/gen/android/.gradle/
+desktop/gen/android/app/build/
+desktop/gen/android/app/src/main/assets/
+desktop/gen/android/app/src/main/jniLibs/
+desktop/gen/android/.tauri/
+desktop/gen/android/local.properties
+desktop/gen/schemas/
+
+# Tauri CLI 的本地 npm 工程（Android 构建时 Gradle 会调 `npm run -- tauri ...`）
+desktop/node_modules/
 
 # 录制产物
 *.mcap

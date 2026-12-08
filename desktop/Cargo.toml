@@ -33,3 +33,5 @@ custom-protocol = ["tauri/custom-protocol"]
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 gcsd = { path = "../crates/gcsd" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# 移动端没有 web/ 目录树，前端产物必须编进 .so 再释放到磁盘（见 src/lib.rs 的 web_assets）
+include_dir = "0.7"

@@ -1,4 +1,17 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "rgcs 地面站",
+        "width": 1440,
+        "height": 900,
+        "resizable": true,
+        "url": "http://127.0.0.1:47823"
+      }
+    ]
+  },
   "bundle": {
     "externalBin": []
   }

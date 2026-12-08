@@ -29,6 +29,15 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    sourcemap: true
+    // APK 构建时用 RGCS_NO_SOURCEMAP=1 关掉 sourcemap：
+    // Android 端把 web/dist 整块编进 .so（desktop/src/lib.rs 的 include_dir），
+    // 2.7 MB 的 .map 会原样进包，而移动端本来就用不上它。
+    // 不用 process.env 直接读：本仓的 tsconfig 不带 Node 类型，svelte-check 会报
+    // "Cannot find name 'process'"。从 globalThis 上取一次就够了。
+    sourcemap:
+      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RGCS_NO_SOURCEMAP ===
+      '1'
+        ? false
+        : true
   }
 });

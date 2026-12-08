@@ -58,6 +58,20 @@
 
   type Source = 'url' | 'storage' | 'preset';
 
+  /**
+   * 这台设备该用哪套预设。
+   *
+   * 手机竖屏的 CSS 宽度约 412 px，三栏布局每栏只剩 137 px（标题栏都会截断），
+   * 所以**首次打开**直接给移动预设；横屏手机（约 892 px）足够看三栏，仍走「飞行」。
+   * 只在没有存档/分享链接时生效——用户自己排过的布局永远优先。
+   */
+  function defaultPresetId(): string {
+    // 手机（含横屏）与小平板：宽度不足 1100 或高度不足 700，三栏里每栏只剩 300 px，
+    // 标题栏都要截断，直接给移动预设。
+    if (window.innerWidth < 1100 || window.innerHeight < 700) return 'mobile';
+    return 'flight';
+  }
+
   /** 优先级：分享链接 > 本地存储 > 预设（见 studio/storage.ts 头注释） */
   function initialLayout(): { doc: LayoutDoc; source: Source } {
     const fromUrl = loadFromUrl(location.search);
@@ -70,7 +84,8 @@
       if (m.changed) saveToStorage(m.doc);
       return { doc: m.doc, source: 'storage' };
     }
-    return { doc: presetById('flight')!.build(), source: 'preset' };
+    const id = defaultPresetId();
+    return { doc: (presetById(id) ?? presetById('flight')!).build(), source: 'preset' };
   }
 
   const initial = initialLayout();
@@ -441,9 +456,11 @@
 
   function resetLayout(): void {
     clearStorage();
-    layout = presetById('flight')!.build();
+    const id = defaultPresetId();
+    const preset = presetById(id) ?? presetById('flight')!;
+    layout = preset.build();
     layoutSource = 'preset';
-    hint = '已重置为「飞行」预设';
+    hint = '已重置为「' + preset.name + '」预设';
   }
 
   onMount(() => {
@@ -693,12 +710,12 @@
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
-    <span class="kv"><b>RX</b> {ui.rxFps} fps</span>
-    <span class="kv"><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
-    <span class="kv" class:warn={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
-    <span class="kv"><b>字段</b> {ui.seen}</span>
+    <span class="kv sm-hide"><b>RX</b> {ui.rxFps} fps</span>
+    <span class="kv sm-hide"><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
+    <span class="kv sm-hide" class:warn={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
+    <span class="kv sm-hide"><b>字段</b> {ui.seen}</span>
     {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
-      <span class="kv mission" class:dirty={ui.missionTouched}>
+      <span class="kv mission sm-hide" class:dirty={ui.missionTouched}>
         <b>任务</b>
         本地 {ui.missionLocal} / 飞控 {ui.missionRemote}
         {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
@@ -907,11 +924,11 @@
       </div>
     {/if}
     {#if ui.server}
-      <span class="kv dim">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
+      <span class="kv dim sm-hide">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
     {/if}
     {#if ui.vehicle !== null}
       <!-- 飞控身份：固件名 + 版本 + uid。hover 给出硬件编号与内部版本号。 -->
-      <span class="kv vehicle" title={vehicleTip(ui.vehicle)}>
+      <span class="kv vehicle sm-hide" title={vehicleTip(ui.vehicle)}>
         {ui.vehicle.label}
       </span>
     {/if}
@@ -954,8 +971,8 @@
     <button class="btn" class:on={editing} onclick={() => (editing = !editing)}>
       {editing ? '完成编辑' : '编辑布局'}
     </button>
-    <button class="btn" onclick={exportLayout}>导出</button>
-    <label class="btn">
+    <button class="btn sm-hide" onclick={exportLayout}>导出</button>
+    <label class="btn sm-hide">
       导入
       <input
         type="file"
@@ -968,7 +985,7 @@
         }}
       />
     </label>
-    <button class="btn" onclick={copyShareLink}>分享</button>
+    <button class="btn sm-hide" onclick={copyShareLink}>分享</button>
     <button class="btn" onclick={resetLayout}>重置</button>
   </header>
 
@@ -1343,5 +1360,74 @@
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
+  }
+
+  /* ---- 移动端（横屏手机 / 小平板，宽度 < 1100）----
+     横屏可用高度只有 ~380 px，顶栏多一行就等于砍掉一块面板；
+     所以窄屏下只留「链路 / 数据源 / 连接 / 布局」这些必须能点的东西。 */
+  /* ---- 移动端密度 ----
+     这套字体/控件尺寸是照 1920 宽定的。搬到 986×549 的横屏手机上，
+     所有东西等于放大一倍，一屏能读到的行数只剩桌面的一半。
+     这里把面板里的基础控件统一压一档（用 !important 是因为各面板的
+     scoped 样式优先级更高，正常写法压不住）。 */
+  @media (max-width: 1100px), (max-height: 700px) {
+    .workspace :global(button) {
+      font-size: 10px !important;
+      padding: 2px 6px !important;
+      min-height: 22px;
+    }
+    .workspace :global(select),
+    .workspace :global(input) {
+      font-size: 10px !important;
+      padding: 1px 4px !important;
+    }
+    .workspace :global(th),
+    .workspace :global(td) {
+      font-size: 10px !important;
+      padding: 1px 4px !important;
+    }
+  }
+
+  @media (max-width: 1100px), (max-height: 700px) {
+    .bar {
+      padding: calc(2px + env(safe-area-inset-top)) 8px 2px;
+      gap: 3px 8px;
+      font-size: 11px;
+    }
+    .sm-hide,
+    /* 布局名在下拉的当前值里已经有了；数据源详情在「连接」浮层里。
+       这一行窄屏下每省一项，就能少折一行（40 px ≈ 一块面板标题栏）。 */
+    .kv.name,
+    .kv.src {
+      display: none;
+    }
+    .brand {
+      font-size: 12px;
+    }
+    .hint {
+      padding: 2px 8px;
+      font-size: 10px;
+    }
+    .workspace {
+      padding: 2px;
+    }
+    .sel {
+      max-width: 110px;
+      font-size: 10px;
+      padding: 1px 3px;
+    }
+    /* 顶栏在 549 px 高的屏上占一行 40 px 就是 7% 的画面。
+       按钮再压一档：22 px 高、10 px 字，仍然够手指点（48 dp 是理想值，
+       但这块屏只有这么大，只能折中）。 */
+    .btn,
+    .mini,
+    .pill {
+      font-size: 10px;
+      padding: 1px 6px;
+      min-height: 22px;
+    }
+    .bar {
+      gap: 2px 6px;
+    }
   }
 </style>

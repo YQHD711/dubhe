@@ -31,6 +31,85 @@ type BackendChild = tauri_plugin_shell::process::CommandChild;
 #[cfg(mobile)]
 type BackendChild = ();
 
+/// 移动端的前端产物：**编译期嵌进 .so，启动时释放到数据目录**。
+///
+/// 为什么非这样不可：
+///   - Android 不允许 exec 随包二进制，所以没有 sidecar 能带着 web/dist 一起走；
+///   - Tauri 的 bundle.resources 在移动端不会落到文件系统里；
+///   - 而 gcsd 的静态服务只认一个目录（--web）。
+///
+/// 所以把产物塞进二进制，首次启动摊到「数据目录/web」。
+/// 释放用版本戳判重：内容没变就不重写，避免每次冷启动写 1 MB 闪存。
+#[cfg(mobile)]
+mod web_assets {
+    use include_dir::{include_dir, Dir};
+    use std::path::Path;
+
+    static WEB: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
+
+    /// 版本戳：结构或内容一变就换，确保旧释放结果会被覆盖。
+    ///
+    /// 为什么带 v2：第一版只用 `files().count()`（只数顶层），assets/ 子目录当时没写进磁盘，
+    /// 而戳没变 → 老机器上永远不重写。加个代数前缀让它们强制刷新一次。
+    fn stamp() -> String {
+        format!("v2-{}-{}", env!("CARGO_PKG_VERSION"), WEB.files().count())
+    }
+
+    /// **必须递归**：`Dir::files()` 只给当前层的直接文件，
+    /// 第一版就是用它，结果 assets/ 下的 js/css 一个都没落盘，页面白屏、请求全是 404。
+    fn write_dir(dir: &Dir<'_>, dest: &Path) -> std::io::Result<()> {
+        use include_dir::DirEntry;
+        for entry in dir.entries() {
+            match entry {
+                DirEntry::File(f) => {
+                    let path = dest.join(f.path());
+                    // sourcemap 在 Android 上用不上（构建时已由 RGCS_NO_SOURCEMAP 关掉，这里再兜一层）
+                    if path.extension().is_some_and(|e| e == "map") {
+                        continue;
+                    }
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&path, f.contents())?;
+                }
+                DirEntry::Dir(sub) => write_dir(sub, dest)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// 瓦片代理要读 <data_dir>/providers.yaml，移动端没有 data/ 目录树，
+    /// 就把仓库里那份编进 .so 释放一次（10 KB，代价可忽略）。
+    /// 不释放的话 gcsd 只会打一条 warn，**地图整块空白**、/tiles/* 全 404。
+    pub fn ensure_providers(data_dir: &Path) -> std::io::Result<()> {
+        static YAML: &str = include_str!("../../data/providers.yaml");
+        let p = data_dir.join("providers.yaml");
+        let need = match std::fs::read_to_string(&p) {
+            Ok(old) => old != YAML,
+            Err(_) => true,
+        };
+        if need {
+            std::fs::create_dir_all(data_dir)?;
+            std::fs::write(&p, YAML)?;
+        }
+        Ok(())
+    }
+
+    /// **每次启动都重写**，不做「内容没变就跳过」。
+    ///
+    /// 之前用「crate 版本 + 文件数」当指纹，结果是：改了前端内容但文件数不变
+    /// （index.html / sw.js / 一个 js / 一个 css —— 永远是 4 个），指纹不变 →
+    /// 手机上一直跑旧页面，**改了 UI 却看不到任何变化**。
+    /// 全部资源约 1 MB，冷启动写一次十几毫秒，为这点时间换确定性是划算的。
+    pub fn unpack(dest: &Path) -> std::io::Result<()> {
+        let marker = dest.join(".web-stamp");
+        std::fs::create_dir_all(dest)?;
+        write_dir(&WEB, dest)?;
+        std::fs::write(&marker, stamp())?;
+        Ok(())
+    }
+}
+
 /// 请后端起收尾流程（仅桌面）。
 #[cfg(desktop)]
 fn request_shutdown(port: u16) -> bool {
@@ -55,13 +134,21 @@ fn request_shutdown(port: u16) -> bool {
     true
 }
 
+/// 壳层内部端口。
+///
+/// **故意避开 8080 / 8000 / 3000 / 5000 这类常用端口**：手机或 PC 上它们经常被
+/// 别的服务占着，而 gcsd 绑定失败的表现是「界面空白 / 一直 disconnected」，
+/// 现场很难联想到端口冲突。47823 在用户端口段里没有常见分配。
+/// 改了这里，`tauri.android.conf.json` 的 windows[0].url 也要同步。
+pub(crate) const SHELL_PORT: u16 = 47823;
+
 /// 启动外壳。桌面与移动端共用。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let port: u16 = std::env::var("RGCS_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(8080);
+        .unwrap_or(SHELL_PORT);
 
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
@@ -176,12 +263,21 @@ pub fn run() {
                     .app_data_dir()
                     .unwrap_or_else(|_| std::path::PathBuf::from("."));
                 let _ = std::fs::create_dir_all(&data_dir);
+                // 前端产物编在 .so 里，先摊到磁盘：gcsd 的 --web 只认目录
+                let web_dir = data_dir.join("web");
+                if let Err(e) = web_assets::unpack(&web_dir) {
+                    eprintln!("[mobile] 前端产物释放失败：{e}（界面会是 404）");
+                }
+                // 瓦片代理的 provider 表：缺了它地图就是一片空白
+                if let Err(e) = web_assets::ensure_providers(&data_dir) {
+                    eprintln!("[mobile] providers.yaml 释放失败：{e}（地图会空白）");
+                }
                 let cfg = gcsd::RunConfig {
                     source: std::env::var("RGCS_SOURCE")
                         .unwrap_or_else(|_| "udpin:0.0.0.0:14550".to_string()),
                     synth: std::env::var("RGCS_SYNTH").is_ok(),
                     listen: format!("127.0.0.1:{port}").parse()?,
-                    web: data_dir.join("web"),
+                    web: web_dir,
                     token: None,
                     push_hz: 20.0,
                     reconnect_delay: 3.0,
@@ -197,8 +293,6 @@ pub fn run() {
                     pdef: None,
                     px4_meta: None,
                 };
-                let nav = format!("http://127.0.0.1:{port}");
-                let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     let rt = match tokio::runtime::Builder::new_multi_thread()
                         .enable_all()
@@ -210,34 +304,41 @@ pub fn run() {
                             return;
                         }
                     };
-                    // 等端口起来再导航（gcsd::run 不返回，所以另起一个线程探测）
-                    let nav_handle = handle.clone();
-                    std::thread::spawn(move || {
-                        for _ in 0..100 {
-                            if std::net::TcpStream::connect_timeout(
-                                &format!("127.0.0.1:{port}").parse().expect("addr"),
-                                std::time::Duration::from_millis(100),
-                            )
-                            .is_ok()
-                            {
-                                if let Some(win) = nav_handle.get_webview_window("main")
-                                    && win
-                                        .eval(&format!("window.location.replace('{nav}')"))
-                                        .is_ok()
-                                {
-                                    return;
-                                }
-                                return;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(100));
-                        }
-                        eprintln!("[mobile] 后端 10 秒内没起来");
-                    });
+                    // **不再做运行时导航。**
+                    //
+                    // 网页的初始地址由 tauri.android.conf.json 的 `app.windows[0].url`
+                    // 直接设成 http://127.0.0.1:<port>（WebviewUrl::External 分支），
+                    // webview 创建时就加载本机页面。
+                    //
+                    // 之前用 navigate()/location.replace() 的做法全部失败：
+                    // Android 的 WebViewClient 会拦掉页面脚本发起的跨 scheme 跳转；
+                    // 而 loadUrl 那条路在实测里页面最终仍停在 http://tauri.localhost，
+                    // 于是页面里的 ws/瓦片请求全打到 tauri 的协议处理器上 —— 表现为
+                    // 「界面能显示、但永远 disconnected、地图一片黑」。别再试回去。
                     if let Err(e) = rt.block_on(gcsd::run(cfg)) {
                         eprintln!("[mobile] 后端退出：{e}");
                     }
                 });
-                let _ = handle;
+
+                // **等端口就绪再返回 setup**：webview 是在 setup 之后创建的，
+                // 它的初始地址已经写死成 http://127.0.0.1:SHELL_PORT（tauri.android.conf.json）。
+                // 如果 gcsd 还没 bind 完，首次加载会拿到 ERR_CONNECTION_REFUSED，
+                // 而失败的页面不会自己重试 —— 界面就停在错误页上了。
+                // 实测 gcsd 启动到 bind 通常 < 300 ms，这里的等待几乎看不出来。
+                let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse()?;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                while std::time::Instant::now() < deadline {
+                    if std::net::TcpStream::connect_timeout(
+                        &addr,
+                        std::time::Duration::from_millis(80),
+                    )
+                    .is_ok()
+                    {
+                        println!("[mobile] 后端已就绪：http://{addr}");
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
             }
             Ok(())
         })

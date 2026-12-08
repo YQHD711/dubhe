@@ -90,8 +90,9 @@
     <span class="grow"></span>
 
     {#if node.type === 'map'}
+      <!-- 与地图面板自己的图源下拉重复；窄屏下这句会挤掉标题，直接藏起来 -->
       <select
-        class="mini"
+        class="mini prov"
         title="图源 / 坐标系"
         value={typeof node.config.provider === 'string' ? node.config.provider : 'amap-road'}
         onchange={(e) => actions.changeConfig(node.id, { provider: (e.currentTarget as HTMLSelectElement).value })}
@@ -249,5 +250,29 @@
     padding: 12px;
     color: #ff6b6b;
     font-size: 12px;
+  }
+  /* ---- 窄屏（横屏手机）----
+     标题栏 22 px + 11 px 字在 480 px 高的可用区里占掉一成，太贵；
+     压到 18 px / 10 px，同时把 fps 读数藏起来（它只在调性能时有用）。 */
+  @media (max-width: 1100px), (max-height: 700px) {
+    .head {
+      min-height: 18px;
+      padding: 1px 5px;
+      font-size: 10px;
+      gap: 4px;
+    }
+    .fps {
+      display: none;
+    }
+    .prov {
+      display: none;
+    }
+    .mini {
+      max-width: 84px;
+    }
+    .ic {
+      font-size: 11px;
+      padding: 1px 4px;
+    }
   }
 </style>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 插上这些设备时，系统会把 rgcs 列进「用哪个应用打开」对话框。
+     只写 vendor-id 表示该厂商所有产品；飞控常见方案：
+     Pixhawk/Cube 走 STM32 VCP 或专用 VID，数传电台多是 FTDI / CP210x / CH340 / PL2303。 -->
+<resources>
+    <!-- 3D Robotics / Pixhawk（ArduPilot 官方板） -->
+    <usb-device vendor-id="9900" />
+    <!-- Holybro / CubePilot（2DAE） -->
+    <usb-device vendor-id="11694" />
+    <!-- STM32 虚拟串口（PX4 / Pixhawk 4 及大量国产飞控） -->
+    <usb-device vendor-id="1155" product-id="22336" />
+    <!-- FTDI（大量数传电台） -->
+    <usb-device vendor-id="1027" />
+    <!-- Silicon Labs CP210x -->
+    <usb-device vendor-id="4292" />
+    <!-- WCH CH340/CH341 -->
+    <usb-device vendor-id="6790" />
+    <!-- Prolific PL2303 -->
+    <usb-device vendor-id="1659" />
+    <!-- ArduPilot 板上的原生 CDC (1209 = pid.codes) -->
+    <usb-device vendor-id="4617" />
+</resources>

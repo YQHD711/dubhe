@@ -963,7 +963,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // 坐标系标签：必须显眼，否则用户不知道自己在看谁的坐标
     ctx.fillStyle = provider.crs === 'WGS84' ? COLOR_TRACK : COLOR_WAYPOINT;
     ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''), 10, cssH - 8);
+    // 窄屏（手机横屏，画布 < 700 px）只留坐标系与跟随状态：
+    // provider.name 形如「高德地图 路网瓦片 (webrd)」，在这个宽度里会顶到右边那串数字上。
+    ctx.fillText(
+      cssW < 700
+        ? provider.crs + (follow ? ' · 跟随' : '')
+        : provider.name + ' · ' + provider.crs + (follow ? ' · 跟随' : ''),
+      10,
+      cssH - 8
+    );
 
     // RTK 标记的**文字伴随**：点位可能只有几个像素、又可能恰好在视野外，
     // 光靠三角/圆圈容易被当成噪点。有坐标就写一行出来，让人能确认数据到了。
@@ -1010,8 +1018,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.textAlign = 'right';
     ctx.fillStyle = COLOR_DIM;
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    // 窄屏只留高度：z/tile 是排障用的，手机上一屏就这么点地方，先让位给有用的数
     ctx.fillText(
-      'z' + zoom + ' (tile ' + tileZ + ')  alt ' + (hasAircraft ? v[F_ALT_REL].toFixed(0) + 'm' : '—'),
+      cssW < 700
+        ? 'alt ' + (hasAircraft ? v[F_ALT_REL].toFixed(0) + 'm' : '—')
+        : 'z' + zoom + ' (tile ' + tileZ + ')  alt ' + (hasAircraft ? v[F_ALT_REL].toFixed(0) + 'm' : '—'),
       cssW - 10,
       cssH - 8
     );

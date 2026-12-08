@@ -1,0 +1,15 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.rgcs_desktop" parent="Theme.Material3.DayNight.NoActionBar">
+        <!--
+          edge-to-edge 下，insets 让出来的那一圈显示的是**窗口背景**。
+          不设成页面底色就会露出 Material 的浅色默认值 —— 屏幕四周一圈白边。
+          #FF06090D 与 web/src/App.svelte 里 body 的背景一致。
+        -->
+        <item name="android:windowBackground">#FF06090D</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
