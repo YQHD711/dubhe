@@ -1237,3 +1237,60 @@ RESULT: PASS
 
 > 仍然不是几小时。但**两次独立测试、两种起始状态、都是九次采样恒定**，
 > 这个模式的重复性比单次结果更有说服力。
+
+---
+
+## 30. 与 Mission Planner / QGroundControl 的资源占用对比（2026-12-08）
+
+同一台机器（i5-12500H / 16 线程 / 31.6 GB）、同一套采样脚本、**逐个启动**（三个同时开
+会互相抢 CPU/GPU，数字谁都不准）。空载：不连飞控、不载入日志、不下载瓦片。
+
+采样方法统一：`scripts/bench-groundstations.ps1` —— 冷启动稳定 25–50 s，然后按 2 s 间隔
+采样**进程树**（含 WebView 的 renderer/gpu 子进程），取工作集 / 私有字节 / 线程数 /
+CPU 时间增量。CPU% 口径与任务管理器一致：`ΔCPU时间 ÷ 采样时长 ÷ 逻辑核数`。
+
+| 场景 | 进程 | 线程 | 工作集 MB | 私有 MB | 整机 CPU% |
+|---|---|---|---|---|---|
+| **rgcs 端到端**（gcsd `--synth` 50 Hz + Edge 应用窗口） | 9 | 250 | **607.4** | 422.6 | **4.24** |
+| rgcs 端到端（后端 `--synth` 去掉，页面无数据） | 9 | 233 | 598.1 | 403.8 | 4.21 |
+| rgcs **原生壳**（Tauri 2 + WebView2，`rgcs-desktop.exe`） | 9 | 230 | 521.1 | 394.9 | 4.41 |
+| **rgcs 后端本体**（只有 `gcsd`，无 UI） | 2 | 22 | **27.7** | **12.3** | **0.27** |
+| Mission Planner 1.3.82（空载） | 2 | 47 | 300.8 | 248.4 | 0.35 |
+| QGroundControl 5.1.5（空载） | 1 | 59 | 390.1 | 317.2 | 2.81 |
+| 基线：Edge 打开空白页（同 `--app` 模式） | 8 | 228 | 760.4 | 556.6 | 0.50 |
+
+复现：
+
+```powershell
+powershell -File scripts/bench-groundstations.ps1 -App gcs            # 端到端
+powershell -File scripts/bench-groundstations.ps1 -App gcs -BackendOnly -Tag gcs-backend
+powershell -File scripts/bench-groundstations.ps1 -App gcs -ExePath desktop\target\release\rgcs-desktop.exe -Tag gcs-tauri
+powershell -File scripts/bench-groundstations.ps1 -App mp
+powershell -File scripts/bench-groundstations.ps1 -App qgc
+powershell -File scripts/bench-groundstations.ps1 -App edge           # 空白页基线
+```
+
+原始数据：`data/bench/bench-*.json`。
+
+### 结论
+
+1. **后端本体是三者里最省的**：27.7 MB / 0.27%，是 Mission Planner 整程序的 1/11、
+   QGroundControl 的 1/14。这一栏才是 Rust 的部分，也是「把 UI 拆出去」换来的收益。
+2. **端到端反而最贵**：607 MB / 4.24%。但内存大头**不是我们的代码**——Edge 空白页同样是
+   760 MB，说明 600 MB 量级是 WebView 多进程模型的固定成本（browser + GPU + renderer +
+   utility + crashpad）。
+3. **我们自己那部分体现在 CPU**：空白页基线 0.50%，我方页面 4.21% ⇒ 页面自身约 **3.7 个
+   百分点**（≈ 0.6 个核）；而且「有数据 4.24% / 无数据 4.21%」几乎相同 ⇒ 这 3.7% 不是
+   数据渲染量，是**页面空闲时仍在重绘**（rAF 常驻，地图 / HUD / 曲线各自刷）。
+   对比 QGroundControl 2.81%、Mission Planner 0.35%——这一项我们更贵，是明确的待优化项。
+4. **换 Tauri 壳解决不了**：521 MB / 4.41%，因为 WebView2 就是 Edge 内核，进程结构与
+   浏览器版一致。要在这两项上赢，只能降 idle 重绘（CPU）或换渲染栈（内存）。
+
+### 明确没有验证的
+
+* MP / QGC 都是**空载**数字（MP 无法在没有 UI 操作的情况下自动连飞控；本机 SITL 二进制
+  缺依赖，启动即 `0xC0000135`）。**带飞控数据的三方对比没做**，不要把上表当成「开飞机时
+  的占用」。
+* 我方 `--synth` 是 50 Hz 合成流（ATTITUDE 50 Hz + 位置 20 Hz），比真机消息种类少
+  （真机 60+ 种）。后端 0.27% 是这个负载下的数字。
+* 未在 4K / 高分屏测；未区分独显与核显；地图瓦片未下载（离线状态）。

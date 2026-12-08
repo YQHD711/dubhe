@@ -1,0 +1,15 @@
+﻿{
+    "App":  "qgc",
+    "Exe":  "D:\\Program Files\\QGroundControl\\bin\\QGroundControl.exe",
+    "WarmupSec":  45,
+    "SampleSec":  46.3,
+    "Cores":  16,
+    "Processes":  1,
+    "Threads":  59,
+    "WorkingSetMB":  390.1,
+    "WorkingSetPeakMB":  390.2,
+    "PrivateMB":  317.2,
+    "CpuPercentWholePc":  2.81,
+    "CpuSecPerMin":  26.99,
+    "SampledAt":  "2026-12-08T14:19:58"
+}

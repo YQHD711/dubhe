@@ -1,0 +1,15 @@
+﻿{
+    "App":  "edge",
+    "Exe":  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "WarmupSec":  25,
+    "SampleSec":  37,
+    "Cores":  16,
+    "Processes":  8,
+    "Threads":  228,
+    "WorkingSetMB":  760.4,
+    "WorkingSetPeakMB":  1064.9,
+    "PrivateMB":  556.6,
+    "CpuPercentWholePc":  0.5,
+    "CpuSecPerMin":  4.84,
+    "SampledAt":  "2026-12-08T14:30:22"
+}

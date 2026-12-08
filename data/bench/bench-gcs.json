@@ -1,0 +1,15 @@
+﻿{
+    "App":  "gcs",
+    "Exe":  "G:\\RGCS\\rgcs\\target\\release\\gcsd.exe",
+    "WarmupSec":  40,
+    "SampleSec":  45.4,
+    "Cores":  16,
+    "Processes":  9,
+    "Threads":  250,
+    "WorkingSetMB":  607.4,
+    "WorkingSetPeakMB":  676.1,
+    "PrivateMB":  422.6,
+    "CpuPercentWholePc":  4.24,
+    "CpuSecPerMin":  40.75,
+    "SampledAt":  "2026-12-08T14:18:00"
+}

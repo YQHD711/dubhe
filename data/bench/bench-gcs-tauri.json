@@ -1,0 +1,15 @@
+﻿{
+    "App":  "gcs-tauri",
+    "Exe":  "G:\\RGCS\\rgcs\\desktop\\target\\release\\rgcs-desktop.exe",
+    "WarmupSec":  40,
+    "SampleSec":  45.3,
+    "Cores":  16,
+    "Processes":  9,
+    "Threads":  230,
+    "WorkingSetMB":  521.1,
+    "WorkingSetPeakMB":  521.1,
+    "PrivateMB":  394.9,
+    "CpuPercentWholePc":  4.41,
+    "CpuSecPerMin":  42.32,
+    "SampledAt":  "2026-12-08T14:26:57"
+}

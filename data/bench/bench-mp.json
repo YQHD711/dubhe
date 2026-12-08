@@ -1,0 +1,15 @@
+﻿{
+    "App":  "mp",
+    "Exe":  "D:\\Program Files (x86)\\Mission Planner\\MissionPlanner.exe",
+    "WarmupSec":  50,
+    "SampleSec":  46.6,
+    "Cores":  16,
+    "Processes":  2,
+    "Threads":  47,
+    "WorkingSetMB":  300.8,
+    "WorkingSetPeakMB":  300.9,
+    "PrivateMB":  248.4,
+    "CpuPercentWholePc":  0.35,
+    "CpuSecPerMin":  3.32,
+    "SampledAt":  "2026-12-08T14:21:58"
+}

@@ -1,0 +1,15 @@
+﻿{
+    "App":  "gcs-idle",
+    "Exe":  "G:\\RGCS\\rgcs\\target\\release\\gcsd.exe",
+    "WarmupSec":  35,
+    "SampleSec":  45.3,
+    "Cores":  16,
+    "Processes":  9,
+    "Threads":  233,
+    "WorkingSetMB":  598.1,
+    "WorkingSetPeakMB":  629.7,
+    "PrivateMB":  403.8,
+    "CpuPercentWholePc":  4.21,
+    "CpuSecPerMin":  40.41,
+    "SampledAt":  "2026-12-08T14:25:01"
+}
