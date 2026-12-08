@@ -109,7 +109,7 @@
       key: 'angle',
       title: '② 姿态环（角度）',
       short: '姿态环',
-      when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**——ArduPilot 的姿态环只有比例项。',
+      when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**——姿态环只有比例项。',
       axes: [
         { title: '横滚 (Roll)', pre: 'ATC_ANG_RLL' },
         { title: '俯仰 (Pitch)', pre: 'ATC_ANG_PIT' },
@@ -181,14 +181,14 @@
       key: 'rate',
       title: '① 速率环（内环，最先调）',
       short: '速率环',
-      when: '机身高频抖动、过冲、跟随迟钝。**先调 P，再用 K 整体缩放**——K 是 PX4 独有的总增益乘子，改它等于同时改 P/I/D/FF。',
+      when: '机身高频抖动、过冲、跟随迟钝。**先调 P，再用 K 整体缩放**——K 是总增益乘子，改它等于同时改 P/I/D/FF。',
       sections: PX4_PID_RATE.map((g) => ({ title: g.axis, params: g.params }))
     },
     {
       key: 'angle',
       title: '② 姿态环（角度）',
       short: '姿态环',
-      when: '机身姿态到指令角度的响应偏慢或偏硬。**PX4 每轴也只有一个 P**（MC_ROLL_P / MC_PITCH_P / MC_YAW_P）。',
+      when: '机身姿态到指令角度的响应偏慢或偏硬。**每轴只有一个 P**（MC_ROLL_P / MC_PITCH_P / MC_YAW_P）。',
       sections: [{ title: '姿态环（每轴一个 P）', params: PX4_PID_ANGLE }]
     },
     {
@@ -362,7 +362,9 @@
 <div class="pid">
   <div class="hdr">
     <b>PID 调参</b>
-    <span class="dim">{px4 ? 'PX4：范围是保守兜底（pdef 里没有 PX4 参数）' : '范围与步进取自 pdef'}；松手才写入</span>
+    <span class="dim">
+      {px4 ? '范围是保守兜底（参数元数据里没有这几项的区间）' : '范围与步进取自参数元数据'}；松手才写入
+    </span>
   </div>
 
   <!--
@@ -394,11 +396,10 @@
   </div>
 
   {#if px4}
-    <!-- PX4 提示条：不是"不适用"，而是把两边的结构性差异说清楚，免得按 ArduPilot 的经验调 -->
+    <!-- 这一侧的结构说明：参数形状与常见经验里的那套不同，先说清楚再让人调 -->
     <div class="warn">
-      当前飞控是 <strong>PX4</strong>，这里用的是 <code>MC_*</code> / <code>MPC_*</code> 参数（名字逐个来自
-      data/px4-params-1.18.txt）。与 ArduPilot 的差别：速率环多一个 <strong>K</strong>（总增益缩放，乘在 P/I/D/FF
-      上）、没有 FLTD 这类 D 项滤波参数，姿态环每轴只有一个 P。
+      这一页用的是 <code>MC_*</code> / <code>MPC_*</code> 参数。速率环多一个 <strong>K</strong>
+      （总增益缩放，乘在 P/I/D/FF 上，改它等于同时改四项）、没有 FLTD 这类 D 项滤波参数， 姿态环每轴只有一个 P。
     </div>
   {/if}
 

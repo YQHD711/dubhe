@@ -94,8 +94,9 @@
       <span class="dim">本次会话已触发 {shots} 次</span>
     </div>
     <div class="hint">
-      触发的是 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。能不能真的拍取决于相机接线： ArduPilot 侧要配
-      CAM_TRIGG_TYPE / CAM_DURATION，相机侧要接快门线。 没有相机时这条命令会被飞控接受（result=0）但什么都不会发生。
+      触发的是 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。能不能真的拍取决于相机接线： 飞控侧要配
+      <code>CAM_TRIGG_TYPE</code>
+      / <code>CAM_DURATION</code>，相机侧要接快门线。 没有相机时这条命令会被飞控接受（result=0）但什么都不会发生。
     </div>
   </div>
 

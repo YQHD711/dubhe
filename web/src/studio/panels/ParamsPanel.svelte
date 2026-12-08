@@ -553,14 +553,14 @@
    */
   function humanNameOf(e: ParamEntry): string {
     if (e.meta !== null) return e.meta.human_name ?? '';
-    if (px4) return '（无 PX4 元数据）';
+    if (px4) return '（暂无参数说明）';
     return stat.stage === 'done' ? '（pdef 里没有这个名字）' : '元数据加载中…';
   }
 
   /** 详情面板的说明文字，同 [`humanNameOf`] 的理由 */
   function docOf(e: ParamEntry): string {
     if (e.meta?.documentation !== undefined) return e.meta.documentation;
-    if (px4) return '（仓库里没有 PX4 的参数元数据，没有官方说明可显示）';
+    if (px4) return '（没有这份飞控的参数元数据，暂时没有官方说明可显示）';
     return '（元数据里没有说明）';
   }
 </script>

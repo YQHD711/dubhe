@@ -253,7 +253,7 @@
         '峰值',
         fmt(vmax, 1, ' m/s²'),
         vmax > 30 ? 'bad' : vmax > 20 ? 'warn' : 'ok',
-        '超过 30 需要做减振（ArduPilot 官方建议）'
+        '超过 30 需要做减振（官方建议）'
       )
     ];
 
@@ -319,7 +319,7 @@
         health === null ? 'unknown' : !healthUsable ? 'unknown' : unhealthy.length === 0 ? 'ok' : 'bad',
         healthUsable
           ? 'SYS_STATUS 的健康位：只检查飞控声明存在（present）的那些传感器'
-          : '该固件的健康位掩码与 present 不重叠，无法逐项判断（PX4 就是这种）'
+          : '健康位掩码与 present 不重叠，无法逐项判断'
       ),
       cell(
         '丢包率',

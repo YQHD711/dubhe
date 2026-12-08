@@ -66,7 +66,7 @@
     out.push({
       key: 'frame',
       title: '机型配置',
-      why: 'PX4 的机型编号决定混控与输出映射；选错会让电机顺序/转向全错，起飞就翻。',
+      why: '机型编号决定混控与输出映射；选错会让电机顺序 / 转向全错，起飞就翻。',
       status: airframe === null ? 'unknown' : airframe === 0 ? 'fail' : 'pass',
       detail:
         airframe === null
@@ -161,7 +161,7 @@
       detail:
         modes.length === 0
           ? '读不到 COM_FLTMODE1..6'
-          : '槽位值：' + modes.join(' / ') + '（PX4 的 nav_state 编号，本面板不翻译）',
+          : '槽位值：' + modes.join(' / ') + '（飞控的模式编号，本面板不翻译）',
       fix: '在 QGC 的 Flight Modes 页配置 6 个槽位，并保证至少一个是 Manual/Stabilized'
     });
 
@@ -172,7 +172,7 @@
     out.push({
       key: 'fence',
       title: '地理围栏',
-      why: '不是必须，但开了能防止飞丢。PX4 默认值通常是 0（等于关着）。',
+      why: '不是必须，但开了能防止飞丢。出厂默认通常是 0（等于关着）。',
       status: gfHor === null ? 'unknown' : gfOn ? 'pass' : 'na',
       detail:
         gfHor === null
@@ -342,9 +342,9 @@
   {#if px4}
     <!-- 六步在 PX4 上照做，只是每步的判据参数换了（见 buildPx4 的注释） -->
     <div class="pnote">
-      当前飞控是 <strong>PX4</strong>：机型看 SYS_AUTOSTART，校准看 CAL_ACC0_ID / CAL_MAG0_ID， 失效保护看 NAV_RCL_ACT /
-      NAV_DLL_ACT（0 = 无动作），模式槽看 COM_FLTMODE1..6， 围栏看 GF_MAX_HOR_DIST / GF_MAX_VER_DIST（参数名来自
-      data/px4-params-1.18.txt）。
+      这一页读的参数：机型 <code>SYS_AUTOSTART</code>，校准 <code>CAL_ACC0_ID</code> / <code>CAL_MAG0_ID</code>，
+      失效保护 <code>NAV_RCL_ACT</code> / <code>NAV_DLL_ACT</code>（0 = 无动作），模式槽 <code>COM_FLTMODE1..6</code>，
+      围栏 <code>GF_MAX_HOR_DIST</code> / <code>GF_MAX_VER_DIST</code>。
       <strong>模式槽的编号不做翻译</strong>——参数清单里没有枚举定义，猜一套等于标错模式名。
     </div>
   {/if}

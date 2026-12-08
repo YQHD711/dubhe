@@ -277,7 +277,7 @@
     if (!dshotActive()) {
       lastText =
         'PWM 输出没有「电机方向」参数：请交换该电机的三根线。' +
-        '（PX4 的 PWM_x_REV 与 ArduPilot 的 SERVOn_REVERSED 反的是输出行程，' +
+        '（参数里的「反向」反的是输出行程，' +
         '对电调等于把油门取反，不是改旋向。）';
       return;
     }
@@ -748,8 +748,8 @@
         </div>
         <!--
           转向。两边实现手段不同，但都是"让这个电机反着转"：
-            PX4       DSHOT_MOT_POLn（电机极性）
-            ArduPilot SERVOn_REVERSED（反转输出脉宽）
+            DShot     DSHOT_MOT_POLn（电机极性）
+            PWM       SERVOn_REVERSED（反转输出脉宽）
           真正决定转向的仍是三根线的接法，这里改的是飞控侧的解释。
         -->
         <div class="polrow">
@@ -772,7 +772,7 @@
         <div class="dim small">
           点编号只转那一个（QGC 的 Identify &amp; Assign Motors 就是逐个转一遍）。
           {#if motorCount === 4}
-            图中编号是 ArduCopter「Quad X」的官方顺序：1 右前、2 左后、3 左前、4 右后。
+            图中编号是四轴 X 型的标准顺序：1 右前、2 左后、3 左前、4 右后。
           {:else}
             当前 {motorCount} 轴：图上各电机的<strong>
               角度是示意
@@ -993,8 +993,8 @@
       </div>
     {:else}
       <div class="dim small">
-        ArduPilot 的组协议用 <code>SERVO_BLH_MASK</code>：在各组标题行的「整组走 BLHeli / DShot」勾选。
-        同组通道必须一起设 —— 定时器是共享的，只勾一半行为不可预期。
+        整组切换协议用 <code>SERVO_BLH_MASK</code>：在各组标题行的「整组走 BLHeli / DShot」勾选。 同组通道必须一起设 ——
+        定时器是共享的，只勾一半行为不可预期。
       </div>
     {/if}
     <div class="dim small">
@@ -1012,8 +1012,7 @@
     </div>
     {#if px4}
       <div class="dim small">
-        PX4 上继电器要么占一个 PWM 输出（在上面的功能里选），要么走 DroneCAN。PX4 的参数里没有
-        RELAY_*，所以这里不提供开关。
+        继电器要么占一个 PWM 输出（在上面的功能里选），要么走 DroneCAN。这一侧的参数里没有 RELAY_*，所以这里不提供开关。
       </div>
     {:else if relayCount > 0}
       <div class="relays">

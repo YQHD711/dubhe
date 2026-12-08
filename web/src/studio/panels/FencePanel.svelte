@@ -161,7 +161,7 @@
   {#if !enabled && !valueMissing}
     <div class="warn">
       {#if px4}
-        围栏<strong>未启用</strong>：PX4 没有总开关，<strong>半径和高度都是 0 就等于没配</strong>。 把
+        围栏<strong>未启用</strong>：这一侧没有总开关，<strong>半径和高度都是 0 就等于没配</strong>。 把
         <code>GF_MAX_HOR_DIST</code>（水平半径）或 <code>GF_MAX_VER_DIST</code>（最高高度）填成大于 0 的值才生效。
       {:else}
         围栏<strong>未启用</strong>。设了半径/高度也不会生效——必须把「总开关」改成 1。
@@ -172,7 +172,7 @@
 
   {#if !ready}
     <!-- 这一段几乎不会出现：ready 的判断是「pdef 里有这些参数就算 ready」，
-         而 FENCE_* 在 ArduCopter 的 pdef 里是有的，所以即使没连飞控
+         而围栏参数在参数元数据里是有的，所以即使没连飞控
          也会渲染出完整表单（只是值显示 —）。
          真正会走到这里的只有「pdef 里完全没有这些参数」——比如换了个
          没有围栏功能的固件。保留它是为了那种情况不说假话。 -->
@@ -234,10 +234,9 @@
 
   {#if px4}
     <div class="note">
-      <b>PX4 的围栏只有这 4 个参数</b>（GF_ACTION / GF_MAX_HOR_DIST / GF_MAX_VER_DIST / GF_SOURCE，名字来自
-      data/px4-params-1.18.txt）。 没有 ArduPilot 的 FENCE_ENABLE 总开关、没有 FENCE_TYPE 位掩码、也没有 FENCE_MARGIN：<b>
-        半径/高度为 0 即关闭
-      </b>，容差由 PX4 内部固定。 多边形围栏在 PX4 上走的是另一套机制（geofence 文件 / 任务围栏），不在这 4
+      围栏就这 4 个参数：<code>GF_ACTION</code>（越界动作）、<code>GF_MAX_HOR_DIST</code>（水平半径）、
+      <code>GF_MAX_VER_DIST</code>（最高高度）、<code>GF_SOURCE</code>（用哪个位置估计判围栏）。
+      <b>半径/高度为 0 即关闭</b>，容差由飞控内部固定。多边形围栏走的是另一套机制（围栏文件 / 任务围栏）， 不在这 4
       个参数里，所以这里不提供。
     </div>
   {:else}

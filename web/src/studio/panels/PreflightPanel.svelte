@@ -140,7 +140,7 @@
             : id === 0
               ? PX4_CAL.accelId.name + ' = 0（未校准或未识别）'
               : 'ID ' + id + '，X 偏移 ' + (xoff ?? '—'),
-        fix: '在 PX4 的 Sensors 页（或 commander calibrate accel）做加速度计校准'
+        fix: '到「传感器校准」做加速度计校准，或发 commander calibrate accel'
       });
     } else {
       const ax = p('INS_ACCOFFS_X');
@@ -198,7 +198,7 @@
         ekfPos >= 0
           ? '水平位置方差 ' + ekfPos.toFixed(2)
           : px4
-            ? '没有 EKF 方差遥测（PX4 通常不发 EKF_STATUS_REPORT）。参数层：EKF2_EN = ' +
+            ? '没有 EKF 方差遥测（部分固件不发 EKF_STATUS_REPORT）。参数层：EKF2_EN = ' +
               (ekfOn ?? '读不到') +
               '，解锁要求卫星 >= ' +
               (ekfSats ?? '—') +
@@ -316,14 +316,15 @@
 
   {#if px4}
     <!--
-        不是「不适用」：检查项在 PX4 上照做，只是**参数名与判据换了**。
-        这里把换了什么写出来，免得用户拿 ArduPilot 的经验来读这些行。
+        这些检查项在这一侧照做，只是**参数名与判据不同**。
+        说明写出来是为了让人知道每行读的是哪个参数，而不是对比两套固件。
       -->
     <div class="pnote">
-      当前飞控是 <strong>PX4</strong>：电池门限看 BAT1_V_EMPTY × BAT1_N_CELLS（每节电压换整包）， 加速度计/罗盘看
-      CAL_ACC0_ID / CAL_MAG0_ID 是否为 0，EKF 看 EKF2_EN 与 EKF2_REQ_NSATS， 遥控看 RC_MAP_*（参数名均来自
-      data/px4-params-1.18.txt）。
-      <strong>下面「飞控自己说的」那张表两边通用</strong>——PX4 的 PreArm 文本也是 STATUSTEXT。
+      这一页读的参数：电池门限 <code>BAT1_V_EMPTY</code> × <code>BAT1_N_CELLS</code>（每节电压换整包）， 加速度计/罗盘
+      <code>CAL_ACC0_ID</code>
+      / <code>CAL_MAG0_ID</code> 是否为 0， EKF 看 <code>EKF2_EN</code> 与 <code>EKF2_REQ_NSATS</code>，遥控看
+      <code>RC_MAP_*</code>。
+      <strong>下面「飞控自己说的」那张表与参数无关</strong>——它直接读飞控的 PreArm 文本。
     </div>
   {/if}
 

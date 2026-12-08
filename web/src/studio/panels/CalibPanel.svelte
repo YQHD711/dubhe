@@ -144,7 +144,7 @@
         probes: [],
         cmd: 0,
         params: {},
-        physical: 'PX4 是 SENS_BOARD_ROT + 三个板子偏角（弧度）；编号与 ArduPilot 不是同一套',
+        physical: '板子朝向用 SENS_BOARD_ROT + 三个板子偏角（弧度）设置',
         polarity: 'nonzero'
       }
     },
@@ -162,7 +162,7 @@
         probes: ['CAL_ACC0_ID'],
         cmd: CAL_CMD,
         params: preflightParams('accel6'),
-        physical: 'PX4 自动检测每一面：摆好保持不动即可，进度看飞控消息',
+        physical: '自动检测每一面：摆好保持不动即可，进度看飞控消息',
         polarity: 'nonzero'
       }
     },
@@ -183,7 +183,7 @@
         probes: ['CAL_MAG0_ID'],
         cmd: CAL_CMD,
         params: preflightParams('mag'),
-        physical: '绕三个轴各转一圈；PX4 用 [cal] progress 播报进度，完成后必须重启',
+        physical: '绕三个轴各转一圈；进度由飞控消息播报，完成后必须重启',
         polarity: 'nonzero'
       }
     },
@@ -238,13 +238,13 @@
       doneLabel: '已装',
       undoneLabel: '未安装',
       def: 'airspeed',
-      cfgHint: '空速计型号 / 比例 / 管序；PX4 还有 CAL_AIR_CMODEL 管模型',
+      cfgHint: '空速计型号 / 比例 / 管序；另有 CAL_AIR_CMODEL 管模型',
       px4: {
         probes: ['SYS_HAS_NUM_ASPD'],
         cmd: CAL_CMD,
         // PX4 的空速是 param6=2（1 已废弃）
         params: preflightParams('airspeed'),
-        physical: 'PX4 空速校准是 241 param6=2；这里的状态只表示装了差压传感器',
+        physical: '空速校准发 241（param6=2）；这里的状态只表示装了差压传感器',
         polarity: 'nonzero'
       }
     },
@@ -269,7 +269,7 @@
         probes: ['BAT1_SOURCE'],
         cmd: 0,
         params: {},
-        physical: 'PX4 是 BAT1_V_DIV / BAT1_A_PER_V；改之前先把原值记下来',
+        physical: '电压 / 电流比例用 BAT1_V_DIV / BAT1_A_PER_V；改之前先把原值记下来',
         polarity: 'nonzero'
       }
     }

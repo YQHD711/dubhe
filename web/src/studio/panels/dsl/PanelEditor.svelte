@@ -501,19 +501,18 @@
   <div class="empty">这个面板暂时没有可用的参数定义</div>
 {:else if px4 && def.px4Groups === undefined}
   <!--
-    **PX4 下仍走守卫的，只有「没有 px4Groups 的定义」。**
+      **仍走守卫的，只有「没有 px4Groups 的定义」。**
 
-    groups 里全是 ArduPilot 的参数名（ATC_RAT_* / SERVOn_* / BATT_* / FENCE_* …），
-    PX4 上一个都不存在，照常渲染会得到**一排「—」和写不进去的输入框**——
-    比空白更糟，会让人以为飞控坏了。
+      groups 里是另一套飞控的参数名，在这台飞控上一个都不存在，照常渲染会得到
+      **一排「—」和写不进去的输入框**——比空白更糟，会让人以为飞控坏了。
 
-    所以做法是：能查清对应关系的面板在 JSON 里补一份 px4Groups（参数名必须存在于
-    data/px4-params-1.18.txt，由 scripts/check-px4-params.mjs 校验），
-    查不清的继续在这里拦。**编一份不存在的对应关系比说「这里做不到」更危险。**
+      所以做法是：能查清对应关系的面板在 JSON 里补一份 px4Groups（参数名必须存在于
+      data/px4-params-1.18.txt，由 scripts/check-px4-params.mjs 校验），
+      查不清的继续在这里拦。**编一份不存在的对应关系比说「这里做不到」更危险。**
   -->
   <ArduPilotOnly
-    what={'ArduPilot 的参数（' + firstParamName(def) + ' 等）'}
-    alt="这个面板的参数表是按 ArduPilot 写的，PX4 上还没有对应关系。PX4 的原始参数仍可在「全部参数」面板里查看和修改。"
+    what={'这一页用的参数（' + firstParamName(def) + ' 等）'}
+    alt="这个面板的参数表还没有为当前飞控建立对应关系。原始参数仍可在「全部参数」面板里查看和修改。"
   />
 {:else}
   <div class="editor">
@@ -529,7 +528,7 @@
           {/each}
         </select>
       {/if}
-      <span class="tag">{px4 && def.px4Groups !== undefined ? 'PX4' : (def.vehicle ?? '通用')}</span>
+      <span class="tag">{def.vehicle ?? '通用'}</span>
       <span class="grow"></span>
       <span class="dim">参数由飞控提供，改动即时写入</span>
     </div>

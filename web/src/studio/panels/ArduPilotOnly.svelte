@@ -26,7 +26,7 @@
 </script>
 
 <div class="aponly">
-  <div class="h">此面板为 ArduPilot 专用</div>
+  <div class="h">这个面板暂未适配当前飞控</div>
   <div class="body">
     <p>当前飞控是 <b>{autopilotName(ap)}</b>，面板需要的 {what} 在 {autopilotName(ap)} 上不存在。</p>
     <p class="alt">{alt}</p>

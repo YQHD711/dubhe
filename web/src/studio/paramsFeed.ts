@@ -22,6 +22,8 @@ import {
   type ParamsProgressFrame,
   type ParamsValuesFrame
 } from '../lib/decode.ts';
+// 参数元数据的中文化（术语表 + 枚举词典）。在入口做一次，面板里拿到的就是中文。
+import { localizeMeta } from '../lib/i18n/localize.ts';
 
 export interface ParamEntry {
   name: string;
@@ -135,7 +137,9 @@ function upsert(name: string, meta?: ParamMetaItem): ParamEntry {
     e = { name, meta: null, value: null, group: groupOf(name), sub: subGroupOf(name) };
     byName.set(name, e);
   }
-  if (meta !== undefined && e.meta === null) e.meta = meta;
+  // 本地化在**入口**做一次（39 个面板都从这里取元数据）：
+  // 漏在渲染处做，就一定会漏掉某一个面板，那一处就还是英文。
+  if (meta !== undefined && e.meta === null) e.meta = localizeMeta(meta);
   return e;
 }
 

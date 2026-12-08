@@ -370,16 +370,18 @@ export interface ParamMetaItem {
   name: string;
   vehicle?: string;
   human_name?: string;
+  /** 英文原名（本地化前）。只在 human_name 被译过时存在，供对照/回退 */
+  human_name_en?: string;
   /** 最长的字段，2.42 MB 里大头是它 —— 只在行展开时渲染 */
   documentation?: string;
   user?: string;
   units?: string;
   range?: [number, number];
   increment?: number;
-  /** proto/params.md §2：元素是 {bit, text} */
-  bitmask?: { bit: number; text: string }[];
-  /** proto/params.md §2：元素是 {value, text} */
-  values?: { value: number; text: string }[];
+  /** proto/params.md §2：元素是 {bit, text}。text 已本地化，text_en 是原文 */
+  bitmask?: { bit: number; text: string; text_en?: string }[];
+  /** proto/params.md §2：元素是 {value, text}。同上 */
+  values?: { value: number; text: string; text_en?: string }[];
 }
 
 export type ParamsStage = 'idle' | 'fetching' | 'retrying' | 'done';

@@ -139,8 +139,8 @@
   {#if px4}
     <!-- PX4 也发 RC_CHANNELS，这条面板在 PX4 上照常工作；只是 PWM 范围与轴映射取 PX4 的参数名 -->
     <div class="pnote">
-      当前飞控是 <strong>PX4</strong>：PWM 范围取自 RC1_MIN / RC1_MAX / RC1_TRIM，轴标签取自 RC_MAP_ROLL / RC_MAP_PITCH
-      / RC_MAP_THROTTLE / RC_MAP_YAW（名字来自 data/px4-params-1.18.txt）。
+      PWM 范围取自 RC1_MIN / RC1_MAX / RC1_TRIM，轴标签取自 RC_MAP_ROLL / RC_MAP_PITCH / RC_MAP_THROTTLE /
+      RC_MAP_YAW（名字来自 data/px4-params-1.18.txt）。
     </div>
   {/if}
 

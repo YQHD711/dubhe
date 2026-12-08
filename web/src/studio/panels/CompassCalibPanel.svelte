@@ -375,7 +375,7 @@
     const l = commandState.last;
     if (l !== null && (l.command === CAL_CMD || l.command === DO_START_MAG_CAL || l.command === DO_CANCEL_MAG_CAL)) {
       if (l.error !== '' && /timeout|超时/i.test(l.error)) {
-        note = '飞控没回回执（PX4 校准经常不回 ACK）。以上方飞控消息为准。';
+        note = '飞控没回回执（校准命令常常不回 ACK）。以上方飞控消息为准。';
       } else if (l.error !== '' && /拒绝|reject|denied/i.test(l.error)) {
         // PX4 回 TEMP_REJECTED 的典型原因：已有校准在跑、已解锁、或上次校准后还没重启
         note =
@@ -579,7 +579,7 @@
   <div class="hdr">
     <b>罗盘校准</b>
     <span class="dim">
-      {px4 ? 'PX4：六面引导，每面绕竖直轴转一圈（飞控自动确认）' : 'ArduPilot：连续转圈，进度看 MAG_CAL_PROGRESS'}
+      {px4 ? '六面引导：每面绕竖直轴转一圈，飞控自动确认' : '连续转圈：进度与结果都由飞控回传'}
     </span>
   </div>
 
@@ -604,7 +604,7 @@
   </div>
 
   <!--
-    转动提示（PX4 六面引导时最需要）：
+    转动提示（六面引导时最需要）：
       · 环形进度 = 本面已经转过多少度（360° 一圈）
       · 文字给出「绕哪根轴、往哪转、顺逆都行」
     注意这个数字只是即时反馈：够不够由飞控判，罗盘没校好时 yaw 本身还会漂。
@@ -698,7 +698,7 @@
       <button class="big" disabled={busy} onclick={cancel}>取消</button>
     {/if}
     <!--
-      校准完成/失败后飞控都要求重启（PX4 的 mag、ArduPilot 的 mag 都是）。
+      罗盘校准完成或失败后，飞控都要求重启才生效。
       以前只能写一句「请重启飞控」，用户得自己去找；现在就地给按钮，
       完成时高亮成琥珀色。
     -->
@@ -709,13 +709,14 @@
   <div class="tips">
     {#if px4}
       <div>
-        <b>PX4 的做法：</b>飞控逐个面点名（面板会高亮当前面），你在这一面朝向<strong>绕竖直轴转一圈</strong>，
-        它自己判断采够了就换下一面。<b>不需要点任何按钮。</b>
+        飞控逐个面点名（面板会高亮当前面）。在这一面朝向<strong>绕竖直轴转一圈</strong>， 它自己判断采够了就换下一面，<b>
+          不需要点任何按钮
+        </b>。
       </div>
-      <div class="dim">结束是 <code>[cal] calibration done: mag</code>。PX4 不发 calibration successful。</div>
+      <div class="dim">结束会收到 <code>[cal] calibration done: mag</code>。</div>
     {:else}
       <div>
-        <b>ArduPilot 的做法：</b>命令是 <code>42424 DO_START_MAG_CAL</code>（不是 241）。 举着机连续绕三个轴转，进度来自
+        举着机<strong>连续绕三个轴转</strong>，进度来自
         <code>MAG_CAL_PROGRESS</code>， 结果来自 <code>MAG_CAL_REPORT</code> 的 fitness 与 cal_status。
       </div>
       <div class="dim">开始前会先发 42426 清掉上一轮残留报告，否则新校准会被旧报告瞬间判成完成。</div>

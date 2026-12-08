@@ -351,8 +351,7 @@
     </div>
   {/if}
   <div class="hint">
-    注入走 MAVLink <code>GPS_RTCM_DATA</code>（标准）；ArduPilot 另有
-    <code>GPS_INJECT_DATA</code> 可透传任意字节，目标由 <code>GPS_INJECT_TO</code> 决定。 差分生效后飞控的
+    注入走 MAVLink <code>GPS_RTCM_DATA</code>； 差分生效后飞控的
     <code>fix_type</code> 会从 3 跳到 5（浮点）或 6（固定）。
   </div>
 
@@ -494,8 +493,8 @@
 
   {#if isPx4Now()}
     <div class="hint px4">
-      当前是 PX4：PX4 用 <code>GPS_RTCM_DATA</code> 接收差分，链路与上面一致； 但 <code>GPS_INJECT_TO</code> 是 ArduPilot
-      的参数，PX4 上不存在。
+      这台飞控用 <code>GPS_RTCM_DATA</code> 接收差分，链路与上面一致。 差分注入的目标由固件自己决定，没有可写的
+      <code>GPS_INJECT_TO</code> 参数。
     </div>
   {/if}
 </div>

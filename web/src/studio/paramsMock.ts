@@ -48,7 +48,7 @@ const VEHICLE_PREFIXES = [
 const LIB_PREFIXES = ['AC_', 'AP_', 'AR_', 'HAL_', 'GCS_', 'Mission', 'Mode', 'OptFlow', 'RangeFinder', 'Terrain'];
 
 const DOC_TAIL =
-  '取值范围由固件定义，修改前请确认飞控处于解锁前状态。该参数的默认值随 ArduPilot 版本变化，' +
+  '取值范围由固件定义，修改前请确认飞控处于解锁前状态。该参数的默认值随固件版本变化，' +
   '不同机型（Copter/Plane/Rover）含义可能不同，联调时请以飞控实际返回值为准。';
 
 function buildName(i: number, withValue: boolean): string {

@@ -69,7 +69,7 @@
   <div class="hdr">
     <b>机架</b>
     <span class="dim">
-      {px4 ? 'PX4：SYS_AUTOSTART 机架编号' : 'ArduPilot：FRAME_CLASS（几轴）+ FRAME_TYPE（布局）'}
+      {px4 ? '按机架编号选择（SYS_AUTOSTART）' : '按几轴 + 布局选择（FRAME_CLASS / FRAME_TYPE）'}
     </span>
   </div>
 
@@ -101,9 +101,9 @@
             <span class="wh">{writeHint(PX4_AIRFRAME.autoStart)}</span>
           </label>
           <div class="dim small">
-            编号表由 PX4 固件的机架定义文件（<code>ROMFS/.../init.d/airframes/&lt;编号&gt;_&lt;名字&gt;</code>）生成，
-            共 {PX4_AIRFRAMES.length} 项 —— 参数元数据里 <code>SYS_AUTOSTART</code> 只有范围没有枚举， 所以下拉选项只能是这份静态表。
-            改了编号之后，若 SYS_AUTOCONFIG = 1，飞控下次上电会按新机架重写一批默认参数。
+            编号表由飞控固件的机架定义文件（<code>ROMFS/.../init.d/airframes/&lt;编号&gt;_&lt;名字&gt;</code>）生成， 共 {PX4_AIRFRAMES.length}
+            项 —— 参数元数据里 <code>SYS_AUTOSTART</code> 只有范围没有枚举， 所以下拉选项只能是这份静态表。 改了编号之后，若
+            SYS_AUTOCONFIG = 1，飞控下次上电会按新机架重写一批默认参数。
           </div>
           <label class="frow">
             <span>自动配置</span>

@@ -108,8 +108,8 @@ export const PX4_PID_RATE: readonly { axis: string; params: readonly PanelParam[
       { name: 'MC_ROLLRATE_P', label: 'P', hint: '角速率误差 → 力矩的增益；振荡先降它' }, // 来自 px4-params-1.18.txt
       { name: 'MC_ROLLRATE_I', label: 'I', hint: '消除持续扰动下的稳态角速率误差' }, // 来自 px4-params-1.18.txt
       { name: 'MC_ROLLRATE_D', label: 'D', hint: '抑制过冲；过高会放大振动' }, // 来自 px4-params-1.18.txt
-      { name: 'MC_ROLLRATE_FF', label: 'FF', hint: '角加速度前馈（PX4 独有的形状）' }, // 来自 px4-params-1.18.txt
-      { name: 'MC_ROLLRATE_K', label: 'K 缩放', hint: '总增益缩放，乘在 P/I/D/FF 上；ArduPilot 没有这一项' } // 来自 px4-params-1.18.txt
+      { name: 'MC_ROLLRATE_FF', label: 'FF', hint: '角加速度前馈；加速阶段最先给出的那一项，用来减小滞后' }, // 来自 px4-params-1.18.txt
+      { name: 'MC_ROLLRATE_K', label: 'K 缩放', hint: '总增益缩放，乘在 P/I/D/FF 上；各项调完后用它整体加减' } // 来自 px4-params-1.18.txt
     ]
   },
   {
@@ -170,7 +170,7 @@ export const PX4_PID_POS: readonly PanelParam[] = [
   {
     name: 'MPC_TILTMAX_AIR',
     label: '空中最大倾角',
-    hint: '位置环允许的最大倾角（度）——对应 ArduPilot 的 PSC_ANGLE_MAX'
+    hint: '位置环允许的最大倾角（度）；越大加速越快，也越容易过冲'
   } // 来自 px4-params-1.18.txt
 ];
 
@@ -217,7 +217,7 @@ export const PX4_BATTERY: readonly PanelParam[] = [
   { name: 'BAT_LOW_THR', label: '低电量门限', hint: '0..1 的剩余比例，触发告警' }, // 来自 px4-params-1.18.txt
   { name: 'BAT_CRIT_THR', label: '严重低电门限', hint: '0..1；比 LOW 更低' }, // 来自 px4-params-1.18.txt
   { name: 'BAT_EMERGEN_THR', label: '紧急门限', hint: '0..1；触发起急降落/返航' }, // 来自 px4-params-1.18.txt
-  { name: 'COM_LOW_BAT_ACT', label: '低电动作', hint: 'PX4 的低电保底动作（编号见 QGC 的 Safety 页）' }, // 来自 px4-params-1.18.txt
+  { name: 'COM_LOW_BAT_ACT', label: '低电动作', hint: '低电时的保底动作，编号见「安全设置」页的枚举' }, // 来自 px4-params-1.18.txt
   { name: 'BAT_AVRG_CURRENT', label: '平均电流估计', hint: 'A；没有电流计时的估计值，参与剩余量计算' } // 来自 px4-params-1.18.txt
 ];
 
@@ -234,7 +234,7 @@ export const PX4_FAILSAFE: readonly PanelParam[] = [
   {
     name: 'NAV_RCL_ACT',
     label: '遥控丢失动作',
-    hint: '0=无动作 1=留待 2=返航 3=降落 4=终止（动作编号来自 PX4 的 failsafe 定义）'
+    hint: '0=无动作 1=留待 2=返航 3=降落 4=终止（用飞控定义的失效动作编号）'
   }, // 来自 px4-params-1.18.txt
   { name: 'COM_RC_LOSS_T', label: '遥控丢失判定', hint: '秒；多久没遥控算丢失' }, // 来自 px4-params-1.18.txt
   { name: 'NAV_DLL_ACT', label: '数传丢失动作', hint: '0=无动作 1=留待 2=返航 3=降落 4=终止' }, // 来自 px4-params-1.18.txt
@@ -271,7 +271,7 @@ export const PX4_FENCE_VER = 'GF_MAX_VER_DIST'; // 来自 px4-params-1.18.txt
 export const PX4_FENCE: readonly PanelParam[] = [
   { name: PX4_FENCE_HOR, label: '水平半径', hint: '米；以 home 为圆心。0 = 不做水平围栏' }, // 来自 px4-params-1.18.txt
   { name: PX4_FENCE_VER, label: '最大高度', hint: '米；相对 home。0 = 不做高度围栏' }, // 来自 px4-params-1.18.txt
-  { name: 'GF_ACTION', label: '越界动作', hint: '0=无动作 1=返航 2=保持 3=终止 4=降落（PX4 的动作编号）' }, // 来自 px4-params-1.18.txt
+  { name: 'GF_ACTION', label: '越界动作', hint: '0=无动作 1=返航 2=保持 3=终止 4=降落（按飞控的动作编号填）' }, // 来自 px4-params-1.18.txt
   { name: 'GF_SOURCE', label: '位置来源', hint: '用哪个位置估计来判围栏（GPS / 全局位置）' } // 来自 px4-params-1.18.txt
 ];
 
@@ -295,7 +295,7 @@ export const PX4_RC_AXES: readonly { param: string; text: string }[] = [
 /** 遥控通道映射 —— 参数名来自 px4-params-1.18.txt */
 export const PX4_RC_MAP: readonly PanelParam[] = [
   ...PX4_RC_AXES.map((a) => ({ name: a.param, label: a.text + '通道', hint: '0 = 未映射' })),
-  { name: 'RC_MAP_FLTMODE', label: '模式通道', hint: 'PX4 的 6 档模式开关所在通道' }, // 来自 px4-params-1.18.txt
+  { name: 'RC_MAP_FLTMODE', label: '模式通道', hint: '6 档模式开关所在通道' }, // 来自 px4-params-1.18.txt
   { name: 'RC_MAP_MODE_SW', label: '模式开关', hint: '切换飞行模式的开关通道' }, // 来自 px4-params-1.18.txt
   { name: 'RC_MAP_ARM_SW', label: '解锁开关', hint: '用开关解锁/上锁' }, // 来自 px4-params-1.18.txt
   { name: 'RC_MAP_KILL_SW', label: '紧急停机开关', hint: '一拨立即停机（危险开关）' }, // 来自 px4-params-1.18.txt
@@ -446,7 +446,7 @@ export const PX4_EKF: readonly PanelParam[] = [
   { name: 'EKF2_MAG_GATE', label: '罗盘新息门限', hint: '同上，作用于罗盘' }, // 来自 px4-params-1.18.txt
   { name: 'EKF2_HDG_GATE', label: '航向新息门限', hint: '同上，作用于航向' }, // 来自 px4-params-1.18.txt
   { name: 'EKF2_MAG_ACCLIM', label: '罗盘校准计数', hint: '校准次数；换磁环境后可能需要重置' }, // 来自 px4-params-1.18.txt
-  { name: 'EKF2_MAG_DECL', label: '磁偏角', hint: '度；PX4 也可以自动取' }, // 来自 px4-params-1.18.txt
+  { name: 'EKF2_MAG_DECL', label: '磁偏角', hint: '度；留 0 时由飞控自己估' }, // 来自 px4-params-1.18.txt
   { name: 'EKF2_HEAD_NOISE', label: '航向噪声', hint: '弧度' } // 来自 px4-params-1.18.txt
 ];
 
@@ -495,17 +495,17 @@ export const PX4_PREFLIGHT = {
 
 /** 装机向导用到的 PX4 参数 —— 参数名来自 px4-params-1.18.txt */
 export const PX4_WIZARD = {
-  airframe: { name: 'SYS_AUTOSTART', label: '机型编号', hint: '0 = 没有选机型（等于 PX4 的「机架类型未设置」）' }, // 来自 px4-params-1.18.txt
+  airframe: { name: 'SYS_AUTOSTART', label: '机型编号', hint: '0 = 没有选机型（机架类型未设置）' }, // 来自 px4-params-1.18.txt
   accelId: { name: 'CAL_ACC0_ID', label: '加速度计 ID', hint: '0 = 未校准' }, // 来自 px4-params-1.18.txt
   magId: { name: 'CAL_MAG0_ID', label: '罗盘 ID', hint: '0 = 未识别' }, // 来自 px4-params-1.18.txt
   rclAction: { name: 'NAV_RCL_ACT', label: '遥控丢失动作', hint: '0 = 无动作（等于失效保护关着）' }, // 来自 px4-params-1.18.txt
   dllAction: { name: 'NAV_DLL_ACT', label: '数传丢失动作', hint: '0 = 无动作' }, // 来自 px4-params-1.18.txt
-  mode1: { name: 'COM_FLTMODE1', label: '模式槽 1', hint: '值 = PX4 的 nav_state 编号' }, // 来自 px4-params-1.18.txt
-  mode2: { name: 'COM_FLTMODE2', label: '模式槽 2', hint: '值 = PX4 的 nav_state 编号' }, // 来自 px4-params-1.18.txt
-  mode3: { name: 'COM_FLTMODE3', label: '模式槽 3', hint: '值 = PX4 的 nav_state 编号' }, // 来自 px4-params-1.18.txt
-  mode4: { name: 'COM_FLTMODE4', label: '模式槽 4', hint: '值 = PX4 的 nav_state 编号' }, // 来自 px4-params-1.18.txt
-  mode5: { name: 'COM_FLTMODE5', label: '模式槽 5', hint: '值 = PX4 的 nav_state 编号' }, // 来自 px4-params-1.18.txt
-  mode6: { name: 'COM_FLTMODE6', label: '模式槽 6', hint: '值 = PX4 的 nav_state 编号' }, // 来自 px4-params-1.18.txt
+  mode1: { name: 'COM_FLTMODE1', label: '模式槽 1', hint: '值 = 飞控的模式编号（nav_state）' }, // 来自 px4-params-1.18.txt
+  mode2: { name: 'COM_FLTMODE2', label: '模式槽 2', hint: '值 = 飞控的模式编号（nav_state）' }, // 来自 px4-params-1.18.txt
+  mode3: { name: 'COM_FLTMODE3', label: '模式槽 3', hint: '值 = 飞控的模式编号（nav_state）' }, // 来自 px4-params-1.18.txt
+  mode4: { name: 'COM_FLTMODE4', label: '模式槽 4', hint: '值 = 飞控的模式编号（nav_state）' }, // 来自 px4-params-1.18.txt
+  mode5: { name: 'COM_FLTMODE5', label: '模式槽 5', hint: '值 = 飞控的模式编号（nav_state）' }, // 来自 px4-params-1.18.txt
+  mode6: { name: 'COM_FLTMODE6', label: '模式槽 6', hint: '值 = 飞控的模式编号（nav_state）' }, // 来自 px4-params-1.18.txt
   gfHor: { name: 'GF_MAX_HOR_DIST', label: '围栏水平半径', hint: '0 = 围栏未启用' }, // 来自 px4-params-1.18.txt
   gfVer: { name: 'GF_MAX_VER_DIST', label: '围栏最大高度', hint: '0 = 无高度围栏' }, // 来自 px4-params-1.18.txt
   ekfEnable: { name: 'EKF2_EN', label: 'EKF 启用', hint: '0 = 状态估计不可用' } // 来自 px4-params-1.18.txt
@@ -530,16 +530,16 @@ export const PX4_WIZARD = {
  */
 export const PX4_UNMAPPED_REASONS = {
   streamRates:
-    'PX4 里没有 SRn_* 这一组参数（1200 个名字里一个都没有），也没有任何「按消息类型设频率」的参数：' +
+    '这一侧没有 SRn_* 这一组参数，也没有「按消息类型设频率」的参数：' +
     'MAVLink 各条消息的发送频率不落在参数表里——MAV_n_CONFIG 只决定「哪个口跑 MAVLink」，' +
     '实际频率由地面站或机载程序在运行期用 MAV_CMD_SET_MESSAGE_INTERVAL 请求，' +
     'uXRCE-DDS（ROS 2）那条链路的频率同样不在参数里。' +
-    '所以「改流速率」这件事在 PX4 上只能从地面站 / 伴侣机侧发请求，参数面板做不到。',
+    '所以「改流速率」只能从地面站 / 伴侣机侧发请求，参数面板做不到。',
   motorTest:
-    'PX4 没有 MOT_TEST，也没有按 A/B/C/D 编号测电机的参数：电机测试是执行器测试' +
+    '这一侧没有 MOT_TEST，也没有按 A/B/C/D 编号测电机的参数：电机测试走执行器测试' +
     '（地面站发 MAVLink 指令，飞控按**输出通道**逐个驱动）。' +
     '主输出有几个、每个通道是什么功能，由 PWM_MAIN_FUNCn 与机型混控（机型定义 / CA_* 混控表）决定，' +
-    '不存在 ArduPilot 那种固定的 1/2/3/4 号电机语义，' +
+    '不存在固定的 1/2/3/4 号电机语义，' +
     '所以做不成「点一下测 1 号电机」的参数面板。' +
     '参数清单里与电机相关的是 PWM/AUX 输出行程与 MOTFAIL_* 失效检测 —— 那些在「电机与桨」面板里。'
 } as const;
@@ -552,7 +552,7 @@ export const PX4_UNMAPPED_REASONS = {
  * ------------------------------------------------------------------------ */
 
 export const PX4_OUTPUT_PROTOCOL: readonly PanelParam[] = [
-  { name: 'DSHOT_ESC_TYPE', label: 'DShot 电调类型', hint: 'PX4 的输出协议在这里选' },
+  { name: 'DSHOT_ESC_TYPE', label: 'DShot 电调类型', hint: '输出协议（DShot / PWM）在这里选' },
   { name: 'DSHOT_BIDIR_EDT', label: '双向 DShot', hint: '需要电调支持遥测回传' },
   { name: 'DSHOT_3D_ENABLE', label: '3D 模式', hint: '油门中位为零推力，反向才产生推力' }
 ];
