@@ -337,6 +337,10 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                     Err(e) => warn!(error = %e, "链路中断"),
                 }
                 hub.set_link_phase("disconnected", &ep.to_string());
+                // pump 已经结束，它注入的那些通道全部失效：一起清掉。
+                // 不清的话下一个客户端点「写入参数」会拿到一个 receiver 已 drop 的
+                // Sender（表现是 not_writable，而不是诚实的"没有链路"）。
+                hub.clear_link_channels();
                 // 掉线：退避后自动重连（paused 已在上面处理，走不到这里）
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}

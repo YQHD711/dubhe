@@ -76,6 +76,43 @@ impl Default for LinkState {
     }
 }
 
+/// 一条链路的全部下行通道。
+///
+/// 为什么合成一个结构：以前这里是 9 个平行的 `std::sync::Mutex<Option<Sender<…>>>`，
+/// 每个都要 `lock().expect("… poisoned")`——28 处 panic 点；而且「注入了 6 个、
+/// 漏了 3 个」这种**半初始化状态**没有任何东西能发现，症状是某个功能默默回
+/// `not_supported`，看起来像"回放模式不支持"。
+///
+/// 现在一把锁一个结构：注入走 `Hub::channels()`，读取也全部经它。断开链路时
+/// 可以整体清空（见 `clear_link_channels`），不会漏。
+///
+/// 为什么仍然用 `std::sync::Mutex` 而不是 tokio 的：临界区只有 clone / try_send /
+/// 赋值，没有 await。用 tokio 的反而容易在 `select!` 分支里被跨 await 持有。
+#[derive(Default)]
+struct Channels {
+    /// 参数写入队列（阶段 2）。None = 链路不支持写入（回放/合成源）
+    write: Option<crate::param_write::WriteTx>,
+    /// 任务命令队列（阶段 3）
+    mission: Option<crate::mission_cmd::MissionTx>,
+    /// 通用命令队列（proto/command.md）
+    command: Option<crate::command_cmd::CommandTx>,
+    /// 手动控制（虚拟摇杆）。与命令队列分开：高频无回执，不排队。
+    manual: Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>,
+    /// 执行器测试（310）的高频通道。与 manual 同理：不排队、满了丢帧。
+    actuator: Option<tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>>,
+    /// GUIDED 位置目标（"点击飞到此处"）。同样不排队等 ACK。
+    guided: Option<tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>>,
+    /// RTCM 差分流：NTRIP 客户端 → pump → `GPS_RTCM_DATA`。
+    ///
+    /// 容量小（32 片）是刻意的：RTCM 是可丢的流，积压只会增加延迟。
+    rtcm: Option<tokio::sync::mpsc::Sender<crate::rtk::RtcmPacket>>,
+    /// 运行期链路控制：server 收 link.connect / link.disconnect → 投递命令 →
+    /// gcsd 重建/断开链路。用 mpsc 而不是 watch：这些是有序命令。
+    link: Option<tokio::sync::mpsc::Sender<LinkCmd>>,
+    /// 自动连接探测的取消开关。新命令一来就置 true，探测立刻收工。
+    link_cancel: Option<tokio::sync::watch::Sender<bool>>,
+}
+
 pub struct Hub {
     state: Mutex<Aggregator>,
     frames: broadcast::Sender<Arc<Bytes>>,
@@ -86,18 +123,8 @@ pub struct Hub {
     pub raw_serialized: AtomicU64,
     /// 回放时间轴；live 模式下为 `None`（控制帧会回 `not_replay`）
     replay: std::sync::Mutex<Option<Arc<crate::replay_ctl::ReplayCtl>>>,
-    /// 参数写入队列（阶段 2）。`None` = 链路不支持写入（回放/合成源）
-    write_tx: std::sync::Mutex<Option<crate::param_write::WriteTx>>,
-    /// 任务命令队列（阶段 3）
-    mission_tx: std::sync::Mutex<Option<crate::mission_cmd::MissionTx>>,
-    /// 通用命令队列（proto/command.md）
-    command_tx: std::sync::Mutex<Option<crate::command_cmd::CommandTx>>,
-    manual_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>>,
-    /// 执行器测试（310）的高频通道。与 manual 同理：不排队、满了丢帧。
-    actuator_tx:
-        std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>>>,
-    /// GUIDED 位置目标队列（"点击飞到此处"）。同样**不排队等 ACK**，理由见 `set_guided`。
-    guided_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>>>,
+    /// 这条链路的全部通道（一把锁）。断开时整体清空。
+    channels: std::sync::Mutex<Channels>,
     /// 最后一次识别出的飞控身份（`vehicle.info` 帧）。
     ///
     /// 为什么要存：AUTOPILOT_VERSION 每条链路只请求一次，而前端随时可能刷新页面
@@ -114,24 +141,12 @@ pub struct Hub {
     pub drop_frames: AtomicU64,
     pub clients: AtomicU64,
     no_subscriber_logged: std::sync::atomic::AtomicBool,
-    /// 运行期链路控制：server 收 link.connect / link.disconnect -> 投递命令 -> gcsd 重建/断开链路。
-    /// 用 mpsc 而不是 watch：这些是有序命令，不需要「最新值覆盖」语义。
-    link_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<LinkCmd>>>,
     /// 链路阶段（idle / connecting / connected / disconnected）。
     link_state: std::sync::Mutex<LinkState>,
     /// 最近一次 HEARTBEAT 的时刻。None = 这条链路上还一条心跳都没收到。
     last_hb: std::sync::Mutex<Option<Instant>>,
-    ///
-    /// RTCM 差分流：NTRIP 客户端 → pump → `GPS_RTCM_DATA`。
-    ///
-    /// 容量小（32 片）是刻意的：RTCM 是可丢的流，积压只会增加延迟。
-    /// 满了就丢并在 `rtcm_dropped` 里计数，让人能看到「链路带宽不够」。
-    rtcm_tx: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::rtk::RtcmPacket>>>,
     /// 因队列满被丢掉的 RTCM 字节数
     rtcm_dropped: AtomicU64,
-    /// 自动连接探测的取消开关。新命令一来就置 true，探测立刻收工。
-    /// 没有它，用户点了「断开」要等探测窗口跑完才理人。
-    link_cancel: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
 
 impl Hub {
@@ -146,12 +161,7 @@ impl Hub {
             raw,
             raw_serialized: AtomicU64::new(0),
             replay: std::sync::Mutex::new(None),
-            write_tx: std::sync::Mutex::new(None),
-            mission_tx: std::sync::Mutex::new(None),
-            command_tx: std::sync::Mutex::new(None),
-            manual_tx: std::sync::Mutex::new(None),
-            actuator_tx: std::sync::Mutex::new(None),
-            guided_tx: std::sync::Mutex::new(None),
+            channels: std::sync::Mutex::new(Channels::default()),
             vehicle_info: std::sync::Mutex::new(None),
             command_seq: AtomicU64::new(1),
             write_seq: AtomicU64::new(1),
@@ -162,34 +172,35 @@ impl Hub {
             drop_frames: AtomicU64::new(0),
             clients: AtomicU64::new(0),
             no_subscriber_logged: std::sync::atomic::AtomicBool::new(false),
-            link_tx: std::sync::Mutex::new(None),
             link_state: std::sync::Mutex::new(LinkState::default()),
             last_hb: std::sync::Mutex::new(None),
-            rtcm_tx: std::sync::Mutex::new(None),
             rtcm_dropped: AtomicU64::new(0),
-            link_cancel: std::sync::Mutex::new(None),
         })
+    }
+
+    /// 通道集合的唯一入口。
+    ///
+    /// poison（持锁线程 panic）时**恢复**而不是 panic：这些字段只是
+    /// `Option<Sender>`，没有跨字段不变量，把 `PoisonError` 里的数据取出来继续用
+    /// 是安全的；而让一次 panic 连锁成"整个地面站再也发不出命令"不安全。
+    fn channels(&self) -> std::sync::MutexGuard<'_, Channels> {
+        self.channels.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 由 gcsd 在启动时注入：接收链路控制命令。
     pub fn set_link_sender(&self, tx: tokio::sync::mpsc::Sender<LinkCmd>) {
-        *self.link_tx.lock().expect("link_tx poisoned") = Some(tx);
+        self.channels().link = Some(tx);
     }
 
     fn send_link_cmd(&self, cmd: LinkCmd) -> Result<(), &'static str> {
-        let guard = self.link_tx.lock().expect("link_tx poisoned");
-        match guard.as_ref() {
-            Some(tx) => tx.try_send(cmd).map_err(|_| "busy"),
-            None => return Err("not_switchable"),
-        }?;
+        let ch = self.channels();
+        let Some(tx) = ch.link.as_ref() else {
+            return Err("not_switchable");
+        };
+        tx.try_send(cmd).map_err(|_| "busy")?;
         // 新命令 = 当前正在跑的自动探测作废。置 true 后探测会立刻返回，
         // 主循环随即处理这条命令（而不是等它把十几个端点试完）。
-        if let Some(c) = self
-            .link_cancel
-            .lock()
-            .expect("link_cancel poisoned")
-            .as_ref()
-        {
+        if let Some(c) = ch.link_cancel.as_ref() {
             let _ = c.send(true);
         }
         Ok(())
@@ -197,7 +208,23 @@ impl Hub {
 
     /// 由 gcsd 注入：自动探测的取消开关。
     pub fn set_link_canceller(&self, tx: tokio::sync::watch::Sender<bool>) {
-        *self.link_cancel.lock().expect("link_cancel poisoned") = Some(tx);
+        self.channels().link_cancel = Some(tx);
+    }
+
+    /// 断开链路时**整体清空**通道集合。
+    ///
+    /// 这是合成一个结构的第二个理由：以前每个通道各自 `= None`，新加一个通道
+    /// 忘了在这里清，症状是「切到回放之后仍然往旧链路发命令」，而且只在
+    /// 切换的那一刻复现。现在漏不了。
+    pub fn clear_link_channels(&self) {
+        let mut ch = self.channels();
+        ch.write = None;
+        ch.mission = None;
+        ch.command = None;
+        ch.manual = None;
+        ch.actuator = None;
+        ch.guided = None;
+        ch.rtcm = None;
     }
 
     /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式 / 合成源）。
@@ -334,7 +361,7 @@ impl Hub {
 
     /// 注册参数写入队列（`gcsd` 在 live 链路下调用）。
     pub fn set_param_writer(&self, tx: crate::param_write::WriteTx) {
-        *self.write_tx.lock().expect("write_tx lock") = Some(tx);
+        self.channels().write = Some(tx);
     }
 
     /// 提交一次写入。返回分配到的请求号。
@@ -342,10 +369,7 @@ impl Hub {
     /// 队列满说明前面还有一堆未完成的写（串行队列），此时**直接拒绝**而不是排队等——
     /// 让用户知道"现在发不进去"，比静默积压好。
     pub fn submit_param_write(&self, name: String, value: f32) -> Result<u64, String> {
-        let tx = {
-            let g = self.write_tx.lock().expect("write_tx lock");
-            g.clone()
-        };
+        let tx = self.channels().write.clone();
         let Some(tx) = tx else {
             return Err("not_writable".into());
         };
@@ -364,13 +388,13 @@ impl Hub {
     /// 而 `MANUAL_CONTROL` 是**高频无回执**的流（20 Hz，丢一帧无所谓）。
     /// 塞进命令队列会把队列打满，导致用户的解锁/切模式命令全被拒。
     pub fn set_manual(&self, tx: tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>) {
-        *self.manual_tx.lock().expect("manual_tx lock") = Some(tx);
+        self.channels().manual = Some(tx);
     }
 
     /// 注入执行器测试通道（由 gcsd 的链路任务设置）。
     /// 由 gcsd 在每条链路建立时注入 RTCM 通道。
     pub fn set_rtcm(&self, tx: tokio::sync::mpsc::Sender<crate::rtk::RtcmPacket>) {
-        *self.rtcm_tx.lock().expect("rtcm_tx lock") = Some(tx);
+        self.channels().rtcm = Some(tx);
     }
 
     /// 投一片（已按 QGC 规则分好片的）RTCM 给链路。
@@ -379,7 +403,7 @@ impl Hub {
     /// 两种情况都只记指标，不向上报错：RTCM 是可丢的流，积压只会让改正数变旧。
     pub fn submit_rtcm(&self, packet: crate::rtk::RtcmPacket) -> bool {
         let n = packet.data.len() as u64;
-        let tx = self.rtcm_tx.lock().expect("rtcm_tx lock").clone();
+        let tx = self.channels().rtcm.clone();
         match tx {
             Some(tx) => match tx.try_send(packet) {
                 Ok(()) => true,
@@ -402,12 +426,12 @@ impl Hub {
     }
 
     pub fn set_actuator(&self, tx: tokio::sync::mpsc::Sender<crate::actuator_cmd::ActuatorTest>) {
-        *self.actuator_tx.lock().expect("actuator_tx lock") = Some(tx);
+        self.channels().actuator = Some(tx);
     }
 
     /// 提交一帧执行器测试。**不排队**：滑块按住时 10 Hz 重发，丢一帧无所谓。
     pub fn submit_actuator(&self, test: crate::actuator_cmd::ActuatorTest) -> Result<(), String> {
-        let tx = self.actuator_tx.lock().expect("actuator_tx lock").clone();
+        let tx = self.channels().actuator.clone();
         let Some(tx) = tx else {
             return Err("not_supported".into());
         };
@@ -417,7 +441,7 @@ impl Hub {
 
     /// 提交一帧手动控制。**不排队**：满了就丢当前帧（下一帧 50 ms 后就来）。
     pub fn submit_manual(&self, input: crate::manual_cmd::ManualInput) -> Result<(), String> {
-        let tx = self.manual_tx.lock().expect("manual_tx lock").clone();
+        let tx = self.channels().manual.clone();
         let Some(tx) = tx else {
             return Err("not_supported".into());
         };
@@ -432,7 +456,7 @@ impl Hub {
     /// 飞控不回 ACK，而且需要 ~1 Hz 重发（ArduPilot 的位置目标有 3 s 超时）。
     /// 它塞进命令队列会占死队列，让解锁 / 切模式全被拒（同 `set_manual`）。
     pub fn set_guided(&self, tx: tokio::sync::mpsc::Sender<crate::guided_cmd::GotoTarget>) {
-        *self.guided_tx.lock().expect("guided_tx lock") = Some(tx);
+        self.channels().guided = Some(tx);
     }
 
     /// 提交一次"飞到此处"。
@@ -440,7 +464,7 @@ impl Hub {
     /// 与 `submit_manual` 不同：这里**返回队列状态**而不是静默丢弃——
     /// 用户点一次就是一次明确意图，丢了他只会觉得"点了没反应"。
     pub fn submit_guided(&self, target: crate::guided_cmd::GotoTarget) -> Result<(), String> {
-        let tx = self.guided_tx.lock().expect("guided_tx lock").clone();
+        let tx = self.channels().guided.clone();
         let Some(tx) = tx else {
             // 回放 / 合成源没有 MAVLink 链路 —— 预期行为，不是接线漏了。
             tracing::debug!("submit_guided: 当前数据源没有链路（回放/合成源）");
@@ -453,11 +477,11 @@ impl Hub {
     }
 
     pub fn set_command(&self, tx: crate::command_cmd::CommandTx) {
-        *self.command_tx.lock().expect("command_tx lock") = Some(tx);
+        self.channels().command = Some(tx);
     }
 
     pub fn submit_command(&self, command: u16, params: [f32; 7]) -> Result<u64, String> {
-        let tx = self.command_tx.lock().expect("command_tx lock").clone();
+        let tx = self.channels().command.clone();
         let Some(tx) = tx else {
             return Err("not_supported".into());
         };
@@ -475,11 +499,11 @@ impl Hub {
     }
 
     pub fn set_mission(&self, tx: crate::mission_cmd::MissionTx) {
-        *self.mission_tx.lock().expect("mission_tx lock") = Some(tx);
+        self.channels().mission = Some(tx);
     }
 
     pub fn submit_mission(&self, cmd: crate::mission_cmd::MissionCmd) -> Result<(), String> {
-        let tx = self.mission_tx.lock().expect("mission_tx lock").clone();
+        let tx = self.channels().mission.clone();
         let Some(tx) = tx else {
             // 合成源与回放模式没有 MAVLink 链路，自然没有任务通道 —— 这是预期行为，
             // 不是"接线漏了"。用户看到的应该是 not_supported 而不是一条惊悚的 warn。
