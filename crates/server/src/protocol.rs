@@ -42,7 +42,8 @@ pub fn encode_telemetry(seq: u32, t: f32, entries: &[Entry]) -> Bytes {
 }
 
 /// 从 dirty 位图展开 entries。调用方保证 `values` 有足够长度。
-pub fn entries_from_mask(mask: u64, values: impl Fn(u16) -> f32, out: &mut Vec<Entry>) {
+/// `mask` 是 **u128**：字段编号已到 71，u64 只到 63。
+pub fn entries_from_mask(mask: u128, values: impl Fn(u16) -> f32, out: &mut Vec<Entry>) {
     out.clear();
     let mut m = mask;
     while m != 0 {

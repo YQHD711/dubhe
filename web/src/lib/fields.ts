@@ -14,7 +14,8 @@ export interface FieldInfo {
   readonly unit: string;
 }
 
-/** 1..60，顺序与 frames.md §3 表格一致 */
+/** 1..71，顺序与 frames.md §3 表格一致。**改后端字段表必须同步这里**——
+ *  这是前端唯一的一份硬编码副本，缺一项只会让对应格显示「—」，不会崩。 */
 export const FIELDS: readonly FieldInfo[] = [
   { id: 1, name: 'roll', unit: 'rad' }, //                     ATTITUDE.roll (rad)
   { id: 2, name: 'pitch', unit: 'rad' }, //                    ATTITUDE.pitch (rad)
@@ -76,7 +77,19 @@ export const FIELDS: readonly FieldInfo[] = [
   { id: 57, name: 'sats_visible', unit: '-' }, //              同 28（历史别名，保留占位）
   { id: 58, name: 'ekf_flags', unit: 'bitmask' }, //           EKF_STATUS_REPORT.flags
   { id: 59, name: 'power_status', unit: 'bitmask' }, //        POWER_STATUS.flags
-  { id: 60, name: 'clocksync_offset', unit: 's' } //           TODO(unknown-spec) 占位，恒为 0
+  { id: 60, name: 'clocksync_offset', unit: 's' }, //          TODO(unknown-spec) 占位，恒为 0
+  { id: 61, name: 'batt_temp', unit: '°C' }, //                BATTERY_STATUS.temperature (厘摄氏度)
+  { id: 62, name: 'batt_cell_max', unit: 'V' }, //             BATTERY_STATUS.voltages 最大值 (毫伏)
+  { id: 63, name: 'batt_cell_min', unit: 'V' }, //             BATTERY_STATUS.voltages 最小值 (毫伏)
+  { id: 64, name: 'batt_mah', unit: 'mAh' }, //                BATTERY_STATUS.current_consumed
+  { id: 65, name: 'sens_health', unit: 'bitmask' }, //         SYS_STATUS.onboard_control_sensors_health
+  { id: 66, name: 'drop_rate', unit: '%' }, //                 SYS_STATUS.drop_rate_comm (c%)
+  { id: 67, name: 'err1', unit: '-' }, //                      SYS_STATUS.errors_count1
+  { id: 68, name: 'err2', unit: '-' }, //                      SYS_STATUS.errors_count2
+  { id: 69, name: 'err3', unit: '-' }, //                      SYS_STATUS.errors_count3
+  { id: 70, name: 'err4', unit: '-' }, //                      SYS_STATUS.errors_count4
+  { id: 71, name: 'sens_present', unit: 'bitmask' }, //        SYS_STATUS.onboard_control_sensors_present
+  { id: 72, name: 'sens_enabled', unit: 'bitmask' } //         SYS_STATUS.onboard_control_sensors_enabled
 ];
 
 /** 名字 → 字段定义。**改字段名时这里会自动跟上**，不再靠各处硬编码 id。 */

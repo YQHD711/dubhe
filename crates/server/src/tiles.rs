@@ -78,6 +78,11 @@ struct Provider {
     /// 叠加层模板（混合图）
     overlay: Option<String>,
     tile_scheme: String,
+    /// 该源实际提供的最高级别。
+    ///
+    /// 高德卫星只到 **18**：19 级会返回一张 200 的 PNG，上面印着
+    /// 「此区域无卫星图」。那不是错误码，不看 z 上限就会在界面上铺一片灰块。
+    max_zoom: u8,
 }
 
 #[derive(Default)]
@@ -178,7 +183,12 @@ fn parse_providers(text: &str) -> HashMap<String, Provider> {
         if let Some(id) = id
             && !cur.template.is_empty()
         {
-            out.insert(id.clone(), cur.clone());
+            let mut p = cur.clone();
+            // 没写 max_zoom 的源按 19 处理（多数源到 19）
+            if p.max_zoom == 0 {
+                p.max_zoom = 19;
+            }
+            out.insert(id.clone(), p);
         }
     }
 
@@ -202,6 +212,10 @@ fn parse_providers(text: &str) -> HashMap<String, Provider> {
             cur.overlay = Some(v);
         } else if let Some(v) = value_of(t, "tile_scheme") {
             cur.tile_scheme = v;
+        } else if let Some(v) = value_of(t, "max_zoom") {
+            if let Ok(n) = v.parse::<u8>() {
+                cur.max_zoom = n;
+            }
         }
     }
     flush(&cur_id, &cur, &mut out);
@@ -462,6 +476,15 @@ pub async fn tile_handler(
     let overlay = q.ov.unwrap_or(0) == 1;
     if overlay && p.overlay.is_none() {
         return (StatusCode::NOT_FOUND, "该源没有叠加层").into_response();
+    }
+    // 超出该源的真实上限：返回 404 让前端走父层放大，
+    // 而不是把上游那张「此区域无卫星图」的占位图当正常瓦片铺满屏幕。
+    if z > u32::from(p.max_zoom) {
+        return (
+            StatusCode::NOT_FOUND,
+            format!("{provider} 最高只到 z{}", p.max_zoom),
+        )
+            .into_response();
     }
 
     if let Some(path) = find_cached(&store.root, &provider, z, x, y, overlay) {
@@ -872,6 +895,7 @@ mod tests {
             template: tpl.to_string(),
             overlay: None,
             tile_scheme: "xyz".to_string(),
+            max_zoom: 19,
         }
     }
 

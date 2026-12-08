@@ -33,20 +33,58 @@
   /** 电池节数。TODO(unknown-spec)：应该从 BATT_CELLS 参数读，先按 4S 估 */
   const CELL_COUNT = 4;
 
-  const F_HEARTBEAT_AGE = FIELDS_BY_NAME.get('heartbeat_age')!.id;
-  const F_GPS_FIX = FIELDS_BY_NAME.get('gps_fix')!.id;
-  const F_GPS_SATS = FIELDS_BY_NAME.get('gps_sats')!.id;
-  const F_GPS_EPH = FIELDS_BY_NAME.get('gps_eph')!.id;
-  const F_EKF_VR = FIELDS_BY_NAME.get('ekf_vel_ratio')!.id;
-  const F_EKF_PH = FIELDS_BY_NAME.get('ekf_pos_horiz')!.id;
-  const F_VIBE_X = FIELDS_BY_NAME.get('vibe_x')!.id;
-  const F_VIBE_Y = FIELDS_BY_NAME.get('vibe_y')!.id;
-  const F_VIBE_Z = FIELDS_BY_NAME.get('vibe_z')!.id;
-  const F_HOME_DIST = FIELDS_BY_NAME.get('home_dist')!.id;
-  const F_WP_DIST = FIELDS_BY_NAME.get('wp_dist')!.id;
-  const F_WP_INDEX = FIELDS_BY_NAME.get('wp_index')!.id;
-  const F_TEMP = FIELDS_BY_NAME.get('temp')!.id;
-  const F_RC_RSSI = FIELDS_BY_NAME.get('rc_rssi')!.id;
+  /**
+   * 安全取字段 id。
+   *
+   * 原来写的是 `fid('x')`：只要后端少发一个字段名，
+   * 这个 `!` 就在模块顶层抛 TypeError，**整个页面白屏** —— 而且报错位置离真正
+   * 的原因（前后端字段表版本不一致）很远，极难定位。
+   * 现在缺字段只让那一格显示「—」，其它照常。
+   */
+  const fid = (name: string): number => FIELDS_BY_NAME.get(name)?.id ?? -1;
+  const F_HEARTBEAT_AGE = fid('heartbeat_age');
+  const F_GPS_FIX = fid('gps_fix');
+  const F_GPS_SATS = fid('gps_sats');
+  const F_GPS_EPH = fid('gps_eph');
+  const F_EKF_FLAGS = fid('ekf_flags');
+  const F_EKF_VR = fid('ekf_vel_ratio');
+  const F_EKF_PH = fid('ekf_pos_horiz');
+  const F_VIBE_X = fid('vibe_x');
+  const F_VIBE_Y = fid('vibe_y');
+  const F_VIBE_Z = fid('vibe_z');
+  const F_HOME_DIST = fid('home_dist');
+  const F_WP_DIST = fid('wp_dist');
+  const F_WP_INDEX = fid('wp_index');
+  const F_TEMP = fid('temp');
+  const F_LOAD = fid('load');
+  const F_PRESS = fid('press_abs');
+  const F_PRESS_ALT = fid('press_alt');
+  const F_BATT_TEMP = fid('batt_temp');
+  const F_CELL_MAX = fid('batt_cell_max');
+  const F_CELL_MIN = fid('batt_cell_min');
+  const F_MAH = fid('batt_mah');
+  const F_SENS_HEALTH = fid('sens_health');
+  const F_SENS_PRESENT = fid('sens_present');
+  const F_DROP = fid('drop_rate');
+  const F_ERR1 = fid('err1');
+  const F_ERR2 = fid('err2');
+  const F_ERR3 = fid('err3');
+  const F_ERR4 = fid('err4');
+
+  /** MAV_SYS_STATUS_SENSOR 位定义（只列常见的前 10 项，够判断「哪个传感器挂了」） */
+  const SENSOR_BITS: { bit: number; name: string }[] = [
+    { bit: 1, name: '3D 陀螺' },
+    { bit: 2, name: '3D 加速度' },
+    { bit: 4, name: '3D 磁力计' },
+    { bit: 8, name: '绝对气压' },
+    { bit: 16, name: '差分气压' },
+    { bit: 32, name: 'GPS' },
+    { bit: 64, name: '光流' },
+    { bit: 128, name: '视觉位置' },
+    { bit: 256, name: '激光测距' },
+    { bit: 512, name: '外部控制' }
+  ];
+  const F_RC_RSSI = fid('rc_rssi');
 
   type Level = 'ok' | 'warn' | 'bad' | 'unknown';
   interface Cell {
@@ -63,6 +101,8 @@
   let blocks = $state<Block[]>([]);
 
   function read(v: Float32Array, id: number): number | null {
+    // id < 0 表示「后端字段表里没有这个名字」——直接当缺失，不要越界读
+    if (id < 0) return null;
     return hasSeen(id) ? v[id]! : null;
   }
 
@@ -122,6 +162,28 @@
       ),
       cell('电流', fmt(curr, 1, ' A'), 'ok', '实时放电电流'),
       cell(
+        '电池温度',
+        fmt(zeroIsMissing(read(v, F_BATT_TEMP)), 1, ' °C'),
+        'ok',
+        '来自 BATTERY_STATUS（不是飞控板温）'
+      ),
+      cell(
+        '单节最高',
+        fmt(zeroIsMissing(read(v, F_CELL_MAX)), 3, ' V'),
+        'ok',
+        'BATTERY_STATUS 里最高的一节'
+      ),
+      cell(
+        '单节最低',
+        fmt(zeroIsMissing(read(v, F_CELL_MIN)), 3, ' V'),
+        (() => {
+          const mn = zeroIsMissing(read(v, F_CELL_MIN));
+          return mn === null ? 'unknown' : mn < 3.4 ? 'bad' : mn < 3.6 ? 'warn' : 'ok';
+        })(),
+        '压差大说明电芯不均衡'
+      ),
+      cell('已耗容量', fmt(zeroIsMissing(read(v, F_MAH)), 0, ' mAh'), 'ok', '容量积分'),
+      cell(
         '剩余',
         fmt(rem, 0, '%'),
         rem === null ? 'unknown' : rem < 15 ? 'bad' : rem < 30 ? 'warn' : 'ok',
@@ -156,9 +218,24 @@
     ];
 
     // ---- EKF ----
+    // flags 是 MAV_EKF_STATUS_FLAG，直接说明各估计量当前能不能信。
+    // PX4 的 SYS_STATUS 健康位语义不标准，这个才是判「能不能飞」的依据。
+    const ekfFlags = read(v, F_EKF_FLAGS);
+    const ekfItem = (bit: number, name: string, why: string): Cell => {
+      if (ekfFlags === null) return cell(name, '—', 'unknown', why);
+      const ok = (ekfFlags & bit) !== 0;
+      return cell(name, ok ? '正常' : '未收敛', ok ? 'ok' : 'bad', why);
+    };
+    const ekfCells2: Cell[] = [
+      ekfItem(1, '姿态', 'MAV_EKF_STATUS_FLAG_ATTITUDE'),
+      ekfItem(2, '水平速度', 'MAV_EKF_STATUS_FLAG_VELOCITY_HORIZ'),
+      ekfItem(16, '绝对水平位置', '需要 GPS/视觉定位；没有就只能在手动/自稳模式飞'),
+      ekfItem(32, '绝对高度', '气压计或 GPS 高度是否可信')
+    ];
     const vr = zeroIsMissing(read(v, F_EKF_VR));
     const ph = zeroIsMissing(read(v, F_EKF_PH));
     const ekfCells: Cell[] = [
+      ...ekfCells2,
       cell(
         '速度比',
         fmt(vr, 2),
@@ -205,11 +282,81 @@
     const rssi = read(v, F_RC_RSSI);
     const envCells: Cell[] = [
       cell('温度', fmt(temp, 0, ' °C'), 'ok', '飞控板载传感器'),
-      cell('遥控 RSSI', fmt(rssi, 0, '%'), rssi === null ? 'unknown' : rssi < 30 ? 'warn' : 'ok', '来自 RC 通道')
+      cell('遥控 RSSI', fmt(rssi, 0, '%'), rssi === null ? 'unknown' : rssi < 30 ? 'warn' : 'ok', '来自 RC 通道'),
+      cell('气压', fmt(zeroIsMissing(read(v, F_PRESS)), 1, ' hPa'), 'ok', 'SCALED_PRESSURE.press_abs'),
+      cell(
+        '气压高度',
+        fmt(read(v, F_PRESS_ALT), 1, ' m'),
+        'ok',
+        '按国际标准大气换算，不是 EKF 高度'
+      )
+    ];
+
+    // ---- 飞控内部 ----
+    const load = read(v, F_LOAD);
+    const health = read(v, F_SENS_HEALTH);
+    const present = read(v, F_SENS_PRESENT);
+    const drop = read(v, F_DROP);
+    const errSum =
+      (read(v, F_ERR1) ?? 0) + (read(v, F_ERR2) ?? 0) + (read(v, F_ERR3) ?? 0) + (read(v, F_ERR4) ?? 0);
+    // 哪些传感器报了不健康：present 里有、health 里没有的那些位
+    /**
+     * 逐项健康判断，但**先自检飞控有没有按标准语义填这三个位掩码**。
+     *
+     * PX4 实测：present = 0x400B（陀螺/加速度/气压/XY位置），
+     * health = 0x03200E00（位 9/10/11/21/22/25）—— 两者**完全不相交**。
+     * 按「present 有、health 没有 = 异常」去判，PX4 上会一路报「陀螺/加速度/气压异常」，
+     * 而飞机其实一切正常。ArduPilot 是按标准填的，所以这个判断对它有效。
+     *
+     * 现在的规则：
+     *   present ∩ health == 0 且 present != 0  → 认为该固件不提供逐项健康，只显示「未提供」；
+     *   否则按标准语义列出异常项。
+     */
+    const healthUsable =
+      health !== null && present !== null && present !== 0 && (health & present) !== 0;
+    const unhealthy = !healthUsable
+      ? []
+      : SENSOR_BITS.filter(
+          (s) => (present & s.bit) !== 0 && (health & s.bit) === 0
+        ).map((s) => s.name);
+    const sysCells: Cell[] = [
+      cell(
+        'CPU 占用',
+        fmt(load, 0, '%'),
+        load === null ? 'unknown' : load > 90 ? 'bad' : load > 75 ? 'warn' : 'ok',
+        'SYS_STATUS.load（千分比）—— 飞控主循环负载'
+      ),
+      cell(
+        '传感器',
+        health === null
+          ? '—'
+          : !healthUsable
+            ? '未提供逐项健康'
+            : unhealthy.length === 0
+              ? '全部正常'
+              : unhealthy.join('、') + ' 异常',
+        health === null ? 'unknown' : !healthUsable ? 'unknown' : unhealthy.length === 0 ? 'ok' : 'bad',
+        healthUsable
+          ? 'SYS_STATUS 的健康位：只检查飞控声明存在（present）的那些传感器'
+          : '该固件的健康位掩码与 present 不重叠，无法逐项判断（PX4 就是这种）'
+      ),
+      cell(
+        '丢包率',
+        fmt(drop, 2, '%'),
+        drop === null ? 'unknown' : drop > 10 ? 'bad' : drop > 3 ? 'warn' : 'ok',
+        '飞控统计的 MAVLink 下行丢包'
+      ),
+      cell(
+        '错误计数',
+        health === null ? '—' : String(Math.round(errSum)),
+        errSum > 0 ? 'warn' : 'ok',
+        'SYS_STATUS.errors_count1~4 之和（飞控自检报的异常次数）'
+      )
     ];
 
     blocks = [
       { title: '链路', cells: linkCells },
+      { title: '飞控', cells: sysCells },
       { title: '电池', cells: battCells },
       { title: 'GPS', cells: gpsCells },
       { title: 'EKF', cells: ekfCells },

@@ -18,8 +18,9 @@ pub const SLOTS: usize = MAX_FIELD_ID + 1;
 #[derive(Debug, Clone)]
 pub struct Aggregator {
     values: [f32; SLOTS],
-    valid: u64,
-    dirty: u64,
+    // **必须是 u128**：字段编号已经到 71，u64 只到 63，`1u64 << 71` 会直接 panic。
+    valid: u128,
+    dirty: u128,
 }
 
 impl Default for Aggregator {
@@ -44,7 +45,7 @@ impl Aggregator {
 
     #[inline]
     pub fn is_valid(&self, id: u16) -> bool {
-        self.valid & (1u64 << id) != 0
+        self.valid & (1u128 << id) != 0
     }
 
     /// 写入一个字段；值未变化时不置 dirty（这是"只推变化字段"的基石）。
@@ -54,7 +55,7 @@ impl Aggregator {
         if i >= SLOTS {
             return;
         }
-        let bit = 1u64 << id;
+        let bit = 1u128 << id;
         if self.valid & bit == 0 || self.values[i] != v {
             self.values[i] = v;
             self.dirty |= bit;
@@ -71,18 +72,18 @@ impl Aggregator {
         self.dirty |= self.valid;
     }
 
-    pub fn take_dirty(&mut self) -> u64 {
+    pub fn take_dirty(&mut self) -> u128 {
         let d = self.dirty;
         self.dirty = 0;
         d
     }
 
-    pub fn dirty(&self) -> u64 {
+    pub fn dirty(&self) -> u128 {
         self.dirty
     }
 
     /// 全部有效字段（用于给新客户端发快照）。
-    pub fn all_valid(&self) -> u64 {
+    pub fn all_valid(&self) -> u128 {
         self.valid
     }
 
@@ -133,7 +134,25 @@ impl Aggregator {
                 if d.battery_remaining != -1 {
                     self.set(23, f32::from(d.battery_remaining));
                 }
+                // load 是 CPU 占用（千分比）：0.1 → %
                 self.set(24, f32::from(d.load) * 0.1);
+                // 传感器健康位：按「有多少个必需传感器报健康」折算成百分比更直观，
+                // 但保留原始位掩码更有诊断价值（哪一位对应什么在界面上解释）。
+                let present = d.onboard_control_sensors_present.bits();
+                let health = d.onboard_control_sensors_health.bits();
+                self.set(65, health as f32);
+                self.set(71, present as f32);
+                self.set(72, d.onboard_control_sensors_enabled.bits() as f32);
+                // 丢包率：drop_rate_comm 是 c%（0.01% 为单位）
+                self.set(66, f32::from(d.drop_rate_comm) * 0.01);
+                self.set(67, f32::from(d.errors_count1));
+                self.set(68, f32::from(d.errors_count2));
+                self.set(69, f32::from(d.errors_count3));
+                self.set(70, f32::from(d.errors_count4));
+                // 供电轨电压（5V 等）：有的飞控不上报，-1/0 时忽略
+                if d.voltage_battery == u16::MAX {
+                    // 交给 BATTERY_STATUS 补
+                }
             }
             // GPS_RAW_INT：lat/lon deg×1e7；alt 毫米；eph/epv 是 cm；vel 是 cm/s；cog 是 cdeg
             MavMessage::GPS_RAW_INT(d) => {
@@ -167,6 +186,74 @@ impl Aggregator {
                 self.set(38, d.system_status as u8 as f32);
                 self.set(39, d.autopilot as u8 as f32);
             }
+            // ---- 飞控内部状态 ----
+            //
+            // 下面这几条以前**只定义了字段、从来没写过值**（字段表里 45~60 全空），
+            // 所以面板上振动/温度/EKF/RSSI 永远是「—」。这不是显示问题，是没解析。
+
+            // VIBRATION(241)：三轴振动（m/s²）。ArduPilot 建议 >30 就要减振。
+            MavMessage::VIBRATION(d) => {
+                self.set(49, d.vibration_x);
+                self.set(50, d.vibration_y);
+                self.set(51, d.vibration_z);
+            }
+            // SCALED_PRESSURE(29)：气压（hPa）+ 温度（cdegC）
+            MavMessage::SCALED_PRESSURE(d) => {
+                // 40/41 是 heartbeat_age / link_quality —— 一开始写错成这两个，
+                // 结果界面上「心跳 965.99 s、链路质量 401%」（那其实是气压和气压高度）。
+                self.set(44, d.press_abs);
+                // 气压高度用国际标准大气估算：44330 * (1 - (p/p0)^(1/5.255))
+                // p0 = 1013.25 hPa。这不是飞控的 EKF 高度，只是「气压计读到多少」的换算。
+                if d.press_abs > 0.0 {
+                    let ratio = (d.press_abs / 1013.25).clamp(0.01, 1.2);
+                    self.set(45, 44330.0 * (1.0 - ratio.powf(1.0 / 5.255)));
+                }
+                self.set(46, f32::from(d.temperature) * 0.01);
+            }
+            // BATTERY_STATUS(147)：PX4 的电池细节主要走这条（SYS_STATUS 只给个总电压）
+            // temperature 是 cdegC，-1 = 未知；cell 电压是 mV，u16::MAX = 空槽
+            MavMessage::BATTERY_STATUS(d) => {
+                // 三个哨兵都要排：-1（老 MAVLink 约定）、i16::MIN、i16::MAX。
+                // PX4 实测用的是 **INT16_MAX**，只排 -1 的话界面上会出现「327.67 °C」。
+                if d.temperature != i16::MIN && d.temperature != -1 && d.temperature != i16::MAX {
+                    self.set(61, f32::from(d.temperature) * 0.01);
+                }
+                let cells: Vec<f32> = d
+                    .voltages
+                    .iter()
+                    .filter(|v| **v != u16::MAX && **v != 0)
+                    .map(|v| f32::from(*v) * 1e-3)
+                    .collect();
+                if let Some(max) = cells.iter().cloned().reduce(f32::max) {
+                    self.set(62, max);
+                }
+                if let Some(min) = cells.iter().cloned().reduce(f32::min) {
+                    self.set(63, min);
+                }
+                if d.current_consumed != -1 {
+                    self.set(64, d.current_consumed as f32);
+                }
+                // 电池总电压也从这里补一份：SYS_STATUS 在 PX4 上常常是 0xFFFF
+                if !cells.is_empty() {
+                    let sum: f32 = cells.iter().sum();
+                    self.set(21, sum);
+                }
+            }
+            // EKF_STATUS_REPORT(193)：估计器收敛状态。
+            //
+            // 比 SYS_STATUS 的健康位有用得多：PX4 的健康位是另一套语义（实测与 present
+            // 完全不相交），而 EKF 的 flags 直接回答「姿态/速度/位置现在能不能信」。
+            // MAV_EKF_STATUS_FLAG：ATTITUDE=1 VELOCITY_HORIZ=2 VELOCITY_VERT=4
+            //   POS_HORIZ_REL=8 POS_HORIZ_ABS=16 POS_VERT_ABS=32 POS_VERT_AGL=64
+            //   CONST_POS_MODE=128 PRED_POS_HORIZ_REL=256 PRED_POS_HORIZ_ABS=512
+            //   GPS_GLITCH=1024 ACCEL_ERROR=2048
+            MavMessage::EKF_STATUS_REPORT(d) => {
+                self.set(58, f32::from(d.flags.bits()));
+                self.set(47, d.velocity_variance);
+                self.set(48, d.pos_horiz_variance);
+            }
+            // SYS_STATUS 的其余部分：传感器健康、通信丢包、错误计数
+            // （on_message 里已经处理了电压/电流/剩余/load，这里补内部状态）
             _ => return self.dirty != 0,
         }
         self.dirty != 0

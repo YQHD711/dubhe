@@ -321,6 +321,19 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     visibleWaypoints: 0
   };
 
+  /**
+   * 当前应该取哪一级瓦片。
+   *
+   * = 屏幕缩放 + 高分屏补偿（extraZ），再**按图源上限截断**。
+   * 截断后瓦片会被放大绘制（sc 已经包含这部分倍率），画面变糊但不会出现
+   * 「此区域无卫星图」那种灰块 —— 高德卫星 z19 返回的就是这张占位图。
+   */
+  function tileZoom(): number {
+    const want = zoom + extraZ;
+    const capped = Math.min(want, provider.maxZoom);
+    return Math.max(0, capped);
+  }
+
   function recomputeScale(): void {
     extraZ = Math.max(0, Math.ceil(Math.log2(Math.max(1, dpr))));
     worldPerCss = 2 ** extraZ;
@@ -649,8 +662,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       }
     }
 
-    const tileZ = zoom + extraZ;
-    const sc = 1 / worldPerCss; // 世界像素 → CSS px
+    const tileZ = tileZoom();
+    // 瓦片像素 → CSS px。被 maxZoom 截断时（tileZ < zoom+extraZ）要相应放大：
+    // 一个 tileZ 级世界像素 = 2^(want-tileZ) 个理想级世界像素。
+    const sc = Math.pow(2, zoom + extraZ - tileZ) / worldPerCss;
 
     // 中心（provider 坐标系下的世界像素）
     const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
@@ -1033,7 +1048,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   /** 屏幕 → WGS84。拖动/双击用，属于低频交互，允许一次小对象分配 */
   function screenToWgs(sx: number, sy: number): { lat: number; lon: number } {
-    const tileZ = zoom + extraZ;
+    const tileZ = tileZoom();
     const w = screenToWorld(sx, sy, tileZ);
     const ll = worldPxToLonLat(w.x, w.y, tileZ);
     return providerToWgs84Local(ll.lat, ll.lon);
@@ -1090,7 +1105,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     if (pointers.size === 1 && dragging) {
       const dx = nx - prev.x;
       const dy = ny - prev.y;
-      const tileZ = zoom + extraZ;
+      const tileZ = tileZoom();
       const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
       const cw = lonLatToWorldPx(c.lat, c.lon, tileZ);
       setCenterFromWorld(cw.x - dx * worldPerCss, cw.y - dy * worldPerCss, tileZ);
@@ -1145,7 +1160,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // 以光标为锚：先把光标处的世界像素换成经纬度，再在**新的** tileZ 下重新投影。
     // （直接拿旧级世界像素用会差 2 倍，缩一次跳一次）
     const anchor = worldPxToLonLat(before.x, before.y, oldTileZ);
-    const tileZ = zoom + extraZ;
+    const tileZ = tileZoom();
     const w = lonLatToWorldPx(anchor.lat, anchor.lon, tileZ);
     const cwX = w.x - (mx - cssW / 2) * worldPerCss;
     const cwY = w.y - (my - cssH / 2) * worldPerCss;

@@ -194,7 +194,7 @@ impl RecorderHandle {
         }
         let mut values: Vec<(u16, f32)> = Vec::with_capacity(telemetry::FIELDS.len());
         for f in telemetry::FIELDS {
-            if mask & (1u64 << f.id) != 0 {
+            if mask & (1u128 << f.id) != 0 {
                 values.push((f.id, agg.value(f.id)));
             }
         }

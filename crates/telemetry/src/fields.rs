@@ -314,10 +314,70 @@ pub const FIELDS: &[FieldDef] = &[
         name: "clocksync_offset",
         unit: "s",
     },
+    FieldDef {
+        id: 61,
+        name: "batt_temp",
+        unit: "degC",
+    },
+    FieldDef {
+        id: 62,
+        name: "batt_cell_max",
+        unit: "V",
+    },
+    FieldDef {
+        id: 63,
+        name: "batt_cell_min",
+        unit: "V",
+    },
+    FieldDef {
+        id: 64,
+        name: "batt_mah",
+        unit: "mAh",
+    },
+    FieldDef {
+        id: 65,
+        name: "sens_health",
+        unit: "bitmask",
+    },
+    FieldDef {
+        id: 66,
+        name: "drop_rate",
+        unit: "%",
+    },
+    FieldDef {
+        id: 67,
+        name: "err1",
+        unit: "-",
+    },
+    FieldDef {
+        id: 68,
+        name: "err2",
+        unit: "-",
+    },
+    FieldDef {
+        id: 69,
+        name: "err3",
+        unit: "-",
+    },
+    FieldDef {
+        id: 70,
+        name: "err4",
+        unit: "-",
+    },
+    FieldDef {
+        id: 71,
+        name: "sens_present",
+        unit: "bitmask",
+    },
+    FieldDef {
+        id: 72,
+        name: "sens_enabled",
+        unit: "bitmask",
+    },
 ];
 
 /// id 上限（含）。字段 0 不使用。
-pub const MAX_FIELD_ID: usize = 60;
+pub const MAX_FIELD_ID: usize = 72;
 
 pub fn def(id: u16) -> Option<FieldDef> {
     FIELDS.iter().copied().find(|f| f.id == id)

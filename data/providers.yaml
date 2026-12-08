@@ -20,6 +20,7 @@ providers:
     name: OpenStreetMap 标准样式（openstreetmap.de）
     url_template: https://tile.openstreetmap.de/{z}/{x}/{y}.png
     crs: WGS84
+    max_zoom: 19
     tile_scheme: xyz
     confidence: high
     attribution: © OpenStreetMap contributors (ODbL)
@@ -33,6 +34,7 @@ providers:
     name: OSM France HOT 样式
     url_template: https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png
     crs: WGS84
+    max_zoom: 19
     tile_scheme: xyz
     confidence: high
     attribution: © OpenStreetMap contributors, HOT style (ODbL)
@@ -46,6 +48,7 @@ providers:
     name: 高德地图 路网瓦片（webrd）
     url_template: https://webrd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}
     crs: GCJ-02
+    max_zoom: 18
     tile_scheme: xyz
     confidence: high
     attribution: © 高德地图（AutoNavi / AMap）
@@ -62,6 +65,7 @@ providers:
     name: 高德地图 卫星瓦片（webst style=6）
     url_template: https://webst0{1-4}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}
     crs: GCJ-02
+    max_zoom: 18
     tile_scheme: xyz
     confidence: medium
     attribution: © 高德地图（AutoNavi / AMap）
@@ -79,6 +83,7 @@ providers:
     name: Esri World Imagery（第三方卫星底图）
     url_template: https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}
     crs: WGS84
+    max_zoom: 19
     tile_scheme: xyz
     confidence: medium
     attribution: © Esri, Maxar, Earthstar Geographics
@@ -97,6 +102,7 @@ providers:
     name: 必应 卫星（Bing Aerial）
     url_template: https://t0.tiles.virtualearth.net/tiles/a{quadkey}.jpeg?g=1
     crs: WGS84
+    max_zoom: 19
     tile_scheme: xyz
     scheme_type: quadkey
     confidence: medium
@@ -111,6 +117,7 @@ providers:
     name: 必应 路网（Bing Road）
     url_template: https://t0.tiles.virtualearth.net/tiles/r{quadkey}.png?g=1
     crs: WGS84
+    max_zoom: 19
     tile_scheme: xyz
     scheme_type: quadkey
     confidence: medium
@@ -146,6 +153,7 @@ providers:
     url_template: https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}
     overlay_template: https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}
     crs: WGS84
+    max_zoom: 19
     tile_scheme: xyz
     confidence: medium
     attribution: © Esri, Maxar, Earthstar Geographics
@@ -163,6 +171,7 @@ providers:
     # 叠上去会把卫星影像整片盖掉，看到的就是「只有路网」。
     overlay_template: https://wprd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scl=1&style=8&x={x}&y={y}&z={z}
     crs: GCJ-02
+    max_zoom: 18
     tile_scheme: xyz
     confidence: medium
     attribution: © 高德地图（AutoNavi / AMap）

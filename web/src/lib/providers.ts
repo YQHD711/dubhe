@@ -28,6 +28,13 @@ export interface Provider {
   overlayTemplate?: string;
   /** 瓦片编号方案：xyz（默认）或 quadkey（必应） */
   schemeType: 'xyz' | 'quadkey';
+  /**
+   * 该源实际提供的最高级别。
+   *
+   * 高德卫星只到 18：再往上上游返回的是一张**印着「此区域无卫星图」的 200 PNG**，
+   * 不按上限截断的话，放大就是满屏灰块。超限时用父层瓦片放大显示（糊，但不是空白）。
+   */
+  maxZoom: number;
   crs: Crs;
   tileScheme: TileScheme;
   /** high / medium —— 来自实测结论的强度，UI 上要能区分 */
@@ -140,6 +147,7 @@ function normalize(raw: RawEntry): Provider {
     overlayTemplate: raw.overlay_template,
     schemeType: (raw.scheme_type as 'xyz' | 'quadkey') ?? 'xyz',
     crs: raw.crs as Crs,
+    maxZoom: Number.parseInt(raw.max_zoom ?? '19', 10) || 19,
     tileScheme: raw.tile_scheme as TileScheme,
     confidence: raw.confidence ?? '',
     attribution: raw.attribution ?? '',
