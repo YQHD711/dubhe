@@ -1,0 +1,802 @@
+[
+ {
+  "en": "IncludeHome",
+  "count": 1
+ },
+ {
+  "en": "InFlight-Learning",
+  "count": 1
+ },
+ {
+  "en": "Init",
+  "count": 1
+ },
+ {
+  "en": "INS(INertial Sensors - accels &amp; gyros)",
+  "count": 1
+ },
+ {
+  "en": "IntegerRTK",
+  "count": 1
+ },
+ {
+  "en": "Intel Aero FC",
+  "count": 1
+ },
+ {
+  "en": "Interference",
+  "count": 1
+ },
+ {
+  "en": "Intermeshing/Coaxial",
+  "count": 1
+ },
+ {
+  "en": "InternalI2C",
+  "count": 1
+ },
+ {
+  "en": "iridium",
+  "count": 1
+ },
+ {
+  "en": "IRLock",
+  "count": 1
+ },
+ {
+  "en": "ISTRA24",
+  "count": 1
+ },
+ {
+  "en": "ISTRA24_100m",
+  "count": 1
+ },
+ {
+  "en": "KalmanFilter",
+  "count": 1
+ },
+ {
+  "en": "L15W23",
+  "count": 1
+ },
+ {
+  "en": "L25W28P5",
+  "count": 1
+ },
+ {
+  "en": "L25W34",
+  "count": 1
+ },
+ {
+  "en": "L35W33",
+  "count": 1
+ },
+ {
+  "en": "L35W38",
+  "count": 1
+ },
+ {
+  "en": "L45W39P5",
+  "count": 1
+ },
+ {
+  "en": "L45W45",
+  "count": 1
+ },
+ {
+  "en": "L55W45",
+  "count": 1
+ },
+ {
+  "en": "L55W52",
+  "count": 1
+ },
+ {
+  "en": "L65W59P5",
+  "count": 1
+ },
+ {
+  "en": "L65W67",
+  "count": 1
+ },
+ {
+  "en": "L75W72P5",
+  "count": 1
+ },
+ {
+  "en": "L75W80",
+  "count": 1
+ },
+ {
+  "en": "L85W80",
+  "count": 1
+ },
+ {
+  "en": "L85W90",
+  "count": 1
+ },
+ {
+  "en": "Land Vertically (Not strict)",
+  "count": 1
+ },
+ {
+  "en": "LatLeft2M",
+  "count": 1
+ },
+ {
+  "en": "LatLeft4M",
+  "count": 1
+ },
+ {
+  "en": "LatLeft6M",
+  "count": 1
+ },
+ {
+  "en": "LatRight0M",
+  "count": 1
+ },
+ {
+  "en": "LatRight2M",
+  "count": 1
+ },
+ {
+  "en": "LatRight4M",
+  "count": 1
+ },
+ {
+  "en": "LatRight6M",
+  "count": 1
+ },
+ {
+  "en": "LeddarOne",
+  "count": 1
+ },
+ {
+  "en": "Left2m",
+  "count": 1
+ },
+ {
+  "en": "Left4m",
+  "count": 1
+ },
+ {
+  "en": "Left6m",
+  "count": 1
+ },
+ {
+  "en": "Len15_Wid23",
+  "count": 1
+ },
+ {
+  "en": "Len25_Wid28",
+  "count": 1
+ },
+ {
+  "en": "Len25_Wid34",
+  "count": 1
+ },
+ {
+  "en": "Len35_Wid33",
+  "count": 1
+ },
+ {
+  "en": "Len35_Wid38",
+  "count": 1
+ },
+ {
+  "en": "Len45_Wid39",
+  "count": 1
+ },
+ {
+  "en": "Len45_Wid45",
+  "count": 1
+ },
+ {
+  "en": "Len55_Wid45",
+  "count": 1
+ },
+ {
+  "en": "Len55_Wid52",
+  "count": 1
+ },
+ {
+  "en": "Len65_Wid59",
+  "count": 1
+ },
+ {
+  "en": "Len65_Wid67",
+  "count": 1
+ },
+ {
+  "en": "Len75_Wid72",
+  "count": 1
+ },
+ {
+  "en": "Len75_Wid80",
+  "count": 1
+ },
+ {
+  "en": "Len85_Wid80",
+  "count": 1
+ },
+ {
+  "en": "Len85_Wid90",
+  "count": 1
+ },
+ {
+  "en": "Leveling",
+  "count": 1
+ },
+ {
+  "en": "Leveling and Limited",
+  "count": 1
+ },
+ {
+  "en": "LidarLiteV2-I2C",
+  "count": 1
+ },
+ {
+  "en": "LidarLiteV3-I2C",
+  "count": 1
+ },
+ {
+  "en": "LidarLiteV3HP-I2C",
+  "count": 1
+ },
+ {
+  "en": "LightWareI2C",
+  "count": 1
+ },
+ {
+  "en": "LightWareSerial",
+  "count": 1
+ },
+ {
+  "en": "LightWareSF40C",
+  "count": 1
+ },
+ {
+  "en": "Linear sine sweep",
+  "count": 1
+ },
+ {
+  "en": "linear-see WIND_T_COEF",
+  "count": 1
+ },
+ {
+  "en": "Liquid",
+  "count": 1
+ },
+ {
+  "en": "Lissajous",
+  "count": 1
+ },
+ {
+  "en": "Lite",
+  "count": 1
+ },
+ {
+  "en": "Localhost-only",
+  "count": 1
+ },
+ {
+  "en": "Log Everything",
+  "count": 1
+ },
+ {
+  "en": "Log Info and below",
+  "count": 1
+ },
+ {
+  "en": "log only special ID",
+  "count": 1
+ },
+ {
+  "en": "Log Warning and below",
+  "count": 1
+ },
+ {
+  "en": "Logarithmic sine sweep",
+  "count": 1
+ },
+ {
+  "en": "LoggingAvailable",
+  "count": 1
+ },
+ {
+  "en": "LogReplay1",
+  "count": 1
+ },
+ {
+  "en": "LogReplay2",
+  "count": 1
+ },
+ {
+  "en": "Longitudinal",
+  "count": 1
+ },
+ {
+  "en": "Löweheiser EFI system",
+  "count": 1
+ },
+ {
+  "en": "LowFuel",
+  "count": 1
+ },
+ {
+  "en": "LowIsOn",
+  "count": 1
+ },
+ {
+  "en": "LW20/c",
+  "count": 1
+ },
+ {
+  "en": "MAG1 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG2 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG3 Failure",
+  "count": 1
+ },
+ {
+  "en": "magic",
+  "count": 1
+ },
+ {
+  "en": "Magnetic heading",
+  "count": 1
+ },
+ {
+  "en": "Manually (yaw stick) Controlled",
+  "count": 1
+ },
+ {
+  "en": "Marvelmind",
+  "count": 1
+ },
+ {
+  "en": "MAVLink only",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel1",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel2",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel3",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel4",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel5",
+  "count": 1
+ },
+ {
+  "en": "MAVLINK_DO_MOUNT (protocol v1, to be deprecated)",
+  "count": 1
+ },
+ {
+  "en": "MAVLINK_ROI (protocol v1, to be deprecated)",
+  "count": 1
+ },
+ {
+  "en": "MAVLink/Scripting/AP_Periph",
+  "count": 1
+ },
+ {
+  "en": "MAVlink1",
+  "count": 1
+ },
+ {
+  "en": "Max collective",
+  "count": 1
+ },
+ {
+  "en": "MaxbotixI2C",
+  "count": 1
+ },
+ {
+  "en": "MaxbotixSerial",
+  "count": 1
+ },
+ {
+  "en": "MaxChannel",
+  "count": 1
+ },
+ {
+  "en": "MaxChannelCW",
+  "count": 1
+ },
+ {
+  "en": "Measured Lateral Position",
+  "count": 1
+ },
+ {
+  "en": "Measured Lateral Velocity",
+  "count": 1
+ },
+ {
+  "en": "Measured Longitudinal Position",
+  "count": 1
+ },
+ {
+  "en": "Measured Longitudinal Velocity",
+  "count": 1
+ },
+ {
+  "en": "Medical",
+  "count": 1
+ },
+ {
+  "en": "MegaSquirt EFI system",
+  "count": 1
+ },
+ {
+  "en": "Metric",
+  "count": 1
+ },
+ {
+  "en": "MidChannel",
+  "count": 1
+ },
+ {
+  "en": "MidChannelCW",
+  "count": 1
+ },
+ {
+  "en": "Min collective",
+  "count": 1
+ },
+ {
+  "en": "MinChannel",
+  "count": 1
+ },
+ {
+  "en": "MinChannelCW",
+  "count": 1
+ },
+ {
+  "en": "minimal",
+  "count": 1
+ },
+ {
+  "en": "Mission (if valid)",
+  "count": 1
+ },
+ {
+  "en": "Mission Planner and DroidPlanner",
+  "count": 1
+ },
+ {
+  "en": "Mode1",
+  "count": 1
+ },
+ {
+  "en": "Mode2",
+  "count": 1
+ },
+ {
+  "en": "Mode3",
+  "count": 1
+ },
+ {
+  "en": "Mode4",
+  "count": 1
+ },
+ {
+  "en": "Model with Pitot",
+  "count": 1
+ },
+ {
+  "en": "Model without Pitot (1.5 mm tubes)",
+  "count": 1
+ },
+ {
+  "en": "Motion Capture",
+  "count": 1
+ },
+ {
+  "en": "Mount Follows lead vehicle on mode enter",
+  "count": 1
+ },
+ {
+  "en": "Move Horizontally",
+  "count": 1
+ },
+ {
+  "en": "Move Perpendicularly in 3D",
+  "count": 1
+ },
+ {
+  "en": "Moves position setpoint in body frame",
+  "count": 1
+ },
+ {
+  "en": "Moves position setpoint in world frame",
+  "count": 1
+ },
+ {
+  "en": "Moving",
+  "count": 1
+ },
+ {
+  "en": "Moving base",
+  "count": 1
+ },
+ {
+  "en": "Moving Base (Moving Base UART1 Connected to Autopilot Or Can Node At 921600)",
+  "count": 1
+ },
+ {
+  "en": "Moving Base (UART1 Connected To Autopilot, UART2 Connected To Rover)",
+  "count": 1
+ },
+ {
+  "en": "Multirotor",
+  "count": 1
+ },
+ {
+  "en": "Multirotor with Tilt",
+  "count": 1
+ },
+ {
+  "en": "Never change yaw",
+  "count": 1
+ },
+ {
+  "en": "No averaging",
+  "count": 1
+ },
+ {
+  "en": "No cone, always climb to RTL_RETURN_ALT above destination.",
+  "count": 1
+ },
+ {
+  "en": "No precision landing",
+  "count": 1
+ },
+ {
+  "en": "No PWMs",
+  "count": 1
+ },
+ {
+  "en": "No RC pusles",
+  "count": 1
+ },
+ {
+  "en": "No repositioning",
+  "count": 1
+ },
+ {
+  "en": "No requirements",
+  "count": 1
+ },
+ {
+  "en": "No rescale",
+  "count": 1
+ },
+ {
+  "en": "NoCommunications",
+  "count": 1
+ },
+ {
+  "en": "NoEmergency",
+  "count": 1
+ },
+ {
+  "en": "NoFlybar",
+  "count": 1
+ },
+ {
+  "en": "NoInfo",
+  "count": 1
+ },
+ {
+  "en": "none",
+  "count": 1
+ },
+ {
+  "en": "None (0x0000)",
+  "count": 1
+ },
+ {
+  "en": "Nooploop",
+  "count": 1
+ },
+ {
+  "en": "normal",
+  "count": 1
+ },
+ {
+  "en": "Normal helicopter with tail rotor",
+  "count": 1
+ },
+ {
+  "en": "Normal Start-up",
+  "count": 1
+ },
+ {
+  "en": "North-East-Down",
+  "count": 1
+ },
+ {
+  "en": "NotDisabled",
+  "count": 1
+ },
+ {
+  "en": "NotEnforced",
+  "count": 1
+ },
+ {
+  "en": "NTSC",
+  "count": 1
+ },
+ {
+  "en": "Nudge approach angle",
+  "count": 1
+ },
+ {
+  "en": "Nudge approach path",
+  "count": 1
+ },
+ {
+  "en": "Nudging disabled",
+  "count": 1
+ },
+ {
+  "en": "Nudging enabled",
+  "count": 1
+ },
+ {
+  "en": "Octa",
+  "count": 1
+ },
+ {
+  "en": "OctaQuad",
+  "count": 1
+ },
+ {
+  "en": "Octorotor",
+  "count": 1
+ },
+ {
+  "en": "On arming - disarming",
+  "count": 1
+ },
+ {
+  "en": "On ground and after first climb yaw reset",
+  "count": 1
+ },
+ {
+  "en": "On Vtol Transitions",
+  "count": 1
+ },
+ {
+  "en": "onboard",
+  "count": 1
+ },
+ {
+  "en": "onboard_low_bandwidth",
+  "count": 1
+ },
+ {
+  "en": "Only climb to at least RTL_DESCEND_ALT above destination.",
+  "count": 1
+ },
+ {
+  "en": "Only log every five samples (uBlox only)",
+  "count": 1
+ },
+ {
+  "en": "Only use during takeoffs or landing see weathervane takeoff and land override parameters",
+  "count": 1
+ },
+ {
+  "en": "Only when in AUTO",
+  "count": 1
+ },
+ {
+  "en": "Opportunistic precision landing",
+  "count": 1
+ },
+ {
+  "en": "osd",
+  "count": 1
+ },
+ {
+  "en": "OutbackChallenge",
+  "count": 1
+ },
+ {
+  "en": "Over1200Kts",
+  "count": 1
+ },
+ {
+  "en": "PAL",
+  "count": 1
+ },
+ {
+  "en": "Passthrough",
+  "count": 1
+ },
+ {
+  "en": "Peak THOR T67",
+  "count": 1
+ },
+ {
+  "en": "Pedestrian",
+  "count": 1
+ },
+ {
+  "en": "Performance",
+  "count": 1
+ },
+ {
+  "en": "Pixart",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk Pro",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk2Slim",
+  "count": 1
+ },
+ {
+  "en": "PixhawkMini",
+  "count": 1
+ },
+ {
+  "en": "Plus",
+  "count": 1
+ },
+ {
+  "en": "Polygon",
+  "count": 1
+ },
+ {
+  "en": "Portable",
+  "count": 1
+ },
+ {
+  "en": "Pozyx",
+  "count": 1
+ },
+ {
+  "en": "Prio: MAVL 1 &gt; MAVL 2 &gt; RC",
+  "count": 1
+ },
+ {
+  "en": "Prio: MAVL 2 &gt; MAVL 1 &gt; RC",
+  "count": 1
+ },
+ {
+  "en": "Prio: RC &gt; MAVL 1 &gt; MAVL 2",
+  "count": 1
+ },
+ {
+  "en": "Prio: RC &gt; MAVL 2 &gt; MAVL 1",
+  "count": 1
+ },
+ {
+  "en": "Pseudo-inverse with output clipping",
+  "count": 1
+ }
+]

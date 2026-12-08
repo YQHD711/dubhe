@@ -10,6 +10,7 @@
    * 实际上不打开 FENCE_ENABLE 什么都不会发生。所以面板顶部单独强调这一条。
    */
   import { onMount } from 'svelte';
+  import { enumText } from '../../lib/i18n/lang.svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_FENCE, PX4_FENCE_HOR, PX4_FENCE_VER } from '../../lib/paramNames';
@@ -89,7 +90,7 @@
         options:
           s.kind === 'bitmask'
             ? FENCE_BITS.map((b) => ({ v: 1 << b.bit, text: b.text }))
-            : (meta?.values ?? []).map((o) => ({ v: o.value, text: o.text }))
+            : (meta?.values ?? []).map((o) => ({ v: o.value, text: o.text, text_en: o.text_en }))
       });
     }
     rows = out;
@@ -202,7 +203,7 @@
                   checked={((r.value ?? 0) & o.v) !== 0}
                   onchange={() => toggleBit(r, Math.log2(o.v))}
                 />
-                {o.text}
+                {enumText(o)}
               </label>
             {/each}
           </div>
@@ -210,7 +211,7 @@
         {:else if r.kind === 'enum' && r.options && r.options.length > 0}
           <select value={String(r.value ?? '')} onchange={(e) => commit(r, e.currentTarget.value)}>
             {#each r.options as o (o.v)}
-              <option value={String(o.v)}>{o.v} · {o.text}</option>
+              <option value={String(o.v)}>{o.v} · {enumText(o)}</option>
             {/each}
           </select>
         {:else}

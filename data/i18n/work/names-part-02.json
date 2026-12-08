@@ -1,0 +1,802 @@
+[
+ {
+  "en": "Magnetometer soft-iron diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron off-diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron off-diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron off-diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Main Rotor RPM Sensor",
+  "count": 1
+ },
+ {
+  "en": "mass",
+  "count": 1
+ },
+ {
+  "en": "MAVLink Options",
+  "count": 1
+ },
+ {
+  "en": "Maximum DataFlash File Backend buffer size (in kilobytes)",
+  "count": 1
+ },
+ {
+  "en": "Maximum DataFlash MAVLink Backend buffer size",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of comms loss events",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of GPS loss events",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of obstacles to track",
+  "count": 1
+ },
+ {
+  "en": "Message display duration in seconds",
+  "count": 1
+ },
+ {
+  "en": "microSD slowdown",
+  "count": 1
+ },
+ {
+  "en": "Minimum elevation",
+  "count": 1
+ },
+ {
+  "en": "Minimum Lock Type Accepted for DGPS",
+  "count": 1
+ },
+ {
+  "en": "Minimum Quality",
+  "count": 1
+ },
+ {
+  "en": "Minimum time between photos",
+  "count": 1
+ },
+ {
+  "en": "Mission Restart when entering Auto mode",
+  "count": 1
+ },
+ {
+  "en": "model diagonal size",
+  "count": 1
+ },
+ {
+  "en": "model mass",
+  "count": 1
+ },
+ {
+  "en": "moment of inertia in pitch",
+  "count": 1
+ },
+ {
+  "en": "moment of inertia in roll",
+  "count": 1
+ },
+ {
+  "en": "moment of inertia in yaw",
+  "count": 1
+ },
+ {
+  "en": "Momentum coefficient for propeller drag",
+  "count": 1
+ },
+ {
+  "en": "momentum drag coefficient",
+  "count": 1
+ },
+ {
+  "en": "Motor harmonics",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation for body frame X axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation for body frame Y axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation for body frame Z axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass2 for body frame X axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass2 for body frame Y axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass2 for body frame Z axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass3 for body frame X axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass3 for body frame Y axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass3 for body frame Z axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation type",
+  "count": 1
+ },
+ {
+  "en": "Motor magnetic interference",
+  "count": 1
+ },
+ {
+  "en": "Motor Spin armed",
+  "count": 1
+ },
+ {
+  "en": "mount joystick speed",
+  "count": 1
+ },
+ {
+  "en": "Mount pan/yaw angle when in neutral position",
+  "count": 1
+ },
+ {
+  "en": "Mount yaw/pan angle when in retracted position",
+  "count": 1
+ },
+ {
+  "en": "Multi GPS Blending Mask",
+  "count": 1
+ },
+ {
+  "en": "Navigation filter setting",
+  "count": 1
+ },
+ {
+  "en": "NED anomaly vector at ground level",
+  "count": 1
+ },
+ {
+  "en": "Neutral PWM",
+  "count": 1
+ },
+ {
+  "en": "Nr. electrical poles",
+  "count": 1
+ },
+ {
+  "en": "NSAT warn level",
+  "count": 1
+ },
+ {
+  "en": "Number of ADSB aircrafts",
+  "count": 1
+ },
+ {
+  "en": "Number of AIS vessels",
+  "count": 1
+ },
+ {
+  "en": "OADatabase beam width",
+  "count": 1
+ },
+ {
+  "en": "OADatabase item timeout",
+  "count": 1
+ },
+ {
+  "en": "OADatabase maximum number of points",
+  "count": 1
+ },
+ {
+  "en": "OADatabase minimum altitude above home before storing obstacles",
+  "count": 1
+ },
+ {
+  "en": "OADatabase queue maximum number of points",
+  "count": 1
+ },
+ {
+  "en": "Object Avoidance look ahead distance maximum",
+  "count": 1
+ },
+ {
+  "en": "Object Avoidance Path Planning algorithm to use",
+  "count": 1
+ },
+ {
+  "en": "Object Avoidance wide margin distance",
+  "count": 1
+ },
+ {
+  "en": "Obstacle Avoidance margin ratio for BendyRuler to change bearing significantly",
+  "count": 1
+ },
+ {
+  "en": "Odometry enable",
+  "count": 1
+ },
+ {
+  "en": "Opflow Pos",
+  "count": 1
+ },
+ {
+  "en": "Optional AHRS behaviour",
+  "count": 1
+ },
+ {
+  "en": "Options while recovering from Object Avoidance",
+  "count": 1
+ },
+ {
+  "en": "OreoLED Theme",
+  "count": 1
+ },
+ {
+  "en": "Original Position (Latitude)",
+  "count": 1
+ },
+ {
+  "en": "Original Position (Longitude)",
+  "count": 1
+ },
+ {
+  "en": "OSD Font",
+  "count": 1
+ },
+ {
+  "en": "Output slew time for decreasing throttle",
+  "count": 1
+ },
+ {
+  "en": "Output slew time for increasing throttle",
+  "count": 1
+ },
+ {
+  "en": "Parachute options",
+  "count": 1
+ },
+ {
+  "en": "Parachute pin",
+  "count": 1
+ },
+ {
+  "en": "Parachute release delay",
+  "count": 1
+ },
+ {
+  "en": "Parachute release enabled or disabled",
+  "count": 1
+ },
+ {
+  "en": "Parachute release mechanism type (relay or servo)",
+  "count": 1
+ },
+ {
+  "en": "Parachute Servo ON PWM value",
+  "count": 1
+ },
+ {
+  "en": "Path Size",
+  "count": 1
+ },
+ {
+  "en": "per-motor exponential correction",
+  "count": 1
+ },
+ {
+  "en": "Pilot controlled yaw expo",
+  "count": 1
+ },
+ {
+  "en": "Pilot controlled yaw rate",
+  "count": 1
+ },
+ {
+  "en": "Pin RichenPower is connectred to",
+  "count": 1
+ },
+ {
+  "en": "Piro Comp Enable",
+  "count": 1
+ },
+ {
+  "en": "Precision Land Estimator Type",
+  "count": 1
+ },
+ {
+  "en": "Precision Landing Extra Options",
+  "count": 1
+ },
+ {
+  "en": "Precision Landing maximum distance to target before descending",
+  "count": 1
+ },
+ {
+  "en": "Precland device center's height SITL origin",
+  "count": 1
+ },
+ {
+  "en": "Precland device center's latitude",
+  "count": 1
+ },
+ {
+  "en": "Precland device center's longitude",
+  "count": 1
+ },
+ {
+  "en": "Precland device lateral range",
+  "count": 1
+ },
+ {
+  "en": "Precland device radiance type",
+  "count": 1
+ },
+ {
+  "en": "Precland device systems rotation from north",
+  "count": 1
+ },
+ {
+  "en": "Precland device update rate",
+  "count": 1
+ },
+ {
+  "en": "PrecLand maximum alt for retry",
+  "count": 1
+ },
+ {
+  "en": "PrecLand Maximum number of retires for a failed landing",
+  "count": 1
+ },
+ {
+  "en": "PrecLand minimum alt for retry",
+  "count": 1
+ },
+ {
+  "en": "PrecLand retry behaviour",
+  "count": 1
+ },
+ {
+  "en": "PrecLand retry timeout",
+  "count": 1
+ },
+ {
+  "en": "PrecLand strictness",
+  "count": 1
+ },
+ {
+  "en": "Primary core number",
+  "count": 1
+ },
+ {
+  "en": "Primary GPS",
+  "count": 1
+ },
+ {
+  "en": "PWM re-enable delay after arming when disarmed pwm was disabled",
+  "count": 1
+ },
+ {
+  "en": "Rally Include Home",
+  "count": 1
+ },
+ {
+  "en": "Rally Total",
+  "count": 1
+ },
+ {
+  "en": "Rangefinder settle time",
+  "count": 1
+ },
+ {
+  "en": "RC failure time",
+  "count": 1
+ },
+ {
+  "en": "RC link quality warn level (in %)",
+  "count": 1
+ },
+ {
+  "en": "RC Out channels to be transmitted as ESC over CAN bus",
+  "count": 1
+ },
+ {
+  "en": "RC Out channels to be transmitted as servo over CAN bus",
+  "count": 1
+ },
+ {
+  "en": "Recovery behaviour after a fail event",
+  "count": 1
+ },
+ {
+  "en": "reference altitude",
+  "count": 1
+ },
+ {
+  "en": "reference angle",
+  "count": 1
+ },
+ {
+  "en": "reference current",
+  "count": 1
+ },
+ {
+  "en": "reference speed",
+  "count": 1
+ },
+ {
+  "en": "reference voltage",
+  "count": 1
+ },
+ {
+  "en": "Relay ON value",
+  "count": 1
+ },
+ {
+  "en": "Report send time",
+  "count": 1
+ },
+ {
+  "en": "Require vehicle location",
+  "count": 1
+ },
+ {
+  "en": "Reset time",
+  "count": 1
+ },
+ {
+  "en": "RESTVOLT warn level",
+  "count": 1
+ },
+ {
+  "en": "RF capabilities",
+  "count": 1
+ },
+ {
+  "en": "RichenPower Generator sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "rotation rate",
+  "count": 1
+ },
+ {
+  "en": "rotor disc area",
+  "count": 1
+ },
+ {
+  "en": "Rotor RPM Setting",
+  "count": 1
+ },
+ {
+  "en": "Rotor Runup Time",
+  "count": 1
+ },
+ {
+  "en": "RSC PWM output maxiumum",
+  "count": 1
+ },
+ {
+  "en": "RSC PWM output miniumum",
+  "count": 1
+ },
+ {
+  "en": "RSC PWM reversal",
+  "count": 1
+ },
+ {
+  "en": "RSSI pin's highest voltage",
+  "count": 1
+ },
+ {
+  "en": "RSSI PWM low value",
+  "count": 1
+ },
+ {
+  "en": "RSSI signal strength",
+  "count": 1
+ },
+ {
+  "en": "RSSI warn level (in %)",
+  "count": 1
+ },
+ {
+  "en": "RTL cone slope",
+  "count": 1
+ },
+ {
+  "en": "RTL loiter time",
+  "count": 1
+ },
+ {
+  "en": "Sailboat simulation sail type",
+  "count": 1
+ },
+ {
+  "en": "Save GPS configuration",
+  "count": 1
+ },
+ {
+  "en": "Save MAG devids on startup",
+  "count": 1
+ },
+ {
+  "en": "Scaler for yaw mixing",
+  "count": 1
+ },
+ {
+  "en": "Scheduling main loop rate",
+  "count": 1
+ },
+ {
+  "en": "Scheduling options",
+  "count": 1
+ },
+ {
+  "en": "Screen switch method",
+  "count": 1
+ },
+ {
+  "en": "SDCard Fence size",
+  "count": 1
+ },
+ {
+  "en": "SDCard Mission size",
+  "count": 1
+ },
+ {
+  "en": "Second button Pin",
+  "count": 1
+ },
+ {
+  "en": "Second Encoder Input Pin A",
+  "count": 1
+ },
+ {
+  "en": "Second Encoder Input Pin B",
+  "count": 1
+ },
+ {
+  "en": "Second Gyro bias",
+  "count": 1
+ },
+ {
+  "en": "Second Relay Pin",
+  "count": 1
+ },
+ {
+  "en": "Second RPM type",
+  "count": 1
+ },
+ {
+  "en": "Second WheelEncoder type",
+  "count": 1
+ },
+ {
+  "en": "Serial 3 (GPS) protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Serial LED String Length",
+  "count": 1
+ },
+ {
+  "en": "Serial4 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Serial5 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Serial6 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Set PWM Out Voltage",
+  "count": 1
+ },
+ {
+  "en": "Set radio to factory test channel",
+  "count": 1
+ },
+ {
+  "en": "Set type of direct attached radio",
+  "count": 1
+ },
+ {
+  "en": "Sidebar vertical extension",
+  "count": 1
+ },
+ {
+  "en": "Sideways direction in ZigZag auto",
+  "count": 1
+ },
+ {
+  "en": "Sideways distance in ZigZag auto",
+  "count": 1
+ },
+ {
+  "en": "Sim Speedup",
+  "count": 1
+ },
+ {
+  "en": "SIM_Precland extra options",
+  "count": 1
+ },
+ {
+  "en": "SIM_Precland follow ship",
+  "count": 1
+ },
+ {
+  "en": "SIM-on_hardware Relay Enable Mask",
+  "count": 1
+ },
+ {
+  "en": "Simulated OSD number of text columns",
+  "count": 1
+ },
+ {
+  "en": "Simulated Wind variation",
+  "count": 1
+ },
+ {
+  "en": "Simulated wind vertical direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon failure",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon odometry quality",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position glitch Down",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position glitch East",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position glitch North",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position on vehicle in Down direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position on vehicle in Forward direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position on vehicle in Right direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position standard deviation for gaussian noise",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon rate",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity glitch Down",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity glitch East",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity glitch North",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity standard deviation for gaussian noise",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon yaw error",
+  "count": 1
+ },
+ {
+  "en": "SLCAN Route",
+  "count": 1
+ },
+ {
+  "en": "SLCAN Start Delay",
+  "count": 1
+ },
+ {
+  "en": "Slew time of throttle during take-off",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload line length",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload MAVLink system ID",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload weight",
+  "count": 1
+ },
+ {
+  "en": "SmartRTL accuracy",
+  "count": 1
+ },
+ {
+  "en": "SmartRTL maximum number of points on path",
+  "count": 1
+ },
+ {
+  "en": "SmartRTL options",
+  "count": 1
+ },
+ {
+  "en": "Software Type",
+  "count": 1
+ },
+ {
+  "en": "Sonar glitch probablility",
+  "count": 1
+ },
+ {
+  "en": "Sonar rotation",
+  "count": 1
+ },
+ {
+  "en": "Specifies colour source for the RGBLed",
+  "count": 1
+ },
+ {
+  "en": "Spinner rotation speed",
+  "count": 1
+ },
+ {
+  "en": "Sprayer pump pin",
+  "count": 1
+ },
+ {
+  "en": "Sprayer spinner servo pin",
+  "count": 1
+ },
+ {
+  "en": "Squawk code",
+  "count": 1
+ }
+]

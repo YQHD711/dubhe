@@ -9,6 +9,7 @@
    * 每条 item 自己显示状态（发送中/成功/失败+原因），失败文案落在那一行，不弹全局提示。
    */
   import { onMount } from 'svelte';
+  import { enumText, paramText } from '../../../lib/i18n/lang.svelte';
   import InlineMd from '../../InlineMd.svelte';
   import ArduPilotOnly from '../ArduPilotOnly.svelte';
   import { isPx4Now } from '../../autopilotStore.svelte';
@@ -556,7 +557,7 @@
               <div class="left">
                 <span class="pname">{it.param}</span>
                 <span class="human" class:dim={metaState(it) !== 'ok'}>
-                  {metas[it.param]?.human_name ?? it.label ?? metaHint(it)}
+                  {paramText(metas[it.param], it.label ?? metaHint(it))}
                 </span>
                 {#if it.help}<span class="help">{it.help}</span>{/if}
                 {#if off}<span class="cond">条件不满足（{it.cond?.param}）</span>{/if}
@@ -578,7 +579,7 @@
                             >
                               {#each inp.values ?? [] as o (o.value)}
                                 <option value={String(o.value)} selected={inputVal(it, inp) === o.value}>
-                                  {o.text} ({o.value})
+                                  {enumText(o)} ({o.value})
                                 </option>
                               {/each}
                             </select>
@@ -638,7 +639,7 @@
                       {/if}
                       {#each enumVals as o (o.value)}
                         <option value={String(o.value)} selected={values[it.param] === o.value}>
-                          {o.value} · {o.text}
+                          {o.value} · {enumText(o)}
                         </option>
                       {/each}
                     </select>

@@ -1,0 +1,802 @@
+[
+ {
+  "en": "CAN receive ID",
+  "count": 5
+ },
+ {
+  "en": "ADSB stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "GPS Accuracy",
+  "count": 4
+ },
+ {
+  "en": "GPS Byteloss",
+  "count": 4
+ },
+ {
+  "en": "GPS Glitch",
+  "count": 4
+ },
+ {
+  "en": "GPS Hz",
+  "count": 4
+ },
+ {
+  "en": "GPS jamming enable",
+  "count": 4
+ },
+ {
+  "en": "GPS Lag",
+  "count": 4
+ },
+ {
+  "en": "GPS Lock Time",
+  "count": 4
+ },
+ {
+  "en": "GPS Num Satellites",
+  "count": 4
+ },
+ {
+  "en": "GPS Velocity Error",
+  "count": 4
+ },
+ {
+  "en": "Moving Average Range",
+  "count": 4
+ },
+ {
+  "en": "Moving base type",
+  "count": 4
+ },
+ {
+  "en": "Moving Median Filter",
+  "count": 4
+ },
+ {
+  "en": "Multi-pulse averages",
+  "count": 4
+ },
+ {
+  "en": "Sensitivity threshold",
+  "count": 4
+ },
+ {
+  "en": "Sets the font index for this screen (MSP DisplayPort only)",
+  "count": 4
+ },
+ {
+  "en": "Sets the overlay text resolution (MSP DisplayPort only)",
+  "count": 4
+ },
+ {
+  "en": "Bitmask for output channels for reversible ESCs over DroneCAN.",
+  "count": 3
+ },
+ {
+  "en": "Camera feedback pin polarity",
+  "count": 3
+ },
+ {
+  "en": "CAN pool size",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN options",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN relay output rate",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN Serial1 index",
+  "count": 3
+ },
+ {
+  "en": "GNSS system configuration",
+  "count": 3
+ },
+ {
+  "en": "GPS delay in milliseconds",
+  "count": 3
+ },
+ {
+  "en": "GPS update rate in milliseconds",
+  "count": 3
+ },
+ {
+  "en": "Jerk limit for the horizontal kinematic input shaping",
+  "count": 3
+ },
+ {
+  "en": "Jerk limit for the vertical kinematic input shaping",
+  "count": 3
+ },
+ {
+  "en": "Mount default operating mode",
+  "count": 3
+ },
+ {
+  "en": "Output channels to be transmitted as ESC over DroneCAN",
+  "count": 3
+ },
+ {
+  "en": "Output channels to be transmitted as servo over DroneCAN",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in negative X direction (backwards)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in negative Y direction (left)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in negative Z direction (down)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in positive X direction (forward)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in positive Y direction (right)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in positive Z direction (up)",
+  "count": 3
+ },
+ {
+  "en": "Range in which sample is accepted",
+  "count": 3
+ },
+ {
+  "en": "RC Out channels to be transmitted as ESC over UAVCAN",
+  "count": 3
+ },
+ {
+  "en": "RC Out channels to be transmitted as servo over UAVCAN",
+  "count": 3
+ },
+ {
+  "en": "Secondary protocol with 11 bit CAN addressing",
+  "count": 3
+ },
+ {
+  "en": "Sonar settle time",
+  "count": 3
+ },
+ {
+  "en": "UAVCAN node that is used for this network",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient down",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer bias stability (m/s^3)",
+  "count": 2
+ },
+ {
+  "en": "Airspeed measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Airspeed pitot tube failure pressure",
+  "count": 2
+ },
+ {
+  "en": "Airspeed signflip",
+  "count": 2
+ },
+ {
+  "en": "Bitmask control of EKF reference height correction",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of active EKF cores that will always use heading fusion",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of active IMUs",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of which EKF-GSF yaw estimators run",
+  "count": 2
+ },
+ {
+  "en": "Body magnetic field process noise (gauss/s)",
+  "count": 2
+ },
+ {
+  "en": "Camera Mount instance",
+  "count": 2
+ },
+ {
+  "en": "Camera shutter duration held open",
+  "count": 2
+ },
+ {
+  "en": "Collective-Yaw Mixing",
+  "count": 2
+ },
+ {
+  "en": "Detected CAN Node ID for GPS",
+  "count": 2
+ },
+ {
+  "en": "DroneCAN GPS NODE ID",
+  "count": 2
+ },
+ {
+  "en": "Earth magnetic field process noise (gauss/s)",
+  "count": 2
+ },
+ {
+  "en": "EarthField error limit",
+  "count": 2
+ },
+ {
+  "en": "Eeprom format version number",
+  "count": 2
+ },
+ {
+  "en": "Enable IO co-processor",
+  "count": 2
+ },
+ {
+  "en": "Equivalent airspeed measurement noise (m/s)",
+  "count": 2
+ },
+ {
+  "en": "GPS accuracy check scaler (%)",
+  "count": 2
+ },
+ {
+  "en": "GPS glitch radius gate size (m)",
+  "count": 2
+ },
+ {
+  "en": "GPS Loss Waypoint",
+  "count": 2
+ },
+ {
+  "en": "GPS position measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "GPS preflight check",
+  "count": 2
+ },
+ {
+  "en": "GPS velocity innovation gate size",
+  "count": 2
+ },
+ {
+  "en": "Gripper Grab PWM",
+  "count": 2
+ },
+ {
+  "en": "Gripper Release PWM",
+  "count": 2
+ },
+ {
+  "en": "Height measurement delay (msec)",
+  "count": 2
+ },
+ {
+  "en": "Height measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Loiter braking jerk",
+  "count": 2
+ },
+ {
+  "en": "Magnetometer default fusion mode",
+  "count": 2
+ },
+ {
+  "en": "Magnetometer measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Magnetometer measurement noise (Gauss)",
+  "count": 2
+ },
+ {
+  "en": "MAVLink system ID of this vehicle",
+  "count": 2
+ },
+ {
+  "en": "Maximum terrain gradient",
+  "count": 2
+ },
+ {
+  "en": "Mount Device ID",
+  "count": 2
+ },
+ {
+  "en": "Mount Pitch stabilization lead time",
+  "count": 2
+ },
+ {
+  "en": "Mount Roll stabilization lead time",
+  "count": 2
+ },
+ {
+  "en": "Mount Target sysID",
+  "count": 2
+ },
+ {
+  "en": "My ground station number",
+  "count": 2
+ },
+ {
+  "en": "Non-GPS operation position uncertainty (m)",
+  "count": 2
+ },
+ {
+  "en": "Optical Flow measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Optional EKF behaviour",
+  "count": 2
+ },
+ {
+  "en": "Output complementary filter time constant (centi-sec)",
+  "count": 2
+ },
+ {
+  "en": "PosHold braking angle max",
+  "count": 2
+ },
+ {
+  "en": "PosHold braking rate",
+  "count": 2
+ },
+ {
+  "en": "Range beacon measurement delay (msec)",
+  "count": 2
+ },
+ {
+  "en": "Range beacon measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Range beacon measurement noise (m)",
+  "count": 2
+ },
+ {
+  "en": "Range finder measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Range finder measurement noise (m)",
+  "count": 2
+ },
+ {
+  "en": "Rate gyro bias stability (rad/s/s)",
+  "count": 2
+ },
+ {
+  "en": "RPM scaling",
+  "count": 2
+ },
+ {
+  "en": "RTL Final Altitude",
+  "count": 2
+ },
+ {
+  "en": "RunCam boot delay before allowing updates",
+  "count": 2
+ },
+ {
+  "en": "RunCam button delay before allowing further button presses",
+  "count": 2
+ },
+ {
+  "en": "RunCam features available",
+  "count": 2
+ },
+ {
+  "en": "RunCam mode delay before allowing further button presses",
+  "count": 2
+ },
+ {
+  "en": "Specific Gravity (For water depth measurement)",
+  "count": 2
+ },
+ {
+  "en": "Swashplate Phase Angle Compensation",
+  "count": 2
+ },
+ {
+  "en": "Voltage Multiplier",
+  "count": 2
+ },
+ {
+  "en": "Waypoint missions use rangefinder for terrain following",
+  "count": 2
+ },
+ {
+  "en": "Wind velocity process noise (m/s^2)",
+  "count": 2
+ },
+ {
+  "en": "Yaw measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Yaw measurement noise (rad)",
+  "count": 2
+ },
+ {
+  "en": "2nd GPS type.Renamed in 4.6 to GPS2_TYPE",
+  "count": 1
+ },
+ {
+  "en": "ACCEL1 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL2 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL3 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL4 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL5 Failure",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 ID",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 offsets of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 offsets of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 offsets of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 scaling of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 scaling of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 scaling of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 ID",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 offsets of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 offsets of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 offsets of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 scaling of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 scaling of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 scaling of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Acceptance margin",
+  "count": 1
+ },
+ {
+  "en": "Acro Balance Pitch",
+  "count": 1
+ },
+ {
+  "en": "Acro Balance Roll",
+  "count": 1
+ },
+ {
+  "en": "Acro Mode Collective Expo",
+  "count": 1
+ },
+ {
+  "en": "Acro Thr Mid",
+  "count": 1
+ },
+ {
+  "en": "Acro Trainer",
+  "count": 1
+ },
+ {
+  "en": "ADS-B avoidance minimum altitude",
+  "count": 1
+ },
+ {
+  "en": "ADSB radius stddev of another aircraft",
+  "count": 1
+ },
+ {
+  "en": "ADSB transmit enable",
+  "count": 1
+ },
+ {
+  "en": "ADSB vehicle list size",
+  "count": 1
+ },
+ {
+  "en": "AHRS GPS gain",
+  "count": 1
+ },
+ {
+  "en": "AHRS GPS Minimum satellites",
+  "count": 1
+ },
+ {
+  "en": "AHRS last origin altitude",
+  "count": 1
+ },
+ {
+  "en": "AHRS last origin latitude",
+  "count": 1
+ },
+ {
+  "en": "AHRS last origin longitude",
+  "count": 1
+ },
+ {
+  "en": "AHRS RP_P",
+  "count": 1
+ },
+ {
+  "en": "AHRS use GPS for DCM navigation and position-down",
+  "count": 1
+ },
+ {
+  "en": "AHRS Velocity Complementary Filter Beta Coefficient",
+  "count": 1
+ },
+ {
+  "en": "AIS radius stddev of vessels",
+  "count": 1
+ },
+ {
+  "en": "Allowed sources of RTC time",
+  "count": 1
+ },
+ {
+  "en": "Alternative HW config",
+  "count": 1
+ },
+ {
+  "en": "Angle Limit (to maintain altitude) Time Constant",
+  "count": 1
+ },
+ {
+  "en": "Angular jerk limit for the heading kinematic input shaping",
+  "count": 1
+ },
+ {
+  "en": "Attenuation",
+  "count": 1
+ },
+ {
+  "en": "Auto sprayer in ZigZag",
+  "count": 1
+ },
+ {
+  "en": "Auto-bind level",
+  "count": 1
+ },
+ {
+  "en": "Auto-bind time",
+  "count": 1
+ },
+ {
+  "en": "Automatic GPS configuration",
+  "count": 1
+ },
+ {
+  "en": "Automatic Switchover Setting",
+  "count": 1
+ },
+ {
+  "en": "Automatically check orientation",
+  "count": 1
+ },
+ {
+  "en": "Autopilot board voltage requirement",
+  "count": 1
+ },
+ {
+  "en": "Autotune aggressiveness",
+  "count": 1
+ },
+ {
+  "en": "AutoTune Gain Margin Backoff",
+  "count": 1
+ },
+ {
+  "en": "AutoTune maximum allowable angular acceleration",
+  "count": 1
+ },
+ {
+  "en": "Autotune maximum allowable angular rate",
+  "count": 1
+ },
+ {
+  "en": "AutoTune maximum response gain",
+  "count": 1
+ },
+ {
+  "en": "AutoTune maximum sweep frequency",
+  "count": 1
+ },
+ {
+  "en": "AutoTune minimum D",
+  "count": 1
+ },
+ {
+  "en": "AutoTune minimum sweep frequency",
+  "count": 1
+ },
+ {
+  "en": "AutoTune Sequence Bitmask",
+  "count": 1
+ },
+ {
+  "en": "Auxiliary pin config",
+  "count": 1
+ },
+ {
+  "en": "AVGCELLV warn level",
+  "count": 1
+ },
+ {
+  "en": "Avoidance behaviour",
+  "count": 1
+ },
+ {
+  "en": "Avoidance deadzone between stopping and backing away from obstacle",
+  "count": 1
+ },
+ {
+  "en": "Ballistic coefficient for X axis drag",
+  "count": 1
+ },
+ {
+  "en": "Ballistic coefficient for Y axis drag",
+  "count": 1
+ },
+ {
+  "en": "balloon burst height",
+  "count": 1
+ },
+ {
+  "en": "Bandwidth",
+  "count": 1
+ },
+ {
+  "en": "Baro height ground effect dead zone",
+  "count": 1
+ },
+ {
+  "en": "BAT_VOLT warn level",
+  "count": 1
+ },
+ {
+  "en": "battery resistance",
+  "count": 1
+ },
+ {
+  "en": "Beacon based position estimation device type",
+  "count": 1
+ },
+ {
+  "en": "Beacon origin's altitude above sealevel in meters",
+  "count": 1
+ },
+ {
+  "en": "Beacon origin's latitude",
+  "count": 1
+ },
+ {
+  "en": "Beacon origin's longitude",
+  "count": 1
+ },
+ {
+  "en": "Beacon systems rotation from north in degrees",
+  "count": 1
+ },
+ {
+  "en": "BendyRuler's bearing change resistance threshold angle",
+  "count": 1
+ },
+ {
+  "en": "Bitmask controlling sidelip angle fusion",
+  "count": 1
+ },
+ {
+  "en": "Blending time constant",
+  "count": 1
+ },
+ {
+  "en": "BLHeli bitmask of bi-directional dshot channels",
+  "count": 1
+ },
+ {
+  "en": "BLHeli Motor Poles",
+  "count": 1
+ },
+ {
+  "en": "BLHeli output type override",
+  "count": 1
+ },
+ {
+  "en": "BLHeli pass-thru auto-enable for multicopter motors",
+  "count": 1
+ },
+ {
+  "en": "bluff body drag coefficient",
+  "count": 1
+ },
+ {
+  "en": "Board Heater I gain",
+  "count": 1
+ },
+ {
+  "en": "Board Heater IMAX",
+  "count": 1
+ },
+ {
+  "en": "Board Heater P gain",
+  "count": 1
+ },
+ {
+  "en": "Board heater temp lower margin",
+  "count": 1
+ },
+ {
+  "en": "Board mounting trim",
+  "count": 1
+ },
+ {
+  "en": "Buoyancy",
+  "count": 1
+ }
+]

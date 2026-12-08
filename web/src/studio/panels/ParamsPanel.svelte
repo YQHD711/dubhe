@@ -14,6 +14,7 @@
    * 可能和我们写的不同；界面上要显示那个值，不能拿我们的输入当结果。
    */
   import { onMount } from 'svelte';
+  import { enumText, paramText } from '../../lib/i18n/lang.svelte';
   import {
     acquireParams,
     currentRows,
@@ -552,7 +553,7 @@
    * 那句话把因果关系说反了：飞控明明有这个参数，反而是我们的文档落后。
    */
   function humanNameOf(e: ParamEntry): string {
-    if (e.meta !== null) return e.meta.human_name ?? '';
+    if (e.meta !== null) return paramText(e.meta);
     if (px4) return '（暂无参数说明）';
     return stat.stage === 'done' ? '（pdef 里没有这个名字）' : '元数据加载中…';
   }
@@ -864,7 +865,7 @@
     <div class="detail">
       <div class="dhead">
         <b>{selected.name}</b>
-        <span>{selected.meta?.human_name ?? ''}</span>
+        <span>{paramText(selected.meta)}</span>
         <span class="grow"></span>
         <button class="tb" onclick={() => (selected = null)}>关闭</button>
       </div>
@@ -878,7 +879,7 @@
         <div class="kv"><span>用户级别</span><b>{selected.meta?.user ?? '—'}</b></div>
         {#if selected.meta?.values && selected.meta.values.length > 0}
           <div class="kv">
-            <span>枚举</span><b>{selected.meta.values.map((v) => v.value + '=' + v.text).join(' / ')}</b>
+            <span>枚举</span><b>{selected.meta.values.map((v) => v.value + '=' + enumText(v)).join(' / ')}</b>
           </div>
         {/if}
         {#if selected.meta?.bitmask && selected.meta.bitmask.length > 0}

@@ -1,0 +1,7670 @@
+[
+ {
+  "en": "Disabled",
+  "count": 805
+ },
+ {
+  "en": "Enabled",
+  "count": 430
+ },
+ {
+  "en": "Gripper",
+  "count": 143
+ },
+ {
+  "en": "Landing Gear",
+  "count": 143
+ },
+ {
+  "en": "Parachute",
+  "count": 139
+ },
+ {
+  "en": "Constant Max",
+  "count": 137
+ },
+ {
+  "en": "Constant Min",
+  "count": 137
+ },
+ {
+  "en": "Gimbal Pitch",
+  "count": 137
+ },
+ {
+  "en": "Gimbal Roll",
+  "count": 137
+ },
+ {
+  "en": "Gimbal Yaw",
+  "count": 137
+ },
+ {
+  "en": "IC Engine Choke",
+  "count": 137
+ },
+ {
+  "en": "IC Engine Ignition",
+  "count": 137
+ },
+ {
+  "en": "IC Engine Starter",
+  "count": 137
+ },
+ {
+  "en": "IC Engine Throttle",
+  "count": 137
+ },
+ {
+  "en": "Landing Gear Wheel",
+  "count": 137
+ },
+ {
+  "en": "Motor 1",
+  "count": 137
+ },
+ {
+  "en": "Motor 10",
+  "count": 137
+ },
+ {
+  "en": "Motor 11",
+  "count": 137
+ },
+ {
+  "en": "Motor 12",
+  "count": 137
+ },
+ {
+  "en": "Motor 2",
+  "count": 137
+ },
+ {
+  "en": "Motor 3",
+  "count": 137
+ },
+ {
+  "en": "Motor 4",
+  "count": 137
+ },
+ {
+  "en": "Motor 5",
+  "count": 137
+ },
+ {
+  "en": "Motor 6",
+  "count": 137
+ },
+ {
+  "en": "Motor 7",
+  "count": 137
+ },
+ {
+  "en": "Motor 8",
+  "count": 137
+ },
+ {
+  "en": "Motor 9",
+  "count": 137
+ },
+ {
+  "en": "Peripheral via Actuator Set 1",
+  "count": 137
+ },
+ {
+  "en": "Peripheral via Actuator Set 2",
+  "count": 137
+ },
+ {
+  "en": "Peripheral via Actuator Set 3",
+  "count": 137
+ },
+ {
+  "en": "Peripheral via Actuator Set 4",
+  "count": 137
+ },
+ {
+  "en": "Peripheral via Actuator Set 5",
+  "count": 137
+ },
+ {
+  "en": "Peripheral via Actuator Set 6",
+  "count": 137
+ },
+ {
+  "en": "RC AUX 1",
+  "count": 137
+ },
+ {
+  "en": "RC AUX 2",
+  "count": 137
+ },
+ {
+  "en": "RC AUX 3",
+  "count": 137
+ },
+ {
+  "en": "RC AUX 4",
+  "count": 137
+ },
+ {
+  "en": "RC AUX 5",
+  "count": 137
+ },
+ {
+  "en": "RC AUX 6",
+  "count": 137
+ },
+ {
+  "en": "RC Flaps",
+  "count": 137
+ },
+ {
+  "en": "RC Pitch",
+  "count": 137
+ },
+ {
+  "en": "RC Roll",
+  "count": 137
+ },
+ {
+  "en": "RC Throttle",
+  "count": 137
+ },
+ {
+  "en": "RC Yaw",
+  "count": 137
+ },
+ {
+  "en": "Servo 1",
+  "count": 137
+ },
+ {
+  "en": "Servo 2",
+  "count": 137
+ },
+ {
+  "en": "Servo 3",
+  "count": 137
+ },
+ {
+  "en": "Servo 4",
+  "count": 137
+ },
+ {
+  "en": "Servo 5",
+  "count": 137
+ },
+ {
+  "en": "Servo 6",
+  "count": 137
+ },
+ {
+  "en": "Servo 7",
+  "count": 137
+ },
+ {
+  "en": "Servo 8",
+  "count": 137
+ },
+ {
+  "en": "None",
+  "count": 118
+ },
+ {
+  "en": "Normal",
+  "count": 74
+ },
+ {
+  "en": "Land",
+  "count": 55
+ },
+ {
+  "en": "Reversed",
+  "count": 52
+ },
+ {
+  "en": "RTL",
+  "count": 48
+ },
+ {
+  "en": "No rotation",
+  "count": 39
+ },
+ {
+  "en": "Terminate",
+  "count": 39
+ },
+ {
+  "en": "Yaw 135°",
+  "count": 39
+ },
+ {
+  "en": "Yaw 180°",
+  "count": 39
+ },
+ {
+  "en": "Yaw 225°",
+  "count": 39
+ },
+ {
+  "en": "Yaw 270°",
+  "count": 39
+ },
+ {
+  "en": "Yaw 315°",
+  "count": 39
+ },
+ {
+  "en": "Yaw 45°",
+  "count": 39
+ },
+ {
+  "en": "Yaw 90°",
+  "count": 39
+ },
+ {
+  "en": "EXT2",
+  "count": 37
+ },
+ {
+  "en": "GPS 1",
+  "count": 37
+ },
+ {
+  "en": "GPS 2",
+  "count": 37
+ },
+ {
+  "en": "GPS 3",
+  "count": 37
+ },
+ {
+  "en": "Radio Controller",
+  "count": 37
+ },
+ {
+  "en": "TELEM 1",
+  "count": 37
+ },
+ {
+  "en": "TELEM 2",
+  "count": 37
+ },
+ {
+  "en": "TELEM 3",
+  "count": 37
+ },
+ {
+  "en": "TELEM/SERIAL 4",
+  "count": 37
+ },
+ {
+  "en": "UART 6",
+  "count": 37
+ },
+ {
+  "en": "Wifi Port",
+  "count": 37
+ },
+ {
+  "en": "Auto DO_LAND_START/DO_RETURN_PATH_START or RTL",
+  "count": 34
+ },
+ {
+  "en": "SmartRTL or Land",
+  "count": 34
+ },
+ {
+  "en": "SmartRTL or RTL",
+  "count": 34
+ },
+ {
+  "en": "Unassigned",
+  "count": 34
+ },
+ {
+  "en": "Brake or Land",
+  "count": 33
+ },
+ {
+  "en": "Warn only",
+  "count": 33
+ },
+ {
+  "en": "AUX1",
+  "count": 32
+ },
+ {
+  "en": "AUX2",
+  "count": 32
+ },
+ {
+  "en": "AUX3",
+  "count": 32
+ },
+ {
+  "en": "AUX4",
+  "count": 32
+ },
+ {
+  "en": "AUX5",
+  "count": 32
+ },
+ {
+  "en": "AUX6",
+  "count": 32
+ },
+ {
+  "en": "Motor29",
+  "count": 32
+ },
+ {
+  "en": "Motor30",
+  "count": 32
+ },
+ {
+  "en": "Motor31",
+  "count": 32
+ },
+ {
+  "en": "Motor32",
+  "count": 32
+ },
+ {
+  "en": "High",
+  "count": 31
+ },
+ {
+  "en": "Low",
+  "count": 31
+ },
+ {
+  "en": "Channel 10",
+  "count": 30
+ },
+ {
+  "en": "Channel 11",
+  "count": 30
+ },
+ {
+  "en": "Channel 12",
+  "count": 30
+ },
+ {
+  "en": "Channel 13",
+  "count": 30
+ },
+ {
+  "en": "Channel 14",
+  "count": 30
+ },
+ {
+  "en": "Channel 15",
+  "count": 30
+ },
+ {
+  "en": "Channel 1",
+  "count": 29
+ },
+ {
+  "en": "Channel 16",
+  "count": 29
+ },
+ {
+  "en": "Channel 2",
+  "count": 29
+ },
+ {
+  "en": "Channel 3",
+  "count": 29
+ },
+ {
+  "en": "Channel 4",
+  "count": 29
+ },
+ {
+  "en": "Channel 5",
+  "count": 29
+ },
+ {
+  "en": "Channel 6",
+  "count": 29
+ },
+ {
+  "en": "Channel 7",
+  "count": 29
+ },
+ {
+  "en": "Channel 8",
+  "count": 29
+ },
+ {
+  "en": "Channel 9",
+  "count": 29
+ },
+ {
+  "en": "Disable",
+  "count": 29
+ },
+ {
+  "en": "Channel 17",
+  "count": 28
+ },
+ {
+  "en": "Channel 18",
+  "count": 28
+ },
+ {
+  "en": "Auto",
+  "count": 27
+ },
+ {
+  "en": "Inverted",
+  "count": 27
+ },
+ {
+  "en": "GPS",
+  "count": 23
+ },
+ {
+  "en": "AUXOUT1",
+  "count": 22
+ },
+ {
+  "en": "AUXOUT2",
+  "count": 22
+ },
+ {
+  "en": "AUXOUT3",
+  "count": 22
+ },
+ {
+  "en": "AUXOUT4",
+  "count": 22
+ },
+ {
+  "en": "AUXOUT5",
+  "count": 22
+ },
+ {
+  "en": "AUXOUT6",
+  "count": 22
+ },
+ {
+  "en": "BB Blue GP0 pin 3",
+  "count": 22
+ },
+ {
+  "en": "BB Blue GP0 pin 4",
+  "count": 22
+ },
+ {
+  "en": "Not Used",
+  "count": 22
+ },
+ {
+  "en": "Off",
+  "count": 20
+ },
+ {
+  "en": "Flip",
+  "count": 19
+ },
+ {
+  "en": "Medium",
+  "count": 19
+ },
+ {
+  "en": "On",
+  "count": 19
+ },
+ {
+  "en": "BB Blue GP0 pin 5",
+  "count": 18
+ },
+ {
+  "en": "BB Blue GP0 pin 6",
+  "count": 18
+ },
+ {
+  "en": "Beacon",
+  "count": 18
+ },
+ {
+  "en": "NoChange",
+  "count": 18
+ },
+ {
+  "en": "Camera Trigger",
+  "count": 17
+ },
+ {
+  "en": "Default",
+  "count": 17
+ },
+ {
+  "en": "Raw Voltage",
+  "count": 17
+ },
+ {
+  "en": "Sag Compensated Voltage",
+  "count": 17
+ },
+ {
+  "en": "BBBMini Pin P8.13",
+  "count": 16
+ },
+ {
+  "en": "Camera",
+  "count": 16
+ },
+ {
+  "en": "Internal",
+  "count": 16
+ },
+ {
+  "en": "MainOut1",
+  "count": 16
+ },
+ {
+  "en": "MainOut2",
+  "count": 16
+ },
+ {
+  "en": "MainOut3",
+  "count": 16
+ },
+ {
+  "en": "MainOut4",
+  "count": 16
+ },
+ {
+  "en": "MainOut5",
+  "count": 16
+ },
+ {
+  "en": "MainOut6",
+  "count": 16
+ },
+ {
+  "en": "MainOut7",
+  "count": 16
+ },
+ {
+  "en": "MainOut8",
+  "count": 16
+ },
+ {
+  "en": "MAVLink",
+  "count": 16
+ },
+ {
+  "en": "Max",
+  "count": 16
+ },
+ {
+  "en": "Medium (Default)",
+  "count": 16
+ },
+ {
+  "en": "Min",
+  "count": 16
+ },
+ {
+  "en": "Transmitter Tuning",
+  "count": 16
+ },
+ {
+  "en": "Uninitialized",
+  "count": 16
+ },
+ {
+  "en": "Enable",
+  "count": 15
+ },
+ {
+  "en": "ExternalNav",
+  "count": 15
+ },
+ {
+  "en": "PX4 FMU Relay1",
+  "count": 15
+ },
+ {
+  "en": "PX4 FMU Relay2",
+  "count": 15
+ },
+ {
+  "en": "PX4IO ACC1",
+  "count": 15
+ },
+ {
+  "en": "PX4IO Relay2",
+  "count": 15
+ },
+ {
+  "en": "RangeFinder",
+  "count": 15
+ },
+ {
+  "en": "Scripting",
+  "count": 15
+ },
+ {
+  "en": "Back",
+  "count": 14
+ },
+ {
+  "en": "Forward",
+  "count": 14
+ },
+ {
+  "en": "Down",
+  "count": 13
+ },
+ {
+  "en": "Left",
+  "count": 13
+ },
+ {
+  "en": "Pitch 180°",
+  "count": 13
+ },
+ {
+  "en": "Pitch 180°, Yaw 270°",
+  "count": 13
+ },
+ {
+  "en": "Pitch 180°, Yaw 90°",
+  "count": 13
+ },
+ {
+  "en": "Pitch 270°",
+  "count": 13
+ },
+ {
+  "en": "Pitch 315°",
+  "count": 13
+ },
+ {
+  "en": "Pitch 90°",
+  "count": 13
+ },
+ {
+  "en": "Right",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Pitch 270°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Pitch 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Yaw 135°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Yaw 225°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Yaw 270°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Yaw 315°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Yaw 45°",
+  "count": 13
+ },
+ {
+  "en": "Roll 180°, Yaw 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°, Pitch 180°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°, Pitch 270°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°, Pitch 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°, Yaw 135°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°, Yaw 45°",
+  "count": 13
+ },
+ {
+  "en": "Roll 270°, Yaw 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Pitch 180°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Pitch 180°, Yaw 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Pitch 270°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Pitch 315°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Pitch 68°, Yaw 293°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Pitch 90°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Yaw 135°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Yaw 270°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Yaw 45°",
+  "count": 13
+ },
+ {
+  "en": "Roll 90°, Yaw 90°",
+  "count": 13
+ },
+ {
+  "en": "Up",
+  "count": 13
+ },
+ {
+  "en": "Custom",
+  "count": 12
+ },
+ {
+  "en": "Disarm",
+  "count": 12
+ },
+ {
+  "en": "DroneCAN",
+  "count": 12
+ },
+ {
+  "en": "Tilt 1",
+  "count": 12
+ },
+ {
+  "en": "Tilt 2",
+  "count": 12
+ },
+ {
+  "en": "Tilt 3",
+  "count": 12
+ },
+ {
+  "en": "Tilt 4",
+  "count": 12
+ },
+ {
+  "en": "1000000 8N1",
+  "count": 11
+ },
+ {
+  "en": "110 8N1",
+  "count": 11
+ },
+ {
+  "en": "115200 8N1",
+  "count": 11
+ },
+ {
+  "en": "1200 8N1",
+  "count": 11
+ },
+ {
+  "en": "134 8N1",
+  "count": 11
+ },
+ {
+  "en": "150 8N1",
+  "count": 11
+ },
+ {
+  "en": "1500000 8N1",
+  "count": 11
+ },
+ {
+  "en": "1800 8N1",
+  "count": 11
+ },
+ {
+  "en": "19200 8N1",
+  "count": 11
+ },
+ {
+  "en": "200 8N1",
+  "count": 11
+ },
+ {
+  "en": "2000000 8N1",
+  "count": 11
+ },
+ {
+  "en": "230400 8N1",
+  "count": 11
+ },
+ {
+  "en": "2400 8N1",
+  "count": 11
+ },
+ {
+  "en": "300 8N1",
+  "count": 11
+ },
+ {
+  "en": "3000000 8N1",
+  "count": 11
+ },
+ {
+  "en": "38400 8N1",
+  "count": 11
+ },
+ {
+  "en": "460800 8N1",
+  "count": 11
+ },
+ {
+  "en": "4800 8N1",
+  "count": 11
+ },
+ {
+  "en": "50 8N1",
+  "count": 11
+ },
+ {
+  "en": "500000 8N1",
+  "count": 11
+ },
+ {
+  "en": "57600 8N1",
+  "count": 11
+ },
+ {
+  "en": "600 8N1",
+  "count": 11
+ },
+ {
+  "en": "75 8N1",
+  "count": 11
+ },
+ {
+  "en": "921600 8N1",
+  "count": 11
+ },
+ {
+  "en": "9600 8N1",
+  "count": 11
+ },
+ {
+  "en": "Back-Left",
+  "count": 11
+ },
+ {
+  "en": "Back-Right",
+  "count": 11
+ },
+ {
+  "en": "Brake",
+  "count": 11
+ },
+ {
+  "en": "Camera Capture",
+  "count": 11
+ },
+ {
+  "en": "Forward-Left",
+  "count": 11
+ },
+ {
+  "en": "Forward-Right",
+  "count": 11
+ },
+ {
+  "en": "Hyperbolic",
+  "count": 11
+ },
+ {
+  "en": "Linear",
+  "count": 11
+ },
+ {
+  "en": "No",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk ADC3",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk ADC4",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk ADC6/Pixhawk2 ADC",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk SBUS",
+  "count": 11
+ },
+ {
+  "en": "Pixracer",
+  "count": 11
+ },
+ {
+  "en": "PPS Input",
+  "count": 11
+ },
+ {
+  "en": "PX4IO ACC2",
+  "count": 11
+ },
+ {
+  "en": "PX4IO Relay1",
+  "count": 11
+ },
+ {
+  "en": "RPM Input",
+  "count": 11
+ },
+ {
+  "en": "SITL",
+  "count": 11
+ },
+ {
+  "en": "Throw",
+  "count": 11
+ },
+ {
+  "en": "Yes",
+  "count": 11
+ },
+ {
+  "en": "Acro",
+  "count": 10
+ },
+ {
+  "en": "AutoTune",
+  "count": 10
+ },
+ {
+  "en": "ESC Telemetry",
+  "count": 10
+ },
+ {
+  "en": "MSP",
+  "count": 10
+ },
+ {
+  "en": "Return",
+  "count": 10
+ },
+ {
+  "en": "Arm-Land-RTL",
+  "count": 9
+ },
+ {
+  "en": "Fast",
+  "count": 9
+ },
+ {
+  "en": "Hold",
+  "count": 9
+ },
+ {
+  "en": "ModeAcro",
+  "count": 9
+ },
+ {
+  "en": "ModeAltHold",
+  "count": 9
+ },
+ {
+  "en": "ModeAuto",
+  "count": 9
+ },
+ {
+  "en": "ModeAutoTune",
+  "count": 9
+ },
+ {
+  "en": "ModeBrake",
+  "count": 9
+ },
+ {
+  "en": "ModeCircle",
+  "count": 9
+ },
+ {
+  "en": "ModeDrift",
+  "count": 9
+ },
+ {
+  "en": "ModeLand",
+  "count": 9
+ },
+ {
+  "en": "ModeLoiter",
+  "count": 9
+ },
+ {
+  "en": "ModePosHold",
+  "count": 9
+ },
+ {
+  "en": "ModeRTL",
+  "count": 9
+ },
+ {
+  "en": "ModeSport",
+  "count": 9
+ },
+ {
+  "en": "ModeStabilize",
+  "count": 9
+ },
+ {
+  "en": "ModeThrow",
+  "count": 9
+ },
+ {
+  "en": "MotorLoadTest",
+  "count": 9
+ },
+ {
+  "en": "OneShot",
+  "count": 9
+ },
+ {
+  "en": "OpticalFlow",
+  "count": 9
+ },
+ {
+  "en": "Servo",
+  "count": 9
+ },
+ {
+  "en": "Slow",
+  "count": 9
+ },
+ {
+  "en": "TakePhoto",
+  "count": 9
+ },
+ {
+  "en": "ToggleMode",
+  "count": 9
+ },
+ {
+  "en": "ToggleSimpleMode",
+  "count": 9
+ },
+ {
+  "en": "ToggleSuperSimpleMode",
+  "count": 9
+ },
+ {
+  "en": "ToggleVideo",
+  "count": 9
+ },
+ {
+  "en": "(Not set)",
+  "count": 8
+ },
+ {
+  "en": "115200",
+  "count": 8
+ },
+ {
+  "en": "19200",
+  "count": 8
+ },
+ {
+  "en": "38400",
+  "count": 8
+ },
+ {
+  "en": "4800",
+  "count": 8
+ },
+ {
+  "en": "57600",
+  "count": 8
+ },
+ {
+  "en": "921600",
+  "count": 8
+ },
+ {
+  "en": "9600",
+  "count": 8
+ },
+ {
+  "en": "Airbrake",
+  "count": 8
+ },
+ {
+  "en": "Elevator",
+  "count": 8
+ },
+ {
+  "en": "Land mode",
+  "count": 8
+ },
+ {
+  "en": "Left A-tail",
+  "count": 8
+ },
+ {
+  "en": "Left Aileron",
+  "count": 8
+ },
+ {
+  "en": "Left Elevon",
+  "count": 8
+ },
+ {
+  "en": "Left Flap",
+  "count": 8
+ },
+ {
+  "en": "Left Spoiler",
+  "count": 8
+ },
+ {
+  "en": "Left V-Tail",
+  "count": 8
+ },
+ {
+  "en": "ModeFlowHold",
+  "count": 8
+ },
+ {
+  "en": "NMEA",
+  "count": 8
+ },
+ {
+  "en": "Right A-tail",
+  "count": 8
+ },
+ {
+  "en": "Right Aileron",
+  "count": 8
+ },
+ {
+  "en": "Right Elevon",
+  "count": 8
+ },
+ {
+  "en": "Right Flap",
+  "count": 8
+ },
+ {
+  "en": "Right Spoiler",
+  "count": 8
+ },
+ {
+  "en": "Right V-Tail",
+  "count": 8
+ },
+ {
+  "en": "Rudder",
+  "count": 8
+ },
+ {
+  "en": "Single Channel Aileron",
+  "count": 8
+ },
+ {
+  "en": "Steering Wheel",
+  "count": 8
+ },
+ {
+  "en": "111100",
+  "count": 7
+ },
+ {
+  "en": "1200",
+  "count": 7
+ },
+ {
+  "en": "1500000",
+  "count": 7
+ },
+ {
+  "en": "2400",
+  "count": 7
+ },
+ {
+  "en": "500000",
+  "count": 7
+ },
+ {
+  "en": "All messages",
+  "count": 7
+ },
+ {
+  "en": "Altitude",
+  "count": 7
+ },
+ {
+  "en": "Automatic",
+  "count": 7
+ },
+ {
+  "en": "Major messages",
+  "count": 7
+ },
+ {
+  "en": "MAVLink2",
+  "count": 7
+ },
+ {
+  "en": "PWM 100 Hz",
+  "count": 7
+ },
+ {
+  "en": "PWM 200 Hz",
+  "count": 7
+ },
+ {
+  "en": "PWM 400 Hz",
+  "count": 7
+ },
+ {
+  "en": "PWM 50 Hz",
+  "count": 7
+ },
+ {
+  "en": "RESERVED",
+  "count": 7
+ },
+ {
+  "en": "Return mode",
+  "count": 7
+ },
+ {
+  "en": "Stabilized",
+  "count": 7
+ },
+ {
+  "en": "- Disabled",
+  "count": 6
+ },
+ {
+  "en": "Acro Trainer",
+  "count": 6
+ },
+ {
+  "en": "ADSB-Avoidance",
+  "count": 6
+ },
+ {
+  "en": "Alexmos Gimbal Serial",
+  "count": 6
+ },
+ {
+  "en": "Altitude Cruise",
+  "count": 6
+ },
+ {
+  "en": "ArmDisarm",
+  "count": 6
+ },
+ {
+  "en": "AttCon Accel Limits",
+  "count": 6
+ },
+ {
+  "en": "AttCon Feed Forward",
+  "count": 6
+ },
+ {
+  "en": "Auto Mission Reset",
+  "count": 6
+ },
+ {
+  "en": "Benewake",
+  "count": 6
+ },
+ {
+  "en": "Devo Telemetry",
+  "count": 6
+ },
+ {
+  "en": "Do Nothing",
+  "count": 6
+ },
+ {
+  "en": "External",
+  "count": 6
+ },
+ {
+  "en": "External Mode 1",
+  "count": 6
+ },
+ {
+  "en": "External Mode 2",
+  "count": 6
+ },
+ {
+  "en": "External Mode 3",
+  "count": 6
+ },
+ {
+  "en": "External Mode 4",
+  "count": 6
+ },
+ {
+  "en": "External Mode 5",
+  "count": 6
+ },
+ {
+  "en": "External Mode 6",
+  "count": 6
+ },
+ {
+  "en": "External Mode 7",
+  "count": 6
+ },
+ {
+  "en": "External Mode 8",
+  "count": 6
+ },
+ {
+  "en": "Fence",
+  "count": 6
+ },
+ {
+  "en": "First driver",
+  "count": 6
+ },
+ {
+  "en": "Follow Me",
+  "count": 6
+ },
+ {
+  "en": "Frsky D",
+  "count": 6
+ },
+ {
+  "en": "Frsky SPort",
+  "count": 6
+ },
+ {
+  "en": "FrSky SPort Passthrough (OpenTX)",
+  "count": 6
+ },
+ {
+  "en": "Hold mode",
+  "count": 6
+ },
+ {
+  "en": "InvertedFlight",
+  "count": 6
+ },
+ {
+  "en": "KillIMU1",
+  "count": 6
+ },
+ {
+  "en": "KillIMU2",
+  "count": 6
+ },
+ {
+  "en": "Lidar360",
+  "count": 6
+ },
+ {
+  "en": "Lost Copter Sound",
+  "count": 6
+ },
+ {
+  "en": "Manual",
+  "count": 6
+ },
+ {
+  "en": "MAVLink1",
+  "count": 6
+ },
+ {
+  "en": "Mission",
+  "count": 6
+ },
+ {
+  "en": "Motor Emergency Stop",
+  "count": 6
+ },
+ {
+  "en": "Motor Interlock",
+  "count": 6
+ },
+ {
+  "en": "Object Avoidance",
+  "count": 6
+ },
+ {
+  "en": "Offboard",
+  "count": 6
+ },
+ {
+  "en": "Parachute 3pos",
+  "count": 6
+ },
+ {
+  "en": "Parachute Enable",
+  "count": 6
+ },
+ {
+  "en": "Parachute Release",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX1",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX2",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX3",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX4",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX5",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX6",
+  "count": 6
+ },
+ {
+  "en": "Position",
+  "count": 6
+ },
+ {
+  "en": "Position Slow",
+  "count": 6
+ },
+ {
+  "en": "Precision Land",
+  "count": 6
+ },
+ {
+  "en": "PrecLoiter",
+  "count": 6
+ },
+ {
+  "en": "RadarCAN (NanoRadar/Hexsoon)",
+  "count": 6
+ },
+ {
+  "en": "Rangefinder",
+  "count": 6
+ },
+ {
+  "en": "RC10",
+  "count": 6
+ },
+ {
+  "en": "RC11",
+  "count": 6
+ },
+ {
+  "en": "RC12",
+  "count": 6
+ },
+ {
+  "en": "RC5",
+  "count": 6
+ },
+ {
+  "en": "RC6",
+  "count": 6
+ },
+ {
+  "en": "RC7",
+  "count": 6
+ },
+ {
+  "en": "RC8",
+  "count": 6
+ },
+ {
+  "en": "RC9",
+  "count": 6
+ },
+ {
+  "en": "Relay On/Off",
+  "count": 6
+ },
+ {
+  "en": "Relay2 On/Off",
+  "count": 6
+ },
+ {
+  "en": "Relay3 On/Off",
+  "count": 6
+ },
+ {
+  "en": "Relay4 On/Off",
+  "count": 6
+ },
+ {
+  "en": "Retract Mount",
+  "count": 6
+ },
+ {
+  "en": "RPLidarA2",
+  "count": 6
+ },
+ {
+  "en": "Save Trim",
+  "count": 6
+ },
+ {
+  "en": "Save WP",
+  "count": 6
+ },
+ {
+  "en": "SBus servo out",
+  "count": 6
+ },
+ {
+  "en": "Scripting2",
+  "count": 6
+ },
+ {
+  "en": "Second driver",
+  "count": 6
+ },
+ {
+  "en": "Simple Mode",
+  "count": 6
+ },
+ {
+  "en": "SmartRTL",
+  "count": 6
+ },
+ {
+  "en": "Sprayer",
+  "count": 6
+ },
+ {
+  "en": "SToRM32 Gimbal Serial",
+  "count": 6
+ },
+ {
+  "en": "Super Simple Mode",
+  "count": 6
+ },
+ {
+  "en": "Takeoff",
+  "count": 6
+ },
+ {
+  "en": "TeraRangerTower",
+  "count": 6
+ },
+ {
+  "en": "TeraRangerTowerEvo",
+  "count": 6
+ },
+ {
+  "en": "TOFSenseP",
+  "count": 6
+ },
+ {
+  "en": "Unknown",
+  "count": 6
+ },
+ {
+  "en": "Upside Down",
+  "count": 6
+ },
+ {
+  "en": "USD1",
+  "count": 6
+ },
+ {
+  "en": "VerySlow",
+  "count": 6
+ },
+ {
+  "en": "Volz servo out",
+  "count": 6
+ },
+ {
+  "en": "Warning",
+  "count": 6
+ },
+ {
+  "en": "Warning only",
+  "count": 6
+ },
+ {
+  "en": "Winch Enable",
+  "count": 6
+ },
+ {
+  "en": "WinchControl",
+  "count": 6
+ },
+ {
+  "en": "AirSimSITL",
+  "count": 5
+ },
+ {
+  "en": "Circle",
+  "count": 5
+ },
+ {
+  "en": "Crisp",
+  "count": 5
+ },
+ {
+  "en": "CygbotD1",
+  "count": 5
+ },
+ {
+  "en": "Dead-reckoning",
+  "count": 5
+ },
+ {
+  "en": "File",
+  "count": 5
+ },
+ {
+  "en": "Guided",
+  "count": 5
+ },
+ {
+  "en": "HexsoonRadar",
+  "count": 5
+ },
+ {
+  "en": "LD06",
+  "count": 5
+ },
+ {
+  "en": "LearnCalibration",
+  "count": 5
+ },
+ {
+  "en": "LightwareSF40c",
+  "count": 5
+ },
+ {
+  "en": "LightwareSF45B",
+  "count": 5
+ },
+ {
+  "en": "Low Bandwidth",
+  "count": 5
+ },
+ {
+  "en": "MR72_CAN",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT1",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT2",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT3",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT4",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT5",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT6",
+  "count": 5
+ },
+ {
+  "en": "Soft",
+  "count": 5
+ },
+ {
+  "en": "Very Crisp",
+  "count": 5
+ },
+ {
+  "en": "Very Soft",
+  "count": 5
+ },
+ {
+  "en": "- Default",
+  "count": 4
+ },
+ {
+  "en": "- Reverse",
+  "count": 4
+ },
+ {
+  "en": "10Hz",
+  "count": 4
+ },
+ {
+  "en": "2",
+  "count": 4
+ },
+ {
+  "en": "2D Fix",
+  "count": 4
+ },
+ {
+  "en": "3",
+  "count": 4
+ },
+ {
+  "en": "30x16",
+  "count": 4
+ },
+ {
+  "en": "3D DGPS Fix",
+  "count": 4
+ },
+ {
+  "en": "3D Fix",
+  "count": 4
+ },
+ {
+  "en": "3D RTK Fixed",
+  "count": 4
+ },
+ {
+  "en": "3D RTK Float",
+  "count": 4
+ },
+ {
+  "en": "4",
+  "count": 4
+ },
+ {
+  "en": "50x18",
+  "count": 4
+ },
+ {
+  "en": "5Hz",
+  "count": 4
+ },
+ {
+  "en": "60x22",
+  "count": 4
+ },
+ {
+  "en": "8Hz",
+  "count": 4
+ },
+ {
+  "en": "A1",
+  "count": 4
+ },
+ {
+  "en": "AltHold",
+  "count": 4
+ },
+ {
+  "en": "Always",
+  "count": 4
+ },
+ {
+  "en": "APM1 relay",
+  "count": 4
+ },
+ {
+  "en": "APM2 A9 pin",
+  "count": 4
+ },
+ {
+  "en": "AUTO",
+  "count": 4
+ },
+ {
+  "en": "Aux1",
+  "count": 4
+ },
+ {
+  "en": "Aux2",
+  "count": 4
+ },
+ {
+  "en": "Avoid_ADSB",
+  "count": 4
+ },
+ {
+  "en": "Be Moving Baseline Base",
+  "count": 4
+ },
+ {
+  "en": "Compass",
+  "count": 4
+ },
+ {
+  "en": "Config",
+  "count": 4
+ },
+ {
+  "en": "Custom 1",
+  "count": 4
+ },
+ {
+  "en": "Custom 2",
+  "count": 4
+ },
+ {
+  "en": "Custom 4.1 and older",
+  "count": 4
+ },
+ {
+  "en": "Custom Euler Angle",
+  "count": 4
+ },
+ {
+  "en": "Drift",
+  "count": 4
+ },
+ {
+  "en": "Dynamic FFT",
+  "count": 4
+ },
+ {
+  "en": "Emit HDT",
+  "count": 4
+ },
+ {
+  "en": "Emit THS",
+  "count": 4
+ },
+ {
+  "en": "Ethernet",
+  "count": 4
+ },
+ {
+  "en": "ExternalAHRS",
+  "count": 4
+ },
+ {
+  "en": "Fixed",
+  "count": 4
+ },
+ {
+  "en": "FlowHold",
+  "count": 4
+ },
+ {
+  "en": "Guided_NoGPS",
+  "count": 4
+ },
+ {
+  "en": "High Speed",
+  "count": 4
+ },
+ {
+  "en": "KSXT",
+  "count": 4
+ },
+ {
+  "en": "Loiter",
+  "count": 4
+ },
+ {
+  "en": "Low Speed",
+  "count": 4
+ },
+ {
+  "en": "Minimal",
+  "count": 4
+ },
+ {
+  "en": "No Fix",
+  "count": 4
+ },
+ {
+  "en": "No GPS connected",
+  "count": 4
+ },
+ {
+  "en": "Nova",
+  "count": 4
+ },
+ {
+  "en": "Onboard",
+  "count": 4
+ },
+ {
+  "en": "Onboard Low Bandwidth",
+  "count": 4
+ },
+ {
+  "en": "Pitch",
+  "count": 4
+ },
+ {
+  "en": "Pitch180",
+  "count": 4
+ },
+ {
+  "en": "Pitch180Roll270",
+  "count": 4
+ },
+ {
+  "en": "Pitch180Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pitch270",
+  "count": 4
+ },
+ {
+  "en": "Pitch270Roll180",
+  "count": 4
+ },
+ {
+  "en": "Pitch270Roll270",
+  "count": 4
+ },
+ {
+  "en": "Pitch270Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pitch315",
+  "count": 4
+ },
+ {
+  "en": "Pitch315Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pitch90",
+  "count": 4
+ },
+ {
+  "en": "Pitch90Roll180",
+  "count": 4
+ },
+ {
+  "en": "Pitch90Roll270",
+  "count": 4
+ },
+ {
+  "en": "Pitch90Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pixhawk/Pixracer/Navio2/Pixhawk2_PM1",
+  "count": 4
+ },
+ {
+  "en": "Pixhawk2_PM2",
+  "count": 4
+ },
+ {
+  "en": "PosHold",
+  "count": 4
+ },
+ {
+  "en": "PX4-v1",
+  "count": 4
+ },
+ {
+  "en": "PX4IO ACC2/BB Blue GP0 pin 5",
+  "count": 4
+ },
+ {
+  "en": "PX4IO Relay1/BB Blue GP0 pin 6",
+  "count": 4
+ },
+ {
+  "en": "Relative to alternate GPS instance",
+  "count": 4
+ },
+ {
+  "en": "RelativeToCustomBase",
+  "count": 4
+ },
+ {
+  "en": "Relay",
+  "count": 4
+ },
+ {
+  "en": "Roll180",
+  "count": 4
+ },
+ {
+  "en": "Roll270",
+  "count": 4
+ },
+ {
+  "en": "Roll315",
+  "count": 4
+ },
+ {
+  "en": "Roll45",
+  "count": 4
+ },
+ {
+  "en": "Roll90",
+  "count": 4
+ },
+ {
+  "en": "RPM Sensor",
+  "count": 4
+ },
+ {
+  "en": "SBP",
+  "count": 4
+ },
+ {
+  "en": "SBP2",
+  "count": 4
+ },
+ {
+  "en": "Second RPM Sensor",
+  "count": 4
+ },
+ {
+  "en": "Serial0",
+  "count": 4
+ },
+ {
+  "en": "Serial1",
+  "count": 4
+ },
+ {
+  "en": "Serial2",
+  "count": 4
+ },
+ {
+  "en": "Serial3",
+  "count": 4
+ },
+ {
+  "en": "Serial4",
+  "count": 4
+ },
+ {
+  "en": "Serial5",
+  "count": 4
+ },
+ {
+  "en": "Serial6",
+  "count": 4
+ },
+ {
+  "en": "Sport",
+  "count": 4
+ },
+ {
+  "en": "Stabilize",
+  "count": 4
+ },
+ {
+  "en": "Throttle",
+  "count": 4
+ },
+ {
+  "en": "Towards Front",
+  "count": 4
+ },
+ {
+  "en": "Towards Right",
+  "count": 4
+ },
+ {
+  "en": "Trimble",
+  "count": 4
+ },
+ {
+  "en": "UBlox",
+  "count": 4
+ },
+ {
+  "en": "Very High",
+  "count": 4
+ },
+ {
+  "en": "Very Low",
+  "count": 4
+ },
+ {
+  "en": "Yaw",
+  "count": 4
+ },
+ {
+  "en": "Yaw and Pitch",
+  "count": 4
+ },
+ {
+  "en": "Yaw135",
+  "count": 4
+ },
+ {
+  "en": "Yaw135Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw135Roll270",
+  "count": 4
+ },
+ {
+  "en": "Yaw135Roll90",
+  "count": 4
+ },
+ {
+  "en": "Yaw180",
+  "count": 4
+ },
+ {
+  "en": "Yaw225",
+  "count": 4
+ },
+ {
+  "en": "Yaw225Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw270",
+  "count": 4
+ },
+ {
+  "en": "Yaw270Pitch180",
+  "count": 4
+ },
+ {
+  "en": "Yaw270Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw270Roll90",
+  "count": 4
+ },
+ {
+  "en": "Yaw293Pitch68Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw315",
+  "count": 4
+ },
+ {
+  "en": "Yaw315Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw45",
+  "count": 4
+ },
+ {
+  "en": "Yaw45Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw45Roll270",
+  "count": 4
+ },
+ {
+  "en": "Yaw45Roll90",
+  "count": 4
+ },
+ {
+  "en": "Yaw90",
+  "count": 4
+ },
+ {
+  "en": "Yaw90Pitch180",
+  "count": 4
+ },
+ {
+  "en": "Yaw90Pitch180Roll90",
+  "count": 4
+ },
+ {
+  "en": "Yaw90Roll180",
+  "count": 4
+ },
+ {
+  "en": "Yaw90Roll270",
+  "count": 4
+ },
+ {
+  "en": "Yaw90Roll90",
+  "count": 4
+ },
+ {
+  "en": "0",
+  "count": 3
+ },
+ {
+  "en": "1",
+  "count": 3
+ },
+ {
+  "en": "10 Hz",
+  "count": 3
+ },
+ {
+  "en": "100 Hz",
+  "count": 3
+ },
+ {
+  "en": "10S Battery",
+  "count": 3
+ },
+ {
+  "en": "11S Battery",
+  "count": 3
+ },
+ {
+  "en": "12S Battery",
+  "count": 3
+ },
+ {
+  "en": "13S Battery",
+  "count": 3
+ },
+ {
+  "en": "14S Battery",
+  "count": 3
+ },
+ {
+  "en": "15S Battery",
+  "count": 3
+ },
+ {
+  "en": "16S Battery",
+  "count": 3
+ },
+ {
+  "en": "1M",
+  "count": 3
+ },
+ {
+  "en": "1S Battery",
+  "count": 3
+ },
+ {
+  "en": "20 Hz",
+  "count": 3
+ },
+ {
+  "en": "25 Hz",
+  "count": 3
+ },
+ {
+  "en": "2M",
+  "count": 3
+ },
+ {
+  "en": "2S Battery",
+  "count": 3
+ },
+ {
+  "en": "30 Hz",
+  "count": 3
+ },
+ {
+  "en": "3DR Solo",
+  "count": 3
+ },
+ {
+  "en": "3S Battery",
+  "count": 3
+ },
+ {
+  "en": "400 Hz",
+  "count": 3
+ },
+ {
+  "en": "4M",
+  "count": 3
+ },
+ {
+  "en": "4S Battery",
+  "count": 3
+ },
+ {
+  "en": "5 Hz",
+  "count": 3
+ },
+ {
+  "en": "50 Hz",
+  "count": 3
+ },
+ {
+  "en": "5M",
+  "count": 3
+ },
+ {
+  "en": "5S Battery",
+  "count": 3
+ },
+ {
+  "en": "6S Battery",
+  "count": 3
+ },
+ {
+  "en": "7S Battery",
+  "count": 3
+ },
+ {
+  "en": "8M",
+  "count": 3
+ },
+ {
+  "en": "8S Battery",
+  "count": 3
+ },
+ {
+  "en": "9S Battery",
+  "count": 3
+ },
+ {
+  "en": "Alexmos Serial",
+  "count": 3
+ },
+ {
+  "en": "AllyStar",
+  "count": 3
+ },
+ {
+  "en": "Always broadcast",
+  "count": 3
+ },
+ {
+  "en": "Auto-detected",
+  "count": 3
+ },
+ {
+  "en": "Aux3",
+  "count": 3
+ },
+ {
+  "en": "Aux4",
+  "count": 3
+ },
+ {
+  "en": "Aux5",
+  "count": 3
+ },
+ {
+  "en": "Baro",
+  "count": 3
+ },
+ {
+  "en": "COM1(RS232) on GSOF",
+  "count": 3
+ },
+ {
+  "en": "COM2(TTL) on GSOF",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN-MovingBaseline-Base",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN-MovingBaseline-Rover",
+  "count": 3
+ },
+ {
+  "en": "DShot150",
+  "count": 3
+ },
+ {
+  "en": "DShot300",
+  "count": 3
+ },
+ {
+  "en": "DShot600",
+  "count": 3
+ },
+ {
+  "en": "EFI_NWPMU",
+  "count": 3
+ },
+ {
+  "en": "ERB",
+  "count": 3
+ },
+ {
+  "en": "ESCs",
+  "count": 3
+ },
+ {
+  "en": "External Vision",
+  "count": 3
+ },
+ {
+  "en": "Force off",
+  "count": 3
+ },
+ {
+  "en": "Force on",
+  "count": 3
+ },
+ {
+  "en": "ForcedExternal",
+  "count": 3
+ },
+ {
+  "en": "Gimbal",
+  "count": 3
+ },
+ {
+  "en": "GPS Point",
+  "count": 3
+ },
+ {
+  "en": "GPS with Compass Fallback",
+  "count": 3
+ },
+ {
+  "en": "GSF",
+  "count": 3
+ },
+ {
+  "en": "HemisphereNMEA",
+  "count": 3
+ },
+ {
+  "en": "HIL",
+  "count": 3
+ },
+ {
+  "en": "KDECAN",
+  "count": 3
+ },
+ {
+  "en": "Magic",
+  "count": 3
+ },
+ {
+  "en": "MavLink Targeting",
+  "count": 3
+ },
+ {
+  "en": "Neutral",
+  "count": 3
+ },
+ {
+  "en": "Never",
+  "count": 3
+ },
+ {
+  "en": "Never broadcast",
+  "count": 3
+ },
+ {
+  "en": "No rescaling",
+  "count": 3
+ },
+ {
+  "en": "NoData",
+  "count": 3
+ },
+ {
+  "en": "Nose into wind",
+  "count": 3
+ },
+ {
+  "en": "Nose or tail into wind",
+  "count": 3
+ },
+ {
+  "en": "NOVA",
+  "count": 3
+ },
+ {
+  "en": "Only multicast",
+  "count": 3
+ },
+ {
+  "en": "OSD",
+  "count": 3
+ },
+ {
+  "en": "PiccoloCAN",
+  "count": 3
+ },
+ {
+  "en": "Power Module / Analog",
+  "count": 3
+ },
+ {
+  "en": "PWM",
+  "count": 3
+ },
+ {
+  "en": "PX4-PWM",
+  "count": 3
+ },
+ {
+  "en": "RC Targeting",
+  "count": 3
+ },
+ {
+  "en": "Retracted",
+  "count": 3
+ },
+ {
+  "en": "Side into wind",
+  "count": 3
+ },
+ {
+  "en": "SiRF",
+  "count": 3
+ },
+ {
+  "en": "SToRM32 MAVLink",
+  "count": 3
+ },
+ {
+  "en": "SToRM32 Serial",
+  "count": 3
+ },
+ {
+  "en": "SwiftNav",
+  "count": 3
+ },
+ {
+  "en": "tail into wind",
+  "count": 3
+ },
+ {
+  "en": "Terrain",
+  "count": 3
+ },
+ {
+  "en": "Third driver",
+  "count": 3
+ },
+ {
+  "en": "TriggerHigh",
+  "count": 3
+ },
+ {
+  "en": "TriggerLow",
+  "count": 3
+ },
+ {
+  "en": "UAVCAN",
+  "count": 3
+ },
+ {
+  "en": "uAvionix",
+  "count": 3
+ },
+ {
+  "en": "uBlox",
+  "count": 3
+ },
+ {
+  "en": "uBlox-MovingBaseline-Base",
+  "count": 3
+ },
+ {
+  "en": "uBlox-MovingBaseline-Rover",
+  "count": 3
+ },
+ {
+  "en": "UnicoreMovingBaselineNMEA",
+  "count": 3
+ },
+ {
+  "en": "UnicoreNMEA",
+  "count": 3
+ },
+ {
+  "en": "WheelEncoder",
+  "count": 3
+ },
+ {
+  "en": "- Enabled",
+  "count": 2
+ },
+ {
+  "en": "1 Hz",
+  "count": 2
+ },
+ {
+  "en": "13 Hz",
+  "count": 2
+ },
+ {
+  "en": "2 Hz",
+  "count": 2
+ },
+ {
+  "en": "200 Hz",
+  "count": 2
+ },
+ {
+  "en": "235 Hz",
+  "count": 2
+ },
+ {
+  "en": "250 Hz",
+  "count": 2
+ },
+ {
+  "en": "280 Hz",
+  "count": 2
+ },
+ {
+  "en": "2ndBaro",
+  "count": 2
+ },
+ {
+  "en": "370 Hz",
+  "count": 2
+ },
+ {
+  "en": "3rdBaro",
+  "count": 2
+ },
+ {
+  "en": "460800",
+  "count": 2
+ },
+ {
+  "en": "5",
+  "count": 2
+ },
+ {
+  "en": "6",
+  "count": 2
+ },
+ {
+  "en": "68 Hz",
+  "count": 2
+ },
+ {
+  "en": "7",
+  "count": 2
+ },
+ {
+  "en": "8",
+  "count": 2
+ },
+ {
+  "en": "A0",
+  "count": 2
+ },
+ {
+  "en": "A2",
+  "count": 2
+ },
+ {
+  "en": "After first climb yaw reset",
+  "count": 2
+ },
+ {
+  "en": "All",
+  "count": 2
+ },
+ {
+  "en": "AppliedBySensor",
+  "count": 2
+ },
+ {
+  "en": "Apply the new gains after disarm",
+  "count": 2
+ },
+ {
+  "en": "Ashtech / Trimble",
+  "count": 2
+ },
+ {
+  "en": "Auto detect",
+  "count": 2
+ },
+ {
+  "en": "Autodetect",
+  "count": 2
+ },
+ {
+  "en": "AUXPIN",
+  "count": 2
+ },
+ {
+  "en": "Bebop",
+  "count": 2
+ },
+ {
+  "en": "Brushed",
+  "count": 2
+ },
+ {
+  "en": "BrushlessPWM",
+  "count": 2
+ },
+ {
+  "en": "Bus0",
+  "count": 2
+ },
+ {
+  "en": "Bus1",
+  "count": 2
+ },
+ {
+  "en": "CADDX",
+  "count": 2
+ },
+ {
+  "en": "Deny arming",
+  "count": 2
+ },
+ {
+  "en": "Disabled/NoAction",
+  "count": 2
+ },
+ {
+  "en": "Do not apply the new gains (logging only)",
+  "count": 2
+ },
+ {
+  "en": "DShot1200",
+  "count": 2
+ },
+ {
+  "en": "Emlid Reach",
+  "count": 2
+ },
+ {
+  "en": "EnableAndLearn",
+  "count": 2
+ },
+ {
+  "en": "Femtomes",
+  "count": 2
+ },
+ {
+  "en": "First battery",
+  "count": 2
+ },
+ {
+  "en": "FirstBaro",
+  "count": 2
+ },
+ {
+  "en": "Flaps channel",
+  "count": 2
+ },
+ {
+  "en": "Follow",
+  "count": 2
+ },
+ {
+  "en": "Freshwater",
+  "count": 2
+ },
+ {
+  "en": "Glider",
+  "count": 2
+ },
+ {
+  "en": "GoPro in Solo Gimbal",
+  "count": 2
+ },
+ {
+  "en": "GPS 2D pos",
+  "count": 2
+ },
+ {
+  "en": "GPS 2D vel and 2D pos",
+  "count": 2
+ },
+ {
+  "en": "GPS 3D Vel and 2D Pos",
+  "count": 2
+ },
+ {
+  "en": "GRF250",
+  "count": 2
+ },
+ {
+  "en": "GRF500",
+  "count": 2
+ },
+ {
+  "en": "H1 non-CPPM",
+  "count": 2
+ },
+ {
+  "en": "H3 Generic",
+  "count": 2
+ },
+ {
+  "en": "H3_120",
+  "count": 2
+ },
+ {
+  "en": "H3_140",
+  "count": 2
+ },
+ {
+  "en": "H4_45",
+  "count": 2
+ },
+ {
+  "en": "H4_90",
+  "count": 2
+ },
+ {
+  "en": "Heavy",
+  "count": 2
+ },
+ {
+  "en": "Heli_Autorotate",
+  "count": 2
+ },
+ {
+  "en": "Home Location",
+  "count": 2
+ },
+ {
+  "en": "Ignore",
+  "count": 2
+ },
+ {
+  "en": "INS",
+  "count": 2
+ },
+ {
+  "en": "Large",
+  "count": 2
+ },
+ {
+  "en": "Learn",
+  "count": 2
+ },
+ {
+  "en": "Learn and Save",
+  "count": 2
+ },
+ {
+  "en": "Light",
+  "count": 2
+ },
+ {
+  "en": "LightAir",
+  "count": 2
+ },
+ {
+  "en": "MAV",
+  "count": 2
+ },
+ {
+  "en": "MAVLink (Gremsy/AVT)",
+  "count": 2
+ },
+ {
+  "en": "MAVLinkCamV2 (Gremsy/AVT)",
+  "count": 2
+ },
+ {
+  "en": "MAX7456",
+  "count": 2
+ },
+ {
+  "en": "Mount (Siyi/Topotek/Viewpro/Xacti)",
+  "count": 2
+ },
+ {
+  "en": "MSP_DISPLAYPORT",
+  "count": 2
+ },
+ {
+  "en": "MTK",
+  "count": 2
+ },
+ {
+  "en": "MulticastUDP",
+  "count": 2
+ },
+ {
+  "en": "Navigation",
+  "count": 2
+ },
+ {
+  "en": "NMEA (generic)",
+  "count": 2
+ },
+ {
+  "en": "No filter",
+  "count": 2
+ },
+ {
+  "en": "No GPS",
+  "count": 2
+ },
+ {
+  "en": "No override",
+  "count": 2
+ },
+ {
+  "en": "NO_DATA",
+  "count": 2
+ },
+ {
+  "en": "Off/Green",
+  "count": 2
+ },
+ {
+  "en": "Off/Red",
+  "count": 2
+ },
+ {
+  "en": "Off/White",
+  "count": 2
+ },
+ {
+  "en": "OneShot125",
+  "count": 2
+ },
+ {
+  "en": "PointObstacle",
+  "count": 2
+ },
+ {
+  "en": "Quadrature",
+  "count": 2
+ },
+ {
+  "en": "Read data from file",
+  "count": 2
+ },
+ {
+  "en": "Read data from file and stop on EOF",
+  "count": 2
+ },
+ {
+  "en": "Readings stopped",
+  "count": 2
+ },
+ {
+  "en": "Relaxed",
+  "count": 2
+ },
+ {
+  "en": "Report",
+  "count": 2
+ },
+ {
+  "en": "ROTATION_NONE",
+  "count": 2
+ },
+ {
+  "en": "ROTATION_YAW_180",
+  "count": 2
+ },
+ {
+  "en": "Rover",
+  "count": 2
+ },
+ {
+  "en": "RunCam",
+  "count": 2
+ },
+ {
+  "en": "Runcam 2 4k",
+  "count": 2
+ },
+ {
+  "en": "RunCam Hybrid/RunCam Thumb Pro",
+  "count": 2
+ },
+ {
+  "en": "RunCam Split",
+  "count": 2
+ },
+ {
+  "en": "RunCam Split Micro/RunCam with UART",
+  "count": 2
+ },
+ {
+  "en": "RunCam Split4 4k",
+  "count": 2
+ },
+ {
+  "en": "Saltwater",
+  "count": 2
+ },
+ {
+  "en": "Second battery",
+  "count": 2
+ },
+ {
+  "en": "Sensors Only (default)",
+  "count": 2
+ },
+ {
+  "en": "Septentrio-DualAntenna(SBF)",
+  "count": 2
+ },
+ {
+  "en": "Septentrio(SBF)",
+  "count": 2
+ },
+ {
+  "en": "SF10/a",
+  "count": 2
+ },
+ {
+  "en": "SF10/b",
+  "count": 2
+ },
+ {
+  "en": "SF10/c",
+  "count": 2
+ },
+ {
+  "en": "SF11/c",
+  "count": 2
+ },
+ {
+  "en": "Siyi",
+  "count": 2
+ },
+ {
+  "en": "Small",
+  "count": 2
+ },
+ {
+  "en": "Smart_RTL",
+  "count": 2
+ },
+ {
+  "en": "SocketCAN",
+  "count": 2
+ },
+ {
+  "en": "Space",
+  "count": 2
+ },
+ {
+  "en": "Standard",
+  "count": 2
+ },
+ {
+  "en": "Standard VTOL",
+  "count": 2
+ },
+ {
+  "en": "Stationary",
+  "count": 2
+ },
+ {
+  "en": "Status/Green",
+  "count": 2
+ },
+ {
+  "en": "Status/Off",
+  "count": 2
+ },
+ {
+  "en": "Status/Red",
+  "count": 2
+ },
+ {
+  "en": "Status/Status",
+  "count": 2
+ },
+ {
+  "en": "Status/White",
+  "count": 2
+ },
+ {
+  "en": "Stop writing data",
+  "count": 2
+ },
+ {
+  "en": "Strict",
+  "count": 2
+ },
+ {
+  "en": "SysID Target",
+  "count": 2
+ },
+ {
+  "en": "SystemID",
+  "count": 2
+ },
+ {
+  "en": "Tailsitter",
+  "count": 2
+ },
+ {
+  "en": "Topotek",
+  "count": 2
+ },
+ {
+  "en": "Trimble(GSOF)",
+  "count": 2
+ },
+ {
+  "en": "TXONLY",
+  "count": 2
+ },
+ {
+  "en": "u-blox",
+  "count": 2
+ },
+ {
+  "en": "UAV",
+  "count": 2
+ },
+ {
+  "en": "UltraLight",
+  "count": 2
+ },
+ {
+  "en": "Undefined",
+  "count": 2
+ },
+ {
+  "en": "Use Baro",
+  "count": 2
+ },
+ {
+  "en": "Use GPS",
+  "count": 2
+ },
+ {
+  "en": "Use Range Beacon",
+  "count": 2
+ },
+ {
+  "en": "Use Range Finder",
+  "count": 2
+ },
+ {
+  "en": "Viewpro",
+  "count": 2
+ },
+ {
+  "en": "Vision",
+  "count": 2
+ },
+ {
+  "en": "When flying",
+  "count": 2
+ },
+ {
+  "en": "When manoeuvring",
+  "count": 2
+ },
+ {
+  "en": "Write data to a file",
+  "count": 2
+ },
+ {
+  "en": "Xacti",
+  "count": 2
+ },
+ {
+  "en": "XFRobot",
+  "count": 2
+ },
+ {
+  "en": "ZigZag",
+  "count": 2
+ },
+ {
+  "en": "- None",
+  "count": 1
+ },
+ {
+  "en": "- PWM",
+  "count": 1
+ },
+ {
+  "en": "- RPM",
+  "count": 1
+ },
+ {
+  "en": "- Turtle Mode enabled via AUX1",
+  "count": 1
+ },
+ {
+  "en": "- Turtle Mode enabled via AUX2",
+  "count": 1
+ },
+ {
+  "en": "- UART Passthrough Mode",
+  "count": 1
+ },
+ {
+  "en": "- VOXL ESC",
+  "count": 1
+ },
+ {
+  "en": "0.1 Hz",
+  "count": 1
+ },
+ {
+  "en": "0.2 Hz",
+  "count": 1
+ },
+ {
+  "en": "0.5 Hz",
+  "count": 1
+ },
+ {
+  "en": "0x80",
+  "count": 1
+ },
+ {
+  "en": "0x81",
+  "count": 1
+ },
+ {
+  "en": "0x82",
+  "count": 1
+ },
+ {
+  "en": "0x83",
+  "count": 1
+ },
+ {
+  "en": "0x84",
+  "count": 1
+ },
+ {
+  "en": "0x85",
+  "count": 1
+ },
+ {
+  "en": "0x86",
+  "count": 1
+ },
+ {
+  "en": "0x87",
+  "count": 1
+ },
+ {
+  "en": "1.5625 Hz",
+  "count": 1
+ },
+ {
+  "en": "10",
+  "count": 1
+ },
+ {
+  "en": "1000 Hz",
+  "count": 1
+ },
+ {
+  "en": "1000hz",
+  "count": 1
+ },
+ {
+  "en": "100hz",
+  "count": 1
+ },
+ {
+  "en": "100Hz",
+  "count": 1
+ },
+ {
+  "en": "1024",
+  "count": 1
+ },
+ {
+  "en": "11",
+  "count": 1
+ },
+ {
+  "en": "12",
+  "count": 1
+ },
+ {
+  "en": "12.5 Hz",
+  "count": 1
+ },
+ {
+  "en": "1200Kts",
+  "count": 1
+ },
+ {
+  "en": "1250hz",
+  "count": 1
+ },
+ {
+  "en": "1475 Hz",
+  "count": 1
+ },
+ {
+  "en": "150Hz",
+  "count": 1
+ },
+ {
+  "en": "150Kts",
+  "count": 1
+ },
+ {
+  "en": "1538hz",
+  "count": 1
+ },
+ {
+  "en": "1kHz",
+  "count": 1
+ },
+ {
+  "en": "1Khz",
+  "count": 1
+ },
+ {
+  "en": "2 sample averaging",
+  "count": 1
+ },
+ {
+  "en": "2000 Hz",
+  "count": 1
+ },
+ {
+  "en": "2000hz",
+  "count": 1
+ },
+ {
+  "en": "200hz",
+  "count": 1
+ },
+ {
+  "en": "200Hz",
+  "count": 1
+ },
+ {
+  "en": "230400",
+  "count": 1
+ },
+ {
+  "en": "25 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "2500hz",
+  "count": 1
+ },
+ {
+  "en": "250Hz",
+  "count": 1
+ },
+ {
+  "en": "256",
+  "count": 1
+ },
+ {
+  "en": "2950 Hz",
+  "count": 1
+ },
+ {
+  "en": "2D",
+  "count": 1
+ },
+ {
+  "en": "2D + Terrain: Maintain constant altitude relative to terrain below and track XY position",
+  "count": 1
+ },
+ {
+  "en": "2D Clockwise",
+  "count": 1
+ },
+ {
+  "en": "2D Counter Clockwise",
+  "count": 1
+ },
+ {
+  "en": "2D fix",
+  "count": 1
+ },
+ {
+  "en": "2D Tracking: Maintain constant altitude relative to home and track XY position only",
+  "count": 1
+ },
+ {
+  "en": "2kHz",
+  "count": 1
+ },
+ {
+  "en": "3.125 Hz",
+  "count": 1
+ },
+ {
+  "en": "3.3V",
+  "count": 1
+ },
+ {
+  "en": "300Hz",
+  "count": 1
+ },
+ {
+  "en": "300Kts",
+  "count": 1
+ },
+ {
+  "en": "3D",
+  "count": 1
+ },
+ {
+  "en": "3D Clockwise",
+  "count": 1
+ },
+ {
+  "en": "3D Counter Clockwise",
+  "count": 1
+ },
+ {
+  "en": "3D fix",
+  "count": 1
+ },
+ {
+  "en": "3D Tracking: Track target's altitude (be aware that GPS altitude bias usually makes this useless)",
+  "count": 1
+ },
+ {
+  "en": "4 Hz",
+  "count": 1
+ },
+ {
+  "en": "4 sample averaging",
+  "count": 1
+ },
+ {
+  "en": "40 Hz",
+  "count": 1
+ },
+ {
+  "en": "400hz",
+  "count": 1
+ },
+ {
+  "en": "4096",
+  "count": 1
+ },
+ {
+  "en": "45 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "4kHz",
+  "count": 1
+ },
+ {
+  "en": "5000hz",
+  "count": 1
+ },
+ {
+  "en": "500hz",
+  "count": 1
+ },
+ {
+  "en": "50hz",
+  "count": 1
+ },
+ {
+  "en": "50Hz",
+  "count": 1
+ },
+ {
+  "en": "512",
+  "count": 1
+ },
+ {
+  "en": "5900 Hz",
+  "count": 1
+ },
+ {
+  "en": "5V",
+  "count": 1
+ },
+ {
+  "en": "6.25 Hz",
+  "count": 1
+ },
+ {
+  "en": "600",
+  "count": 1
+ },
+ {
+  "en": "600Kts",
+  "count": 1
+ },
+ {
+  "en": "625hz",
+  "count": 1
+ },
+ {
+  "en": "65 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "6DoF Scripting",
+  "count": 1
+ },
+ {
+  "en": "738 Hz",
+  "count": 1
+ },
+ {
+  "en": "75Hz",
+  "count": 1
+ },
+ {
+  "en": "75Kts",
+  "count": 1
+ },
+ {
+  "en": "8 sample averaging",
+  "count": 1
+ },
+ {
+  "en": "80 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "800 Hz",
+  "count": 1
+ },
+ {
+  "en": "8kHz",
+  "count": 1
+ },
+ {
+  "en": "9",
+  "count": 1
+ },
+ {
+  "en": "A-Tail",
+  "count": 1
+ },
+ {
+  "en": "absolute",
+  "count": 1
+ },
+ {
+  "en": "ACCEL1 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL2 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL3 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL4 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL5 Failure",
+  "count": 1
+ },
+ {
+  "en": "Acceleration based",
+  "count": 1
+ },
+ {
+  "en": "Acro Roll/Pitch deg/s",
+  "count": 1
+ },
+ {
+  "en": "Acro Yaw deg/s",
+  "count": 1
+ },
+ {
+  "en": "Active high",
+  "count": 1
+ },
+ {
+  "en": "Active low",
+  "count": 1
+ },
+ {
+  "en": "airborne with &lt;1g acceleration",
+  "count": 1
+ },
+ {
+  "en": "airborne with &lt;2g acceleration",
+  "count": 1
+ },
+ {
+  "en": "airborne with &lt;4g acceleration",
+  "count": 1
+ },
+ {
+  "en": "Airborne1G",
+  "count": 1
+ },
+ {
+  "en": "Airborne2G",
+  "count": 1
+ },
+ {
+  "en": "Airborne4G",
+  "count": 1
+ },
+ {
+  "en": "Aircraft",
+  "count": 1
+ },
+ {
+  "en": "Airship, controlled",
+  "count": 1
+ },
+ {
+  "en": "All (0xFFFF)",
+  "count": 1
+ },
+ {
+  "en": "All Channels neutral except Throttle is 950us",
+  "count": 1
+ },
+ {
+  "en": "All internal receivers",
+  "count": 1
+ },
+ {
+  "en": "All mission messages",
+  "count": 1
+ },
+ {
+  "en": "All sensors",
+  "count": 1
+ },
+ {
+  "en": "All sensors except mag",
+  "count": 1
+ },
+ {
+  "en": "Allow arming",
+  "count": 1
+ },
+ {
+  "en": "Allow arming (no warning)",
+  "count": 1
+ },
+ {
+  "en": "Allow arming (with warning)",
+  "count": 1
+ },
+ {
+  "en": "along trajectory",
+  "count": 1
+ },
+ {
+  "en": "Alt",
+  "count": 1
+ },
+ {
+  "en": "AltHold kP",
+  "count": 1
+ },
+ {
+  "en": "Altitude and Circle",
+  "count": 1
+ },
+ {
+  "en": "Altitude and Polygon",
+  "count": 1
+ },
+ {
+  "en": "Altitude following",
+  "count": 1
+ },
+ {
+  "en": "Altitude mode",
+  "count": 1
+ },
+ {
+  "en": "Always land",
+  "count": 1
+ },
+ {
+  "en": "Always log",
+  "count": 1
+ },
+ {
+  "en": "Always off",
+  "count": 1
+ },
+ {
+  "en": "Always on",
+  "count": 1
+ },
+ {
+  "en": "AM32",
+  "count": 1
+ },
+ {
+  "en": "Analog",
+  "count": 1
+ },
+ {
+  "en": "AnalogPin",
+  "count": 1
+ },
+ {
+  "en": "Angle",
+  "count": 1
+ },
+ {
+  "en": "Angular rate",
+  "count": 1
+ },
+ {
+  "en": "AntennaTracker",
+  "count": 1
+ },
+ {
+  "en": "Any",
+  "count": 1
+ },
+ {
+  "en": "AP Planner 2",
+  "count": 1
+ },
+ {
+  "en": "APM1-airspeed port",
+  "count": 1
+ },
+ {
+  "en": "APM2-A0",
+  "count": 1
+ },
+ {
+  "en": "APM2-A1",
+  "count": 1
+ },
+ {
+  "en": "APM2-A2",
+  "count": 1
+ },
+ {
+  "en": "APM2-A3",
+  "count": 1
+ },
+ {
+  "en": "APM2-A4",
+  "count": 1
+ },
+ {
+  "en": "APM2-A5",
+  "count": 1
+ },
+ {
+  "en": "APM2-A6",
+  "count": 1
+ },
+ {
+  "en": "APM2-A7",
+  "count": 1
+ },
+ {
+  "en": "APM2-A8",
+  "count": 1
+ },
+ {
+  "en": "APM2-A9",
+  "count": 1
+ },
+ {
+  "en": "Apply the estimated scale after disarm",
+  "count": 1
+ },
+ {
+  "en": "Apply the estimated scale in air",
+  "count": 1
+ },
+ {
+  "en": "Apply the new gains in air",
+  "count": 1
+ },
+ {
+  "en": "ArduPlane",
+  "count": 1
+ },
+ {
+  "en": "ArmingOnly",
+  "count": 1
+ },
+ {
+  "en": "ArmOrDisarm",
+  "count": 1
+ },
+ {
+  "en": "Assume ACC_BODYFIX is perfectly aligned to the vehicle",
+  "count": 1
+ },
+ {
+  "en": "Assume first orientation was level",
+  "count": 1
+ },
+ {
+  "en": "AUAV L05D",
+  "count": 1
+ },
+ {
+  "en": "AUAV L10D",
+  "count": 1
+ },
+ {
+  "en": "AUAV L30D",
+  "count": 1
+ },
+ {
+  "en": "AUAV2.1",
+  "count": 1
+ },
+ {
+  "en": "Auto (RC and MAVLink gimbal protocol v2)",
+  "count": 1
+ },
+ {
+  "en": "Auto RTL",
+  "count": 1
+ },
+ {
+  "en": "Auto-detect",
+  "count": 1
+ },
+ {
+  "en": "AutoDetect",
+  "count": 1
+ },
+ {
+  "en": "Autodetect I2C address (TODO)",
+  "count": 1
+ },
+ {
+  "en": "automotive",
+  "count": 1
+ },
+ {
+  "en": "Automotive",
+  "count": 1
+ },
+ {
+  "en": "AutoThrottle",
+  "count": 1
+ },
+ {
+  "en": "AUX",
+  "count": 1
+ },
+ {
+  "en": "AUX for Power, Band and Channel",
+  "count": 1
+ },
+ {
+  "en": "Aux6",
+  "count": 1
+ },
+ {
+  "en": "Aviation",
+  "count": 1
+ },
+ {
+  "en": "away from home",
+  "count": 1
+ },
+ {
+  "en": "backward",
+  "count": 1
+ },
+ {
+  "en": "Backward",
+  "count": 1
+ },
+ {
+  "en": "Band 1",
+  "count": 1
+ },
+ {
+  "en": "Band 10",
+  "count": 1
+ },
+ {
+  "en": "Band 11",
+  "count": 1
+ },
+ {
+  "en": "Band 12",
+  "count": 1
+ },
+ {
+  "en": "Band 13",
+  "count": 1
+ },
+ {
+  "en": "Band 14",
+  "count": 1
+ },
+ {
+  "en": "Band 15",
+  "count": 1
+ },
+ {
+  "en": "Band 16",
+  "count": 1
+ },
+ {
+  "en": "Band 17",
+  "count": 1
+ },
+ {
+  "en": "Band 18",
+  "count": 1
+ },
+ {
+  "en": "Band 19",
+  "count": 1
+ },
+ {
+  "en": "Band 2",
+  "count": 1
+ },
+ {
+  "en": "Band 20",
+  "count": 1
+ },
+ {
+  "en": "Band 21",
+  "count": 1
+ },
+ {
+  "en": "Band 22",
+  "count": 1
+ },
+ {
+  "en": "Band 23",
+  "count": 1
+ },
+ {
+  "en": "Band 24",
+  "count": 1
+ },
+ {
+  "en": "Band 3",
+  "count": 1
+ },
+ {
+  "en": "Band 4",
+  "count": 1
+ },
+ {
+  "en": "Band 5",
+  "count": 1
+ },
+ {
+  "en": "Band 6",
+  "count": 1
+ },
+ {
+  "en": "Band 7",
+  "count": 1
+ },
+ {
+  "en": "Band 8",
+  "count": 1
+ },
+ {
+  "en": "Band 9",
+  "count": 1
+ },
+ {
+  "en": "Barometer",
+  "count": 1
+ },
+ {
+  "en": "Barometric pressure",
+  "count": 1
+ },
+ {
+  "en": "Basic",
+  "count": 1
+ },
+ {
+  "en": "Battery Level",
+  "count": 1
+ },
+ {
+  "en": "BBB-PRU",
+  "count": 1
+ },
+ {
+  "en": "BDShot150",
+  "count": 1
+ },
+ {
+  "en": "BDShot300",
+  "count": 1
+ },
+ {
+  "en": "BDShot600",
+  "count": 1
+ },
+ {
+  "en": "BendyRuler",
+  "count": 1
+ },
+ {
+  "en": "BenewakeTF02",
+  "count": 1
+ },
+ {
+  "en": "BenewakeTFmini",
+  "count": 1
+ },
+ {
+  "en": "BenewakeTFMiniPlus",
+  "count": 1
+ },
+ {
+  "en": "BetaFlightX",
+  "count": 1
+ },
+ {
+  "en": "BetaFlightXReversed",
+  "count": 1
+ },
+ {
+  "en": "BiCopter",
+  "count": 1
+ },
+ {
+  "en": "BK2425",
+  "count": 1
+ },
+ {
+  "en": "Blend",
+  "count": 1
+ },
+ {
+  "en": "BLHeli_S/BlueJay",
+  "count": 1
+ },
+ {
+  "en": "BLHeli_S/BlueJay+EDT",
+  "count": 1
+ },
+ {
+  "en": "BLHeli32/AM32/Kiss+EDT",
+  "count": 1
+ },
+ {
+  "en": "BLHeli32/Kiss/AM32",
+  "count": 1
+ },
+ {
+  "en": "Board voltage",
+  "count": 1
+ },
+ {
+  "en": "Both",
+  "count": 1
+ },
+ {
+  "en": "BothFileAndMAVLink",
+  "count": 1
+ },
+ {
+  "en": "BQ40Z50 based",
+  "count": 1
+ },
+ {
+  "en": "BQ40Z80 based",
+  "count": 1
+ },
+ {
+  "en": "Bus6",
+  "count": 1
+ },
+ {
+  "en": "Calculate landing glide slope relative to the terrain estimate",
+  "count": 1
+ },
+ {
+  "en": "CC2500",
+  "count": 1
+ },
+ {
+  "en": "Ceiling",
+  "count": 1
+ },
+ {
+  "en": "Center",
+  "count": 1
+ },
+ {
+  "en": "Chan10",
+  "count": 1
+ },
+ {
+  "en": "Chan11",
+  "count": 1
+ },
+ {
+  "en": "Chan12",
+  "count": 1
+ },
+ {
+  "en": "Chan13",
+  "count": 1
+ },
+ {
+  "en": "Chan14",
+  "count": 1
+ },
+ {
+  "en": "Chan15",
+  "count": 1
+ },
+ {
+  "en": "Chan16",
+  "count": 1
+ },
+ {
+  "en": "Chan5",
+  "count": 1
+ },
+ {
+  "en": "Chan6",
+  "count": 1
+ },
+ {
+  "en": "Chan7",
+  "count": 1
+ },
+ {
+  "en": "Chan8",
+  "count": 1
+ },
+ {
+  "en": "Chan9",
+  "count": 1
+ },
+ {
+  "en": "Channel5",
+  "count": 1
+ },
+ {
+  "en": "Channel6",
+  "count": 1
+ },
+ {
+  "en": "Channel7",
+  "count": 1
+ },
+ {
+  "en": "Channel8",
+  "count": 1
+ },
+ {
+  "en": "Channel9",
+  "count": 1
+ },
+ {
+  "en": "CheckAndFix",
+  "count": 1
+ },
+ {
+  "en": "CheckOnly",
+  "count": 1
+ },
+ {
+  "en": "Circle and Polygon",
+  "count": 1
+ },
+ {
+  "en": "Circle Rate",
+  "count": 1
+ },
+ {
+  "en": "Clear all configurations not set by ardupilot (UBlox only)",
+  "count": 1
+ },
+ {
+  "en": "Climb Or Descend",
+  "count": 1
+ },
+ {
+  "en": "ClockwiseX",
+  "count": 1
+ },
+ {
+  "en": "Coast Motors",
+  "count": 1
+ },
+ {
+  "en": "CoaxCopter",
+  "count": 1
+ },
+ {
+  "en": "Coaxial helicopter",
+  "count": 1
+ },
+ {
+  "en": "COM0",
+  "count": 1
+ },
+ {
+  "en": "COM1",
+  "count": 1
+ },
+ {
+  "en": "cone",
+  "count": 1
+ },
+ {
+  "en": "config",
+  "count": 1
+ },
+ {
+  "en": "Console",
+  "count": 1
+ },
+ {
+  "en": "ConstantThrust",
+  "count": 1
+ },
+ {
+  "en": "Copter",
+  "count": 1
+ },
+ {
+  "en": "Crash Dump arming check active",
+  "count": 1
+ },
+ {
+  "en": "Crash Dump arming check deactivated",
+  "count": 1
+ },
+ {
+  "en": "CRSF",
+  "count": 1
+ },
+ {
+  "en": "Cube/Pixhawk2",
+  "count": 1
+ },
+ {
+  "en": "Current-based compensation (battery_status instance 0)",
+  "count": 1
+ },
+ {
+  "en": "Current-based compensation (battery_status instance 1)",
+  "count": 1
+ },
+ {
+  "en": "custom",
+  "count": 1
+ },
+ {
+  "en": "Custom participant",
+  "count": 1
+ },
+ {
+  "en": "CXOF",
+  "count": 1
+ },
+ {
+  "en": "cylinder",
+  "count": 1
+ },
+ {
+  "en": "CYRF6936",
+  "count": 1
+ },
+ {
+  "en": "Daiwa",
+  "count": 1
+ },
+ {
+  "en": "Dataman disabled",
+  "count": 1
+ },
+ {
+  "en": "Deca",
+  "count": 1
+ },
+ {
+  "en": "Declination",
+  "count": 1
+ },
+ {
+  "en": "Default storage",
+  "count": 1
+ },
+ {
+  "en": "DefaultBus",
+  "count": 1
+ },
+ {
+  "en": "Deploy",
+  "count": 1
+ },
+ {
+  "en": "Dijkstra",
+  "count": 1
+ },
+ {
+  "en": "Dijkstra with BendyRuler",
+  "count": 1
+ },
+ {
+  "en": "Direct Drive Fixed Pitch (Tail RSC only)",
+  "count": 1
+ },
+ {
+  "en": "Direct velocity",
+  "count": 1
+ },
+ {
+  "en": "DirectDrive FixedPitch CCW",
+  "count": 1
+ },
+ {
+  "en": "DirectDrive FixedPitch CW",
+  "count": 1
+ },
+ {
+  "en": "DirectDrive VarPitch",
+  "count": 1
+ },
+ {
+  "en": "Direction of Flight",
+  "count": 1
+ },
+ {
+  "en": "disable",
+  "count": 1
+ },
+ {
+  "en": "Disable manual control",
+  "count": 1
+ },
+ {
+  "en": "Disable nudging",
+  "count": 1
+ },
+ {
+  "en": "Disable range fusion",
+  "count": 1
+ },
+ {
+  "en": "Disable ranging beacon fusion",
+  "count": 1
+ },
+ {
+  "en": "Disable the terrain estimate",
+  "count": 1
+ },
+ {
+  "en": "disabled",
+  "count": 1
+ },
+ {
+  "en": "DISABLED",
+  "count": 1
+ },
+ {
+  "en": "Disables automatic configuration",
+  "count": 1
+ },
+ {
+  "en": "Disallow arming",
+  "count": 1
+ },
+ {
+  "en": "Distance based, always on",
+  "count": 1
+ },
+ {
+  "en": "Distance based, on command (Survey mode)",
+  "count": 1
+ },
+ {
+  "en": "DJIX",
+  "count": 1
+ },
+ {
+  "en": "Do not automatically apply the estimated scale",
+  "count": 1
+ },
+ {
+  "en": "Do not land (just Hover) (Very Strict)",
+  "count": 1
+ },
+ {
+  "en": "Do not require location",
+  "count": 1
+ },
+ {
+  "en": "Do not save config",
+  "count": 1
+ },
+ {
+  "en": "Do not track",
+  "count": 1
+ },
+ {
+  "en": "Do Not Use in RTL and Land",
+  "count": 1
+ },
+ {
+  "en": "DodecaHexa",
+  "count": 1
+ },
+ {
+  "en": "Don't adjust the trims",
+  "count": 1
+ },
+ {
+  "en": "DoNotIncludeHome",
+  "count": 1
+ },
+ {
+  "en": "double loop-rate",
+  "count": 1
+ },
+ {
+  "en": "Downed",
+  "count": 1
+ },
+ {
+  "en": "Downward",
+  "count": 1
+ },
+ {
+  "en": "Drop",
+  "count": 1
+ },
+ {
+  "en": "DshotFW",
+  "count": 1
+ },
+ {
+  "en": "DSM",
+  "count": 1
+ },
+ {
+  "en": "DSM2",
+  "count": 1
+ },
+ {
+  "en": "DSMX",
+  "count": 1
+ },
+ {
+  "en": "Dynamic Scripting Matrix",
+  "count": 1
+ },
+ {
+  "en": "EKF-Learning",
+  "count": 1
+ },
+ {
+  "en": "EmergencySurf",
+  "count": 1
+ },
+ {
+  "en": "EmergencySurface",
+  "count": 1
+ },
+ {
+  "en": "Empty",
+  "count": 1
+ },
+ {
+  "en": "Enable automatic configuration for DroneCAN as well",
+  "count": 1
+ },
+ {
+  "en": "Enable automatic configuration for Serial GPSes only",
+  "count": 1
+ },
+ {
+  "en": "Enable EKF2",
+  "count": 1
+ },
+ {
+  "en": "Enable EKF3",
+  "count": 1
+ },
+ {
+  "en": "Enable ranging beacon fusion",
+  "count": 1
+ },
+ {
+  "en": "Enabled (conditional mode)",
+  "count": 1
+ },
+ {
+  "en": "Enabled (except LANDING)",
+  "count": 1
+ },
+ {
+  "en": "Enabled always Brake or Land",
+  "count": 1
+ },
+ {
+  "en": "Enabled always Land",
+  "count": 1
+ },
+ {
+  "en": "Enabled always RTL",
+  "count": 1
+ },
+ {
+  "en": "Enabled always SmartRTL or Land",
+  "count": 1
+ },
+ {
+  "en": "Enabled always SmartRTL or RTL",
+  "count": 1
+ },
+ {
+  "en": "Enabled Auto DO_LAND_START/DO_RETURN_PATH_START or RTL",
+  "count": 1
+ },
+ {
+  "en": "Enabled both channels",
+  "count": 1
+ },
+ {
+  "en": "Enabled constantly",
+  "count": 1
+ },
+ {
+  "en": "Enabled Continue with Mission in Auto Mode (Removed in 4.0+)",
+  "count": 1
+ },
+ {
+  "en": "Enabled first channel",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT1",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT1 (except LANDING)",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT2",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT2 (except LANDING)",
+  "count": 1
+ },
+ {
+  "en": "Enabled in VTOL MC mode, listen to request from system in FW mode",
+  "count": 1
+ },
+ {
+  "en": "Enabled-Dynamic",
+  "count": 1
+ },
+ {
+  "en": "Enabled-Fixed",
+  "count": 1
+ },
+ {
+  "en": "Enabled-FixedWhenArmed",
+  "count": 1
+ },
+ {
+  "en": "EnableNoFWUpdate",
+  "count": 1
+ },
+ {
+  "en": "EnableVersion1",
+  "count": 1
+ },
+ {
+  "en": "EnableVersion2",
+  "count": 1
+ },
+ {
+  "en": "Enforce for all modes",
+  "count": 1
+ },
+ {
+  "en": "Enforce for mission modes only",
+  "count": 1
+ },
+ {
+  "en": "Enforce Open Drone ID system presence",
+  "count": 1
+ },
+ {
+  "en": "Enforce SD card presence",
+  "count": 1
+ },
+ {
+  "en": "Enforced",
+  "count": 1
+ },
+ {
+  "en": "EPM",
+  "count": 1
+ },
+ {
+  "en": "EV noise parameters",
+  "count": 1
+ },
+ {
+  "en": "EV reported variance (parameter lower bound)",
+  "count": 1
+ },
+ {
+  "en": "External GNSS messages",
+  "count": 1
+ },
+ {
+  "en": "External Gov SetPoint",
+  "count": 1
+ },
+ {
+  "en": "external HITL",
+  "count": 1
+ },
+ {
+  "en": "External only (0xFF00)",
+  "count": 1
+ },
+ {
+  "en": "External yaw sensor with compass fallback (Deprecated in 4.1+ see EK3_SRCn_YAW)",
+  "count": 1
+ },
+ {
+  "en": "ExternalI2C",
+  "count": 1
+ },
+ {
+  "en": "Extrapolated",
+  "count": 1
+ },
+ {
+  "en": "extvision",
+  "count": 1
+ },
+ {
+  "en": "extvisionmin",
+  "count": 1
+ },
+ {
+  "en": "Face along GPS course",
+  "count": 1
+ },
+ {
+  "en": "Face Lead Vehicle",
+  "count": 1
+ },
+ {
+  "en": "Face next waypoint",
+  "count": 1
+ },
+ {
+  "en": "Face next waypoint except RTL",
+  "count": 1
+ },
+ {
+  "en": "Fallback only to other airspeed sensors",
+  "count": 1
+ },
+ {
+  "en": "Fallback to groundspeed-minus-windspeed airspeed estimation",
+  "count": 1
+ },
+ {
+  "en": "Fallback to thrust based airspeed estimation",
+  "count": 1
+ },
+ {
+  "en": "Falling edge",
+  "count": 1
+ },
+ {
+  "en": "Filter data",
+  "count": 1
+ },
+ {
+  "en": "First airspeed sensor",
+  "count": 1
+ },
+ {
+  "en": "First interface",
+  "count": 1
+ },
+ {
+  "en": "FirstCompass",
+  "count": 1
+ },
+ {
+  "en": "FirstGPS",
+  "count": 1
+ },
+ {
+  "en": "Fixed wing aircraft",
+  "count": 1
+ },
+ {
+  "en": "Fixed-wing",
+  "count": 1
+ },
+ {
+  "en": "Fixed-Wing",
+  "count": 1
+ },
+ {
+  "en": "FloatRTK",
+  "count": 1
+ },
+ {
+  "en": "Flybar",
+  "count": 1
+ },
+ {
+  "en": "forward",
+  "count": 1
+ },
+ {
+  "en": "Four PWMs",
+  "count": 1
+ },
+ {
+  "en": "Free balloon, uncontrolled",
+  "count": 1
+ },
+ {
+  "en": "from 1st armed until shutdown",
+  "count": 1
+ },
+ {
+  "en": "from boot until disarm",
+  "count": 1
+ },
+ {
+  "en": "from boot until shutdown",
+  "count": 1
+ },
+ {
+  "en": "From receiver",
+  "count": 1
+ },
+ {
+  "en": "Front",
+  "count": 1
+ },
+ {
+  "en": "Front to Circle Center",
+  "count": 1
+ },
+ {
+  "en": "Full",
+  "count": 1
+ },
+ {
+  "en": "Full communication",
+  "count": 1
+ },
+ {
+  "en": "Gas",
+  "count": 1
+ },
+ {
+  "en": "General",
+  "count": 1
+ },
+ {
+  "en": "Generic micro air vehicle",
+  "count": 1
+ },
+ {
+  "en": "Generic PWM (IR trigger, servo)",
+  "count": 1
+ },
+ {
+  "en": "Geotagging messages",
+  "count": 1
+ },
+ {
+  "en": "Get absolute timestamp",
+  "count": 1
+ },
+ {
+  "en": "Get timestamp of mid exposure (active high)",
+  "count": 1
+ },
+ {
+  "en": "Get timestamp of mid exposure (active low)",
+  "count": 1
+ },
+ {
+  "en": "GHST",
+  "count": 1
+ },
+ {
+  "en": "gimbal",
+  "count": 1
+ },
+ {
+  "en": "GNSS",
+  "count": 1
+ },
+ {
+  "en": "GNSS receiver 1 only",
+  "count": 1
+ },
+ {
+  "en": "GNSS receiver 2 only",
+  "count": 1
+ },
+ {
+  "en": "Go to the last location where landing target was detected",
+  "count": 1
+ },
+ {
+  "en": "Go towards the approximate location of the detected landing target",
+  "count": 1
+ },
+ {
+  "en": "GPIO",
+  "count": 1
+ },
+ {
+  "en": "GPOS",
+  "count": 1
+ },
+ {
+  "en": "GPS configuration",
+  "count": 1
+ },
+ {
+  "en": "GPS Lock",
+  "count": 1
+ },
+ {
+  "en": "Ground",
+  "count": 1
+ },
+ {
+  "en": "Ground Control Station (UART2 outputs NMEA)",
+  "count": 1
+ },
+ {
+  "en": "Ground rover",
+  "count": 1
+ },
+ {
+  "en": "Groundspeed minus windspeed",
+  "count": 1
+ },
+ {
+  "en": "GSOF",
+  "count": 1
+ },
+ {
+  "en": "H",
+  "count": 1
+ },
+ {
+  "en": "H1 Straight Swash",
+  "count": 1
+ },
+ {
+  "en": "H3 CCPM Adjustable",
+  "count": 1
+ },
+ {
+  "en": "H3_140 CCPM",
+  "count": 1
+ },
+ {
+  "en": "Hardware safety switch",
+  "count": 1
+ },
+ {
+  "en": "Heading (Rover With Moving Base UART1 Connected to Autopilot Or Can Node At 921600)",
+  "count": 1
+ },
+ {
+  "en": "Heading (Rover With Moving Base UART1 Connected To Autopilot, UART2 Connected To Moving Base)",
+  "count": 1
+ },
+ {
+  "en": "Heli",
+  "count": 1
+ },
+ {
+  "en": "Heli_Dual",
+  "count": 1
+ },
+ {
+  "en": "Helicopter (Coaxial)",
+  "count": 1
+ },
+ {
+  "en": "Helicopter (tail ESC)",
+  "count": 1
+ },
+ {
+  "en": "Helicopter (tail Servo)",
+  "count": 1
+ },
+ {
+  "en": "HeliQuad",
+  "count": 1
+ },
+ {
+  "en": "Hexa",
+  "count": 1
+ },
+ {
+  "en": "Hexacopter",
+  "count": 1
+ },
+ {
+  "en": "Hexarotor",
+  "count": 1
+ },
+ {
+  "en": "High Speed Long Range Mode",
+  "count": 1
+ },
+ {
+  "en": "High Speed Short Range Mode",
+  "count": 1
+ },
+ {
+  "en": "HighIsOn",
+  "count": 1
+ },
+ {
+  "en": "HighlyManuv",
+  "count": 1
+ },
+ {
+  "en": "HighVortex",
+  "count": 1
+ },
+ {
+  "en": "HighVortexlarge",
+  "count": 1
+ },
+ {
+  "en": "Hirth engines",
+  "count": 1
+ },
+ {
+  "en": "HITL and SIH disabled",
+  "count": 1
+ },
+ {
+  "en": "HITL enabled",
+  "count": 1
+ },
+ {
+  "en": "Hold Front Tangent to Circle",
+  "count": 1
+ },
+ {
+  "en": "Hold Initial Heading",
+  "count": 1
+ },
+ {
+  "en": "Horizontal search",
+  "count": 1
+ },
+ {
+  "en": "Hover",
+  "count": 1
+ },
+ {
+  "en": "I",
+  "count": 1
+ },
+ {
+  "en": "I2C",
+  "count": 1
+ },
+ {
+  "en": "Imperial",
+  "count": 1
+ },
+ {
+  "en": "IMU 1",
+  "count": 1
+ },
+ {
+  "en": "IMU 2",
+  "count": 1
+ },
+ {
+  "en": "IMU 3",
+  "count": 1
+ },
+ {
+  "en": "IncludeHome",
+  "count": 1
+ },
+ {
+  "en": "InFlight-Learning",
+  "count": 1
+ },
+ {
+  "en": "Init",
+  "count": 1
+ },
+ {
+  "en": "Input Lateral Velocity",
+  "count": 1
+ },
+ {
+  "en": "Input Longitudinal Velocity",
+  "count": 1
+ },
+ {
+  "en": "Input Pitch Angle",
+  "count": 1
+ },
+ {
+  "en": "Input Roll Angle",
+  "count": 1
+ },
+ {
+  "en": "Input Yaw Angle",
+  "count": 1
+ },
+ {
+  "en": "INS (default)",
+  "count": 1
+ },
+ {
+  "en": "INS Mode",
+  "count": 1
+ },
+ {
+  "en": "INS(INertial Sensors - accels &amp; gyros)",
+  "count": 1
+ },
+ {
+  "en": "IntegerRTK",
+  "count": 1
+ },
+ {
+  "en": "Intel Aero FC",
+  "count": 1
+ },
+ {
+  "en": "Interference",
+  "count": 1
+ },
+ {
+  "en": "Intermeshing/Coaxial",
+  "count": 1
+ },
+ {
+  "en": "InternalI2C",
+  "count": 1
+ },
+ {
+  "en": "iridium",
+  "count": 1
+ },
+ {
+  "en": "IRLock",
+  "count": 1
+ },
+ {
+  "en": "ISTRA24",
+  "count": 1
+ },
+ {
+  "en": "ISTRA24_100m",
+  "count": 1
+ },
+ {
+  "en": "KalmanFilter",
+  "count": 1
+ },
+ {
+  "en": "Keep parameters",
+  "count": 1
+ },
+ {
+  "en": "L15W23",
+  "count": 1
+ },
+ {
+  "en": "L25W28P5",
+  "count": 1
+ },
+ {
+  "en": "L25W34",
+  "count": 1
+ },
+ {
+  "en": "L35W33",
+  "count": 1
+ },
+ {
+  "en": "L35W38",
+  "count": 1
+ },
+ {
+  "en": "L45W39P5",
+  "count": 1
+ },
+ {
+  "en": "L45W45",
+  "count": 1
+ },
+ {
+  "en": "L55W45",
+  "count": 1
+ },
+ {
+  "en": "L55W52",
+  "count": 1
+ },
+ {
+  "en": "L65W59P5",
+  "count": 1
+ },
+ {
+  "en": "L65W67",
+  "count": 1
+ },
+ {
+  "en": "L75W72P5",
+  "count": 1
+ },
+ {
+  "en": "L75W80",
+  "count": 1
+ },
+ {
+  "en": "L85W80",
+  "count": 1
+ },
+ {
+  "en": "L85W90",
+  "count": 1
+ },
+ {
+  "en": "Land Vertically (Not strict)",
+  "count": 1
+ },
+ {
+  "en": "LatLeft2M",
+  "count": 1
+ },
+ {
+  "en": "LatLeft4M",
+  "count": 1
+ },
+ {
+  "en": "LatLeft6M",
+  "count": 1
+ },
+ {
+  "en": "LatRight0M",
+  "count": 1
+ },
+ {
+  "en": "LatRight2M",
+  "count": 1
+ },
+ {
+  "en": "LatRight4M",
+  "count": 1
+ },
+ {
+  "en": "LatRight6M",
+  "count": 1
+ },
+ {
+  "en": "Learn Calibration",
+  "count": 1
+ },
+ {
+  "en": "LeddarOne",
+  "count": 1
+ },
+ {
+  "en": "left",
+  "count": 1
+ },
+ {
+  "en": "Left2m",
+  "count": 1
+ },
+ {
+  "en": "Left4m",
+  "count": 1
+ },
+ {
+  "en": "Left6m",
+  "count": 1
+ },
+ {
+  "en": "Len15_Wid23",
+  "count": 1
+ },
+ {
+  "en": "Len25_Wid28",
+  "count": 1
+ },
+ {
+  "en": "Len25_Wid34",
+  "count": 1
+ },
+ {
+  "en": "Len35_Wid33",
+  "count": 1
+ },
+ {
+  "en": "Len35_Wid38",
+  "count": 1
+ },
+ {
+  "en": "Len45_Wid39",
+  "count": 1
+ },
+ {
+  "en": "Len45_Wid45",
+  "count": 1
+ },
+ {
+  "en": "Len55_Wid45",
+  "count": 1
+ },
+ {
+  "en": "Len55_Wid52",
+  "count": 1
+ },
+ {
+  "en": "Len65_Wid59",
+  "count": 1
+ },
+ {
+  "en": "Len65_Wid67",
+  "count": 1
+ },
+ {
+  "en": "Len75_Wid72",
+  "count": 1
+ },
+ {
+  "en": "Len75_Wid80",
+  "count": 1
+ },
+ {
+  "en": "Len85_Wid80",
+  "count": 1
+ },
+ {
+  "en": "Len85_Wid90",
+  "count": 1
+ },
+ {
+  "en": "Level 1",
+  "count": 1
+ },
+ {
+  "en": "Level 10",
+  "count": 1
+ },
+ {
+  "en": "Level 11",
+  "count": 1
+ },
+ {
+  "en": "Level 12",
+  "count": 1
+ },
+ {
+  "en": "Level 13",
+  "count": 1
+ },
+ {
+  "en": "Level 14",
+  "count": 1
+ },
+ {
+  "en": "Level 15",
+  "count": 1
+ },
+ {
+  "en": "Level 16",
+  "count": 1
+ },
+ {
+  "en": "Level 2",
+  "count": 1
+ },
+ {
+  "en": "Level 3",
+  "count": 1
+ },
+ {
+  "en": "Level 4",
+  "count": 1
+ },
+ {
+  "en": "Level 5",
+  "count": 1
+ },
+ {
+  "en": "Level 6",
+  "count": 1
+ },
+ {
+  "en": "Level 7",
+  "count": 1
+ },
+ {
+  "en": "Level 8",
+  "count": 1
+ },
+ {
+  "en": "Level 9",
+  "count": 1
+ },
+ {
+  "en": "Leveling",
+  "count": 1
+ },
+ {
+  "en": "Leveling and Limited",
+  "count": 1
+ },
+ {
+  "en": "LidarLiteV2-I2C",
+  "count": 1
+ },
+ {
+  "en": "LidarLiteV3-I2C",
+  "count": 1
+ },
+ {
+  "en": "LidarLiteV3HP-I2C",
+  "count": 1
+ },
+ {
+  "en": "LightWareI2C",
+  "count": 1
+ },
+ {
+  "en": "LightWareSerial",
+  "count": 1
+ },
+ {
+  "en": "LightWareSF40C",
+  "count": 1
+ },
+ {
+  "en": "Linear sine sweep",
+  "count": 1
+ },
+ {
+  "en": "linear-see WIND_T_COEF",
+  "count": 1
+ },
+ {
+  "en": "Liquid",
+  "count": 1
+ },
+ {
+  "en": "Lissajous",
+  "count": 1
+ },
+ {
+  "en": "Lite",
+  "count": 1
+ },
+ {
+  "en": "Localhost-only",
+  "count": 1
+ },
+ {
+  "en": "log all",
+  "count": 1
+ },
+ {
+  "en": "Log Error",
+  "count": 1
+ },
+ {
+  "en": "Log Everything",
+  "count": 1
+ },
+ {
+  "en": "Log Info and below",
+  "count": 1
+ },
+ {
+  "en": "Log None",
+  "count": 1
+ },
+ {
+  "en": "log only special ID",
+  "count": 1
+ },
+ {
+  "en": "Log Warning and below",
+  "count": 1
+ },
+ {
+  "en": "Logarithmic sine sweep",
+  "count": 1
+ },
+ {
+  "en": "LoggingAvailable",
+  "count": 1
+ },
+ {
+  "en": "LogReplay1",
+  "count": 1
+ },
+ {
+  "en": "LogReplay2",
+  "count": 1
+ },
+ {
+  "en": "LOITER",
+  "count": 1
+ },
+ {
+  "en": "Loiter Pos kP",
+  "count": 1
+ },
+ {
+  "en": "Loiter Speed",
+  "count": 1
+ },
+ {
+  "en": "Long Range Mode",
+  "count": 1
+ },
+ {
+  "en": "Longitudinal",
+  "count": 1
+ },
+ {
+  "en": "loop-rate",
+  "count": 1
+ },
+ {
+  "en": "Löweheiser EFI system",
+  "count": 1
+ },
+ {
+  "en": "LowFuel",
+  "count": 1
+ },
+ {
+  "en": "LowIsOn",
+  "count": 1
+ },
+ {
+  "en": "LW20/c",
+  "count": 1
+ },
+ {
+  "en": "MAG1 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG2 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG3 Failure",
+  "count": 1
+ },
+ {
+  "en": "magic",
+  "count": 1
+ },
+ {
+  "en": "Magnetic heading",
+  "count": 1
+ },
+ {
+  "en": "Manually (yaw stick) Controlled",
+  "count": 1
+ },
+ {
+  "en": "Marvelmind",
+  "count": 1
+ },
+ {
+  "en": "MAVLink (Camera Protocol v1)",
+  "count": 1
+ },
+ {
+  "en": "MAVLink gimbal protocol v1",
+  "count": 1
+ },
+ {
+  "en": "MAVlink gimbal protocol v2",
+  "count": 1
+ },
+ {
+  "en": "MAVLink gimbal protocol v2",
+  "count": 1
+ },
+ {
+  "en": "MAVLink only",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel1",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel2",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel3",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel4",
+  "count": 1
+ },
+ {
+  "en": "Mavlink Serial Channel5",
+  "count": 1
+ },
+ {
+  "en": "MAVLINK_DO_MOUNT (protocol v1, to be deprecated)",
+  "count": 1
+ },
+ {
+  "en": "MAVLINK_ROI (protocol v1, to be deprecated)",
+  "count": 1
+ },
+ {
+  "en": "MAVLink/Scripting/AP_Periph",
+  "count": 1
+ },
+ {
+  "en": "MAVlink1",
+  "count": 1
+ },
+ {
+  "en": "Max collective",
+  "count": 1
+ },
+ {
+  "en": "MaxbotixI2C",
+  "count": 1
+ },
+ {
+  "en": "MaxbotixSerial",
+  "count": 1
+ },
+ {
+  "en": "MaxChannel",
+  "count": 1
+ },
+ {
+  "en": "MaxChannelCW",
+  "count": 1
+ },
+ {
+  "en": "Measured Lateral Position",
+  "count": 1
+ },
+ {
+  "en": "Measured Lateral Velocity",
+  "count": 1
+ },
+ {
+  "en": "Measured Longitudinal Position",
+  "count": 1
+ },
+ {
+  "en": "Measured Longitudinal Velocity",
+  "count": 1
+ },
+ {
+  "en": "Medical",
+  "count": 1
+ },
+ {
+  "en": "MegaSquirt EFI system",
+  "count": 1
+ },
+ {
+  "en": "Metric",
+  "count": 1
+ },
+ {
+  "en": "MidChannel",
+  "count": 1
+ },
+ {
+  "en": "MidChannelCW",
+  "count": 1
+ },
+ {
+  "en": "Min collective",
+  "count": 1
+ },
+ {
+  "en": "MinChannel",
+  "count": 1
+ },
+ {
+  "en": "MinChannelCW",
+  "count": 1
+ },
+ {
+  "en": "minimal",
+  "count": 1
+ },
+ {
+  "en": "Mission (if valid)",
+  "count": 1
+ },
+ {
+  "en": "Mission Planner and DroidPlanner",
+  "count": 1
+ },
+ {
+  "en": "Mixer Pitch",
+  "count": 1
+ },
+ {
+  "en": "Mixer Roll",
+  "count": 1
+ },
+ {
+  "en": "Mixer Thrust",
+  "count": 1
+ },
+ {
+  "en": "Mixer Yaw",
+  "count": 1
+ },
+ {
+  "en": "Mode1",
+  "count": 1
+ },
+ {
+  "en": "Mode2",
+  "count": 1
+ },
+ {
+  "en": "Mode3",
+  "count": 1
+ },
+ {
+  "en": "Mode4",
+  "count": 1
+ },
+ {
+  "en": "Model with Pitot",
+  "count": 1
+ },
+ {
+  "en": "Model without Pitot (1.5 mm tubes)",
+  "count": 1
+ },
+ {
+  "en": "Motion Capture",
+  "count": 1
+ },
+ {
+  "en": "Motor Yaw Headroom",
+  "count": 1
+ },
+ {
+  "en": "Motors (6DOF)",
+  "count": 1
+ },
+ {
+  "en": "Mount Follows lead vehicle on mode enter",
+  "count": 1
+ },
+ {
+  "en": "Move Horizontally",
+  "count": 1
+ },
+ {
+  "en": "Move Perpendicularly in 3D",
+  "count": 1
+ },
+ {
+  "en": "Moves position setpoint in body frame",
+  "count": 1
+ },
+ {
+  "en": "Moves position setpoint in world frame",
+  "count": 1
+ },
+ {
+  "en": "Moving",
+  "count": 1
+ },
+ {
+  "en": "Moving base",
+  "count": 1
+ },
+ {
+  "en": "Moving Base (Moving Base UART1 Connected to Autopilot Or Can Node At 921600)",
+  "count": 1
+ },
+ {
+  "en": "Moving Base (UART1 Connected To Autopilot, UART2 Connected To Rover)",
+  "count": 1
+ },
+ {
+  "en": "MSP for Band and Channel, AUX for Power",
+  "count": 1
+ },
+ {
+  "en": "MSP for Power, AUX for Band and Channel",
+  "count": 1
+ },
+ {
+  "en": "MSP for Power, Band and Channel",
+  "count": 1
+ },
+ {
+  "en": "Multirotor",
+  "count": 1
+ },
+ {
+  "en": "Multirotor with Tilt",
+  "count": 1
+ },
+ {
+  "en": "Never change yaw",
+  "count": 1
+ },
+ {
+  "en": "No averaging",
+  "count": 1
+ },
+ {
+  "en": "No cone, always climb to RTL_RETURN_ALT above destination.",
+  "count": 1
+ },
+ {
+  "en": "No fix required",
+  "count": 1
+ },
+ {
+  "en": "no logging",
+  "count": 1
+ },
+ {
+  "en": "No pitch rate input",
+  "count": 1
+ },
+ {
+  "en": "No precision landing",
+  "count": 1
+ },
+ {
+  "en": "No PWMs",
+  "count": 1
+ },
+ {
+  "en": "No RC pusles",
+  "count": 1
+ },
+ {
+  "en": "No repositioning",
+  "count": 1
+ },
+ {
+  "en": "No requirements",
+  "count": 1
+ },
+ {
+  "en": "No rescale",
+  "count": 1
+ },
+ {
+  "en": "NoCommunications",
+  "count": 1
+ },
+ {
+  "en": "NoEmergency",
+  "count": 1
+ },
+ {
+  "en": "NoFlybar",
+  "count": 1
+ },
+ {
+  "en": "NoInfo",
+  "count": 1
+ },
+ {
+  "en": "none",
+  "count": 1
+ },
+ {
+  "en": "None (0x0000)",
+  "count": 1
+ },
+ {
+  "en": "Nooploop",
+  "count": 1
+ },
+ {
+  "en": "normal",
+  "count": 1
+ },
+ {
+  "en": "Normal helicopter with tail rotor",
+  "count": 1
+ },
+ {
+  "en": "Normal Start-up",
+  "count": 1
+ },
+ {
+  "en": "North-East-Down",
+  "count": 1
+ },
+ {
+  "en": "NotDisabled",
+  "count": 1
+ },
+ {
+  "en": "NotEnforced",
+  "count": 1
+ },
+ {
+  "en": "NTSC",
+  "count": 1
+ },
+ {
+  "en": "Nudge approach angle",
+  "count": 1
+ },
+ {
+  "en": "Nudge approach path",
+  "count": 1
+ },
+ {
+  "en": "Nudging disabled",
+  "count": 1
+ },
+ {
+  "en": "Nudging enabled",
+  "count": 1
+ },
+ {
+  "en": "Octa",
+  "count": 1
+ },
+ {
+  "en": "OctaQuad",
+  "count": 1
+ },
+ {
+  "en": "Octorotor",
+  "count": 1
+ },
+ {
+  "en": "On arming - disarming",
+  "count": 1
+ },
+ {
+  "en": "On ground and after first climb yaw reset",
+  "count": 1
+ },
+ {
+  "en": "On Vtol Transitions",
+  "count": 1
+ },
+ {
+  "en": "onboard",
+  "count": 1
+ },
+ {
+  "en": "onboard_low_bandwidth",
+  "count": 1
+ },
+ {
+  "en": "one arm",
+  "count": 1
+ },
+ {
+  "en": "Only climb to at least RTL_DESCEND_ALT above destination.",
+  "count": 1
+ },
+ {
+  "en": "Only log every five samples (uBlox only)",
+  "count": 1
+ },
+ {
+  "en": "Only use during takeoffs or landing see weathervane takeoff and land override parameters",
+  "count": 1
+ },
+ {
+  "en": "Only when in AUTO",
+  "count": 1
+ },
+ {
+  "en": "Opportunistic precision landing",
+  "count": 1
+ },
+ {
+  "en": "osd",
+  "count": 1
+ },
+ {
+  "en": "OutbackChallenge",
+  "count": 1
+ },
+ {
+  "en": "Over1200Kts",
+  "count": 1
+ },
+ {
+  "en": "PAL",
+  "count": 1
+ },
+ {
+  "en": "Parameters(unused)",
+  "count": 1
+ },
+ {
+  "en": "Passthrough",
+  "count": 1
+ },
+ {
+  "en": "Peak THOR T67",
+  "count": 1
+ },
+ {
+  "en": "Pedestrian",
+  "count": 1
+ },
+ {
+  "en": "Performance",
+  "count": 1
+ },
+ {
+  "en": "PID",
+  "count": 1
+ },
+ {
+  "en": "Pixart",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk Pro",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk-airspeed port",
+  "count": 1
+ },
+ {
+  "en": "Pixhawk2Slim",
+  "count": 1
+ },
+ {
+  "en": "PixhawkMini",
+  "count": 1
+ },
+ {
+  "en": "Plus",
+  "count": 1
+ },
+ {
+  "en": "Polygon",
+  "count": 1
+ },
+ {
+  "en": "Portable",
+  "count": 1
+ },
+ {
+  "en": "Position Hold mode",
+  "count": 1
+ },
+ {
+  "en": "Position mode",
+  "count": 1
+ },
+ {
+  "en": "Pozyx",
+  "count": 1
+ },
+ {
+  "en": "PPM",
+  "count": 1
+ },
+ {
+  "en": "Prio: MAVL 1 &gt; MAVL 2 &gt; RC",
+  "count": 1
+ },
+ {
+  "en": "Prio: MAVL 2 &gt; MAVL 1 &gt; RC",
+  "count": 1
+ },
+ {
+  "en": "Prio: RC &gt; MAVL 1 &gt; MAVL 2",
+  "count": 1
+ },
+ {
+  "en": "Prio: RC &gt; MAVL 2 &gt; MAVL 1",
+  "count": 1
+ },
+ {
+  "en": "PSC Angle Max",
+  "count": 1
+ },
+ {
+  "en": "Pseudo-inverse with output clipping",
+  "count": 1
+ },
+ {
+  "en": "Pseudo-inverse with sequential desaturation technique",
+  "count": 1
+ },
+ {
+  "en": "Publish all magnetometers",
+  "count": 1
+ },
+ {
+  "en": "Publish primary IMU selection",
+  "count": 1
+ },
+ {
+  "en": "Publish primary magnetometer",
+  "count": 1
+ },
+ {
+  "en": "PWM disabled while disarmed",
+  "count": 1
+ },
+ {
+  "en": "PWM enabled while disarmed",
+  "count": 1
+ },
+ {
+  "en": "PWMAngle",
+  "count": 1
+ },
+ {
+  "en": "PWMInputPin",
+  "count": 1
+ },
+ {
+  "en": "PWMRange",
+  "count": 1
+ },
+ {
+  "en": "PX4 AUX1",
+  "count": 1
+ },
+ {
+  "en": "PX4 AUX2",
+  "count": 1
+ },
+ {
+  "en": "PX4 AUX3",
+  "count": 1
+ },
+ {
+  "en": "PX4 AUX4(fast capture)",
+  "count": 1
+ },
+ {
+  "en": "PX4 AUX5",
+  "count": 1
+ },
+ {
+  "en": "PX4 AUX6",
+  "count": 1
+ },
+ {
+  "en": "PX4 FMUV6",
+  "count": 1
+ },
+ {
+  "en": "PX4 OLDDRIVERS",
+  "count": 1
+ },
+ {
+  "en": "PX4-airspeed port",
+  "count": 1
+ },
+ {
+  "en": "PX4Flow",
+  "count": 1
+ },
+ {
+  "en": "PX4V1",
+  "count": 1
+ },
+ {
+  "en": "Quad",
+  "count": 1
+ },
+ {
+  "en": "Quadcopter",
+  "count": 1
+ },
+ {
+  "en": "Quadrotor",
+  "count": 1
+ },
+ {
+  "en": "quadruple loop rate",
+  "count": 1
+ },
+ {
+  "en": "RAM storage",
+  "count": 1
+ },
+ {
+  "en": "Range sensor",
+  "count": 1
+ },
+ {
+  "en": "Rate Pitch",
+  "count": 1
+ },
+ {
+  "en": "Rate Pitch FF",
+  "count": 1
+ },
+ {
+  "en": "Rate Pitch kD",
+  "count": 1
+ },
+ {
+  "en": "Rate Pitch kI",
+  "count": 1
+ },
+ {
+  "en": "Rate Pitch kP",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll FF",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll kD",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll kI",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll kP",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll/Pitch kD",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll/Pitch kI",
+  "count": 1
+ },
+ {
+  "en": "Rate Roll/Pitch kP",
+  "count": 1
+ },
+ {
+  "en": "Rate Yaw",
+  "count": 1
+ },
+ {
+  "en": "Rate Yaw FF",
+  "count": 1
+ },
+ {
+  "en": "Rate Yaw Filter",
+  "count": 1
+ },
+ {
+  "en": "Rate Yaw kD",
+  "count": 1
+ },
+ {
+  "en": "Rate Yaw kP",
+  "count": 1
+ },
+ {
+  "en": "Raw data",
+  "count": 1
+ },
+ {
+  "en": "RawSensor",
+  "count": 1
+ },
+ {
+  "en": "RC",
+  "count": 1
+ },
+ {
+  "en": "RC Channels",
+  "count": 1
+ },
+ {
+  "en": "RC Feel",
+  "count": 1
+ },
+ {
+  "en": "RC only",
+  "count": 1
+ },
+ {
+  "en": "RC or MAVLink keep first",
+  "count": 1
+ },
+ {
+  "en": "RC or MAVLink with fallback",
+  "count": 1
+ },
+ {
+  "en": "RC Passthrough",
+  "count": 1
+ },
+ {
+  "en": "RCChannelPwmValue",
+  "count": 1
+ },
+ {
+  "en": "ReceiverProtocol",
+  "count": 1
+ },
+ {
+  "en": "Recovery Pitch Angle",
+  "count": 1
+ },
+ {
+  "en": "Recovery Roll Angle",
+  "count": 1
+ },
+ {
+  "en": "Recovery Yaw Angle",
+  "count": 1
+ },
+ {
+  "en": "relative",
+  "count": 1
+ },
+ {
+  "en": "Relative to Home",
+  "count": 1
+ },
+ {
+  "en": "Relative to lead vehicle heading",
+  "count": 1
+ },
+ {
+  "en": "Remain in AVOID_ADSB",
+  "count": 1
+ },
+ {
+  "en": "Remove first failed motor from effectiveness",
+  "count": 1
+ },
+ {
+  "en": "Report only",
+  "count": 1
+ },
+ {
+  "en": "Report Only",
+  "count": 1
+ },
+ {
+  "en": "Repositioning",
+  "count": 1
+ },
+ {
+  "en": "Require a landing",
+  "count": 1
+ },
+ {
+  "en": "Require a takeoff",
+  "count": 1
+ },
+ {
+  "en": "Require a takeoff and a landing",
+  "count": 1
+ },
+ {
+  "en": "Require both a takeoff and a landing, or neither",
+  "count": 1
+ },
+ {
+  "en": "Require Location",
+  "count": 1
+ },
+ {
+  "en": "Required precision landing",
+  "count": 1
+ },
+ {
+  "en": "Rescale to estimate",
+  "count": 1
+ },
+ {
+  "en": "Rescale to parameter",
+  "count": 1
+ },
+ {
+  "en": "Reset parameters to airframe defaults",
+  "count": 1
+ },
+ {
+  "en": "Restart Mission",
+  "count": 1
+ },
+ {
+  "en": "Resume if AUTO else Loiter",
+  "count": 1
+ },
+ {
+  "en": "Resume Mission",
+  "count": 1
+ },
+ {
+  "en": "Resume previous flight mode",
+  "count": 1
+ },
+ {
+  "en": "Retract",
+  "count": 1
+ },
+ {
+  "en": "Retry Landing(Normal Strictness)",
+  "count": 1
+ },
+ {
+  "en": "Return at critical level, land at emergency level",
+  "count": 1
+ },
+ {
+  "en": "Return directly to safe landing point (do not consider mission landing and Home)",
+  "count": 1
+ },
+ {
+  "en": "Return to a planned mission landing, if available, using the mission path while skipping DO_JUMP and other non-position mission items, else return to home via the reverse mission path with the same traversal rules. Do not consider rally points.",
+  "count": 1
+ },
+ {
+  "en": "Return to closest safe point (home or rally point) via direct path.",
+  "count": 1
+ },
+ {
+  "en": "Return to closest safe point other than home (mission landing pattern or rally point), via direct path. If no mission landing or rally points are defined return home via direct path. Always choose closest safe landing point if vehicle is a VTOL in hover mode.",
+  "count": 1
+ },
+ {
+  "en": "Return to the planned mission landing, or to home via the reverse mission path, whichever is estimated to be closer using mission item indices. Skip DO_JUMP and other non-position mission items while following either mission path. Do not consider rally points.",
+  "count": 1
+ },
+ {
+  "en": "Return via direct path to closest destination: home, start of mission landing pattern or safe point. If the destination is a mission landing pattern, follow the pattern to land.",
+  "count": 1
+ },
+ {
+  "en": "Reverse",
+  "count": 1
+ },
+ {
+  "en": "right",
+  "count": 1
+ },
+ {
+  "en": "Right2m",
+  "count": 1
+ },
+ {
+  "en": "Right4m",
+  "count": 1
+ },
+ {
+  "en": "Right6m",
+  "count": 1
+ },
+ {
+  "en": "Rising edge",
+  "count": 1
+ },
+ {
+  "en": "roll and pitch",
+  "count": 1
+ },
+ {
+  "en": "roll and pitch and heave",
+  "count": 1
+ },
+ {
+  "en": "Roll/Pitch",
+  "count": 1
+ },
+ {
+  "en": "Roll/Pitch/Yaw",
+  "count": 1
+ },
+ {
+  "en": "Rotation backward",
+  "count": 1
+ },
+ {
+  "en": "Rotation downward",
+  "count": 1
+ },
+ {
+  "en": "Rotation forward",
+  "count": 1
+ },
+ {
+  "en": "Rotation left",
+  "count": 1
+ },
+ {
+  "en": "Rotation right",
+  "count": 1
+ },
+ {
+  "en": "Rotation upward",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_BACKWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_DOWNWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_FORWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_LEFT_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_180_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_180_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_RIGHT_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_225",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_PITCH_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_180_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_68_YAW_293",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_UPWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_225",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "Rotocraft",
+  "count": 1
+ },
+ {
+  "en": "Rotorcraft",
+  "count": 1
+ },
+ {
+  "en": "Rover (Ackermann)",
+  "count": 1
+ },
+ {
+  "en": "Rover (Differential)",
+  "count": 1
+ },
+ {
+  "en": "Rover (Mecanum)",
+  "count": 1
+ },
+ {
+  "en": "Rover Ackermann",
+  "count": 1
+ },
+ {
+  "en": "Rover with Static Base on UART2 (similar to Default, except coming in on UART2)",
+  "count": 1
+ },
+ {
+  "en": "RS-485 Driver enable RTS pin",
+  "count": 1
+ },
+ {
+  "en": "RTCM code differential",
+  "count": 1
+ },
+ {
+  "en": "RTCM output (PPK)",
+  "count": 1
+ },
+ {
+  "en": "RTK fixed",
+  "count": 1
+ },
+ {
+  "en": "RTK float",
+  "count": 1
+ },
+ {
+  "en": "RTL or Continue with Mission in Auto Mode (Removed in 4.0+-see FS_OPTIONS)",
+  "count": 1
+ },
+ {
+  "en": "RTL or Land",
+  "count": 1
+ },
+ {
+  "en": "Running",
+  "count": 1
+ },
+ {
+  "en": "Rush MAX SOLO",
+  "count": 1
+ },
+ {
+  "en": "Safety button",
+  "count": 1
+ },
+ {
+  "en": "Sagetech",
+  "count": 1
+ },
+ {
+  "en": "Sagetech MX Series",
+  "count": 1
+ },
+ {
+  "en": "Same as Lead vehicle",
+  "count": 1
+ },
+ {
+  "en": "Same as previous when landed, in-air require landing only if no valid VTOL approach is present",
+  "count": 1
+ },
+ {
+  "en": "Save config",
+  "count": 1
+ },
+ {
+  "en": "Save only when needed",
+  "count": 1
+ },
+ {
+  "en": "SBF",
+  "count": 1
+ },
+ {
+  "en": "SBF-DualAntenna",
+  "count": 1
+ },
+ {
+  "en": "SBUS",
+  "count": 1
+ },
+ {
+  "en": "Scripting Matrix",
+  "count": 1
+ },
+ {
+  "en": "Sea",
+  "count": 1
+ },
+ {
+  "en": "Seagull MAP2 (over PWM)",
+  "count": 1
+ },
+ {
+  "en": "Second airspeed sensor",
+  "count": 1
+ },
+ {
+  "en": "Second interface",
+  "count": 1
+ },
+ {
+  "en": "SecondCompass",
+  "count": 1
+ },
+ {
+  "en": "SecondGPS",
+  "count": 1
+ },
+ {
+  "en": "select screen based on pwm ranges specified for each screen",
+  "count": 1
+ },
+ {
+  "en": "Send all items",
+  "count": 1
+ },
+ {
+  "en": "Send Explicit Arm Command",
+  "count": 1
+ },
+ {
+  "en": "Send Explicit Disarm",
+  "count": 1
+ },
+ {
+  "en": "Send HIGH and NORMAL importance items",
+  "count": 1
+ },
+ {
+  "en": "Send only HIGH importance items",
+  "count": 1
+ },
+ {
+  "en": "send to 2nd GPS",
+  "count": 1
+ },
+ {
+  "en": "send to all",
+  "count": 1
+ },
+ {
+  "en": "send to first GPS",
+  "count": 1
+ },
+ {
+  "en": "Sensor disabled, when explicitly started treated as AUAV L05D",
+  "count": 1
+ },
+ {
+  "en": "Sensor Mode",
+  "count": 1
+ },
+ {
+  "en": "Sensors and Actuators (ESCs) Automatic Config",
+  "count": 1
+ },
+ {
+  "en": "Sensors Automatic Config",
+  "count": 1
+ },
+ {
+  "en": "Sensors Manual Config",
+  "count": 1
+ },
+ {
+  "en": "Sensors Only",
+  "count": 1
+ },
+ {
+  "en": "ServiceSurf",
+  "count": 1
+ },
+ {
+  "en": "ServiceSurface",
+  "count": 1
+ },
+ {
+  "en": "Servo only",
+  "count": 1
+ },
+ {
+  "en": "Set Predefined Velocity Setpoint",
+  "count": 1
+ },
+ {
+  "en": "SF/LW20/b",
+  "count": 1
+ },
+ {
+  "en": "SF/LW20/c",
+  "count": 1
+ },
+ {
+  "en": "SF/LW30/d",
+  "count": 1
+ },
+ {
+  "en": "SF02",
+  "count": 1
+ },
+ {
+  "en": "SF30/b",
+  "count": 1
+ },
+ {
+  "en": "SF30/c",
+  "count": 1
+ },
+ {
+  "en": "sh1106",
+  "count": 1
+ },
+ {
+  "en": "Shallow (45deg)",
+  "count": 1
+ },
+ {
+  "en": "Short Range Mode",
+  "count": 1
+ },
+ {
+  "en": "ShowOverruns",
+  "count": 1
+ },
+ {
+  "en": "ShowSlips",
+  "count": 1
+ },
+ {
+  "en": "SI",
+  "count": 1
+ },
+ {
+  "en": "SIH enabled",
+  "count": 1
+ },
+ {
+  "en": "Sim",
+  "count": 1
+ },
+ {
+  "en": "SingleCopter",
+  "count": 1
+ },
+ {
+  "en": "SITL_Gazebo",
+  "count": 1
+ },
+ {
+  "en": "Six PWMs",
+  "count": 1
+ },
+ {
+  "en": "Six side calibration",
+  "count": 1
+ },
+ {
+  "en": "SizeUnknown",
+  "count": 1
+ },
+ {
+  "en": "Slide",
+  "count": 1
+ },
+ {
+  "en": "SmartAudio v1, v2, v2.1 Protocol",
+  "count": 1
+ },
+ {
+  "en": "Spacecraft 2D",
+  "count": 1
+ },
+ {
+  "en": "Spacecraft 3D",
+  "count": 1
+ },
+ {
+  "en": "sphere",
+  "count": 1
+ },
+ {
+  "en": "square law",
+  "count": 1
+ },
+ {
+  "en": "ssd1306",
+  "count": 1
+ },
+ {
+  "en": "ST24",
+  "count": 1
+ },
+ {
+  "en": "Stab Roll/Pitch kP",
+  "count": 1
+ },
+ {
+  "en": "Stab Yaw kP",
+  "count": 1
+ },
+ {
+  "en": "Stabilize all axis",
+  "count": 1
+ },
+ {
+  "en": "Stabilize pitch for absolute/lock mode.",
+  "count": 1
+ },
+ {
+  "en": "Stabilize yaw for absolute/lock mode.",
+  "count": 1
+ },
+ {
+  "en": "StandardFW",
+  "count": 1
+ },
+ {
+  "en": "Standby",
+  "count": 1
+ },
+ {
+  "en": "Start on default I2C addr(BATMON_ADDR_DFLT)",
+  "count": 1
+ },
+ {
+  "en": "Start-up and automatically calibrate ESCs",
+  "count": 1
+ },
+ {
+  "en": "Start-up in ESC Calibration mode if throttle high",
+  "count": 1
+ },
+ {
+  "en": "Start-up in ESC Calibration mode regardless of throttle",
+  "count": 1
+ },
+ {
+  "en": "Start-up only",
+  "count": 1
+ },
+ {
+  "en": "stationary",
+  "count": 1
+ },
+ {
+  "en": "Steep (72deg)",
+  "count": 1
+ },
+ {
+  "en": "Step",
+  "count": 1
+ },
+ {
+  "en": "Stop",
+  "count": 1
+ },
+ {
+  "en": "Stop logging when disarmed (SBF only)",
+  "count": 1
+ },
+ {
+  "en": "Stopped",
+  "count": 1
+ },
+ {
+  "en": "Submarine",
+  "count": 1
+ },
+ {
+  "en": "SUMD",
+  "count": 1
+ },
+ {
+  "en": "Supply Voltage Mode",
+  "count": 1
+ },
+ {
+  "en": "Surface vessel, boat, ship",
+  "count": 1
+ },
+ {
+  "en": "Switch to AltHold mode if current mode requires position",
+  "count": 1
+ },
+ {
+  "en": "Switch to Land mode from all modes",
+  "count": 1
+ },
+ {
+  "en": "Switch to Land mode if current mode requires position",
+  "count": 1
+ },
+ {
+  "en": "switch to next screen after low to high transition and every 1s while channel value is high",
+  "count": 1
+ },
+ {
+  "en": "switch to next screen if channel value was changed",
+  "count": 1
+ },
+ {
+  "en": "SysID Magnitude",
+  "count": 1
+ },
+ {
+  "en": "Tailsitter VTOL",
+  "count": 1
+ },
+ {
+  "en": "TelemetryRadioRSSI",
+  "count": 1
+ },
+ {
+  "en": "TeraRangerI2C",
+  "count": 1
+ },
+ {
+  "en": "terrain",
+  "count": 1
+ },
+ {
+  "en": "Terrain following",
+  "count": 1
+ },
+ {
+  "en": "Terrain hold",
+  "count": 1
+ },
+ {
+  "en": "TestChan1",
+  "count": 1
+ },
+ {
+  "en": "TestChan2",
+  "count": 1
+ },
+ {
+  "en": "TestChan3",
+  "count": 1
+ },
+ {
+  "en": "TestChan4",
+  "count": 1
+ },
+ {
+  "en": "TestChan5",
+  "count": 1
+ },
+ {
+  "en": "TestChan6",
+  "count": 1
+ },
+ {
+  "en": "TestChan7",
+  "count": 1
+ },
+ {
+  "en": "TestChan8",
+  "count": 1
+ },
+ {
+  "en": "TestMotor1",
+  "count": 1
+ },
+ {
+  "en": "TestMotor2",
+  "count": 1
+ },
+ {
+  "en": "TestMotor3",
+  "count": 1
+ },
+ {
+  "en": "TestMotor4",
+  "count": 1
+ },
+ {
+  "en": "TestMotor5",
+  "count": 1
+ },
+ {
+  "en": "TestMotor6",
+  "count": 1
+ },
+ {
+  "en": "TestMotor7",
+  "count": 1
+ },
+ {
+  "en": "TestMotor8",
+  "count": 1
+ },
+ {
+  "en": "TFMINI",
+  "count": 1
+ },
+ {
+  "en": "Thermal control enabled",
+  "count": 1
+ },
+ {
+  "en": "Thermal control off",
+  "count": 1
+ },
+ {
+  "en": "Thermal control unavailable",
+  "count": 1
+ },
+ {
+  "en": "Third airspeed sensor",
+  "count": 1
+ },
+ {
+  "en": "ThirdCompass",
+  "count": 1
+ },
+ {
+  "en": "Three PWMs and One Capture",
+  "count": 1
+ },
+ {
+  "en": "Three side calibration",
+  "count": 1
+ },
+ {
+  "en": "Throttle Accel kD",
+  "count": 1
+ },
+ {
+  "en": "Throttle Accel kI",
+  "count": 1
+ },
+ {
+  "en": "Throttle Accel kP",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve",
+  "count": 1
+ },
+ {
+  "en": "Throttle Rate kP",
+  "count": 1
+ },
+ {
+  "en": "Throttle-based compensation",
+  "count": 1
+ },
+ {
+  "en": "Thrust based airspeed",
+  "count": 1
+ },
+ {
+  "en": "Tiltrotor",
+  "count": 1
+ },
+ {
+  "en": "Tiltrotor VTOL",
+  "count": 1
+ },
+ {
+  "en": "Time based, always on",
+  "count": 1
+ },
+ {
+  "en": "Time based, on command",
+  "count": 1
+ },
+ {
+  "en": "To receiver",
+  "count": 1
+ },
+ {
+  "en": "towards home",
+  "count": 1
+ },
+ {
+  "en": "towards waypoint",
+  "count": 1
+ },
+ {
+  "en": "towards waypoint (yaw first)",
+  "count": 1
+ },
+ {
+  "en": "Tracks horizontal attitude (allows yaw change)",
+  "count": 1
+ },
+ {
+  "en": "Tracks previous attitude setpoint",
+  "count": 1
+ },
+ {
+  "en": "TrafficLight",
+  "count": 1
+ },
+ {
+  "en": "Tramp Protocol",
+  "count": 1
+ },
+ {
+  "en": "Transceiever disable",
+  "count": 1
+ },
+ {
+  "en": "Transceiever enable",
+  "count": 1
+ },
+ {
+  "en": "Transverse",
+  "count": 1
+ },
+ {
+  "en": "TREvo3m",
+  "count": 1
+ },
+ {
+  "en": "TREvo600Hz",
+  "count": 1
+ },
+ {
+  "en": "TREvo60m",
+  "count": 1
+ },
+ {
+  "en": "Tri",
+  "count": 1
+ },
+ {
+  "en": "Tricopter",
+  "count": 1
+ },
+ {
+  "en": "triple loop-rate",
+  "count": 1
+ },
+ {
+  "en": "TROne",
+  "count": 1
+ },
+ {
+  "en": "Tube Pressure Drop",
+  "count": 1
+ },
+ {
+  "en": "Turtle",
+  "count": 1
+ },
+ {
+  "en": "Two PWMs",
+  "count": 1
+ },
+ {
+  "en": "Two side calibration",
+  "count": 1
+ },
+ {
+  "en": "two step arm",
+  "count": 1
+ },
+ {
+  "en": "uavionix",
+  "count": 1
+ },
+ {
+  "en": "uAvionix-UCP",
+  "count": 1
+ },
+ {
+  "en": "uLanding",
+  "count": 1
+ },
+ {
+  "en": "Unconfigured",
+  "count": 1
+ },
+ {
+  "en": "Uncontrolled",
+  "count": 1
+ },
+ {
+  "en": "UnknownMaxSpeed",
+  "count": 1
+ },
+ {
+  "en": "UPFLOW",
+  "count": 1
+ },
+ {
+  "en": "Upward",
+  "count": 1
+ },
+ {
+  "en": "Upward Throw",
+  "count": 1
+ },
+ {
+  "en": "Use Current",
+  "count": 1
+ },
+ {
+  "en": "Use external yaw sensor (Deprecated in 4.1+ see EK3_SRCn_YAW)",
+  "count": 1
+ },
+ {
+  "en": "Use GPS for DCM position",
+  "count": 1
+ },
+ {
+  "en": "Use GPS for DCM position and height",
+  "count": 1
+ },
+ {
+  "en": "Use in RTL and Land",
+  "count": 1
+ },
+ {
+  "en": "Use Motor Arm Behavior",
+  "count": 1
+ },
+ {
+  "en": "Use primary",
+  "count": 1
+ },
+ {
+  "en": "Use primary if 3D fix or better",
+  "count": 1
+ },
+ {
+  "en": "use same tolerance to auto rotate 45 deg rotations",
+  "count": 1
+ },
+ {
+  "en": "Use the terrain estimate to trigger the flare (only)",
+  "count": 1
+ },
+ {
+  "en": "Use Throttle",
+  "count": 1
+ },
+ {
+  "en": "UseBest",
+  "count": 1
+ },
+ {
+  "en": "V",
+  "count": 1
+ },
+ {
+  "en": "V-Tail",
+  "count": 1
+ },
+ {
+  "en": "V1 Protocol",
+  "count": 1
+ },
+ {
+  "en": "V2 Protocol",
+  "count": 1
+ },
+ {
+  "en": "V5 Nano",
+  "count": 1
+ },
+ {
+  "en": "Velocity",
+  "count": 1
+ },
+ {
+  "en": "Velocity XY kI",
+  "count": 1
+ },
+ {
+  "en": "Velocity XY kP",
+  "count": 1
+ },
+ {
+  "en": "Version 1 with auto-upgrade to v2 if detected",
+  "count": 1
+ },
+ {
+  "en": "Version 2",
+  "count": 1
+ },
+ {
+  "en": "Vertical search",
+  "count": 1
+ },
+ {
+  "en": "Very Strict",
+  "count": 1
+ },
+ {
+  "en": "Vicon Failed",
+  "count": 1
+ },
+ {
+  "en": "Vicon Healthy",
+  "count": 1
+ },
+ {
+  "en": "VL53L0X",
+  "count": 1
+ },
+ {
+  "en": "Voltage",
+  "count": 1
+ },
+ {
+  "en": "Voltage Limit Mode",
+  "count": 1
+ },
+ {
+  "en": "VTOL Quad-rotor Tailsitter",
+  "count": 1
+ },
+ {
+  "en": "VTOL Standard (separate fixed rotors for hover and cruise flight)",
+  "count": 1
+ },
+ {
+  "en": "VTOL Tailsitter",
+  "count": 1
+ },
+ {
+  "en": "VTOL Tiltrotor",
+  "count": 1
+ },
+ {
+  "en": "VTOL Two-rotor Tailsitter",
+  "count": 1
+ },
+ {
+  "en": "WaitForPilotInput",
+  "count": 1
+ },
+ {
+  "en": "WARNING Apply the new gains in air",
+  "count": 1
+ },
+ {
+  "en": "WASP-LRF",
+  "count": 1
+ },
+ {
+  "en": "when armed until disarm (default)",
+  "count": 1
+ },
+ {
+  "en": "When autopilot is armed",
+  "count": 1
+ },
+ {
+  "en": "When autopilot is prearmed",
+  "count": 1
+ },
+ {
+  "en": "while manual input AUX1 &gt;30%",
+  "count": 1
+ },
+ {
+  "en": "WP Speed (4.6 and earlier)",
+  "count": 1
+ },
+ {
+  "en": "WP Speed (m/s)",
+  "count": 1
+ },
+ {
+  "en": "X",
+  "count": 1
+ },
+ {
+  "en": "XChaCha20",
+  "count": 1
+ },
+ {
+  "en": "Y4",
+  "count": 1
+ },
+ {
+  "en": "Y6",
+  "count": 1
+ },
+ {
+  "en": "Y6B",
+  "count": 1
+ },
+ {
+  "en": "Y6F",
+  "count": 1
+ },
+ {
+  "en": "yaw fixed",
+  "count": 1
+ },
+ {
+  "en": "Yes(0 PWM when disarmed)",
+  "count": 1
+ },
+ {
+  "en": "Yes(minimum PWM when disarmed)",
+  "count": 1
+ },
+ {
+  "en": "Zero thrust collective",
+  "count": 1
+ }
+]

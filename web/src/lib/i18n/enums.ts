@@ -18,6 +18,8 @@
  */
 
 import { nameZh } from './glossary.ts';
+// 翻译流水线的产物（JSON 是事实来源，本文件由 scripts/build-i18n.mjs 生成）
+import { ZH_ENUMS, ZH_FIX_ENUMS } from './zh.generated.ts';
 
 /** 人工词典：英文 → 中文。键区分大小写（pdef 里大小写是稳定的） */
 export const ENUM: Readonly<Record<string, string>> = {
@@ -60,7 +62,7 @@ export const ENUM: Readonly<Record<string, string>> = {
   Stabilize: '自稳',
   Acro: '特技',
   AltHold: '定高',
-  Loiter: '留待',
+  Loiter: '悬停',
   PosHold: '定点悬停',
   Brake: '刹车',
   Land: '降落',
@@ -80,7 +82,7 @@ export const ENUM: Readonly<Record<string, string>> = {
   Autorotate: '自转下滑',
   QStabilize: '垂起自稳',
   QHover: '垂起定高',
-  QLoiter: '垂起留待',
+  QLoiter: '垂起悬停',
   QLand: '垂起降落',
   QRTL: '垂起返航',
   Position: '定点',
@@ -99,7 +101,7 @@ export const ENUM: Readonly<Record<string, string>> = {
   'SmartRTL or RTL': '智能返航或 RTL',
   'SmartRTL or Land': '智能返航或降落',
   'Brake or Land': '刹车或降落',
-  'Auto DO_LAND_START/DO_RETURN_PATH_START or RTL': '自动（起飞点/返航路径）或 RTL',
+  'Auto DO_LAND_START/DO_RETURN_PATH_START or RTL': '自动（开始降落航线 / 开始返航路径）或 RTL',
   'Continue with mission': '继续执行任务',
   'Continue landing': '继续降落',
   Disarm: '上锁',
@@ -126,7 +128,7 @@ export const ENUM: Readonly<Record<string, string>> = {
   'Gimbal Roll': '云台横滚',
   'Gimbal Pitch': '云台俯仰',
   'Gimbal Yaw': '云台偏航',
-  'IC Engine Choke': '油机关风门',
+  'IC Engine Choke': '油机阻风门',
   'IC Engine Throttle': '油机油门',
   'IC Engine Starter': '油机启动器',
   'IC Engine Ignition': '油机点火',
@@ -260,8 +262,15 @@ const KEEP_AS_IS =
 export function enumZh(en: string): string {
   const s = en.trim();
   if (s === '') return s;
+  // 顺序：审校修正 → 手写词典 → 批量初稿 → 模板规则 → 原样/词级回退。
+  // 「人工校准压机器初稿」是硬规则：批量翻译再全，也不能静默覆盖手写里核对过的词条；
+  // 而审校修正（fixes.json）单独排最前，让 review 的结论能压住手写里的错译。
+  const fixed = ZH_FIX_ENUMS[s];
+  if (fixed !== undefined) return fixed;
   const hit = ENUM[s];
   if (hit !== undefined) return hit;
+  const zh = ZH_ENUMS[s];
+  if (zh !== undefined) return zh;
   for (const [re, fn] of RULES) {
     const m = re.exec(s);
     if (m !== null) return fn(m);
@@ -308,7 +317,7 @@ export function isKept(en: string): boolean {
     KEPT_VALUES.has(s) ||
     KEEP_AS_IS.test(s) ||
     /^(EXT|AUX|UART|TELEM|GPS|PWM|SERIAL)[0-9 ]*$/i.test(s) ||
-    /^(PX4|BBB)/i.test(s)
+    /^(PX4|BBB|Pixhawk|Pixracer|Pixhawk2|APM2|SITL|MSP|UAVCAN|SBP)/i.test(s)
   );
 }
 /** 是否已本地化（给覆盖率统计与门禁用） */

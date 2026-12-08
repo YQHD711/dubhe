@@ -1,0 +1,8158 @@
+[
+ {
+  "en": "Enable",
+  "count": 36
+ },
+ {
+  "en": "Raw sensor stream rate",
+  "count": 36
+ },
+ {
+  "en": "X position",
+  "count": 34
+ },
+ {
+  "en": "Y position",
+  "count": 34
+ },
+ {
+  "en": "ADSB stream rate",
+  "count": 32
+ },
+ {
+  "en": "Bitmask for configuring this telemetry channel",
+  "count": 32
+ },
+ {
+  "en": "Extended status stream rate",
+  "count": 32
+ },
+ {
+  "en": "Extra data type 1 stream rate",
+  "count": 32
+ },
+ {
+  "en": "Extra data type 2 stream rate",
+  "count": 32
+ },
+ {
+  "en": "Extra data type 3 stream rate",
+  "count": 32
+ },
+ {
+  "en": "Maximum PWM",
+  "count": 32
+ },
+ {
+  "en": "Minimum PWM",
+  "count": 32
+ },
+ {
+  "en": "Parameter stream rate",
+  "count": 32
+ },
+ {
+  "en": "Position stream rate",
+  "count": 32
+ },
+ {
+  "en": "Raw Control stream rate",
+  "count": 32
+ },
+ {
+  "en": "RC Channel stream rate",
+  "count": 32
+ },
+ {
+  "en": "Servo output function",
+  "count": 32
+ },
+ {
+  "en": "Servo reverse",
+  "count": 32
+ },
+ {
+  "en": "Trim PWM",
+  "count": 32
+ },
+ {
+  "en": "Parameter group",
+  "count": 18
+ },
+ {
+  "en": "Parameter increment",
+  "count": 18
+ },
+ {
+  "en": "Parameter index",
+  "count": 18
+ },
+ {
+  "en": "Parameter key",
+  "count": 18
+ },
+ {
+  "en": "Parameter maximum",
+  "count": 18
+ },
+ {
+  "en": "Parameter minimum",
+  "count": 18
+ },
+ {
+  "en": "Parameter type",
+  "count": 18
+ },
+ {
+  "en": "Low voltage timeout",
+  "count": 17
+ },
+ {
+  "en": "Battery capacity",
+  "count": 16
+ },
+ {
+  "en": "Battery critical capacity",
+  "count": 16
+ },
+ {
+  "en": "Battery monitor options",
+  "count": 16
+ },
+ {
+  "en": "Battery monitoring",
+  "count": 16
+ },
+ {
+  "en": "Battery serial number",
+  "count": 16
+ },
+ {
+  "en": "Bus address of sensor",
+  "count": 16
+ },
+ {
+  "en": "Critical battery failsafe action",
+  "count": 16
+ },
+ {
+  "en": "Critical battery voltage",
+  "count": 16
+ },
+ {
+  "en": "ESC Telemetry Index to write to",
+  "count": 16
+ },
+ {
+  "en": "Failsafe voltage source",
+  "count": 16
+ },
+ {
+  "en": "Low battery capacity",
+  "count": 16
+ },
+ {
+  "en": "Low battery failsafe action",
+  "count": 16
+ },
+ {
+  "en": "Low battery voltage",
+  "count": 16
+ },
+ {
+  "en": "Maximum allowed power (Watts)",
+  "count": 16
+ },
+ {
+  "en": "RC dead-zone",
+  "count": 16
+ },
+ {
+  "en": "RC input option",
+  "count": 16
+ },
+ {
+  "en": "RC max PWM",
+  "count": 16
+ },
+ {
+  "en": "RC min PWM",
+  "count": 16
+ },
+ {
+  "en": "RC reversed",
+  "count": 16
+ },
+ {
+  "en": "RC trim PWM",
+  "count": 16
+ },
+ {
+  "en": "Relay default state",
+  "count": 16
+ },
+ {
+  "en": "Relay function",
+  "count": 16
+ },
+ {
+  "en": "Relay invert output signal",
+  "count": 16
+ },
+ {
+  "en": "Relay pin",
+  "count": 16
+ },
+ {
+  "en": "Required arming remaining capacity",
+  "count": 16
+ },
+ {
+  "en": "Required arming voltage",
+  "count": 16
+ },
+ {
+  "en": "Rangefinder maximum distance",
+  "count": 14
+ },
+ {
+  "en": "Rangefinder minimum distance",
+  "count": 14
+ },
+ {
+  "en": "X position offset",
+  "count": 12
+ },
+ {
+  "en": "Y position offset",
+  "count": 12
+ },
+ {
+  "en": "Z position offset",
+  "count": 12
+ },
+ {
+  "en": "Powersave range",
+  "count": 11
+ },
+ {
+  "en": "Rangefinder function",
+  "count": 11
+ },
+ {
+  "en": "rangefinder offset",
+  "count": 11
+ },
+ {
+  "en": "Rangefinder orientation",
+  "count": 11
+ },
+ {
+  "en": "Rangefinder pin",
+  "count": 11
+ },
+ {
+  "en": "Rangefinder scaling",
+  "count": 11
+ },
+ {
+  "en": "Rangefinder stop pin",
+  "count": 11
+ },
+ {
+  "en": "Rangefinder type",
+  "count": 11
+ },
+ {
+  "en": "Ratiometric",
+  "count": 11
+ },
+ {
+  "en": "Distance from the range finder to the ground",
+  "count": 10
+ },
+ {
+  "en": "Serial CAN remote node number",
+  "count": 9
+ },
+ {
+  "en": "Serial protocol of DroneCAN serial port",
+  "count": 9
+ },
+ {
+  "en": "Bitrate of CAN interface",
+  "count": 7
+ },
+ {
+  "en": "Level of debug for CAN devices",
+  "count": 7
+ },
+ {
+  "en": "DroneCAN Serial default baud rate",
+  "count": 6
+ },
+ {
+  "en": "Enable screen",
+  "count": 6
+ },
+ {
+  "en": "Enable use of specific protocol over virtual driver",
+  "count": 6
+ },
+ {
+  "en": "GPS type",
+  "count": 6
+ },
+ {
+  "en": "Index of virtual driver to be used with physical CAN interface",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore angle 1",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore angle 2",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore angle 3",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore angle 4",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore width 1",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore width 2",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore width 3",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor ignore width 4",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor orientation",
+  "count": 6
+ },
+ {
+  "en": "Proximity sensor yaw correction",
+  "count": 6
+ },
+ {
+  "en": "Proximity type",
+  "count": 6
+ },
+ {
+  "en": "Serial port number on remote CAN node",
+  "count": 6
+ },
+ {
+  "en": "Transmitter switch screen maximum pwm",
+  "count": 6
+ },
+ {
+  "en": "Transmitter switch screen minimum pwm",
+  "count": 6
+ },
+ {
+  "en": "Accelerometer 1st order temperature coefficient X axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 1st order temperature coefficient Y axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 1st order temperature coefficient Z axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 2nd order temperature coefficient X axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 2nd order temperature coefficient Y axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 2nd order temperature coefficient Z axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 3rd order temperature coefficient X axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 3rd order temperature coefficient Y axis",
+  "count": 5
+ },
+ {
+  "en": "Accelerometer 3rd order temperature coefficient Z axis",
+  "count": 5
+ },
+ {
+  "en": "CAN receive ID",
+  "count": 5
+ },
+ {
+  "en": "Enable simulated temperature disturbance for sensor data",
+  "count": 5
+ },
+ {
+  "en": "Enable temperature calibration",
+  "count": 5
+ },
+ {
+  "en": "Frequency",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 1st order temperature coefficient X axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 1st order temperature coefficient Y axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 1st order temperature coefficient Z axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 2nd order temperature coefficient X axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 2nd order temperature coefficient Y axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 2nd order temperature coefficient Z axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 3rd order temperature coefficient X axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 3rd order temperature coefficient Y axis",
+  "count": 5
+ },
+ {
+  "en": "Gyroscope 3rd order temperature coefficient Z axis",
+  "count": 5
+ },
+ {
+  "en": "IMU accelerometer X position",
+  "count": 5
+ },
+ {
+  "en": "IMU accelerometer Y position",
+  "count": 5
+ },
+ {
+  "en": "IMU accelerometer Z position",
+  "count": 5
+ },
+ {
+  "en": "Proximity maximum range",
+  "count": 5
+ },
+ {
+  "en": "Proximity minimum range",
+  "count": 5
+ },
+ {
+  "en": "Simulated temperature calibration max",
+  "count": 5
+ },
+ {
+  "en": "Simulated temperature calibration min",
+  "count": 5
+ },
+ {
+  "en": "Temperature calibration max",
+  "count": 5
+ },
+ {
+  "en": "Temperature calibration min",
+  "count": 5
+ },
+ {
+  "en": "Absolute Pressure",
+  "count": 4
+ },
+ {
+  "en": "ACRVOLT_EN",
+  "count": 4
+ },
+ {
+  "en": "ACRVOLT_X",
+  "count": 4
+ },
+ {
+  "en": "ACRVOLT_Y",
+  "count": 4
+ },
+ {
+  "en": "ADSB stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "ALTITUDE_EN",
+  "count": 4
+ },
+ {
+  "en": "ALTITUDE_X",
+  "count": 4
+ },
+ {
+  "en": "ALTITUDE_Y",
+  "count": 4
+ },
+ {
+  "en": "Amps per volt",
+  "count": 4
+ },
+ {
+  "en": "Antenna X position offset",
+  "count": 4
+ },
+ {
+  "en": "Antenna Y position offset",
+  "count": 4
+ },
+ {
+  "en": "Antenna Z position offset",
+  "count": 4
+ },
+ {
+  "en": "ARMING_EN",
+  "count": 4
+ },
+ {
+  "en": "ARMING_X",
+  "count": 4
+ },
+ {
+  "en": "ARMING_Y",
+  "count": 4
+ },
+ {
+  "en": "ASPD1_EN",
+  "count": 4
+ },
+ {
+  "en": "ASPD1_X",
+  "count": 4
+ },
+ {
+  "en": "ASPD1_Y",
+  "count": 4
+ },
+ {
+  "en": "ASPD2_EN",
+  "count": 4
+ },
+ {
+  "en": "ASPD2_X",
+  "count": 4
+ },
+ {
+  "en": "ASPD2_Y",
+  "count": 4
+ },
+ {
+  "en": "ASPEED_EN",
+  "count": 4
+ },
+ {
+  "en": "ASPEED_X",
+  "count": 4
+ },
+ {
+  "en": "ASPEED_Y",
+  "count": 4
+ },
+ {
+  "en": "ATEMP_EN",
+  "count": 4
+ },
+ {
+  "en": "ATEMP_X",
+  "count": 4
+ },
+ {
+  "en": "ATEMP_Y",
+  "count": 4
+ },
+ {
+  "en": "AVGCELLV_EN",
+  "count": 4
+ },
+ {
+  "en": "AVGCELLV_X",
+  "count": 4
+ },
+ {
+  "en": "AVGCELLV_Y",
+  "count": 4
+ },
+ {
+  "en": "Base antenna X position offset",
+  "count": 4
+ },
+ {
+  "en": "Base antenna Y position offset",
+  "count": 4
+ },
+ {
+  "en": "Base antenna Z position offset",
+  "count": 4
+ },
+ {
+  "en": "BAT2USED_EN",
+  "count": 4
+ },
+ {
+  "en": "BAT2USED_X",
+  "count": 4
+ },
+ {
+  "en": "BAT2USED_Y",
+  "count": 4
+ },
+ {
+  "en": "BAT2VLT_EN",
+  "count": 4
+ },
+ {
+  "en": "BAT2VLT_X",
+  "count": 4
+ },
+ {
+  "en": "BAT2VLT_Y",
+  "count": 4
+ },
+ {
+  "en": "BATT_BAR_EN",
+  "count": 4
+ },
+ {
+  "en": "BATT_BAR_X",
+  "count": 4
+ },
+ {
+  "en": "BATT_BAR_Y",
+  "count": 4
+ },
+ {
+  "en": "BATUSED_EN",
+  "count": 4
+ },
+ {
+  "en": "BATUSED_X",
+  "count": 4
+ },
+ {
+  "en": "BATUSED_Y",
+  "count": 4
+ },
+ {
+  "en": "BATVOLT_EN",
+  "count": 4
+ },
+ {
+  "en": "BATVOLT_X",
+  "count": 4
+ },
+ {
+  "en": "BATVOLT_Y",
+  "count": 4
+ },
+ {
+  "en": "Baud rate",
+  "count": 4
+ },
+ {
+  "en": "BTEMP_EN",
+  "count": 4
+ },
+ {
+  "en": "BTEMP_X",
+  "count": 4
+ },
+ {
+  "en": "BTEMP_Y",
+  "count": 4
+ },
+ {
+  "en": "CALLSIGN_EN",
+  "count": 4
+ },
+ {
+  "en": "CALLSIGN_X",
+  "count": 4
+ },
+ {
+  "en": "CALLSIGN_Y",
+  "count": 4
+ },
+ {
+  "en": "CELL_VOLT_EN",
+  "count": 4
+ },
+ {
+  "en": "CELL_VOLT_X",
+  "count": 4
+ },
+ {
+  "en": "CELL_VOLT_Y",
+  "count": 4
+ },
+ {
+  "en": "CLIMBEFF_EN",
+  "count": 4
+ },
+ {
+  "en": "CLIMBEFF_X",
+  "count": 4
+ },
+ {
+  "en": "CLIMBEFF_Y",
+  "count": 4
+ },
+ {
+  "en": "CLK_EN",
+  "count": 4
+ },
+ {
+  "en": "CLK_X",
+  "count": 4
+ },
+ {
+  "en": "CLK_Y",
+  "count": 4
+ },
+ {
+  "en": "COMPASS_EN",
+  "count": 4
+ },
+ {
+  "en": "COMPASS_X",
+  "count": 4
+ },
+ {
+  "en": "COMPASS_Y",
+  "count": 4
+ },
+ {
+  "en": "CRSSHAIR_EN",
+  "count": 4
+ },
+ {
+  "en": "CRSSHAIR_X",
+  "count": 4
+ },
+ {
+  "en": "CRSSHAIR_Y",
+  "count": 4
+ },
+ {
+  "en": "CURRENT_EN",
+  "count": 4
+ },
+ {
+  "en": "CURRENT_X",
+  "count": 4
+ },
+ {
+  "en": "CURRENT_Y",
+  "count": 4
+ },
+ {
+  "en": "CURRENT2_EN",
+  "count": 4
+ },
+ {
+  "en": "CURRENT2_X",
+  "count": 4
+ },
+ {
+  "en": "CURRENT2_Y",
+  "count": 4
+ },
+ {
+  "en": "DIST_EN",
+  "count": 4
+ },
+ {
+  "en": "DIST_X",
+  "count": 4
+ },
+ {
+  "en": "DIST_Y",
+  "count": 4
+ },
+ {
+  "en": "EFF_EN",
+  "count": 4
+ },
+ {
+  "en": "EFF_X",
+  "count": 4
+ },
+ {
+  "en": "EFF_Y",
+  "count": 4
+ },
+ {
+  "en": "ESC_IDX",
+  "count": 4
+ },
+ {
+  "en": "ESCAMPS_EN",
+  "count": 4
+ },
+ {
+  "en": "ESCAMPS_X",
+  "count": 4
+ },
+ {
+  "en": "ESCAMPS_Y",
+  "count": 4
+ },
+ {
+  "en": "ESCRPM_EN",
+  "count": 4
+ },
+ {
+  "en": "ESCRPM_X",
+  "count": 4
+ },
+ {
+  "en": "ESCRPM_Y",
+  "count": 4
+ },
+ {
+  "en": "ESCTEMP_EN",
+  "count": 4
+ },
+ {
+  "en": "ESCTEMP_X",
+  "count": 4
+ },
+ {
+  "en": "ESCTEMP_Y",
+  "count": 4
+ },
+ {
+  "en": "Extended status stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "Extra data type 1 stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "Extra data type 2 stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "Extra data type 3 stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "FENCE_EN",
+  "count": 4
+ },
+ {
+  "en": "FENCE_X",
+  "count": 4
+ },
+ {
+  "en": "FENCE_Y",
+  "count": 4
+ },
+ {
+  "en": "FLTIME_EN",
+  "count": 4
+ },
+ {
+  "en": "FLTIME_X",
+  "count": 4
+ },
+ {
+  "en": "FLTIME_Y",
+  "count": 4
+ },
+ {
+  "en": "FLTMODE_EN",
+  "count": 4
+ },
+ {
+  "en": "FLTMODE_X",
+  "count": 4
+ },
+ {
+  "en": "FLTMODE_Y",
+  "count": 4
+ },
+ {
+  "en": "GPS Accuracy",
+  "count": 4
+ },
+ {
+  "en": "GPS Altitude Drift",
+  "count": 4
+ },
+ {
+  "en": "GPS Altitude Offset",
+  "count": 4
+ },
+ {
+  "en": "GPS Byteloss",
+  "count": 4
+ },
+ {
+  "en": "GPS enable",
+  "count": 4
+ },
+ {
+  "en": "GPS Fix Type",
+  "count": 4
+ },
+ {
+  "en": "GPS Glitch",
+  "count": 4
+ },
+ {
+  "en": "GPS Heading",
+  "count": 4
+ },
+ {
+  "en": "GPS heading offset",
+  "count": 4
+ },
+ {
+  "en": "GPS horizontal noise",
+  "count": 4
+ },
+ {
+  "en": "GPS Hz",
+  "count": 4
+ },
+ {
+  "en": "GPS jamming enable",
+  "count": 4
+ },
+ {
+  "en": "GPS Lag",
+  "count": 4
+ },
+ {
+  "en": "GPS Lock Time",
+  "count": 4
+ },
+ {
+  "en": "GPS Num Satellites",
+  "count": 4
+ },
+ {
+  "en": "GPS Options",
+  "count": 4
+ },
+ {
+  "en": "GPS physical COM port",
+  "count": 4
+ },
+ {
+  "en": "GPS Position",
+  "count": 4
+ },
+ {
+  "en": "GPS Velocity Error",
+  "count": 4
+ },
+ {
+  "en": "GPS vertical noise",
+  "count": 4
+ },
+ {
+  "en": "GPSLAT_EN",
+  "count": 4
+ },
+ {
+  "en": "GPSLAT_X",
+  "count": 4
+ },
+ {
+  "en": "GPSLAT_Y",
+  "count": 4
+ },
+ {
+  "en": "GPSLONG_EN",
+  "count": 4
+ },
+ {
+  "en": "GPSLONG_X",
+  "count": 4
+ },
+ {
+  "en": "GPSLONG_Y",
+  "count": 4
+ },
+ {
+  "en": "GSPEED_EN",
+  "count": 4
+ },
+ {
+  "en": "GSPEED_X",
+  "count": 4
+ },
+ {
+  "en": "GSPEED_Y",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter attenuation",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter bandwidth",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter base frequency",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter dynamic frequency tracking mode",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter enable",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter harmonics",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter options",
+  "count": 4
+ },
+ {
+  "en": "Harmonic Notch Filter reference value",
+  "count": 4
+ },
+ {
+  "en": "HDOP_EN",
+  "count": 4
+ },
+ {
+  "en": "HDOP_X",
+  "count": 4
+ },
+ {
+  "en": "HDOP_Y",
+  "count": 4
+ },
+ {
+  "en": "HEADING_EN",
+  "count": 4
+ },
+ {
+  "en": "HEADING_X",
+  "count": 4
+ },
+ {
+  "en": "HEADING_Y",
+  "count": 4
+ },
+ {
+  "en": "HOME_EN",
+  "count": 4
+ },
+ {
+  "en": "HOME_X",
+  "count": 4
+ },
+ {
+  "en": "HOME_Y",
+  "count": 4
+ },
+ {
+  "en": "HOMEDIR_EN",
+  "count": 4
+ },
+ {
+  "en": "HOMEDIR_X",
+  "count": 4
+ },
+ {
+  "en": "HOMEDIR_Y",
+  "count": 4
+ },
+ {
+  "en": "HOMEDIST_EN",
+  "count": 4
+ },
+ {
+  "en": "HOMEDIST_X",
+  "count": 4
+ },
+ {
+  "en": "HOMEDIST_Y",
+  "count": 4
+ },
+ {
+  "en": "HORIZON_EN",
+  "count": 4
+ },
+ {
+  "en": "HORIZON_X",
+  "count": 4
+ },
+ {
+  "en": "HORIZON_Y",
+  "count": 4
+ },
+ {
+  "en": "LINK_Q_EN",
+  "count": 4
+ },
+ {
+  "en": "LINK_Q_X",
+  "count": 4
+ },
+ {
+  "en": "LINK_Q_Y",
+  "count": 4
+ },
+ {
+  "en": "MESSAGE_EN",
+  "count": 4
+ },
+ {
+  "en": "MESSAGE_X",
+  "count": 4
+ },
+ {
+  "en": "MESSAGE_Y",
+  "count": 4
+ },
+ {
+  "en": "Moving Average Range",
+  "count": 4
+ },
+ {
+  "en": "Moving base type",
+  "count": 4
+ },
+ {
+  "en": "Moving Median Filter",
+  "count": 4
+ },
+ {
+  "en": "Multi-pulse averages",
+  "count": 4
+ },
+ {
+  "en": "Parameter stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "PITCH_EN",
+  "count": 4
+ },
+ {
+  "en": "PITCH_X",
+  "count": 4
+ },
+ {
+  "en": "PITCH_Y",
+  "count": 4
+ },
+ {
+  "en": "PLUSCODE_EN",
+  "count": 4
+ },
+ {
+  "en": "PLUSCODE_X",
+  "count": 4
+ },
+ {
+  "en": "PLUSCODE_Y",
+  "count": 4
+ },
+ {
+  "en": "Position stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "POWER_EN",
+  "count": 4
+ },
+ {
+  "en": "POWER_X",
+  "count": 4
+ },
+ {
+  "en": "POWER_Y",
+  "count": 4
+ },
+ {
+  "en": "Raw Control stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "RC Channel stream rate to ground station",
+  "count": 4
+ },
+ {
+  "en": "RC_ANT_EN",
+  "count": 4
+ },
+ {
+  "en": "RC_ANT_X",
+  "count": 4
+ },
+ {
+  "en": "RC_ANT_Y",
+  "count": 4
+ },
+ {
+  "en": "RC_LQ_EN",
+  "count": 4
+ },
+ {
+  "en": "RC_LQ_X",
+  "count": 4
+ },
+ {
+  "en": "RC_LQ_Y",
+  "count": 4
+ },
+ {
+  "en": "RC_PWR_EN",
+  "count": 4
+ },
+ {
+  "en": "RC_PWR_X",
+  "count": 4
+ },
+ {
+  "en": "RC_PWR_Y",
+  "count": 4
+ },
+ {
+  "en": "RC_SNR_EN",
+  "count": 4
+ },
+ {
+  "en": "RC_SNR_X",
+  "count": 4
+ },
+ {
+  "en": "RC_SNR_Y",
+  "count": 4
+ },
+ {
+  "en": "RESTVOLT_EN",
+  "count": 4
+ },
+ {
+  "en": "RESTVOLT_X",
+  "count": 4
+ },
+ {
+  "en": "RESTVOLT_Y",
+  "count": 4
+ },
+ {
+  "en": "RNGF_EN",
+  "count": 4
+ },
+ {
+  "en": "RNGF_X",
+  "count": 4
+ },
+ {
+  "en": "RNGF_Y",
+  "count": 4
+ },
+ {
+  "en": "ROLL_EN",
+  "count": 4
+ },
+ {
+  "en": "ROLL_X",
+  "count": 4
+ },
+ {
+  "en": "ROLL_Y",
+  "count": 4
+ },
+ {
+  "en": "RPM_EN",
+  "count": 4
+ },
+ {
+  "en": "RPM_X",
+  "count": 4
+ },
+ {
+  "en": "RPM_Y",
+  "count": 4
+ },
+ {
+  "en": "RSSI_EN",
+  "count": 4
+ },
+ {
+  "en": "RSSI_X",
+  "count": 4
+ },
+ {
+  "en": "RSSI_Y",
+  "count": 4
+ },
+ {
+  "en": "RSSIDBM_EN",
+  "count": 4
+ },
+ {
+  "en": "RSSIDBM_X",
+  "count": 4
+ },
+ {
+  "en": "RSSIDBM_Y",
+  "count": 4
+ },
+ {
+  "en": "SATS_EN",
+  "count": 4
+ },
+ {
+  "en": "SATS_X",
+  "count": 4
+ },
+ {
+  "en": "SATS_Y",
+  "count": 4
+ },
+ {
+  "en": "Sensitivity threshold",
+  "count": 4
+ },
+ {
+  "en": "Sets the font index for this screen (MSP DisplayPort only)",
+  "count": 4
+ },
+ {
+  "en": "Sets the overlay text resolution (MSP DisplayPort only)",
+  "count": 4
+ },
+ {
+  "en": "SIDEBARS_EN",
+  "count": 4
+ },
+ {
+  "en": "SIDEBARS_X",
+  "count": 4
+ },
+ {
+  "en": "SIDEBARS_Y",
+  "count": 4
+ },
+ {
+  "en": "STATS_EN",
+  "count": 4
+ },
+ {
+  "en": "STATS_X",
+  "count": 4
+ },
+ {
+  "en": "STATS_Y",
+  "count": 4
+ },
+ {
+  "en": "TEMP_EN",
+  "count": 4
+ },
+ {
+  "en": "TEMP_X",
+  "count": 4
+ },
+ {
+  "en": "TEMP_Y",
+  "count": 4
+ },
+ {
+  "en": "TER_HGT_EN",
+  "count": 4
+ },
+ {
+  "en": "TER_HGT_X",
+  "count": 4
+ },
+ {
+  "en": "TER_HGT_Y",
+  "count": 4
+ },
+ {
+  "en": "Throttle notch min frequency ratio",
+  "count": 4
+ },
+ {
+  "en": "THROTTLE_EN",
+  "count": 4
+ },
+ {
+  "en": "THROTTLE_X",
+  "count": 4
+ },
+ {
+  "en": "THROTTLE_Y",
+  "count": 4
+ },
+ {
+  "en": "Velocity (horizontal) input filter",
+  "count": 4
+ },
+ {
+  "en": "VSPEED_EN",
+  "count": 4
+ },
+ {
+  "en": "VSPEED_X",
+  "count": 4
+ },
+ {
+  "en": "VSPEED_Y",
+  "count": 4
+ },
+ {
+  "en": "VTX_PWR_EN",
+  "count": 4
+ },
+ {
+  "en": "VTX_PWR_X",
+  "count": 4
+ },
+ {
+  "en": "VTX_PWR_Y",
+  "count": 4
+ },
+ {
+  "en": "WAYPOINT_EN",
+  "count": 4
+ },
+ {
+  "en": "WAYPOINT_X",
+  "count": 4
+ },
+ {
+  "en": "WAYPOINT_Y",
+  "count": 4
+ },
+ {
+  "en": "WIND_EN",
+  "count": 4
+ },
+ {
+  "en": "WIND_X",
+  "count": 4
+ },
+ {
+  "en": "WIND_Y",
+  "count": 4
+ },
+ {
+  "en": "XTRACK_EN",
+  "count": 4
+ },
+ {
+  "en": "XTRACK_X",
+  "count": 4
+ },
+ {
+  "en": "XTRACK_Y",
+  "count": 4
+ },
+ {
+  "en": "Accelerometer ID",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer offsets of X axis",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer offsets of Y axis",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer offsets of Z axis",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer scaling of X axis",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer scaling of Y axis",
+  "count": 3
+ },
+ {
+  "en": "Accelerometer scaling of Z axis",
+  "count": 3
+ },
+ {
+  "en": "Applied simulated acceleration to accelerometer",
+  "count": 3
+ },
+ {
+  "en": "Applied simulated angular rate to gyroscope",
+  "count": 3
+ },
+ {
+  "en": "Barometer altitude drift",
+  "count": 3
+ },
+ {
+  "en": "Barometer delay",
+  "count": 3
+ },
+ {
+  "en": "Barometer disable",
+  "count": 3
+ },
+ {
+  "en": "Barometer freeze",
+  "count": 3
+ },
+ {
+  "en": "Barometer glitch",
+  "count": 3
+ },
+ {
+  "en": "Barometer noise",
+  "count": 3
+ },
+ {
+  "en": "Bitmask for output channels for reversible ESCs over DroneCAN.",
+  "count": 3
+ },
+ {
+  "en": "Bitrate of CANFD interface",
+  "count": 3
+ },
+ {
+  "en": "Camera feedback pin",
+  "count": 3
+ },
+ {
+  "en": "Camera feedback pin polarity",
+  "count": 3
+ },
+ {
+  "en": "Camera shutter (trigger) type",
+  "count": 3
+ },
+ {
+  "en": "Camera trigger distance",
+  "count": 3
+ },
+ {
+  "en": "CAN per-interface options",
+  "count": 3
+ },
+ {
+  "en": "CAN pool size",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN options",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN relay output rate",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN Serial enable",
+  "count": 3
+ },
+ {
+  "en": "DroneCAN Serial1 index",
+  "count": 3
+ },
+ {
+  "en": "ECU command output rate",
+  "count": 3
+ },
+ {
+  "en": "ECU Node ID",
+  "count": 3
+ },
+ {
+  "en": "ESC channels",
+  "count": 3
+ },
+ {
+  "en": "ESC Output channels offset",
+  "count": 3
+ },
+ {
+  "en": "ESC output rate",
+  "count": 3
+ },
+ {
+  "en": "GNSS system configuration",
+  "count": 3
+ },
+ {
+  "en": "GPS delay in milliseconds",
+  "count": 3
+ },
+ {
+  "en": "GPS update rate in milliseconds",
+  "count": 3
+ },
+ {
+  "en": "Gyro ID",
+  "count": 3
+ },
+ {
+  "en": "Gyro offsets of X axis",
+  "count": 3
+ },
+ {
+  "en": "Gyro offsets of Y axis",
+  "count": 3
+ },
+ {
+  "en": "Gyro offsets of Z axis",
+  "count": 3
+ },
+ {
+  "en": "Jerk limit for the horizontal kinematic input shaping",
+  "count": 3
+ },
+ {
+  "en": "Jerk limit for the vertical kinematic input shaping",
+  "count": 3
+ },
+ {
+  "en": "Loiter Horizontal Maximum Speed",
+  "count": 3
+ },
+ {
+  "en": "Mount default operating mode",
+  "count": 3
+ },
+ {
+  "en": "Mount roll angle when in neutral position",
+  "count": 3
+ },
+ {
+  "en": "Mount roll angle when in retracted position",
+  "count": 3
+ },
+ {
+  "en": "Mount Type",
+  "count": 3
+ },
+ {
+  "en": "Notify State rate",
+  "count": 3
+ },
+ {
+  "en": "Output channels to be transmitted as ESC over DroneCAN",
+  "count": 3
+ },
+ {
+  "en": "Output channels to be transmitted as servo over DroneCAN",
+  "count": 3
+ },
+ {
+  "en": "Own node ID",
+  "count": 3
+ },
+ {
+  "en": "Position (vertical) controller P gain",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in negative X direction (backwards)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in negative Y direction (left)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in negative Z direction (down)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in positive X direction (forward)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in positive Y direction (right)",
+  "count": 3
+ },
+ {
+  "en": "Pressure error coefficient in positive Z direction (up)",
+  "count": 3
+ },
+ {
+  "en": "Range in which sample is accepted",
+  "count": 3
+ },
+ {
+  "en": "RC Out channels to be transmitted as ESC over UAVCAN",
+  "count": 3
+ },
+ {
+  "en": "RC Out channels to be transmitted as servo over UAVCAN",
+  "count": 3
+ },
+ {
+  "en": "Secondary protocol with 11 bit CAN addressing",
+  "count": 3
+ },
+ {
+  "en": "Serial baud rate on remote CAN node",
+  "count": 3
+ },
+ {
+  "en": "Servo channels",
+  "count": 3
+ },
+ {
+  "en": "Servo command output rate",
+  "count": 3
+ },
+ {
+  "en": "Servo output rate",
+  "count": 3
+ },
+ {
+  "en": "Sonar settle time",
+  "count": 3
+ },
+ {
+  "en": "Tuning maximum",
+  "count": 3
+ },
+ {
+  "en": "Tuning minimum",
+  "count": 3
+ },
+ {
+  "en": "UAVCAN node that is used for this network",
+  "count": 3
+ },
+ {
+  "en": "Use first IMU for attitude, velocity and position estimates",
+  "count": 3
+ },
+ {
+  "en": "Velocity (horizontal) I gain",
+  "count": 3
+ },
+ {
+  "en": "Velocity (horizontal) integrator maximum",
+  "count": 3
+ },
+ {
+  "en": "Velocity (horizontal) P gain",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient backward",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient down",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient enable",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient forward",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient left",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient right",
+  "count": 3
+ },
+ {
+  "en": "Wind coefficient up",
+  "count": 3
+ },
+ {
+  "en": "Accel 4 scaling factor",
+  "count": 2
+ },
+ {
+  "en": "Acceleration (vertical) controller D gain",
+  "count": 2
+ },
+ {
+  "en": "Acceleration (vertical) controller I gain",
+  "count": 2
+ },
+ {
+  "en": "Acceleration (vertical) controller I gain maximum",
+  "count": 2
+ },
+ {
+  "en": "Acceleration (vertical) controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Acceleration Max for Pitch",
+  "count": 2
+ },
+ {
+  "en": "Acceleration Max for Roll",
+  "count": 2
+ },
+ {
+  "en": "Acceleration Max for Yaw",
+  "count": 2
+ },
+ {
+  "en": "Accelerometer bias stability (m/s^3)",
+  "count": 2
+ },
+ {
+  "en": "Accelerometer noise (m/s^2)",
+  "count": 2
+ },
+ {
+  "en": "Airspeed measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Airspeed pitot tube failure pressure",
+  "count": 2
+ },
+ {
+  "en": "Airspeed ratios",
+  "count": 2
+ },
+ {
+  "en": "Airspeed sensor failure",
+  "count": 2
+ },
+ {
+  "en": "Airspeed sensor failure pressure",
+  "count": 2
+ },
+ {
+  "en": "Airspeed sensor noise",
+  "count": 2
+ },
+ {
+  "en": "Airspeed sensor offset",
+  "count": 2
+ },
+ {
+  "en": "Airspeed signflip",
+  "count": 2
+ },
+ {
+  "en": "Altitude measurement noise (m)",
+  "count": 2
+ },
+ {
+  "en": "altitude offset",
+  "count": 2
+ },
+ {
+  "en": "AMP offset",
+  "count": 2
+ },
+ {
+  "en": "Angle Max",
+  "count": 2
+ },
+ {
+  "en": "Avoidance max lean angle in non-GPS flight modes",
+  "count": 2
+ },
+ {
+  "en": "Battery Current sensing pin",
+  "count": 2
+ },
+ {
+  "en": "Battery voltage compensation maximum voltage",
+  "count": 2
+ },
+ {
+  "en": "Battery voltage compensation minimum voltage",
+  "count": 2
+ },
+ {
+  "en": "Battery Voltage sensing pin",
+  "count": 2
+ },
+ {
+  "en": "Bitmask control of EKF reference height correction",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of active EKF cores that will always use heading fusion",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of active IMUs",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of which EKF-GSF yaw estimators are used",
+  "count": 2
+ },
+ {
+  "en": "Bitmask of which EKF-GSF yaw estimators run",
+  "count": 2
+ },
+ {
+  "en": "Body magnetic field process noise (gauss/s)",
+  "count": 2
+ },
+ {
+  "en": "Calibration temperature for accelerometer",
+  "count": 2
+ },
+ {
+  "en": "Calibration temperature for gyroscope",
+  "count": 2
+ },
+ {
+  "en": "Camera horizontal field of view",
+  "count": 2
+ },
+ {
+  "en": "Camera minimum time interval between photos",
+  "count": 2
+ },
+ {
+  "en": "Camera Mount instance",
+  "count": 2
+ },
+ {
+  "en": "Camera options",
+  "count": 2
+ },
+ {
+  "en": "Camera relay ON value",
+  "count": 2
+ },
+ {
+  "en": "Camera servo OFF PWM value",
+  "count": 2
+ },
+ {
+  "en": "Camera servo ON PWM value",
+  "count": 2
+ },
+ {
+  "en": "Camera shutter duration held open",
+  "count": 2
+ },
+ {
+  "en": "Camera vertical field of view",
+  "count": 2
+ },
+ {
+  "en": "Circle Radius",
+  "count": 2
+ },
+ {
+  "en": "Collective-Yaw Mixing",
+  "count": 2
+ },
+ {
+  "en": "Compass disable driver type mask",
+  "count": 2
+ },
+ {
+  "en": "Detected CAN Node ID for GPS",
+  "count": 2
+ },
+ {
+  "en": "DroneCAN GPS NODE ID",
+  "count": 2
+ },
+ {
+  "en": "Earth magnetic field process noise (gauss/s)",
+  "count": 2
+ },
+ {
+  "en": "EarthField error limit",
+  "count": 2
+ },
+ {
+  "en": "Eeprom format version number",
+  "count": 2
+ },
+ {
+  "en": "EKF sensor logging IMU mask",
+  "count": 2
+ },
+ {
+  "en": "Enable IO co-processor",
+  "count": 2
+ },
+ {
+  "en": "Equivalent airspeed measurement noise (m/s)",
+  "count": 2
+ },
+ {
+  "en": "External baro bus",
+  "count": 2
+ },
+ {
+  "en": "GPS accuracy check scaler (%)",
+  "count": 2
+ },
+ {
+  "en": "GPS glitch radius gate size (m)",
+  "count": 2
+ },
+ {
+  "en": "GPS horizontal position measurement noise (m)",
+  "count": 2
+ },
+ {
+  "en": "GPS horizontal velocity measurement noise (m/s)",
+  "count": 2
+ },
+ {
+  "en": "GPS Loss Waypoint",
+  "count": 2
+ },
+ {
+  "en": "GPS mode control",
+  "count": 2
+ },
+ {
+  "en": "GPS position measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "GPS preflight check",
+  "count": 2
+ },
+ {
+  "en": "GPS velocity innovation gate size",
+  "count": 2
+ },
+ {
+  "en": "GPS vertical velocity measurement noise (m/s)",
+  "count": 2
+ },
+ {
+  "en": "Gripper Grab PWM",
+  "count": 2
+ },
+ {
+  "en": "Gripper Release PWM",
+  "count": 2
+ },
+ {
+  "en": "Gripper servo Sim enable/disable",
+  "count": 2
+ },
+ {
+  "en": "Ground Pressure",
+  "count": 2
+ },
+ {
+  "en": "ground temperature",
+  "count": 2
+ },
+ {
+  "en": "Height measurement delay (msec)",
+  "count": 2
+ },
+ {
+  "en": "Height measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Height rate filter crossover frequency",
+  "count": 2
+ },
+ {
+  "en": "Height rate to wind process noise scaler",
+  "count": 2
+ },
+ {
+  "en": "Hover Value Learning",
+  "count": 2
+ },
+ {
+  "en": "Land alt low",
+  "count": 2
+ },
+ {
+  "en": "Land speed",
+  "count": 2
+ },
+ {
+  "en": "Land speed high",
+  "count": 2
+ },
+ {
+  "en": "Loiter braking acceleration",
+  "count": 2
+ },
+ {
+  "en": "Loiter braking jerk",
+  "count": 2
+ },
+ {
+  "en": "Loiter maximum correction acceleration",
+  "count": 2
+ },
+ {
+  "en": "MAG2 Device ID",
+  "count": 2
+ },
+ {
+  "en": "Magnetometer default fusion mode",
+  "count": 2
+ },
+ {
+  "en": "Magnetometer measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Magnetometer measurement noise (Gauss)",
+  "count": 2
+ },
+ {
+  "en": "MAVLink system ID of this vehicle",
+  "count": 2
+ },
+ {
+  "en": "Maximum number of resets to the EKF-GSF yaw estimate allowed",
+  "count": 2
+ },
+ {
+  "en": "Maximum terrain gradient",
+  "count": 2
+ },
+ {
+  "en": "Maximum valid optical flow rate",
+  "count": 2
+ },
+ {
+  "en": "Mount Device ID",
+  "count": 2
+ },
+ {
+  "en": "Mount options",
+  "count": 2
+ },
+ {
+  "en": "Mount Pitch angle maximum",
+  "count": 2
+ },
+ {
+  "en": "Mount Pitch angle minimum",
+  "count": 2
+ },
+ {
+  "en": "Mount pitch angle when in neutral position",
+  "count": 2
+ },
+ {
+  "en": "Mount pitch angle when in retracted position",
+  "count": 2
+ },
+ {
+  "en": "Mount Pitch stabilization lead time",
+  "count": 2
+ },
+ {
+  "en": "Mount RC Rate",
+  "count": 2
+ },
+ {
+  "en": "Mount Roll angle maximum",
+  "count": 2
+ },
+ {
+  "en": "Mount Roll angle minimum",
+  "count": 2
+ },
+ {
+  "en": "Mount Roll stabilization lead time",
+  "count": 2
+ },
+ {
+  "en": "Mount Target sysID",
+  "count": 2
+ },
+ {
+  "en": "Mount Yaw angle maximum",
+  "count": 2
+ },
+ {
+  "en": "Mount Yaw angle minimum",
+  "count": 2
+ },
+ {
+  "en": "Mount yaw angle when in neutral position",
+  "count": 2
+ },
+ {
+  "en": "Mount yaw angle when in retracted position",
+  "count": 2
+ },
+ {
+  "en": "My ground station number",
+  "count": 2
+ },
+ {
+  "en": "Non-GPS operation position uncertainty (m)",
+  "count": 2
+ },
+ {
+  "en": "Optical Flow measurement delay (msec)",
+  "count": 2
+ },
+ {
+  "en": "Optical Flow measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Optical flow measurement noise (rad/s)",
+  "count": 2
+ },
+ {
+  "en": "Optical flow use bitmask",
+  "count": 2
+ },
+ {
+  "en": "Optional EKF behaviour",
+  "count": 2
+ },
+ {
+  "en": "Output complementary filter time constant (centi-sec)",
+  "count": 2
+ },
+ {
+  "en": "Pilot maximum vertical speed ascending",
+  "count": 2
+ },
+ {
+  "en": "Pilot maximum vertical speed descending",
+  "count": 2
+ },
+ {
+  "en": "Pilot takeoff altitude",
+  "count": 2
+ },
+ {
+  "en": "Pilot vertical acceleration",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis angle controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller D gain",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller derivative frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller error frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller feed forward",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller I gain",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller I gain maximum",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller PD sum maximum",
+  "count": 2
+ },
+ {
+  "en": "Pitch axis rate controller target frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Pitch Derivative FeedForward Gain",
+  "count": 2
+ },
+ {
+  "en": "Pitch Error notch filter index",
+  "count": 2
+ },
+ {
+  "en": "Pitch slew rate limit",
+  "count": 2
+ },
+ {
+  "en": "Pitch Target notch filter index",
+  "count": 2
+ },
+ {
+  "en": "PosHold braking angle max",
+  "count": 2
+ },
+ {
+  "en": "PosHold braking rate",
+  "count": 2
+ },
+ {
+  "en": "Position (horizonal) controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Primary altitude sensor source",
+  "count": 2
+ },
+ {
+  "en": "Primary barometer",
+  "count": 2
+ },
+ {
+  "en": "Range beacon measurement delay (msec)",
+  "count": 2
+ },
+ {
+  "en": "Range beacon measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Range beacon measurement noise (m)",
+  "count": 2
+ },
+ {
+  "en": "Range finder max ground speed",
+  "count": 2
+ },
+ {
+  "en": "Range finder measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Range finder measurement noise (m)",
+  "count": 2
+ },
+ {
+  "en": "Range finder switch height percentage",
+  "count": 2
+ },
+ {
+  "en": "Rate gyro bias stability (rad/s/s)",
+  "count": 2
+ },
+ {
+  "en": "Rate gyro noise (rad/s)",
+  "count": 2
+ },
+ {
+  "en": "Roll axis angle controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller D gain",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller derivative frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller error frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller feed forward",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller I gain",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller I gain maximum",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller PD sum maximum",
+  "count": 2
+ },
+ {
+  "en": "Roll axis rate controller target frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Roll Derivative FeedForward Gain",
+  "count": 2
+ },
+ {
+  "en": "Roll Error notch filter index",
+  "count": 2
+ },
+ {
+  "en": "Roll slew rate limit",
+  "count": 2
+ },
+ {
+  "en": "Roll Target notch filter index",
+  "count": 2
+ },
+ {
+  "en": "RPM scaling",
+  "count": 2
+ },
+ {
+  "en": "RTL Altitude",
+  "count": 2
+ },
+ {
+  "en": "RTL Final Altitude",
+  "count": 2
+ },
+ {
+  "en": "RTL minimum climb",
+  "count": 2
+ },
+ {
+  "en": "RTL speed",
+  "count": 2
+ },
+ {
+  "en": "RunCam boot delay before allowing updates",
+  "count": 2
+ },
+ {
+  "en": "RunCam button delay before allowing further button presses",
+  "count": 2
+ },
+ {
+  "en": "RunCam control option",
+  "count": 2
+ },
+ {
+  "en": "RunCam device type",
+  "count": 2
+ },
+ {
+  "en": "RunCam features available",
+  "count": 2
+ },
+ {
+  "en": "RunCam mode delay before allowing further button presses",
+  "count": 2
+ },
+ {
+  "en": "SAVE_X",
+  "count": 2
+ },
+ {
+  "en": "SAVE_Y",
+  "count": 2
+ },
+ {
+  "en": "Servo OFF PWM value",
+  "count": 2
+ },
+ {
+  "en": "Specific Gravity (For water depth measurement)",
+  "count": 2
+ },
+ {
+  "en": "Swashplate Phase Angle Compensation",
+  "count": 2
+ },
+ {
+  "en": "Telemetry startup delay",
+  "count": 2
+ },
+ {
+  "en": "Temperature calibration enable",
+  "count": 2
+ },
+ {
+  "en": "Velocity (horizontal) D gain",
+  "count": 2
+ },
+ {
+  "en": "Velocity (vertical) controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Voltage Multiplier",
+  "count": 2
+ },
+ {
+  "en": "Waypoint Acceleration",
+  "count": 2
+ },
+ {
+  "en": "Waypoint Climb Speed Target",
+  "count": 2
+ },
+ {
+  "en": "Waypoint Descent Speed Target",
+  "count": 2
+ },
+ {
+  "en": "Waypoint Horizontal Speed Target",
+  "count": 2
+ },
+ {
+  "en": "Waypoint missions use rangefinder for terrain following",
+  "count": 2
+ },
+ {
+  "en": "Waypoint Radius",
+  "count": 2
+ },
+ {
+  "en": "Waypoint Vertical Acceleration",
+  "count": 2
+ },
+ {
+  "en": "Winch control position error P gain",
+  "count": 2
+ },
+ {
+  "en": "Winch deploy or retract rate maximum",
+  "count": 2
+ },
+ {
+  "en": "Wind velocity process noise (m/s^2)",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis angle controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller D gain",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller derivative frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller error frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller feed forward",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller I gain",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller I gain maximum",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller P gain",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller PD sum maximum",
+  "count": 2
+ },
+ {
+  "en": "Yaw axis rate controller target frequency in Hz",
+  "count": 2
+ },
+ {
+  "en": "Yaw Derivative FeedForward Gain",
+  "count": 2
+ },
+ {
+  "en": "Yaw Error notch filter index",
+  "count": 2
+ },
+ {
+  "en": "Yaw measurement gate size",
+  "count": 2
+ },
+ {
+  "en": "Yaw measurement noise (rad)",
+  "count": 2
+ },
+ {
+  "en": "Yaw slew rate limit",
+  "count": 2
+ },
+ {
+  "en": "Yaw Target notch filter index",
+  "count": 2
+ },
+ {
+  "en": "Yaw target slew rate",
+  "count": 2
+ },
+ {
+  "en": "1st GPS type",
+  "count": 1
+ },
+ {
+  "en": "2nd GPS type.Renamed in 4.6 to GPS2_TYPE",
+  "count": 1
+ },
+ {
+  "en": "Accel (vertical) Derivative FeedForward Gain",
+  "count": 1
+ },
+ {
+  "en": "Accel (vertical) Error notch filter index",
+  "count": 1
+ },
+ {
+  "en": "Accel (vertical) slew rate limit",
+  "count": 1
+ },
+ {
+  "en": "Accel (vertical) Target notch filter index",
+  "count": 1
+ },
+ {
+  "en": "Accel 1 bias",
+  "count": 1
+ },
+ {
+  "en": "Accel 1 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 1 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 2 bias",
+  "count": 1
+ },
+ {
+  "en": "Accel 2 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 2 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 3 bias",
+  "count": 1
+ },
+ {
+  "en": "Accel 3 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 3 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 4 bias",
+  "count": 1
+ },
+ {
+  "en": "Accel 4 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Accel 5 bias",
+  "count": 1
+ },
+ {
+  "en": "Accel 5 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Accel cal trim option",
+  "count": 1
+ },
+ {
+  "en": "Accel filter cutoff frequency",
+  "count": 1
+ },
+ {
+  "en": "ACCEL1 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL2 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL3 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL4 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL5 Failure",
+  "count": 1
+ },
+ {
+  "en": "Acceleration (vertical) controller derivative frequency in Hz",
+  "count": 1
+ },
+ {
+  "en": "Acceleration (vertical) controller error frequency in Hz",
+  "count": 1
+ },
+ {
+  "en": "Acceleration (vertical) controller feed forward",
+  "count": 1
+ },
+ {
+  "en": "Acceleration (vertical) controller filter",
+  "count": 1
+ },
+ {
+  "en": "Acceleration (vertical) controller PD sum maximum",
+  "count": 1
+ },
+ {
+  "en": "Acceleration (vertical) controller target frequency in Hz",
+  "count": 1
+ },
+ {
+  "en": "Acceleration limit for the horizontal kinematic input shaping",
+  "count": 1
+ },
+ {
+  "en": "Acceleration limit for the vertical kinematic input shaping",
+  "count": 1
+ },
+ {
+  "en": "Acceleration of shove x",
+  "count": 1
+ },
+ {
+  "en": "Acceleration of shove y",
+  "count": 1
+ },
+ {
+  "en": "Acceleration of shove z",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer bias limit",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer data to/from files",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer error threshold",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer Failure Mask",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer trim",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 ID",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 offsets of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 offsets of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 offsets of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 scaling of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 scaling of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer2 scaling of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 ID",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 offsets of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 offsets of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 offsets of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 scaling of X axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 scaling of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Accelerometer3 scaling of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Acceptance margin",
+  "count": 1
+ },
+ {
+  "en": "Acro Balance Pitch",
+  "count": 1
+ },
+ {
+  "en": "Acro Balance Roll",
+  "count": 1
+ },
+ {
+  "en": "ACRO External Gyro Gain",
+  "count": 1
+ },
+ {
+  "en": "Acro Mode Collective Expo",
+  "count": 1
+ },
+ {
+  "en": "Acro mode options",
+  "count": 1
+ },
+ {
+  "en": "Acro Roll and Pitch P gain",
+  "count": 1
+ },
+ {
+  "en": "Acro Roll and Pitch Rate",
+  "count": 1
+ },
+ {
+  "en": "Acro Roll/Pitch Expo",
+  "count": 1
+ },
+ {
+  "en": "Acro roll/pitch rate control input time constant",
+  "count": 1
+ },
+ {
+  "en": "Acro Thr Mid",
+  "count": 1
+ },
+ {
+  "en": "Acro Trainer",
+  "count": 1
+ },
+ {
+  "en": "Acro Yaw Expo",
+  "count": 1
+ },
+ {
+  "en": "Acro Yaw P gain",
+  "count": 1
+ },
+ {
+  "en": "Acro Yaw Rate",
+  "count": 1
+ },
+ {
+  "en": "Acro yaw rate control input time constant",
+  "count": 1
+ },
+ {
+  "en": "Address on the bus",
+  "count": 1
+ },
+ {
+  "en": "ADS-B avoidance minimum altitude",
+  "count": 1
+ },
+ {
+  "en": "ADS-B logging",
+  "count": 1
+ },
+ {
+  "en": "ADS-B Options",
+  "count": 1
+ },
+ {
+  "en": "ADSB altitude of another aircraft",
+  "count": 1
+ },
+ {
+  "en": "ADSB radius stddev of another aircraft",
+  "count": 1
+ },
+ {
+  "en": "ADSB transmit enable",
+  "count": 1
+ },
+ {
+  "en": "ADSB Type",
+  "count": 1
+ },
+ {
+  "en": "ADSB vehicle list altitude filter",
+  "count": 1
+ },
+ {
+  "en": "ADSB vehicle list radius filter",
+  "count": 1
+ },
+ {
+  "en": "ADSB vehicle list size",
+  "count": 1
+ },
+ {
+  "en": "AFS options",
+  "count": 1
+ },
+ {
+  "en": "AHRS GPS gain",
+  "count": 1
+ },
+ {
+  "en": "AHRS GPS Minimum satellites",
+  "count": 1
+ },
+ {
+  "en": "AHRS last origin altitude",
+  "count": 1
+ },
+ {
+  "en": "AHRS last origin latitude",
+  "count": 1
+ },
+ {
+  "en": "AHRS last origin longitude",
+  "count": 1
+ },
+ {
+  "en": "AHRS RP_P",
+  "count": 1
+ },
+ {
+  "en": "AHRS Trim Pitch",
+  "count": 1
+ },
+ {
+  "en": "AHRS Trim Roll",
+  "count": 1
+ },
+ {
+  "en": "AHRS Trim Yaw",
+  "count": 1
+ },
+ {
+  "en": "AHRS use GPS for DCM navigation and position-down",
+  "count": 1
+ },
+ {
+  "en": "AHRS Velocity Complementary Filter Beta Coefficient",
+  "count": 1
+ },
+ {
+  "en": "Aircraft length and width",
+  "count": 1
+ },
+ {
+  "en": "AIS radius stddev of vessels",
+  "count": 1
+ },
+ {
+  "en": "Allowed sources of RTC time",
+  "count": 1
+ },
+ {
+  "en": "Alternative HW config",
+  "count": 1
+ },
+ {
+  "en": "Altitude error maximum",
+  "count": 1
+ },
+ {
+  "en": "altitude target",
+  "count": 1
+ },
+ {
+  "en": "AMSL limit",
+  "count": 1
+ },
+ {
+  "en": "Angle Boost",
+  "count": 1
+ },
+ {
+  "en": "Angle Limit (to maintain altitude) Time Constant",
+  "count": 1
+ },
+ {
+  "en": "Angular acceleration limit for the heading kinematic input shaping",
+  "count": 1
+ },
+ {
+  "en": "Angular jerk limit for the heading kinematic input shaping",
+  "count": 1
+ },
+ {
+  "en": "Angular Velocity Max for Pitch",
+  "count": 1
+ },
+ {
+  "en": "Angular Velocity Max for Roll",
+  "count": 1
+ },
+ {
+  "en": "Angular Velocity Max for Yaw",
+  "count": 1
+ },
+ {
+  "en": "Arm Checks to Peform (bitmask)",
+  "count": 1
+ },
+ {
+  "en": "Arm Checks to Skip (bitmask)",
+  "count": 1
+ },
+ {
+  "en": "arm length",
+  "count": 1
+ },
+ {
+  "en": "Arm screen",
+  "count": 1
+ },
+ {
+  "en": "Arming options",
+  "count": 1
+ },
+ {
+  "en": "Arming voltage minimum on the first battery",
+  "count": 1
+ },
+ {
+  "en": "Arming voltage minimum on the second battery",
+  "count": 1
+ },
+ {
+  "en": "Arming with Rudder enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Attenuation",
+  "count": 1
+ },
+ {
+  "en": "Attitude control input time constant",
+  "count": 1
+ },
+ {
+  "en": "Auto Declination",
+  "count": 1
+ },
+ {
+  "en": "Auto mode options",
+  "count": 1
+ },
+ {
+  "en": "Auto sprayer in ZigZag",
+  "count": 1
+ },
+ {
+  "en": "Auto-bind level",
+  "count": 1
+ },
+ {
+  "en": "Auto-bind time",
+  "count": 1
+ },
+ {
+  "en": "Automatic GPS configuration",
+  "count": 1
+ },
+ {
+  "en": "Automatic servo trim",
+  "count": 1
+ },
+ {
+  "en": "Automatic Switchover Setting",
+  "count": 1
+ },
+ {
+  "en": "Automatically check orientation",
+  "count": 1
+ },
+ {
+  "en": "Autopilot board voltage requirement",
+  "count": 1
+ },
+ {
+  "en": "Autotune aggressiveness",
+  "count": 1
+ },
+ {
+  "en": "Autotune axis bitmask",
+  "count": 1
+ },
+ {
+  "en": "AutoTune Gain Margin Backoff",
+  "count": 1
+ },
+ {
+  "en": "AutoTune maximum allowable angular acceleration",
+  "count": 1
+ },
+ {
+  "en": "Autotune maximum allowable angular rate",
+  "count": 1
+ },
+ {
+  "en": "AutoTune maximum response gain",
+  "count": 1
+ },
+ {
+  "en": "AutoTune maximum sweep frequency",
+  "count": 1
+ },
+ {
+  "en": "AutoTune minimum D",
+  "count": 1
+ },
+ {
+  "en": "AutoTune minimum sweep frequency",
+  "count": 1
+ },
+ {
+  "en": "AutoTune Sequence Bitmask",
+  "count": 1
+ },
+ {
+  "en": "AutoTune velocity xy P gain",
+  "count": 1
+ },
+ {
+  "en": "Auxiliary pin config",
+  "count": 1
+ },
+ {
+  "en": "Avg Cell Resting Volt warn level",
+  "count": 1
+ },
+ {
+  "en": "AVGCELLV warn level",
+  "count": 1
+ },
+ {
+  "en": "Avoidance behaviour",
+  "count": 1
+ },
+ {
+  "en": "Avoidance control enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Avoidance deadzone between stopping and backing away from obstacle",
+  "count": 1
+ },
+ {
+  "en": "Avoidance distance margin in GPS modes",
+  "count": 1
+ },
+ {
+  "en": "Avoidance distance maximum in non-GPS flight modes",
+  "count": 1
+ },
+ {
+  "en": "Avoidance maximum acceleration",
+  "count": 1
+ },
+ {
+  "en": "Avoidance maximum horizontal backup speed",
+  "count": 1
+ },
+ {
+  "en": "Avoidance maximum vertical backup speed",
+  "count": 1
+ },
+ {
+  "en": "Avoidance minimum altitude",
+  "count": 1
+ },
+ {
+  "en": "Ballistic coefficient for X axis drag",
+  "count": 1
+ },
+ {
+  "en": "Ballistic coefficient for Y axis drag",
+  "count": 1
+ },
+ {
+  "en": "balloon burst height",
+  "count": 1
+ },
+ {
+  "en": "balloon climb rate",
+  "count": 1
+ },
+ {
+  "en": "Bandwidth",
+  "count": 1
+ },
+ {
+  "en": "Baro count",
+  "count": 1
+ },
+ {
+  "en": "Baro height ground effect dead zone",
+  "count": 1
+ },
+ {
+  "en": "Baro ID",
+  "count": 1
+ },
+ {
+  "en": "Baro ID2",
+  "count": 1
+ },
+ {
+  "en": "Baro ID3",
+  "count": 1
+ },
+ {
+  "en": "Baro temperature factor",
+  "count": 1
+ },
+ {
+  "en": "Baro temperature offset",
+  "count": 1
+ },
+ {
+  "en": "Barometer exponent",
+  "count": 1
+ },
+ {
+  "en": "Barometer options",
+  "count": 1
+ },
+ {
+  "en": "BAT_VOLT warn level",
+  "count": 1
+ },
+ {
+  "en": "Batch Logging Options Mask",
+  "count": 1
+ },
+ {
+  "en": "battery capacity",
+  "count": 1
+ },
+ {
+  "en": "Battery cell count",
+  "count": 1
+ },
+ {
+  "en": "Battery compensation index",
+  "count": 1
+ },
+ {
+  "en": "Battery Failsafe Enable",
+  "count": 1
+ },
+ {
+  "en": "battery full voltage",
+  "count": 1
+ },
+ {
+  "en": "battery resistance",
+  "count": 1
+ },
+ {
+  "en": "Beacon based position estimation device type",
+  "count": 1
+ },
+ {
+  "en": "Beacon origin's altitude above sealevel in meters",
+  "count": 1
+ },
+ {
+  "en": "Beacon origin's latitude",
+  "count": 1
+ },
+ {
+  "en": "Beacon origin's longitude",
+  "count": 1
+ },
+ {
+  "en": "Beacon systems rotation from north in degrees",
+  "count": 1
+ },
+ {
+  "en": "BendyRuler's bearing change resistance threshold angle",
+  "count": 1
+ },
+ {
+  "en": "Bitmask controlling sidelip angle fusion",
+  "count": 1
+ },
+ {
+  "en": "Blending time constant",
+  "count": 1
+ },
+ {
+  "en": "BLHeli bitmask of 3D channels",
+  "count": 1
+ },
+ {
+  "en": "BLHeli bitmask of bi-directional dshot channels",
+  "count": 1
+ },
+ {
+  "en": "BLHeli bitmask of reversed channels",
+  "count": 1
+ },
+ {
+  "en": "BLHeli Channel Bitmask",
+  "count": 1
+ },
+ {
+  "en": "BLHeli debug level",
+  "count": 1
+ },
+ {
+  "en": "BLHeli internal interface test",
+  "count": 1
+ },
+ {
+  "en": "BLHeli Motor Poles",
+  "count": 1
+ },
+ {
+  "en": "BLHeli output type override",
+  "count": 1
+ },
+ {
+  "en": "BLHeli pass-thru auto-enable for multicopter motors",
+  "count": 1
+ },
+ {
+  "en": "BLHeli protocol timeout",
+  "count": 1
+ },
+ {
+  "en": "BLHeli telemetry rate",
+  "count": 1
+ },
+ {
+  "en": "bluff body drag coefficient",
+  "count": 1
+ },
+ {
+  "en": "Board Heater I gain",
+  "count": 1
+ },
+ {
+  "en": "Board Heater IMAX",
+  "count": 1
+ },
+ {
+  "en": "Board Heater P gain",
+  "count": 1
+ },
+ {
+  "en": "Board heater temp lower margin",
+  "count": 1
+ },
+ {
+  "en": "Board heater temperature target",
+  "count": 1
+ },
+ {
+  "en": "Board mounting trim",
+  "count": 1
+ },
+ {
+  "en": "Board options",
+  "count": 1
+ },
+ {
+  "en": "Board Orientation",
+  "count": 1
+ },
+ {
+  "en": "Board orientation pitch offset",
+  "count": 1
+ },
+ {
+  "en": "Board orientation roll offset",
+  "count": 1
+ },
+ {
+  "en": "Board orientation yaw offset",
+  "count": 1
+ },
+ {
+  "en": "Board type",
+  "count": 1
+ },
+ {
+  "en": "Body Frame XY Acceleration Limit",
+  "count": 1
+ },
+ {
+  "en": "Body-fixed accelerometer",
+  "count": 1
+ },
+ {
+  "en": "Boot Count",
+  "count": 1
+ },
+ {
+  "en": "Boot delay",
+  "count": 1
+ },
+ {
+  "en": "Boot-up Servo Test Cycles",
+  "count": 1
+ },
+ {
+  "en": "Buoyancy",
+  "count": 1
+ },
+ {
+  "en": "Button delay",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 1 Options",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 1 RC Channel function",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 2 Options",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 2 RC Channel function",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 3 Options",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 3 RC Channel function",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 4 Options",
+  "count": 1
+ },
+ {
+  "en": "Button Pin 4 RC Channel function",
+  "count": 1
+ },
+ {
+  "en": "Buzzer Driver Types",
+  "count": 1
+ },
+ {
+  "en": "Buzzer enable",
+  "count": 1
+ },
+ {
+  "en": "Buzzer enable/disable",
+  "count": 1
+ },
+ {
+  "en": "buzzer pin",
+  "count": 1
+ },
+ {
+  "en": "Buzzer pin",
+  "count": 1
+ },
+ {
+  "en": "Buzzer volume",
+  "count": 1
+ },
+ {
+  "en": "Buzzer-on pin logic level",
+  "count": 1
+ },
+ {
+  "en": "Calibration temperature for 1st accelerometer",
+  "count": 1
+ },
+ {
+  "en": "Calibration temperature for 1st gyroscope",
+  "count": 1
+ },
+ {
+  "en": "Calibration temperature for 2nd accelerometer",
+  "count": 1
+ },
+ {
+  "en": "Calibration temperature for 2nd gyroscope",
+  "count": 1
+ },
+ {
+  "en": "Calibration temperature for 3rd accelerometer",
+  "count": 1
+ },
+ {
+  "en": "Calibration temperature for 3rd gyroscope",
+  "count": 1
+ },
+ {
+  "en": "Camera Orientation",
+  "count": 1
+ },
+ {
+  "en": "Camera X position offset",
+  "count": 1
+ },
+ {
+  "en": "Camera Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Camera Z position offset",
+  "count": 1
+ },
+ {
+  "en": "Capture and calculate true CPU load using idle threads",
+  "count": 1
+ },
+ {
+  "en": "center of lift",
+  "count": 1
+ },
+ {
+  "en": "Channel 10 option",
+  "count": 1
+ },
+ {
+  "en": "Channel 11 option",
+  "count": 1
+ },
+ {
+  "en": "Channel 12 option",
+  "count": 1
+ },
+ {
+  "en": "Channel 7 option",
+  "count": 1
+ },
+ {
+  "en": "Channel 8 option",
+  "count": 1
+ },
+ {
+  "en": "Channel 9 option",
+  "count": 1
+ },
+ {
+  "en": "Channel Bitmask",
+  "count": 1
+ },
+ {
+  "en": "Chassis deployment feedback pin",
+  "count": 1
+ },
+ {
+  "en": "Chassis deployment feedback pin polarity",
+  "count": 1
+ },
+ {
+  "en": "Choose primary compass",
+  "count": 1
+ },
+ {
+  "en": "Circle options",
+  "count": 1
+ },
+ {
+  "en": "Circle rate",
+  "count": 1
+ },
+ {
+  "en": "Circular Fence Radius",
+  "count": 1
+ },
+ {
+  "en": "CLI Enable",
+  "count": 1
+ },
+ {
+  "en": "Collective Blade Pitch Angle Maximum",
+  "count": 1
+ },
+ {
+  "en": "Collective Blade Pitch Angle Minimum",
+  "count": 1
+ },
+ {
+  "en": "Collective Blade Pitch at Zero Thrust",
+  "count": 1
+ },
+ {
+  "en": "Collective Blade Pitch Minimum when Landed",
+  "count": 1
+ },
+ {
+  "en": "Collective Control Direction",
+  "count": 1
+ },
+ {
+  "en": "Collective Direction",
+  "count": 1
+ },
+ {
+  "en": "Collective Hover Value",
+  "count": 1
+ },
+ {
+  "en": "Collective Pitch Mid-Point",
+  "count": 1
+ },
+ {
+  "en": "Collective Pitch Mid-Point for rear swashplate",
+  "count": 1
+ },
+ {
+  "en": "Collision Avoidance Behavior",
+  "count": 1
+ },
+ {
+  "en": "Collision Avoidance Behavior - Warn",
+  "count": 1
+ },
+ {
+  "en": "Comms Waypoint",
+  "count": 1
+ },
+ {
+  "en": "Compass calibration fitness",
+  "count": 1
+ },
+ {
+  "en": "Compass declination",
+  "count": 1
+ },
+ {
+  "en": "Compass device id",
+  "count": 1
+ },
+ {
+  "en": "Compass device id with 1st order priority",
+  "count": 1
+ },
+ {
+  "en": "Compass device id with 2nd order priority",
+  "count": 1
+ },
+ {
+  "en": "Compass device id with 3rd order priority",
+  "count": 1
+ },
+ {
+  "en": "Compass enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Compass is attached via an external cable",
+  "count": 1
+ },
+ {
+  "en": "Compass magnetic field strength error threshold vs earth magnetic model",
+  "count": 1
+ },
+ {
+  "en": "Compass maximum offset",
+  "count": 1
+ },
+ {
+  "en": "Compass offsets in milligauss on the X axis",
+  "count": 1
+ },
+ {
+  "en": "Compass offsets in milligauss on the Y axis",
+  "count": 1
+ },
+ {
+  "en": "Compass offsets in milligauss on the Z axis",
+  "count": 1
+ },
+ {
+  "en": "Compass options",
+  "count": 1
+ },
+ {
+  "en": "Compass orientation",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor1 X",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor1 Y",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor1 Z",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor2 X",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor2 Y",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor2 Z",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor3 X",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor3 Y",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor3 Z",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor4 X",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor4 Y",
+  "count": 1
+ },
+ {
+  "en": "Compass per-motor4 Z",
+  "count": 1
+ },
+ {
+  "en": "Compass soft-iron diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Compass soft-iron diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Compass soft-iron diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Compass soft-iron off-diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Compass soft-iron off-diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Compass soft-iron off-diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Compass1 scale factor",
+  "count": 1
+ },
+ {
+  "en": "Compass2 device id",
+  "count": 1
+ },
+ {
+  "en": "Compass2 is attached via an external cable",
+  "count": 1
+ },
+ {
+  "en": "Compass2 offsets in milligauss on the X axis",
+  "count": 1
+ },
+ {
+  "en": "Compass2 offsets in milligauss on the Y axis",
+  "count": 1
+ },
+ {
+  "en": "Compass2 offsets in milligauss on the Z axis",
+  "count": 1
+ },
+ {
+  "en": "Compass2 orientation",
+  "count": 1
+ },
+ {
+  "en": "Compass2 scale factor",
+  "count": 1
+ },
+ {
+  "en": "Compass2 soft-iron diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Compass2 soft-iron diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Compass2 soft-iron diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Compass2 soft-iron off-diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Compass2 soft-iron off-diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Compass2 soft-iron off-diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Compass2 used for yaw",
+  "count": 1
+ },
+ {
+  "en": "Compass3 device id",
+  "count": 1
+ },
+ {
+  "en": "Compass3 is attached via an external cable",
+  "count": 1
+ },
+ {
+  "en": "Compass3 offsets in milligauss on the X axis",
+  "count": 1
+ },
+ {
+  "en": "Compass3 offsets in milligauss on the Y axis",
+  "count": 1
+ },
+ {
+  "en": "Compass3 offsets in milligauss on the Z axis",
+  "count": 1
+ },
+ {
+  "en": "Compass3 orientation",
+  "count": 1
+ },
+ {
+  "en": "Compass3 scale factor",
+  "count": 1
+ },
+ {
+  "en": "Compass3 soft-iron diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Compass3 soft-iron diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Compass3 soft-iron diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Compass3 soft-iron off-diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Compass3 soft-iron off-diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Compass3 soft-iron off-diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Compass3 used for yaw",
+  "count": 1
+ },
+ {
+  "en": "Compass4 device id",
+  "count": 1
+ },
+ {
+  "en": "Compass5 device id",
+  "count": 1
+ },
+ {
+  "en": "Compass6 device id",
+  "count": 1
+ },
+ {
+  "en": "Compass7 device id",
+  "count": 1
+ },
+ {
+  "en": "Compass8 device id",
+  "count": 1
+ },
+ {
+  "en": "Console protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Control port",
+  "count": 1
+ },
+ {
+  "en": "Cooldown Time",
+  "count": 1
+ },
+ {
+  "en": "Crash check enable",
+  "count": 1
+ },
+ {
+  "en": "Critical Rotor Speed",
+  "count": 1
+ },
+ {
+  "en": "Critical sink speed rate in m/s to trigger emergency parachute",
+  "count": 1
+ },
+ {
+  "en": "Custom control type",
+  "count": 1
+ },
+ {
+  "en": "Custom Controller bitmask",
+  "count": 1
+ },
+ {
+  "en": "Custom orientation pitch offset",
+  "count": 1
+ },
+ {
+  "en": "Custom orientation roll offset",
+  "count": 1
+ },
+ {
+  "en": "Custom orientation yaw offset",
+  "count": 1
+ },
+ {
+  "en": "DataFlash Backend Storage type",
+  "count": 1
+ },
+ {
+  "en": "DDFP Tail Rotor Battery compensation index",
+  "count": 1
+ },
+ {
+  "en": "DDFP Tail Rotor Motor Spin maximum",
+  "count": 1
+ },
+ {
+  "en": "DDFP Tail Rotor Motor Spin minimum",
+  "count": 1
+ },
+ {
+  "en": "DDFP Tail Rotor Thrust Curve Expo",
+  "count": 1
+ },
+ {
+  "en": "DDVP Tail ESC speed",
+  "count": 1
+ },
+ {
+  "en": "DeadReckon Failsafe Action",
+  "count": 1
+ },
+ {
+  "en": "DeadReckon Failsafe Timeout",
+  "count": 1
+ },
+ {
+  "en": "debug level",
+  "count": 1
+ },
+ {
+  "en": "Deck Size",
+  "count": 1
+ },
+ {
+  "en": "Default relay state",
+  "count": 1
+ },
+ {
+  "en": "Destination for GPS_INJECT_DATA MAVLink packets",
+  "count": 1
+ },
+ {
+  "en": "Development options",
+  "count": 1
+ },
+ {
+  "en": "Differential Collective Pitch Trim",
+  "count": 1
+ },
+ {
+  "en": "Differential-Collective-Pitch Scaler",
+  "count": 1
+ },
+ {
+  "en": "Differential-Collective-Pitch Yaw Mixing",
+  "count": 1
+ },
+ {
+  "en": "Direction simulated wind is coming from",
+  "count": 1
+ },
+ {
+  "en": "Disable CrashDump Arming check",
+  "count": 1
+ },
+ {
+  "en": "disable receive CRC",
+  "count": 1
+ },
+ {
+  "en": "Disarm delay",
+  "count": 1
+ },
+ {
+  "en": "Disarm screen",
+  "count": 1
+ },
+ {
+  "en": "Display Units",
+  "count": 1
+ },
+ {
+  "en": "Distance (in cm) from the fourth range finder to the ground",
+  "count": 1
+ },
+ {
+  "en": "Distance (in cm) from the range finder to the ground",
+  "count": 1
+ },
+ {
+  "en": "Distance (in cm) from the second range finder to the ground",
+  "count": 1
+ },
+ {
+  "en": "Distance (in cm) from the third range finder to the ground",
+  "count": 1
+ },
+ {
+  "en": "Distance Fail XY",
+  "count": 1
+ },
+ {
+  "en": "Distance Fail Z",
+  "count": 1
+ },
+ {
+  "en": "Distance Warn XY",
+  "count": 1
+ },
+ {
+  "en": "Distance Warn Z",
+  "count": 1
+ },
+ {
+  "en": "Distance-trigging in AUTO mode only",
+  "count": 1
+ },
+ {
+  "en": "drag in forward direction",
+  "count": 1
+ },
+ {
+  "en": "drag in sidewards direction",
+  "count": 1
+ },
+ {
+  "en": "drag in upward direction",
+  "count": 1
+ },
+ {
+  "en": "driver options",
+  "count": 1
+ },
+ {
+  "en": "Dual Mode",
+  "count": 1
+ },
+ {
+  "en": "Duration that shutter is held open",
+  "count": 1
+ },
+ {
+  "en": "EKF Failsafe Action",
+  "count": 1
+ },
+ {
+  "en": "EKF Failsafe filter cutoff",
+  "count": 1
+ },
+ {
+  "en": "EKF failsafe variance threshold",
+  "count": 1
+ },
+ {
+  "en": "EKF Source Options",
+  "count": 1
+ },
+ {
+  "en": "EKF3 Lane Relative Error Sensitivity Threshold",
+  "count": 1
+ },
+ {
+  "en": "EKF3 Sensor Affinity Options",
+  "count": 1
+ },
+ {
+  "en": "Emitter type",
+  "count": 1
+ },
+ {
+  "en": "Enable ADSB",
+  "count": 1
+ },
+ {
+  "en": "Enable Advanced Failsafe",
+  "count": 1
+ },
+ {
+  "en": "Enable autorotation handling in RSC",
+  "count": 1
+ },
+ {
+  "en": "Enable Avoidance using ADSB",
+  "count": 1
+ },
+ {
+  "en": "Enable button reporting",
+  "count": 1
+ },
+ {
+  "en": "Enable Compass",
+  "count": 1
+ },
+ {
+  "en": "Enable dual loss terminate due to failure of both GCS and GPS simultaneously",
+  "count": 1
+ },
+ {
+  "en": "Enable EKF2",
+  "count": 1
+ },
+ {
+  "en": "Enable EKF3",
+  "count": 1
+ },
+ {
+  "en": "Enable geofence Advanced Failsafe",
+  "count": 1
+ },
+ {
+  "en": "Enable landing gear",
+  "count": 1
+ },
+ {
+  "en": "Enable logging of information needed for Replay",
+  "count": 1
+ },
+ {
+  "en": "Enable logging while disarmed",
+  "count": 1
+ },
+ {
+  "en": "Enable outputs 17 to 31",
+  "count": 1
+ },
+ {
+  "en": "Enable RC Advanced Failsafe",
+  "count": 1
+ },
+ {
+  "en": "Enable RC Termination only in manual control modes",
+  "count": 1
+ },
+ {
+  "en": "Enable settings for RSC Setpoint",
+  "count": 1
+ },
+ {
+  "en": "Enable telemetry",
+  "count": 1
+ },
+ {
+  "en": "Enable the fast Rate thread",
+  "count": 1
+ },
+ {
+  "en": "Enable use of CAN buses",
+  "count": 1
+ },
+ {
+  "en": "Enable use of safety arming switch",
+  "count": 1
+ },
+ {
+  "en": "Enable use of UAVCAN devices",
+  "count": 1
+ },
+ {
+  "en": "Engine Fail Mask",
+  "count": 1
+ },
+ {
+  "en": "Engine failure thrust scaler",
+  "count": 1
+ },
+ {
+  "en": "Entry Phase Collective Filter",
+  "count": 1
+ },
+ {
+  "en": "EPM UAVCAN Hardpoint ID",
+  "count": 1
+ },
+ {
+  "en": "Error margin for GPS based AMSL limit",
+  "count": 1
+ },
+ {
+  "en": "ESC Calibration",
+  "count": 1
+ },
+ {
+  "en": "ESC RPM when armed",
+  "count": 1
+ },
+ {
+  "en": "ESC Update Speed",
+  "count": 1
+ },
+ {
+  "en": "Explicitly set error code",
+  "count": 1
+ },
+ {
+  "en": "Explicitly set state",
+  "count": 1
+ },
+ {
+  "en": "External barometers to probe",
+  "count": 1
+ },
+ {
+  "en": "External Gyro Gain",
+  "count": 1
+ },
+ {
+  "en": "External Motor Governor Setpoint",
+  "count": 1
+ },
+ {
+  "en": "Extra delay per main loop",
+  "count": 1
+ },
+ {
+  "en": "Failsafe battery milliAmpHours",
+  "count": 1
+ },
+ {
+  "en": "Failsafe battery voltage",
+  "count": 1
+ },
+ {
+  "en": "Failsafe options bitmask",
+  "count": 1
+ },
+ {
+  "en": "Failsafe screen",
+  "count": 1
+ },
+ {
+  "en": "Fast rate thread divisor",
+  "count": 1
+ },
+ {
+  "en": "Fast sampling mask",
+  "count": 1
+ },
+ {
+  "en": "Fence Action",
+  "count": 1
+ },
+ {
+  "en": "Fence enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Fence Margin",
+  "count": 1
+ },
+ {
+  "en": "Fence Maximum Altitude",
+  "count": 1
+ },
+ {
+  "en": "Fence Minimum Altitude",
+  "count": 1
+ },
+ {
+  "en": "Fence polygon point total",
+  "count": 1
+ },
+ {
+  "en": "Fence Type",
+  "count": 1
+ },
+ {
+  "en": "FETtec OneWire ESC simulator enable/disable",
+  "count": 1
+ },
+ {
+  "en": "field elevation",
+  "count": 1
+ },
+ {
+  "en": "Fifth Gyro bias",
+  "count": 1
+ },
+ {
+  "en": "First button Pin",
+  "count": 1
+ },
+ {
+  "en": "First Gyro bias",
+  "count": 1
+ },
+ {
+  "en": "First Relay Pin",
+  "count": 1
+ },
+ {
+  "en": "Flight Mode 1",
+  "count": 1
+ },
+ {
+  "en": "Flight Mode 2",
+  "count": 1
+ },
+ {
+  "en": "Flight Mode 3",
+  "count": 1
+ },
+ {
+  "en": "Flight Mode 4",
+  "count": 1
+ },
+ {
+  "en": "Flight Mode 5",
+  "count": 1
+ },
+ {
+  "en": "Flight Mode 6",
+  "count": 1
+ },
+ {
+  "en": "Flight mode options",
+  "count": 1
+ },
+ {
+  "en": "FlightAxis IMU synthetic sample rate",
+  "count": 1
+ },
+ {
+  "en": "FlightAxis options",
+  "count": 1
+ },
+ {
+  "en": "Flightmode channel",
+  "count": 1
+ },
+ {
+  "en": "Flip Mode Rotational Rate",
+  "count": 1
+ },
+ {
+  "en": "Flow sensor yaw alignment",
+  "count": 1
+ },
+ {
+  "en": "FlowHold Braking rate",
+  "count": 1
+ },
+ {
+  "en": "FlowHold Filter Frequency",
+  "count": 1
+ },
+ {
+  "en": "FlowHold filter on input to control",
+  "count": 1
+ },
+ {
+  "en": "FlowHold Flow quality minimum",
+  "count": 1
+ },
+ {
+  "en": "FlowHold Flow Rate Max",
+  "count": 1
+ },
+ {
+  "en": "FlowHold I gain",
+  "count": 1
+ },
+ {
+  "en": "FlowHold Integrator Max",
+  "count": 1
+ },
+ {
+  "en": "FlowHold P gain",
+  "count": 1
+ },
+ {
+  "en": "Flybar Mode Selector",
+  "count": 1
+ },
+ {
+  "en": "Follow altitude type",
+  "count": 1
+ },
+ {
+  "en": "Follow distance maximum",
+  "count": 1
+ },
+ {
+  "en": "Follow enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Follow offset type",
+  "count": 1
+ },
+ {
+  "en": "Follow offsets in meters down",
+  "count": 1
+ },
+ {
+  "en": "Follow offsets in meters east/right",
+  "count": 1
+ },
+ {
+  "en": "Follow offsets in meters north/forward",
+  "count": 1
+ },
+ {
+  "en": "Follow options",
+  "count": 1
+ },
+ {
+  "en": "Follow position error P gain",
+  "count": 1
+ },
+ {
+  "en": "Follow target's mavlink system id",
+  "count": 1
+ },
+ {
+  "en": "Follow timeout",
+  "count": 1
+ },
+ {
+  "en": "Follow yaw behaviour",
+  "count": 1
+ },
+ {
+  "en": "Force Terminate",
+  "count": 1
+ },
+ {
+  "en": "Forward channel",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller D Gain",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller Error Filter",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller Feed Forward Gain",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller I Gain",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller I Gain Maximum",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller input filter for D term",
+  "count": 1
+ },
+ {
+  "en": "Forward Speed Controller P Gain",
+  "count": 1
+ },
+ {
+  "en": "Fourth button Pin",
+  "count": 1
+ },
+ {
+  "en": "Fourth Gyro bias",
+  "count": 1
+ },
+ {
+  "en": "Fourth Relay Pin",
+  "count": 1
+ },
+ {
+  "en": "Frame Class",
+  "count": 1
+ },
+ {
+  "en": "Frame Type (+, X, V, etc)",
+  "count": 1
+ },
+ {
+  "en": "free lift rate",
+  "count": 1
+ },
+ {
+  "en": "Full Wind Altitude",
+  "count": 1
+ },
+ {
+  "en": "GCS failsafe timeout",
+  "count": 1
+ },
+ {
+  "en": "GCS PID tuning mask",
+  "count": 1
+ },
+ {
+  "en": "GCS sysid enforcement",
+  "count": 1
+ },
+ {
+  "en": "GCS timeout",
+  "count": 1
+ },
+ {
+  "en": "Generate floating point exceptions",
+  "count": 1
+ },
+ {
+  "en": "Glide Phase Collective Filter",
+  "count": 1
+ },
+ {
+  "en": "GNSS system configuration.",
+  "count": 1
+ },
+ {
+  "en": "Governor Droop Compensator",
+  "count": 1
+ },
+ {
+  "en": "Governor Feedforward",
+  "count": 1
+ },
+ {
+  "en": "Governor Operational Range",
+  "count": 1
+ },
+ {
+  "en": "Governor Torque Compensator",
+  "count": 1
+ },
+ {
+  "en": "Governor Torque Limiter",
+  "count": 1
+ },
+ {
+  "en": "GPIO emulation",
+  "count": 1
+ },
+ {
+  "en": "GPS 2 delay in milliseconds",
+  "count": 1
+ },
+ {
+  "en": "GPS 2 update rate in milliseconds",
+  "count": 1
+ },
+ {
+  "en": "GPS antenna lateral offset",
+  "count": 1
+ },
+ {
+  "en": "GPS antenna longitudinal offset",
+  "count": 1
+ },
+ {
+  "en": "GPS Hdop Good",
+  "count": 1
+ },
+ {
+  "en": "GPS Log Number",
+  "count": 1
+ },
+ {
+  "en": "GPS measurement delay (msec)",
+  "count": 1
+ },
+ {
+  "en": "GPS Node ID 1",
+  "count": 1
+ },
+ {
+  "en": "GPS Node ID 2",
+  "count": 1
+ },
+ {
+  "en": "GPS vertical accuracy threshold",
+  "count": 1
+ },
+ {
+  "en": "Gripper close direction",
+  "count": 1
+ },
+ {
+  "en": "Gripper emp pin",
+  "count": 1
+ },
+ {
+  "en": "Gripper Enable/Disable",
+  "count": 1
+ },
+ {
+  "en": "Gripper Regrab interval",
+  "count": 1
+ },
+ {
+  "en": "Gripper servo pin",
+  "count": 1
+ },
+ {
+  "en": "Gripper Type",
+  "count": 1
+ },
+ {
+  "en": "Ground behavior",
+  "count": 1
+ },
+ {
+  "en": "Ground Effect Compensation Enable/Disable",
+  "count": 1
+ },
+ {
+  "en": "Ground Station Failsafe Enable",
+  "count": 1
+ },
+ {
+  "en": "ground station system ID, maximum",
+  "count": 1
+ },
+ {
+  "en": "Guided mode options",
+  "count": 1
+ },
+ {
+  "en": "Guided mode timeout",
+  "count": 1
+ },
+ {
+  "en": "Gyro 1 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 1 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 2 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 2 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 3 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 3 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 4 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 4 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 5 motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro 5 scaling factor",
+  "count": 1
+ },
+ {
+  "en": "Gyro Calibration scheme",
+  "count": 1
+ },
+ {
+  "en": "Gyro data to/from files",
+  "count": 1
+ },
+ {
+  "en": "Gyro drift speed",
+  "count": 1
+ },
+ {
+  "en": "Gyro drift time",
+  "count": 1
+ },
+ {
+  "en": "Gyro Failure Mask",
+  "count": 1
+ },
+ {
+  "en": "Gyro filter cutoff frequency",
+  "count": 1
+ },
+ {
+  "en": "Gyro rate for IMUs with Fast Sampling enabled",
+  "count": 1
+ },
+ {
+  "en": "Gyro2 ID",
+  "count": 1
+ },
+ {
+  "en": "Gyro2 offsets of X axis",
+  "count": 1
+ },
+ {
+  "en": "Gyro2 offsets of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Gyro2 offsets of Z axis",
+  "count": 1
+ },
+ {
+  "en": "Gyro3 ID",
+  "count": 1
+ },
+ {
+  "en": "Gyro3 offsets of X axis",
+  "count": 1
+ },
+ {
+  "en": "Gyro3 offsets of Y axis",
+  "count": 1
+ },
+ {
+  "en": "Gyro3 offsets of Z axis",
+  "count": 1
+ },
+ {
+  "en": "H3 Generic Enable",
+  "count": 1
+ },
+ {
+  "en": "H3 Generic Phase Angle Comp",
+  "count": 1
+ },
+ {
+  "en": "H3 Generic Servo 1 Position",
+  "count": 1
+ },
+ {
+  "en": "H3 Generic Servo 2 Position",
+  "count": 1
+ },
+ {
+  "en": "H3 Generic Servo 3 Position",
+  "count": 1
+ },
+ {
+  "en": "Heartbeat Pin",
+  "count": 1
+ },
+ {
+  "en": "Height override of sensor above ground",
+  "count": 1
+ },
+ {
+  "en": "Heli_Options",
+  "count": 1
+ },
+ {
+  "en": "helium mass",
+  "count": 1
+ },
+ {
+  "en": "Hover Roll Trim",
+  "count": 1
+ },
+ {
+  "en": "hover throttle",
+  "count": 1
+ },
+ {
+  "en": "ICAO_ID of special vehicle",
+  "count": 1
+ },
+ {
+  "en": "ICAO_ID vehicle identification number",
+  "count": 1
+ },
+ {
+  "en": "ID on the bus",
+  "count": 1
+ },
+ {
+  "en": "Idle throttle percentage during autorotation",
+  "count": 1
+ },
+ {
+  "en": "Idle time",
+  "count": 1
+ },
+ {
+  "en": "IMU count",
+  "count": 1
+ },
+ {
+  "en": "IMU enable mask",
+  "count": 1
+ },
+ {
+  "en": "IMU fixed temperature",
+  "count": 1
+ },
+ {
+  "en": "IMU Offsets",
+  "count": 1
+ },
+ {
+  "en": "IMU orientation",
+  "count": 1
+ },
+ {
+  "en": "IMU Product ID",
+  "count": 1
+ },
+ {
+  "en": "IMU temperature end",
+  "count": 1
+ },
+ {
+  "en": "IMU temperature start",
+  "count": 1
+ },
+ {
+  "en": "IMU temperature time constant",
+  "count": 1
+ },
+ {
+  "en": "Initial Altitude Offset",
+  "count": 1
+ },
+ {
+  "en": "Initial flight mode",
+  "count": 1
+ },
+ {
+  "en": "Initial Latitude Offset",
+  "count": 1
+ },
+ {
+  "en": "Initial Longitude Offset",
+  "count": 1
+ },
+ {
+  "en": "Input Pin A",
+  "count": 1
+ },
+ {
+  "en": "Input Pin B",
+  "count": 1
+ },
+ {
+  "en": "Input pin number",
+  "count": 1
+ },
+ {
+  "en": "IntelligentEnergy 2.4kWh FuelCell sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "JSON master instance",
+  "count": 1
+ },
+ {
+  "en": "Kalman Filter Accelerometer Noise",
+  "count": 1
+ },
+ {
+  "en": "Land offset forward",
+  "count": 1
+ },
+ {
+  "en": "Land offset right",
+  "count": 1
+ },
+ {
+  "en": "Land repositioning",
+  "count": 1
+ },
+ {
+  "en": "Landed pitch gain multiplier",
+  "count": 1
+ },
+ {
+  "en": "Landed roll gain multiplier",
+  "count": 1
+ },
+ {
+  "en": "Landed yaw gain multiplier",
+  "count": 1
+ },
+ {
+  "en": "Landing Collective Minimum",
+  "count": 1
+ },
+ {
+  "en": "Landing gear auto retract/deploy options",
+  "count": 1
+ },
+ {
+  "en": "Landing gear deployment altitude",
+  "count": 1
+ },
+ {
+  "en": "Landing gear retract altitude",
+  "count": 1
+ },
+ {
+  "en": "Landing Gear Servo Deployed PWM Value",
+  "count": 1
+ },
+ {
+  "en": "Landing Gear Servo Retracted PWM Value",
+  "count": 1
+ },
+ {
+  "en": "Landing Gear Startup position",
+  "count": 1
+ },
+ {
+  "en": "Landing override",
+  "count": 1
+ },
+ {
+  "en": "Lateral channel",
+  "count": 1
+ },
+ {
+  "en": "Learn compass offsets automatically",
+  "count": 1
+ },
+ {
+  "en": "LED Brightness",
+  "count": 1
+ },
+ {
+  "en": "LED Driver Types",
+  "count": 1
+ },
+ {
+  "en": "LED layout",
+  "count": 1
+ },
+ {
+  "en": "Linear Wind Curve Coeff",
+  "count": 1
+ },
+ {
+  "en": "Linearize Swash 2 Servos",
+  "count": 1
+ },
+ {
+  "en": "Linearize Swash Servos",
+  "count": 1
+ },
+ {
+  "en": "Load DShot FW on IO",
+  "count": 1
+ },
+ {
+  "en": "Load test filter",
+  "count": 1
+ },
+ {
+  "en": "Load test multiplier",
+  "count": 1
+ },
+ {
+  "en": "Load test type",
+  "count": 1
+ },
+ {
+  "en": "Log bitmask",
+  "count": 1
+ },
+ {
+  "en": "logging count",
+  "count": 1
+ },
+ {
+  "en": "logging interval",
+  "count": 1
+ },
+ {
+  "en": "Logging Level",
+  "count": 1
+ },
+ {
+  "en": "Loglevel",
+  "count": 1
+ },
+ {
+  "en": "Loiter brake start delay (in seconds)",
+  "count": 1
+ },
+ {
+  "en": "Loiter maximum acceleration",
+  "count": 1
+ },
+ {
+  "en": "Loiter maximum jerk",
+  "count": 1
+ },
+ {
+  "en": "Loiter minimum acceleration",
+  "count": 1
+ },
+ {
+  "en": "Loiter mode options",
+  "count": 1
+ },
+ {
+  "en": "Loiter pilot angle max",
+  "count": 1
+ },
+ {
+  "en": "Loop rate",
+  "count": 1
+ },
+ {
+  "en": "Loop time jitter",
+  "count": 1
+ },
+ {
+  "en": "Low voltage type",
+  "count": 1
+ },
+ {
+  "en": "Mag measurement delay",
+  "count": 1
+ },
+ {
+  "en": "Mag motor noise factor",
+  "count": 1
+ },
+ {
+  "en": "MAG1 Device ID",
+  "count": 1
+ },
+ {
+  "en": "MAG1 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG1 Orientation",
+  "count": 1
+ },
+ {
+  "en": "MAG1 Scaling factor",
+  "count": 1
+ },
+ {
+  "en": "MAG2 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG2 Orientation",
+  "count": 1
+ },
+ {
+  "en": "MAG2 Scaling factor",
+  "count": 1
+ },
+ {
+  "en": "MAG3 Device ID",
+  "count": 1
+ },
+ {
+  "en": "MAG3 Failure",
+  "count": 1
+ },
+ {
+  "en": "MAG3 Orientation",
+  "count": 1
+ },
+ {
+  "en": "MAG3 Scaling factor",
+  "count": 1
+ },
+ {
+  "en": "MAG5 Device ID",
+  "count": 1
+ },
+ {
+  "en": "MAG6 Device ID",
+  "count": 1
+ },
+ {
+  "en": "MAG7 Device ID",
+  "count": 1
+ },
+ {
+  "en": "MAG8 Device ID",
+  "count": 1
+ },
+ {
+  "en": "Magnetic anomaly height",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer offset applied to SITL",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron off-diagonal X component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron off-diagonal Y component",
+  "count": 1
+ },
+ {
+  "en": "Magnetometer soft-iron off-diagonal Z component",
+  "count": 1
+ },
+ {
+  "en": "Main Rotor RPM Sensor",
+  "count": 1
+ },
+ {
+  "en": "Manual Pin",
+  "count": 1
+ },
+ {
+  "en": "Manual Servo Mode",
+  "count": 1
+ },
+ {
+  "en": "Mask of CAN servos/ESCs",
+  "count": 1
+ },
+ {
+  "en": "mass",
+  "count": 1
+ },
+ {
+  "en": "Matrix Yaw Min",
+  "count": 1
+ },
+ {
+  "en": "MAVLink Options",
+  "count": 1
+ },
+ {
+  "en": "Max allowed range",
+  "count": 1
+ },
+ {
+  "en": "Max learned temperature",
+  "count": 1
+ },
+ {
+  "en": "Max motor vibration frequency",
+  "count": 1
+ },
+ {
+  "en": "Max thrust multiplier",
+  "count": 1
+ },
+ {
+  "en": "Max voltage for output limiting",
+  "count": 1
+ },
+ {
+  "en": "Maximum Collective Pitch",
+  "count": 1
+ },
+ {
+  "en": "Maximum Cyclic Pitch Angle",
+  "count": 1
+ },
+ {
+  "en": "Maximum DataFlash File Backend buffer size (in kilobytes)",
+  "count": 1
+ },
+ {
+  "en": "Maximum DataFlash MAVLink Backend buffer size",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of comms loss events",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of GPS loss events",
+  "count": 1
+ },
+ {
+  "en": "Maximum number of obstacles to track",
+  "count": 1
+ },
+ {
+  "en": "Maximum pan angle",
+  "count": 1
+ },
+ {
+  "en": "Maximum photo roll angle.",
+  "count": 1
+ },
+ {
+  "en": "maximum PWM",
+  "count": 1
+ },
+ {
+  "en": "Maximum roll angle",
+  "count": 1
+ },
+ {
+  "en": "Maximum RPM",
+  "count": 1
+ },
+ {
+  "en": "Maximum tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Maximum wind",
+  "count": 1
+ },
+ {
+  "en": "Message display duration in seconds",
+  "count": 1
+ },
+ {
+  "en": "microSD slowdown",
+  "count": 1
+ },
+ {
+  "en": "Min learned temperature",
+  "count": 1
+ },
+ {
+  "en": "Min thrust multiplier",
+  "count": 1
+ },
+ {
+  "en": "Min voltage for output limiting",
+  "count": 1
+ },
+ {
+  "en": "Minimum Collective Pitch",
+  "count": 1
+ },
+ {
+  "en": "Minimum elevation",
+  "count": 1
+ },
+ {
+  "en": "Minimum Lock Type Accepted for DGPS",
+  "count": 1
+ },
+ {
+  "en": "Minimum pan angle",
+  "count": 1
+ },
+ {
+  "en": "minimum PWM",
+  "count": 1
+ },
+ {
+  "en": "Minimum Quality",
+  "count": 1
+ },
+ {
+  "en": "Minimum roll angle",
+  "count": 1
+ },
+ {
+  "en": "Minimum RPM",
+  "count": 1
+ },
+ {
+  "en": "Minimum throttle INS noise",
+  "count": 1
+ },
+ {
+  "en": "Minimum tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Minimum time between photos",
+  "count": 1
+ },
+ {
+  "en": "Mission options bitmask",
+  "count": 1
+ },
+ {
+  "en": "Mission Restart when entering Auto mode",
+  "count": 1
+ },
+ {
+  "en": "model diagonal size",
+  "count": 1
+ },
+ {
+  "en": "model mass",
+  "count": 1
+ },
+ {
+  "en": "moment of inertia in pitch",
+  "count": 1
+ },
+ {
+  "en": "moment of inertia in roll",
+  "count": 1
+ },
+ {
+  "en": "moment of inertia in yaw",
+  "count": 1
+ },
+ {
+  "en": "Momentum coefficient for propeller drag",
+  "count": 1
+ },
+ {
+  "en": "momentum drag coefficient",
+  "count": 1
+ },
+ {
+  "en": "motor angle",
+  "count": 1
+ },
+ {
+  "en": "Motor boost scale",
+  "count": 1
+ },
+ {
+  "en": "Motor Current Max",
+  "count": 1
+ },
+ {
+  "en": "Motor Current Max Time Constant",
+  "count": 1
+ },
+ {
+  "en": "Motor harmonics",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation for body frame X axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation for body frame Y axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation for body frame Z axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass2 for body frame X axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass2 for body frame Y axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass2 for body frame Z axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass3 for body frame X axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass3 for body frame Y axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation to compass3 for body frame Z axis",
+  "count": 1
+ },
+ {
+  "en": "Motor interference compensation type",
+  "count": 1
+ },
+ {
+  "en": "Motor magnetic interference",
+  "count": 1
+ },
+ {
+  "en": "Motor mask",
+  "count": 1
+ },
+ {
+  "en": "Motor options",
+  "count": 1
+ },
+ {
+  "en": "Motor PWM output disabled when disarmed",
+  "count": 1
+ },
+ {
+  "en": "motor slew rate",
+  "count": 1
+ },
+ {
+  "en": "Motor Spin armed",
+  "count": 1
+ },
+ {
+  "en": "motor spin maximum",
+  "count": 1
+ },
+ {
+  "en": "Motor Spin maximum",
+  "count": 1
+ },
+ {
+  "en": "motor spin minimum",
+  "count": 1
+ },
+ {
+  "en": "Motor Spin minimum",
+  "count": 1
+ },
+ {
+  "en": "motor thrust",
+  "count": 1
+ },
+ {
+  "en": "mount joystick speed",
+  "count": 1
+ },
+ {
+  "en": "Mount pan/yaw angle when in neutral position",
+  "count": 1
+ },
+ {
+  "en": "Mount tilt/pitch angle when in neutral position",
+  "count": 1
+ },
+ {
+  "en": "Mount tilt/pitch angle when in retracted position",
+  "count": 1
+ },
+ {
+  "en": "Mount yaw/pan angle when in retracted position",
+  "count": 1
+ },
+ {
+  "en": "Mount2's maximum pan angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's maximum roll angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's maximum tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's minimum pan angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's minimum roll angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's minimum tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Mount2's pan (yaw) RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Mount2's roll RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Mount2's tilt (pitch) RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Multi GPS Blending Mask",
+  "count": 1
+ },
+ {
+  "en": "Navigation filter setting",
+  "count": 1
+ },
+ {
+  "en": "NED anomaly vector at ground level",
+  "count": 1
+ },
+ {
+  "en": "Neutral PWM",
+  "count": 1
+ },
+ {
+  "en": "Nr. electrical poles",
+  "count": 1
+ },
+ {
+  "en": "NSAT warn level",
+  "count": 1
+ },
+ {
+  "en": "Number of ADSB aircrafts",
+  "count": 1
+ },
+ {
+  "en": "Number of AIS vessels",
+  "count": 1
+ },
+ {
+  "en": "OADatabase beam width",
+  "count": 1
+ },
+ {
+  "en": "OADatabase Distance Maximum",
+  "count": 1
+ },
+ {
+  "en": "OADatabase item timeout",
+  "count": 1
+ },
+ {
+  "en": "OADatabase maximum number of points",
+  "count": 1
+ },
+ {
+  "en": "OADatabase Minimum  radius",
+  "count": 1
+ },
+ {
+  "en": "OADatabase minimum altitude above home before storing obstacles",
+  "count": 1
+ },
+ {
+  "en": "OADatabase output level",
+  "count": 1
+ },
+ {
+  "en": "OADatabase queue maximum number of points",
+  "count": 1
+ },
+ {
+  "en": "Object Avoidance look ahead distance maximum",
+  "count": 1
+ },
+ {
+  "en": "Object Avoidance Path Planning algorithm to use",
+  "count": 1
+ },
+ {
+  "en": "Object Avoidance wide margin distance",
+  "count": 1
+ },
+ {
+  "en": "Observation noise for drag acceleration",
+  "count": 1
+ },
+ {
+  "en": "Obstacle Avoidance margin ratio for BendyRuler to change bearing significantly",
+  "count": 1
+ },
+ {
+  "en": "Odometry enable",
+  "count": 1
+ },
+ {
+  "en": "On ground not moving test scale factor",
+  "count": 1
+ },
+ {
+  "en": "Opflow Delay",
+  "count": 1
+ },
+ {
+  "en": "Opflow Enable",
+  "count": 1
+ },
+ {
+  "en": "Opflow noise",
+  "count": 1
+ },
+ {
+  "en": "Opflow Pos",
+  "count": 1
+ },
+ {
+  "en": "Opflow Rate",
+  "count": 1
+ },
+ {
+  "en": "Optical flow enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Optical flow options",
+  "count": 1
+ },
+ {
+  "en": "Optical flow rate maximum",
+  "count": 1
+ },
+ {
+  "en": "Optical flow sensor type",
+  "count": 1
+ },
+ {
+  "en": "Optional AHRS behaviour",
+  "count": 1
+ },
+ {
+  "en": "Options for safety button behavior",
+  "count": 1
+ },
+ {
+  "en": "Options for temperature calibration",
+  "count": 1
+ },
+ {
+  "en": "Options while recovering from Object Avoidance",
+  "count": 1
+ },
+ {
+  "en": "OreoLED Theme",
+  "count": 1
+ },
+ {
+  "en": "Original Position (Altitude)",
+  "count": 1
+ },
+ {
+  "en": "Original Position (Heading)",
+  "count": 1
+ },
+ {
+  "en": "Original Position (Latitude)",
+  "count": 1
+ },
+ {
+  "en": "Original Position (Longitude)",
+  "count": 1
+ },
+ {
+  "en": "OSD Font",
+  "count": 1
+ },
+ {
+  "en": "OSD horizontal offset",
+  "count": 1
+ },
+ {
+  "en": "OSD Options",
+  "count": 1
+ },
+ {
+  "en": "OSD type",
+  "count": 1
+ },
+ {
+  "en": "OSD type 2",
+  "count": 1
+ },
+ {
+  "en": "OSD vertical offset",
+  "count": 1
+ },
+ {
+  "en": "Output PWM type",
+  "count": 1
+ },
+ {
+  "en": "Output slew time for decreasing throttle",
+  "count": 1
+ },
+ {
+  "en": "Output slew time for increasing throttle",
+  "count": 1
+ },
+ {
+  "en": "Outputs which ignore the safety switch state",
+  "count": 1
+ },
+ {
+  "en": "P gain for head speed controller",
+  "count": 1
+ },
+ {
+  "en": "Packet rate channel",
+  "count": 1
+ },
+ {
+  "en": "pan (yaw) RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Parachute min altitude in meters above home",
+  "count": 1
+ },
+ {
+  "en": "Parachute options",
+  "count": 1
+ },
+ {
+  "en": "Parachute pin",
+  "count": 1
+ },
+ {
+  "en": "Parachute release delay",
+  "count": 1
+ },
+ {
+  "en": "Parachute release enabled or disabled",
+  "count": 1
+ },
+ {
+  "en": "Parachute release mechanism type (relay or servo)",
+  "count": 1
+ },
+ {
+  "en": "Parachute Servo ON PWM value",
+  "count": 1
+ },
+ {
+  "en": "Parachute Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Path Size",
+  "count": 1
+ },
+ {
+  "en": "Payload Place climb delay",
+  "count": 1
+ },
+ {
+  "en": "Payload Place decent speed",
+  "count": 1
+ },
+ {
+  "en": "Payload Place maximum range finder altitude",
+  "count": 1
+ },
+ {
+  "en": "Payload Place thrust ratio threshold",
+  "count": 1
+ },
+ {
+  "en": "per-motor compass correction enable",
+  "count": 1
+ },
+ {
+  "en": "per-motor exponential correction",
+  "count": 1
+ },
+ {
+  "en": "Pilot controlled yaw expo",
+  "count": 1
+ },
+ {
+  "en": "Pilot controlled yaw rate",
+  "count": 1
+ },
+ {
+  "en": "Pilot maximum vertical speed",
+  "count": 1
+ },
+ {
+  "en": "Pilot yaw rate control input time constant",
+  "count": 1
+ },
+ {
+  "en": "Pin RichenPower is connectred to",
+  "count": 1
+ },
+ {
+  "en": "Piro Comp Enable",
+  "count": 1
+ },
+ {
+  "en": "Pitch axis rate controller I-term leak minimum",
+  "count": 1
+ },
+ {
+  "en": "Pitch axis rate controller input frequency in Hz",
+  "count": 1
+ },
+ {
+  "en": "Pitch channel",
+  "count": 1
+ },
+ {
+  "en": "Pitch stabilization lead time",
+  "count": 1
+ },
+ {
+  "en": "Position (horizontal) controller P gain",
+  "count": 1
+ },
+ {
+  "en": "Position Control Angle Max",
+  "count": 1
+ },
+ {
+  "en": "Position Horizontal Source (Primary)",
+  "count": 1
+ },
+ {
+  "en": "Position Horizontal Source (Secondary)",
+  "count": 1
+ },
+ {
+  "en": "Position Horizontal Source (Tertiary)",
+  "count": 1
+ },
+ {
+  "en": "Position Vertical Source",
+  "count": 1
+ },
+ {
+  "en": "Position Vertical Source (Secondary)",
+  "count": 1
+ },
+ {
+  "en": "Position Vertical Source (Tertiary)",
+  "count": 1
+ },
+ {
+  "en": "Power off FETtec ESC mask",
+  "count": 1
+ },
+ {
+  "en": "Precision Land enabled/disabled",
+  "count": 1
+ },
+ {
+  "en": "Precision Land Estimator Type",
+  "count": 1
+ },
+ {
+  "en": "Precision Land Type",
+  "count": 1
+ },
+ {
+  "en": "Precision Landing Extra Options",
+  "count": 1
+ },
+ {
+  "en": "Precision Landing maximum distance to target before descending",
+  "count": 1
+ },
+ {
+  "en": "Precision Landing sensor lag",
+  "count": 1
+ },
+ {
+  "en": "Precland device alt range",
+  "count": 1
+ },
+ {
+  "en": "Precland device center's height SITL origin",
+  "count": 1
+ },
+ {
+  "en": "Precland device center's latitude",
+  "count": 1
+ },
+ {
+  "en": "Precland device center's longitude",
+  "count": 1
+ },
+ {
+  "en": "Precland device lateral range",
+  "count": 1
+ },
+ {
+  "en": "Precland device orientation",
+  "count": 1
+ },
+ {
+  "en": "Precland device radiance type",
+  "count": 1
+ },
+ {
+  "en": "Precland device systems rotation from north",
+  "count": 1
+ },
+ {
+  "en": "Precland device update rate",
+  "count": 1
+ },
+ {
+  "en": "PrecLand maximum alt for retry",
+  "count": 1
+ },
+ {
+  "en": "PrecLand Maximum number of retires for a failed landing",
+  "count": 1
+ },
+ {
+  "en": "PrecLand minimum alt for retry",
+  "count": 1
+ },
+ {
+  "en": "PrecLand retry behaviour",
+  "count": 1
+ },
+ {
+  "en": "PrecLand retry timeout",
+  "count": 1
+ },
+ {
+  "en": "PrecLand strictness",
+  "count": 1
+ },
+ {
+  "en": "Preland device Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Primary core number",
+  "count": 1
+ },
+ {
+  "en": "Primary GPS",
+  "count": 1
+ },
+ {
+  "en": "protocol",
+  "count": 1
+ },
+ {
+  "en": "Proximity filter cutoff frequency",
+  "count": 1
+ },
+ {
+  "en": "Proximity lowest altitude.",
+  "count": 1
+ },
+ {
+  "en": "Proximity raw distances log",
+  "count": 1
+ },
+ {
+  "en": "Proximity sensor ignore angle 5",
+  "count": 1
+ },
+ {
+  "en": "Proximity sensor ignore angle 6",
+  "count": 1
+ },
+ {
+  "en": "Proximity sensor ignore width 5",
+  "count": 1
+ },
+ {
+  "en": "Proximity sensor ignore width 6",
+  "count": 1
+ },
+ {
+  "en": "Proximity sensor land detection",
+  "count": 1
+ },
+ {
+  "en": "Pump speed",
+  "count": 1
+ },
+ {
+  "en": "Pump speed minimum",
+  "count": 1
+ },
+ {
+  "en": "Put radio into FCC test mode",
+  "count": 1
+ },
+ {
+  "en": "PWM output maximum",
+  "count": 1
+ },
+ {
+  "en": "PWM output minimum",
+  "count": 1
+ },
+ {
+  "en": "PWM re-enable delay after arming when disarmed pwm was disabled",
+  "count": 1
+ },
+ {
+  "en": "QNH pressure",
+  "count": 1
+ },
+ {
+  "en": "Rally Include Home",
+  "count": 1
+ },
+ {
+  "en": "Rally Limit",
+  "count": 1
+ },
+ {
+  "en": "Rally Total",
+  "count": 1
+ },
+ {
+  "en": "Range of travel",
+  "count": 1
+ },
+ {
+  "en": "Rangefinder filter",
+  "count": 1
+ },
+ {
+  "en": "Rangefinder gain",
+  "count": 1
+ },
+ {
+  "en": "Rangefinder settle time",
+  "count": 1
+ },
+ {
+  "en": "Rate Feedforward Enable",
+  "count": 1
+ },
+ {
+  "en": "Rate gyro scale factor stability (1/s)",
+  "count": 1
+ },
+ {
+  "en": "Raw data logging",
+  "count": 1
+ },
+ {
+  "en": "Raw logging options",
+  "count": 1
+ },
+ {
+  "en": "RC channel count",
+  "count": 1
+ },
+ {
+  "en": "RC Failsafe timeout",
+  "count": 1
+ },
+ {
+  "en": "RC failure time",
+  "count": 1
+ },
+ {
+  "en": "RC Feel Roll/Pitch",
+  "count": 1
+ },
+ {
+  "en": "RC link quality warn level (in %)",
+  "count": 1
+ },
+ {
+  "en": "RC link SNR warn level (in %)",
+  "count": 1
+ },
+ {
+  "en": "RC options",
+  "count": 1
+ },
+ {
+  "en": "RC Out channels to be transmitted as ESC over CAN bus",
+  "count": 1
+ },
+ {
+  "en": "RC Out channels to be transmitted as servo over CAN bus",
+  "count": 1
+ },
+ {
+  "en": "RC override timeout",
+  "count": 1
+ },
+ {
+  "en": "RC protocols enabled",
+  "count": 1
+ },
+ {
+  "en": "Receiver RSSI channel number",
+  "count": 1
+ },
+ {
+  "en": "Receiver RSSI PWM high value",
+  "count": 1
+ },
+ {
+  "en": "Receiver RSSI sensing pin",
+  "count": 1
+ },
+ {
+  "en": "Recovery behaviour after a fail event",
+  "count": 1
+ },
+ {
+  "en": "reference altitude",
+  "count": 1
+ },
+ {
+  "en": "reference angle",
+  "count": 1
+ },
+ {
+  "en": "reference current",
+  "count": 1
+ },
+ {
+  "en": "reference speed",
+  "count": 1
+ },
+ {
+  "en": "reference voltage",
+  "count": 1
+ },
+ {
+  "en": "Relay ON value",
+  "count": 1
+ },
+ {
+  "en": "Report send time",
+  "count": 1
+ },
+ {
+  "en": "Require Arming Motors",
+  "count": 1
+ },
+ {
+  "en": "Require vehicle location",
+  "count": 1
+ },
+ {
+  "en": "Required mission items",
+  "count": 1
+ },
+ {
+  "en": "Reset time",
+  "count": 1
+ },
+ {
+  "en": "RESTVOLT warn level",
+  "count": 1
+ },
+ {
+  "en": "RF capabilities",
+  "count": 1
+ },
+ {
+  "en": "RichenPower Generator sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Robotis servo position max",
+  "count": 1
+ },
+ {
+  "en": "Robotis servo position min",
+  "count": 1
+ },
+ {
+  "en": "Roll axis rate controller I-term leak minimum",
+  "count": 1
+ },
+ {
+  "en": "Roll axis rate controller input frequency in Hz",
+  "count": 1
+ },
+ {
+  "en": "Roll channel",
+  "count": 1
+ },
+ {
+  "en": "roll RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Roll stabilization lead time",
+  "count": 1
+ },
+ {
+  "en": "rotation rate",
+  "count": 1
+ },
+ {
+  "en": "rotor disc area",
+  "count": 1
+ },
+ {
+  "en": "Rotor RPM Setting",
+  "count": 1
+ },
+ {
+  "en": "Rotor Runup Time",
+  "count": 1
+ },
+ {
+  "en": "Rotor Speed Control Mode",
+  "count": 1
+ },
+ {
+  "en": "RPM type",
+  "count": 1
+ },
+ {
+  "en": "RPM2 input pin number",
+  "count": 1
+ },
+ {
+  "en": "RSC PWM output maxiumum",
+  "count": 1
+ },
+ {
+  "en": "RSC PWM output miniumum",
+  "count": 1
+ },
+ {
+  "en": "RSC PWM reversal",
+  "count": 1
+ },
+ {
+  "en": "RSSI pin's highest voltage",
+  "count": 1
+ },
+ {
+  "en": "RSSI pin's lowest voltage",
+  "count": 1
+ },
+ {
+  "en": "RSSI PWM low value",
+  "count": 1
+ },
+ {
+  "en": "RSSI signal strength",
+  "count": 1
+ },
+ {
+  "en": "RSSI Type",
+  "count": 1
+ },
+ {
+  "en": "RSSI value channel for telemetry data on transmitter",
+  "count": 1
+ },
+ {
+  "en": "RSSI warn level (in %)",
+  "count": 1
+ },
+ {
+  "en": "RTL cone slope",
+  "count": 1
+ },
+ {
+  "en": "RTL loiter time",
+  "count": 1
+ },
+ {
+  "en": "RTL mode altitude type",
+  "count": 1
+ },
+ {
+  "en": "RTL mode options",
+  "count": 1
+ },
+ {
+  "en": "Sailboat simulation sail type",
+  "count": 1
+ },
+ {
+  "en": "sample count per batch",
+  "count": 1
+ },
+ {
+  "en": "Save GPS configuration",
+  "count": 1
+ },
+ {
+  "en": "Save MAG devids on startup",
+  "count": 1
+ },
+ {
+  "en": "SBAS Mode",
+  "count": 1
+ },
+ {
+  "en": "SBUS default output rate",
+  "count": 1
+ },
+ {
+  "en": "SBUS output rate",
+  "count": 1
+ },
+ {
+  "en": "Scaler for yaw mixing",
+  "count": 1
+ },
+ {
+  "en": "Scheduler debug level",
+  "count": 1
+ },
+ {
+  "en": "Scheduling main loop rate",
+  "count": 1
+ },
+ {
+  "en": "Scheduling options",
+  "count": 1
+ },
+ {
+  "en": "Screen switch method",
+  "count": 1
+ },
+ {
+  "en": "Screen switch transmitter channel",
+  "count": 1
+ },
+ {
+  "en": "SDCard Fence size",
+  "count": 1
+ },
+ {
+  "en": "SDCard Mission size",
+  "count": 1
+ },
+ {
+  "en": "Second button Pin",
+  "count": 1
+ },
+ {
+  "en": "Second Encoder Input Pin A",
+  "count": 1
+ },
+ {
+  "en": "Second Encoder Input Pin B",
+  "count": 1
+ },
+ {
+  "en": "Second Gyro bias",
+  "count": 1
+ },
+ {
+  "en": "Second Relay Pin",
+  "count": 1
+ },
+ {
+  "en": "Second RPM type",
+  "count": 1
+ },
+ {
+  "en": "Second WheelEncoder type",
+  "count": 1
+ },
+ {
+  "en": "Sensor Bitmask",
+  "count": 1
+ },
+ {
+  "en": "Sensor Bus",
+  "count": 1
+ },
+ {
+  "en": "Sensor yaw alignment",
+  "count": 1
+ },
+ {
+  "en": "Serial 1 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 2 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 3 (GPS) Baud Rate",
+  "count": 1
+ },
+ {
+  "en": "Serial 3 (GPS) protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Serial 3 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 4 Baud Rate",
+  "count": 1
+ },
+ {
+  "en": "Serial 4 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 5 Baud Rate",
+  "count": 1
+ },
+ {
+  "en": "Serial 5 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 6 Baud Rate",
+  "count": 1
+ },
+ {
+  "en": "Serial 6 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 7 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial 8 flow control",
+  "count": 1
+ },
+ {
+  "en": "Serial LED String Length",
+  "count": 1
+ },
+ {
+  "en": "Serial0 baud rate",
+  "count": 1
+ },
+ {
+  "en": "Serial4 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Serial5 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Serial6 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Servo 1 Position",
+  "count": 1
+ },
+ {
+  "en": "Servo 2 Position",
+  "count": 1
+ },
+ {
+  "en": "Servo 3 Position",
+  "count": 1
+ },
+ {
+  "en": "Servo 4 Position",
+  "count": 1
+ },
+ {
+  "en": "Servo 5 Position",
+  "count": 1
+ },
+ {
+  "en": "Servo 6 Position",
+  "count": 1
+ },
+ {
+  "en": "Servo channel output bitmask",
+  "count": 1
+ },
+ {
+  "en": "Servo channel reverse rotation bitmask",
+  "count": 1
+ },
+ {
+  "en": "Servo default output rate",
+  "count": 1
+ },
+ {
+  "en": "servo delay",
+  "count": 1
+ },
+ {
+  "en": "Servo DShot ESC type",
+  "count": 1
+ },
+ {
+  "en": "Servo DShot output rate",
+  "count": 1
+ },
+ {
+  "en": "servo filter",
+  "count": 1
+ },
+ {
+  "en": "Servo GPIO mask",
+  "count": 1
+ },
+ {
+  "en": "Servo ON PWM value",
+  "count": 1
+ },
+ {
+  "en": "Servo RC Failsafe Mask",
+  "count": 1
+ },
+ {
+  "en": "servo speed",
+  "count": 1
+ },
+ {
+  "en": "Servo voltage requirement",
+  "count": 1
+ },
+ {
+  "en": "Set PWM Out Voltage",
+  "count": 1
+ },
+ {
+  "en": "Set radio to factory test channel",
+  "count": 1
+ },
+ {
+  "en": "Set type of direct attached radio",
+  "count": 1
+ },
+ {
+  "en": "Sets default state of the safety switch",
+  "count": 1
+ },
+ {
+  "en": "Ship landing Enable",
+  "count": 1
+ },
+ {
+  "en": "Ship landing pad offset",
+  "count": 1
+ },
+ {
+  "en": "Ship Speed",
+  "count": 1
+ },
+ {
+  "en": "Sidebar horizontal offset",
+  "count": 1
+ },
+ {
+  "en": "Sidebar vertical extension",
+  "count": 1
+ },
+ {
+  "en": "Sideways direction in ZigZag auto",
+  "count": 1
+ },
+ {
+  "en": "Sideways distance in ZigZag auto",
+  "count": 1
+ },
+ {
+  "en": "Sim AHRS offset pitch",
+  "count": 1
+ },
+ {
+  "en": "Sim AHRS offset roll",
+  "count": 1
+ },
+ {
+  "en": "Sim AHRS offset yaw",
+  "count": 1
+ },
+ {
+  "en": "Sim Speedup",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT2_ACC1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT2_ACC2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT2_ACC3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT2_GYR1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT2_GYR2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT2_GYR3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT3_ACC1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT3_ACC2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT3_ACC3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT3_GYR1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT3_GYR2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT3_GYR3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT4_ACC1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT4_ACC2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT4_ACC3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT4_GYR1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT4_GYR2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT4_GYR3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT5_ACC1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT5_ACC2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT5_ACC3",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT5_GYR1",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT5_GYR2",
+  "count": 1
+ },
+ {
+  "en": "SIM_IMUT5_GYR3",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_DIA_X",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_DIA_Y",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_DIA_Z",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_ODI_X",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_ODI_Y",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_ODI_Z",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG2_OFS",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_DIA_X",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_DIA_Y",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_DIA_Z",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_ODI_X",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_ODI_Y",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_ODI_Z",
+  "count": 1
+ },
+ {
+  "en": "SIM_MAG3_OFS",
+  "count": 1
+ },
+ {
+  "en": "SIM_Precland extra options",
+  "count": 1
+ },
+ {
+  "en": "SIM_Precland follow ship",
+  "count": 1
+ },
+ {
+  "en": "SIM-on_hardware Output Enable Mask",
+  "count": 1
+ },
+ {
+  "en": "SIM-on_hardware Relay Enable Mask",
+  "count": 1
+ },
+ {
+  "en": "Simple mode bitmask",
+  "count": 1
+ },
+ {
+  "en": "Simulated ADSB Type mask",
+  "count": 1
+ },
+ {
+  "en": "Simulated battery capacity",
+  "count": 1
+ },
+ {
+  "en": "Simulated battery internal resistance",
+  "count": 1
+ },
+ {
+  "en": "Simulated battery resting voltage",
+  "count": 1
+ },
+ {
+  "en": "Simulated Clamp Channel",
+  "count": 1
+ },
+ {
+  "en": "Simulated ESC Telemetry",
+  "count": 1
+ },
+ {
+  "en": "Simulated OSD number of text columns",
+  "count": 1
+ },
+ {
+  "en": "Simulated OSD number of text rows",
+  "count": 1
+ },
+ {
+  "en": "Simulated RC signal failure",
+  "count": 1
+ },
+ {
+  "en": "Simulated Wind speed",
+  "count": 1
+ },
+ {
+  "en": "Simulated Wind variation",
+  "count": 1
+ },
+ {
+  "en": "Simulated wind vertical direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon failure",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon odometry quality",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position glitch Down",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position glitch East",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position glitch North",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position on vehicle in Down direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position on vehicle in Forward direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position on vehicle in Right direction",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon position standard deviation for gaussian noise",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon rate",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon type mask",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity glitch Down",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity glitch East",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity glitch North",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon velocity standard deviation for gaussian noise",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon yaw angle in earth frame",
+  "count": 1
+ },
+ {
+  "en": "SITL vicon yaw error",
+  "count": 1
+ },
+ {
+  "en": "SLCAN Route",
+  "count": 1
+ },
+ {
+  "en": "SLCAN Serial Port",
+  "count": 1
+ },
+ {
+  "en": "SLCAN Start Delay",
+  "count": 1
+ },
+ {
+  "en": "SLCAN Timeout",
+  "count": 1
+ },
+ {
+  "en": "Slew time of throttle during take-off",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload drag coefficient",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload line length",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload MAVLink system ID",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Slung Payload weight",
+  "count": 1
+ },
+ {
+  "en": "SmartRTL accuracy",
+  "count": 1
+ },
+ {
+  "en": "SmartRTL maximum number of points on path",
+  "count": 1
+ },
+ {
+  "en": "SmartRTL options",
+  "count": 1
+ },
+ {
+  "en": "Software Type",
+  "count": 1
+ },
+ {
+  "en": "Sonar conversion scale",
+  "count": 1
+ },
+ {
+  "en": "Sonar glitch probablility",
+  "count": 1
+ },
+ {
+  "en": "Sonar measurement offset.",
+  "count": 1
+ },
+ {
+  "en": "Sonar noise factor",
+  "count": 1
+ },
+ {
+  "en": "Sonar Offsets",
+  "count": 1
+ },
+ {
+  "en": "Sonar rotation",
+  "count": 1
+ },
+ {
+  "en": "Specifies colour source for the RGBLed",
+  "count": 1
+ },
+ {
+  "en": "Speed minimum",
+  "count": 1
+ },
+ {
+  "en": "Spinner rotation speed",
+  "count": 1
+ },
+ {
+  "en": "Spool down time",
+  "count": 1
+ },
+ {
+  "en": "Spool up time",
+  "count": 1
+ },
+ {
+  "en": "Sprayer enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Sprayer pump pin",
+  "count": 1
+ },
+ {
+  "en": "Sprayer Sim enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Sprayer spinner servo pin",
+  "count": 1
+ },
+ {
+  "en": "Squawk code",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective High",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective Low",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective Mid-High",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective Mid-Low",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 1",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 2",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 3",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 4",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount pan/yaw angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount's pitch/tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount's roll angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount2 pan/yaw angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mount2's pitch/tilt angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mount2's roll angle",
+  "count": 1
+ },
+ {
+  "en": "Start motors before throwing is detected",
+  "count": 1
+ },
+ {
+  "en": "Start temperature",
+  "count": 1
+ },
+ {
+  "en": "Stick auto trim limit",
+  "count": 1
+ },
+ {
+  "en": "Stick input mode",
+  "count": 1
+ },
+ {
+  "en": "Stillness threshold for detecting if we are moving",
+  "count": 1
+ },
+ {
+  "en": "Stop logging to current file on disarm",
+  "count": 1
+ },
+ {
+  "en": "Super Simple Mode",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking Filter Time Constant",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking Glitch threshold",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking glitched sample count",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking Mode",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Collective Direction",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Enable",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Phase Angle Comp",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Servo 1 Position",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Servo 2 Position",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Servo 3 Position",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Maximum Collective Pitch",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Minimum Collective Pitch",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Phase Angle Compensation",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Type",
+  "count": 1
+ },
+ {
+  "en": "Swash Type",
+  "count": 1
+ },
+ {
+  "en": "Swashplate 1 Phase Angle Compensation",
+  "count": 1
+ },
+ {
+  "en": "Swashplate 2 Phase Angle Compensation",
+  "count": 1
+ },
+ {
+  "en": "Swashplate Type",
+  "count": 1
+ },
+ {
+  "en": "Swift Binary Protocol Logging Mask",
+  "count": 1
+ },
+ {
+  "en": "System ID",
+  "count": 1
+ },
+ {
+  "en": "System identification axis",
+  "count": 1
+ },
+ {
+  "en": "System identification Chirp Magnitude",
+  "count": 1
+ },
+ {
+  "en": "System identification Fade in time",
+  "count": 1
+ },
+ {
+  "en": "System identification Fade out time",
+  "count": 1
+ },
+ {
+  "en": "System identification Start Frequency",
+  "count": 1
+ },
+ {
+  "en": "System identification Stop Frequency",
+  "count": 1
+ },
+ {
+  "en": "System identification Total Sweep length",
+  "count": 1
+ },
+ {
+  "en": "Tail Rotor Trim",
+  "count": 1
+ },
+ {
+  "en": "Tail RSC Throttle Ramp Time",
+  "count": 1
+ },
+ {
+  "en": "Tail Type",
+  "count": 1
+ },
+ {
+  "en": "Takeoff Check RPM maximum",
+  "count": 1
+ },
+ {
+  "en": "Takeoff Check RPM minimum",
+  "count": 1
+ },
+ {
+  "en": "Takeoff maximum throttle during take-off ramp up",
+  "count": 1
+ },
+ {
+  "en": "Takeoff override",
+  "count": 1
+ },
+ {
+  "en": "Takeoff trigger deadzone",
+  "count": 1
+ },
+ {
+  "en": "target climb rate",
+  "count": 1
+ },
+ {
+  "en": "Target Glide Body Frame Forward Speed",
+  "count": 1
+ },
+ {
+  "en": "Target Head Speed",
+  "count": 1
+ },
+ {
+  "en": "Target IMU temperature",
+  "count": 1
+ },
+ {
+  "en": "Telem1 Baud Rate",
+  "count": 1
+ },
+ {
+  "en": "Telem1 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Telemetry 2 Baud Rate",
+  "count": 1
+ },
+ {
+  "en": "Telemetry 2 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Telemetry bandwidth limitting",
+  "count": 1
+ },
+ {
+  "en": "Telemetry PPS channel",
+  "count": 1
+ },
+ {
+  "en": "Telemetry Transmit power",
+  "count": 1
+ },
+ {
+  "en": "Temperature Calibration barometer exponent",
+  "count": 1
+ },
+ {
+  "en": "Temperature calibration max learned temperature",
+  "count": 1
+ },
+ {
+  "en": "Temperature calibration min learned temperature",
+  "count": 1
+ },
+ {
+  "en": "Terminate action",
+  "count": 1
+ },
+ {
+  "en": "Terminate Pin",
+  "count": 1
+ },
+ {
+  "en": "Terrain cache size",
+  "count": 1
+ },
+ {
+  "en": "Terrain data enable",
+  "count": 1
+ },
+ {
+  "en": "Terrain Enable",
+  "count": 1
+ },
+ {
+  "en": "Terrain Following use control",
+  "count": 1
+ },
+ {
+  "en": "Terrain grid spacing",
+  "count": 1
+ },
+ {
+  "en": "Terrain options",
+  "count": 1
+ },
+ {
+  "en": "Terrain reference offset maximum",
+  "count": 1
+ },
+ {
+  "en": "Terrain warn level",
+  "count": 1
+ },
+ {
+  "en": "Tether Damping Constant",
+  "count": 1
+ },
+ {
+  "en": "Tether Maximum Line Length",
+  "count": 1
+ },
+ {
+  "en": "Tether Simulation Enable/Disable",
+  "count": 1
+ },
+ {
+  "en": "Tether Simulation MAVLink System ID",
+  "count": 1
+ },
+ {
+  "en": "Tether Spring Constant",
+  "count": 1
+ },
+ {
+  "en": "Tether Stuck Enable/Disable",
+  "count": 1
+ },
+ {
+  "en": "Tether Wire Density",
+  "count": 1
+ },
+ {
+  "en": "The delay for zigzag waypoint",
+  "count": 1
+ },
+ {
+  "en": "Thermal scenarios",
+  "count": 1
+ },
+ {
+  "en": "Third button Pin",
+  "count": 1
+ },
+ {
+  "en": "Third Gyro bias",
+  "count": 1
+ },
+ {
+  "en": "Third Relay Pin",
+  "count": 1
+ },
+ {
+  "en": "Throttle acceleration controller D gain",
+  "count": 1
+ },
+ {
+  "en": "Throttle acceleration controller I gain",
+  "count": 1
+ },
+ {
+  "en": "Throttle acceleration controller I gain maximum",
+  "count": 1
+ },
+ {
+  "en": "Throttle acceleration controller P gain",
+  "count": 1
+ },
+ {
+  "en": "Throttle acceleration filter",
+  "count": 1
+ },
+ {
+  "en": "Throttle channel",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 0% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 100% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 25% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 50% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 75% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle deadzone",
+  "count": 1
+ },
+ {
+  "en": "Throttle Failsafe Enable",
+  "count": 1
+ },
+ {
+  "en": "Throttle Failsafe Value",
+  "count": 1
+ },
+ {
+  "en": "Throttle filter cutoff",
+  "count": 1
+ },
+ {
+  "en": "Throttle Mix Manual",
+  "count": 1
+ },
+ {
+  "en": "Throttle Mix Maximum",
+  "count": 1
+ },
+ {
+  "en": "Throttle Mix Minimum",
+  "count": 1
+ },
+ {
+  "en": "Throttle Output at Idle",
+  "count": 1
+ },
+ {
+  "en": "Throttle Ramp Time",
+  "count": 1
+ },
+ {
+  "en": "Throttle Servo High Power Position",
+  "count": 1
+ },
+ {
+  "en": "Throttle Servo Low Power Position",
+  "count": 1
+ },
+ {
+  "en": "Throttle servo negative collective power position",
+  "count": 1
+ },
+ {
+  "en": "Throttle Slew Rate",
+  "count": 1
+ },
+ {
+  "en": "Throttle stick behavior",
+  "count": 1
+ },
+ {
+  "en": "Throttle-gain boost",
+  "count": 1
+ },
+ {
+  "en": "Throw mode maximum altitude",
+  "count": 1
+ },
+ {
+  "en": "Throw mode minimum altitude",
+  "count": 1
+ },
+ {
+  "en": "Throw mode target altitude to ascsend",
+  "count": 1
+ },
+ {
+  "en": "Throw mode target altitude to descend",
+  "count": 1
+ },
+ {
+  "en": "Throw mode's follow up mode",
+  "count": 1
+ },
+ {
+  "en": "Thrust compensation",
+  "count": 1
+ },
+ {
+  "en": "Thrust compensation filter cutoff",
+  "count": 1
+ },
+ {
+  "en": "Thrust Curve Expo",
+  "count": 1
+ },
+ {
+  "en": "thrust expo",
+  "count": 1
+ },
+ {
+  "en": "Thrust Hover Value",
+  "count": 1
+ },
+ {
+  "en": "Tide direction",
+  "count": 1
+ },
+ {
+  "en": "Tide speed",
+  "count": 1
+ },
+ {
+  "en": "tilt (pitch) RC input channel",
+  "count": 1
+ },
+ {
+  "en": "Time allowed for in-flight power re-engagement",
+  "count": 1
+ },
+ {
+  "en": "Time for in-flight power re-engagement when exiting autorotations",
+  "count": 1
+ },
+ {
+  "en": "Time Horizon Fail",
+  "count": 1
+ },
+ {
+  "en": "Time Horizon Warn",
+  "count": 1
+ },
+ {
+  "en": "Time length for shove",
+  "count": 1
+ },
+ {
+  "en": "Timezone offset from UTC",
+  "count": 1
+ },
+ {
+  "en": "Tmode action 1",
+  "count": 1
+ },
+ {
+  "en": "Tmode action 2",
+  "count": 1
+ },
+ {
+  "en": "Tmode action 3",
+  "count": 1
+ },
+ {
+  "en": "Tmode action 4",
+  "count": 1
+ },
+ {
+  "en": "Tmode action 5",
+  "count": 1
+ },
+ {
+  "en": "Tmode action 6",
+  "count": 1
+ },
+ {
+  "en": "tmode enable",
+  "count": 1
+ },
+ {
+  "en": "Tmode first mode",
+  "count": 1
+ },
+ {
+  "en": "Tmode flags",
+  "count": 1
+ },
+ {
+  "en": "Tmode left action",
+  "count": 1
+ },
+ {
+  "en": "Tmode left long action",
+  "count": 1
+ },
+ {
+  "en": "Tmode right action",
+  "count": 1
+ },
+ {
+  "en": "Tmode second mode",
+  "count": 1
+ },
+ {
+  "en": "ToneAlarm enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Total FlightTime",
+  "count": 1
+ },
+ {
+  "en": "Total mission commands",
+  "count": 1
+ },
+ {
+  "en": "Total number of lines",
+  "count": 1
+ },
+ {
+  "en": "Total RunTime",
+  "count": 1
+ },
+ {
+  "en": "Transceiver RF selection",
+  "count": 1
+ },
+ {
+  "en": "Transmitter buzzer adjustment",
+  "count": 1
+ },
+ {
+  "en": "Transmitter transmit power",
+  "count": 1
+ },
+ {
+  "en": "transport type for first CAN interface",
+  "count": 1
+ },
+ {
+  "en": "transport type for second CAN interface",
+  "count": 1
+ },
+ {
+  "en": "Tuning Parameter",
+  "count": 1
+ },
+ {
+  "en": "Tuning Parameter for TRANSMITTER_TUNE2",
+  "count": 1
+ },
+ {
+  "en": "Twist time",
+  "count": 1
+ },
+ {
+  "en": "Twist x",
+  "count": 1
+ },
+ {
+  "en": "Twist y",
+  "count": 1
+ },
+ {
+  "en": "Twist z",
+  "count": 1
+ },
+ {
+  "en": "Type of BendyRuler",
+  "count": 1
+ },
+ {
+  "en": "Type of Electronic Fuel Injection",
+  "count": 1
+ },
+ {
+  "en": "Type of on-board I2C display",
+  "count": 1
+ },
+ {
+  "en": "Type of Type",
+  "count": 1
+ },
+ {
+  "en": "UART byte loss percentage",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN node that is used for Ardupilot",
+  "count": 1
+ },
+ {
+  "en": "Use compass for yaw",
+  "count": 1
+ },
+ {
+  "en": "Use NavEKF Kalman filter for attitude and position estimation",
+  "count": 1
+ },
+ {
+  "en": "Use second IMU for attitude, velocity and position estimates",
+  "count": 1
+ },
+ {
+  "en": "Use third IMU for attitude, velocity and position estimates",
+  "count": 1
+ },
+ {
+  "en": "User-defined serial number",
+  "count": 1
+ },
+ {
+  "en": "Velocity (horizontal) feed forward gain",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) controller D gain",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) controller Feed Forward gain",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) controller I gain",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) controller I gain maximum",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) error filter",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) input filter for D term",
+  "count": 1
+ },
+ {
+  "en": "Velocity (vertical) P gain",
+  "count": 1
+ },
+ {
+  "en": "Velocity Horizontal Source",
+  "count": 1
+ },
+ {
+  "en": "Velocity Horizontal Source (Secondary)",
+  "count": 1
+ },
+ {
+  "en": "Velocity Horizontal Source (Tertiary)",
+  "count": 1
+ },
+ {
+  "en": "Velocity Vertical Source",
+  "count": 1
+ },
+ {
+  "en": "Velocity Vertical Source (Secondary)",
+  "count": 1
+ },
+ {
+  "en": "Velocity Vertical Source (Tertiary)",
+  "count": 1
+ },
+ {
+  "en": "Vibration Failsafe enable",
+  "count": 1
+ },
+ {
+  "en": "Vibration frequency",
+  "count": 1
+ },
+ {
+  "en": "Vibration motor scale",
+  "count": 1
+ },
+ {
+  "en": "Visual odometery camera orientation",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera connection type",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera X position offset",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera Z position offset",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry maximum velocity error",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry minimum velocity error",
+  "count": 1
+ },
+ {
+  "en": "Volz fail mask",
+  "count": 1
+ },
+ {
+  "en": "Volz override mask",
+  "count": 1
+ },
+ {
+  "en": "Volz simulator enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Warmup time constant",
+  "count": 1
+ },
+ {
+  "en": "Wave amplitude",
+  "count": 1
+ },
+ {
+  "en": "Wave direction",
+  "count": 1
+ },
+ {
+  "en": "Wave enable",
+  "count": 1
+ },
+ {
+  "en": "Wave length",
+  "count": 1
+ },
+ {
+  "en": "Wave speed",
+  "count": 1
+ },
+ {
+  "en": "Waypoint Cornering Acceleration",
+  "count": 1
+ },
+ {
+  "en": "Waypoint Jerk",
+  "count": 1
+ },
+ {
+  "en": "Waypoint navigation altitude minimum",
+  "count": 1
+ },
+ {
+  "en": "Waypoint Terrain following altitude margin",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning gain",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning max ground speed",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning max vertical speed",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning min angle",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning min height",
+  "count": 1
+ },
+ {
+  "en": "weathervaning offset",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning options",
+  "count": 1
+ },
+ {
+  "en": "Weight on wheels feedback pin",
+  "count": 1
+ },
+ {
+  "en": "Weight on wheels feedback pin polarity",
+  "count": 1
+ },
+ {
+  "en": "Weight on Wheels Pin",
+  "count": 1
+ },
+ {
+  "en": "Wheel odometry velocity error",
+  "count": 1
+ },
+ {
+  "en": "Wheel radius in meters",
+  "count": 1
+ },
+ {
+  "en": "Wheel's X position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel's Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel's Z position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's radius in meters",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's X position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's Y position offset",
+  "count": 1
+ },
+ {
+  "en": "Wheel2's Z position offset",
+  "count": 1
+ },
+ {
+  "en": "WheelEncoder 2 counts per revolution",
+  "count": 1
+ },
+ {
+  "en": "WheelEncoder counts per revolution",
+  "count": 1
+ },
+ {
+  "en": "WheelEncoder type",
+  "count": 1
+ },
+ {
+  "en": "Winch control D gain",
+  "count": 1
+ },
+ {
+  "en": "Winch control filter frequency",
+  "count": 1
+ },
+ {
+  "en": "Winch control I gain",
+  "count": 1
+ },
+ {
+  "en": "Winch control I gain maximum",
+  "count": 1
+ },
+ {
+  "en": "Winch control rate P gain",
+  "count": 1
+ },
+ {
+  "en": "Winch enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Winch options",
+  "count": 1
+ },
+ {
+  "en": "Winch Type",
+  "count": 1
+ },
+ {
+  "en": "Wind Profile Type",
+  "count": 1
+ },
+ {
+  "en": "Wind variation time constant",
+  "count": 1
+ },
+ {
+  "en": "X axis optical flow scale factor correction",
+  "count": 1
+ },
+ {
+  "en": "XY Acceleration filter cutoff frequency",
+  "count": 1
+ },
+ {
+  "en": "Y axis optical flow scale factor correction",
+  "count": 1
+ },
+ {
+  "en": "Yaw axis rate controller I-term leak minimum",
+  "count": 1
+ },
+ {
+  "en": "Yaw axis rate controller input frequency in Hz",
+  "count": 1
+ },
+ {
+  "en": "Yaw behaviour during missions",
+  "count": 1
+ },
+ {
+  "en": "Yaw channel",
+  "count": 1
+ },
+ {
+  "en": "Yaw P",
+  "count": 1
+ },
+ {
+  "en": "yaw rate",
+  "count": 1
+ },
+ {
+  "en": "Yaw reverser expo",
+  "count": 1
+ },
+ {
+  "en": "Yaw Servo Max Lean Angle",
+  "count": 1
+ },
+ {
+  "en": "Yaw Source",
+  "count": 1
+ },
+ {
+  "en": "Yaw Source (Secondary)",
+  "count": 1
+ },
+ {
+  "en": "Yaw Source (Tertiary)",
+  "count": 1
+ },
+ {
+  "en": "ZigZag auto enable/disable",
+  "count": 1
+ }
+]

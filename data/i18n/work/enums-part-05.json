@@ -1,0 +1,802 @@
+[
+ {
+  "en": "Pseudo-inverse with sequential desaturation technique",
+  "count": 1
+ },
+ {
+  "en": "Publish all magnetometers",
+  "count": 1
+ },
+ {
+  "en": "Publish primary IMU selection",
+  "count": 1
+ },
+ {
+  "en": "Publish primary magnetometer",
+  "count": 1
+ },
+ {
+  "en": "PWM disabled while disarmed",
+  "count": 1
+ },
+ {
+  "en": "PWM enabled while disarmed",
+  "count": 1
+ },
+ {
+  "en": "PWMAngle",
+  "count": 1
+ },
+ {
+  "en": "PWMInputPin",
+  "count": 1
+ },
+ {
+  "en": "PWMRange",
+  "count": 1
+ },
+ {
+  "en": "Quad",
+  "count": 1
+ },
+ {
+  "en": "Quadcopter",
+  "count": 1
+ },
+ {
+  "en": "Quadrotor",
+  "count": 1
+ },
+ {
+  "en": "RAM storage",
+  "count": 1
+ },
+ {
+  "en": "RawSensor",
+  "count": 1
+ },
+ {
+  "en": "RC or MAVLink keep first",
+  "count": 1
+ },
+ {
+  "en": "RC or MAVLink with fallback",
+  "count": 1
+ },
+ {
+  "en": "RC Passthrough",
+  "count": 1
+ },
+ {
+  "en": "RCChannelPwmValue",
+  "count": 1
+ },
+ {
+  "en": "ReceiverProtocol",
+  "count": 1
+ },
+ {
+  "en": "Remain in AVOID_ADSB",
+  "count": 1
+ },
+ {
+  "en": "Remove first failed motor from effectiveness",
+  "count": 1
+ },
+ {
+  "en": "Report only",
+  "count": 1
+ },
+ {
+  "en": "Report Only",
+  "count": 1
+ },
+ {
+  "en": "Repositioning",
+  "count": 1
+ },
+ {
+  "en": "Require a landing",
+  "count": 1
+ },
+ {
+  "en": "Require a takeoff",
+  "count": 1
+ },
+ {
+  "en": "Require both a takeoff and a landing, or neither",
+  "count": 1
+ },
+ {
+  "en": "Require Location",
+  "count": 1
+ },
+ {
+  "en": "Rescale to estimate",
+  "count": 1
+ },
+ {
+  "en": "Rescale to parameter",
+  "count": 1
+ },
+ {
+  "en": "Reset parameters to airframe defaults",
+  "count": 1
+ },
+ {
+  "en": "Restart Mission",
+  "count": 1
+ },
+ {
+  "en": "Resume if AUTO else Loiter",
+  "count": 1
+ },
+ {
+  "en": "Resume previous flight mode",
+  "count": 1
+ },
+ {
+  "en": "Retry Landing(Normal Strictness)",
+  "count": 1
+ },
+ {
+  "en": "Return at critical level, land at emergency level",
+  "count": 1
+ },
+ {
+  "en": "Return directly to safe landing point (do not consider mission landing and Home)",
+  "count": 1
+ },
+ {
+  "en": "Return to a planned mission landing, if available, using the mission path while skipping DO_JUMP and other non-position mission items, else return to home via the reverse mission path with the same traversal rules. Do not consider rally points.",
+  "count": 1
+ },
+ {
+  "en": "Return to closest safe point (home or rally point) via direct path.",
+  "count": 1
+ },
+ {
+  "en": "Return to closest safe point other than home (mission landing pattern or rally point), via direct path. If no mission landing or rally points are defined return home via direct path. Always choose closest safe landing point if vehicle is a VTOL in hover mode.",
+  "count": 1
+ },
+ {
+  "en": "Return to the planned mission landing, or to home via the reverse mission path, whichever is estimated to be closer using mission item indices. Skip DO_JUMP and other non-position mission items while following either mission path. Do not consider rally points.",
+  "count": 1
+ },
+ {
+  "en": "Return via direct path to closest destination: home, start of mission landing pattern or safe point. If the destination is a mission landing pattern, follow the pattern to land.",
+  "count": 1
+ },
+ {
+  "en": "Right2m",
+  "count": 1
+ },
+ {
+  "en": "Right4m",
+  "count": 1
+ },
+ {
+  "en": "Right6m",
+  "count": 1
+ },
+ {
+  "en": "Rising edge",
+  "count": 1
+ },
+ {
+  "en": "Rotation backward",
+  "count": 1
+ },
+ {
+  "en": "Rotation downward",
+  "count": 1
+ },
+ {
+  "en": "Rotation forward",
+  "count": 1
+ },
+ {
+  "en": "Rotation left",
+  "count": 1
+ },
+ {
+  "en": "Rotation right",
+  "count": 1
+ },
+ {
+  "en": "Rotation upward",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_BACKWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_DOWNWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_FORWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_LEFT_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_180_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_180_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_RIGHT_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_225",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_180_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_PITCH_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_270_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_180",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_180_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_68_YAW_293",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_PITCH_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_ROLL_90_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_UPWARD_FACING",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_135",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_225",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_270",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_315",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_45",
+  "count": 1
+ },
+ {
+  "en": "ROTATION_YAW_90",
+  "count": 1
+ },
+ {
+  "en": "Rotocraft",
+  "count": 1
+ },
+ {
+  "en": "Rotorcraft",
+  "count": 1
+ },
+ {
+  "en": "Rover (Ackermann)",
+  "count": 1
+ },
+ {
+  "en": "Rover (Differential)",
+  "count": 1
+ },
+ {
+  "en": "Rover (Mecanum)",
+  "count": 1
+ },
+ {
+  "en": "Rover Ackermann",
+  "count": 1
+ },
+ {
+  "en": "Rover with Static Base on UART2 (similar to Default, except coming in on UART2)",
+  "count": 1
+ },
+ {
+  "en": "RTCM code differential",
+  "count": 1
+ },
+ {
+  "en": "RTCM output (PPK)",
+  "count": 1
+ },
+ {
+  "en": "RTK fixed",
+  "count": 1
+ },
+ {
+  "en": "RTK float",
+  "count": 1
+ },
+ {
+  "en": "RTL or Continue with Mission in Auto Mode (Removed in 4.0+-see FS_OPTIONS)",
+  "count": 1
+ },
+ {
+  "en": "Running",
+  "count": 1
+ },
+ {
+  "en": "Rush MAX SOLO",
+  "count": 1
+ },
+ {
+  "en": "Sagetech",
+  "count": 1
+ },
+ {
+  "en": "Sagetech MX Series",
+  "count": 1
+ },
+ {
+  "en": "Same as Lead vehicle",
+  "count": 1
+ },
+ {
+  "en": "Same as previous when landed, in-air require landing only if no valid VTOL approach is present",
+  "count": 1
+ },
+ {
+  "en": "Save config",
+  "count": 1
+ },
+ {
+  "en": "Save only when needed",
+  "count": 1
+ },
+ {
+  "en": "SBF",
+  "count": 1
+ },
+ {
+  "en": "SBF-DualAntenna",
+  "count": 1
+ },
+ {
+  "en": "Scripting Matrix",
+  "count": 1
+ },
+ {
+  "en": "Sea",
+  "count": 1
+ },
+ {
+  "en": "Seagull MAP2 (over PWM)",
+  "count": 1
+ },
+ {
+  "en": "SecondCompass",
+  "count": 1
+ },
+ {
+  "en": "SecondGPS",
+  "count": 1
+ },
+ {
+  "en": "select screen based on pwm ranges specified for each screen",
+  "count": 1
+ },
+ {
+  "en": "Send all items",
+  "count": 1
+ },
+ {
+  "en": "Send Explicit Disarm",
+  "count": 1
+ },
+ {
+  "en": "Send HIGH and NORMAL importance items",
+  "count": 1
+ },
+ {
+  "en": "Send only HIGH importance items",
+  "count": 1
+ },
+ {
+  "en": "send to 2nd GPS",
+  "count": 1
+ },
+ {
+  "en": "send to all",
+  "count": 1
+ },
+ {
+  "en": "send to first GPS",
+  "count": 1
+ },
+ {
+  "en": "Sensor disabled, when explicitly started treated as AUAV L05D",
+  "count": 1
+ },
+ {
+  "en": "Sensors and Actuators (ESCs) Automatic Config",
+  "count": 1
+ },
+ {
+  "en": "Sensors Automatic Config",
+  "count": 1
+ },
+ {
+  "en": "ServiceSurf",
+  "count": 1
+ },
+ {
+  "en": "ServiceSurface",
+  "count": 1
+ },
+ {
+  "en": "Set Predefined Velocity Setpoint",
+  "count": 1
+ },
+ {
+  "en": "SF/LW20/b",
+  "count": 1
+ },
+ {
+  "en": "SF/LW20/c",
+  "count": 1
+ },
+ {
+  "en": "SF/LW30/d",
+  "count": 1
+ },
+ {
+  "en": "SF02",
+  "count": 1
+ },
+ {
+  "en": "SF30/b",
+  "count": 1
+ },
+ {
+  "en": "SF30/c",
+  "count": 1
+ },
+ {
+  "en": "sh1106",
+  "count": 1
+ },
+ {
+  "en": "Shallow (45deg)",
+  "count": 1
+ },
+ {
+  "en": "ShowOverruns",
+  "count": 1
+ },
+ {
+  "en": "ShowSlips",
+  "count": 1
+ },
+ {
+  "en": "SI",
+  "count": 1
+ },
+ {
+  "en": "Sim",
+  "count": 1
+ },
+ {
+  "en": "SingleCopter",
+  "count": 1
+ },
+ {
+  "en": "SITL_Gazebo",
+  "count": 1
+ },
+ {
+  "en": "Six PWMs",
+  "count": 1
+ },
+ {
+  "en": "Six side calibration",
+  "count": 1
+ },
+ {
+  "en": "SizeUnknown",
+  "count": 1
+ },
+ {
+  "en": "Slide",
+  "count": 1
+ },
+ {
+  "en": "SmartAudio v1, v2, v2.1 Protocol",
+  "count": 1
+ },
+ {
+  "en": "Spacecraft 2D",
+  "count": 1
+ },
+ {
+  "en": "Spacecraft 3D",
+  "count": 1
+ },
+ {
+  "en": "sphere",
+  "count": 1
+ },
+ {
+  "en": "square law",
+  "count": 1
+ },
+ {
+  "en": "ssd1306",
+  "count": 1
+ },
+ {
+  "en": "ST24",
+  "count": 1
+ },
+ {
+  "en": "Stabilize all axis",
+  "count": 1
+ },
+ {
+  "en": "StandardFW",
+  "count": 1
+ },
+ {
+  "en": "Standby",
+  "count": 1
+ },
+ {
+  "en": "Start on default I2C addr(BATMON_ADDR_DFLT)",
+  "count": 1
+ },
+ {
+  "en": "Start-up and automatically calibrate ESCs",
+  "count": 1
+ },
+ {
+  "en": "Start-up in ESC Calibration mode regardless of throttle",
+  "count": 1
+ },
+ {
+  "en": "Start-up only",
+  "count": 1
+ },
+ {
+  "en": "stationary",
+  "count": 1
+ },
+ {
+  "en": "Steep (72deg)",
+  "count": 1
+ },
+ {
+  "en": "Step",
+  "count": 1
+ },
+ {
+  "en": "Stop",
+  "count": 1
+ },
+ {
+  "en": "Stop logging when disarmed (SBF only)",
+  "count": 1
+ },
+ {
+  "en": "Stopped",
+  "count": 1
+ },
+ {
+  "en": "Submarine",
+  "count": 1
+ },
+ {
+  "en": "SUMD",
+  "count": 1
+ },
+ {
+  "en": "Surface vessel, boat, ship",
+  "count": 1
+ },
+ {
+  "en": "switch to next screen after low to high transition and every 1s while channel value is high",
+  "count": 1
+ },
+ {
+  "en": "switch to next screen if channel value was changed",
+  "count": 1
+ },
+ {
+  "en": "SysID Magnitude",
+  "count": 1
+ },
+ {
+  "en": "Tailsitter VTOL",
+  "count": 1
+ },
+ {
+  "en": "TelemetryRadioRSSI",
+  "count": 1
+ },
+ {
+  "en": "TeraRangerI2C",
+  "count": 1
+ },
+ {
+  "en": "terrain",
+  "count": 1
+ },
+ {
+  "en": "Terrain following",
+  "count": 1
+ },
+ {
+  "en": "Terrain hold",
+  "count": 1
+ },
+ {
+  "en": "TestChan1",
+  "count": 1
+ },
+ {
+  "en": "TestChan2",
+  "count": 1
+ },
+ {
+  "en": "TestChan3",
+  "count": 1
+ },
+ {
+  "en": "TestChan4",
+  "count": 1
+ },
+ {
+  "en": "TestChan5",
+  "count": 1
+ },
+ {
+  "en": "TestChan6",
+  "count": 1
+ },
+ {
+  "en": "TestChan7",
+  "count": 1
+ },
+ {
+  "en": "TestChan8",
+  "count": 1
+ },
+ {
+  "en": "TestMotor1",
+  "count": 1
+ },
+ {
+  "en": "TestMotor2",
+  "count": 1
+ },
+ {
+  "en": "TestMotor3",
+  "count": 1
+ },
+ {
+  "en": "TestMotor4",
+  "count": 1
+ }
+]

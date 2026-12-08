@@ -1,0 +1,802 @@
+[
+ {
+  "en": "SF10/c",
+  "count": 2
+ },
+ {
+  "en": "SF11/c",
+  "count": 2
+ },
+ {
+  "en": "Siyi",
+  "count": 2
+ },
+ {
+  "en": "Small",
+  "count": 2
+ },
+ {
+  "en": "Smart_RTL",
+  "count": 2
+ },
+ {
+  "en": "SocketCAN",
+  "count": 2
+ },
+ {
+  "en": "Space",
+  "count": 2
+ },
+ {
+  "en": "Stationary",
+  "count": 2
+ },
+ {
+  "en": "Stop writing data",
+  "count": 2
+ },
+ {
+  "en": "Strict",
+  "count": 2
+ },
+ {
+  "en": "Tailsitter",
+  "count": 2
+ },
+ {
+  "en": "Topotek",
+  "count": 2
+ },
+ {
+  "en": "Trimble(GSOF)",
+  "count": 2
+ },
+ {
+  "en": "TXONLY",
+  "count": 2
+ },
+ {
+  "en": "u-blox",
+  "count": 2
+ },
+ {
+  "en": "UAV",
+  "count": 2
+ },
+ {
+  "en": "UltraLight",
+  "count": 2
+ },
+ {
+  "en": "Undefined",
+  "count": 2
+ },
+ {
+  "en": "Viewpro",
+  "count": 2
+ },
+ {
+  "en": "When flying",
+  "count": 2
+ },
+ {
+  "en": "When manoeuvring",
+  "count": 2
+ },
+ {
+  "en": "Xacti",
+  "count": 2
+ },
+ {
+  "en": "XFRobot",
+  "count": 2
+ },
+ {
+  "en": "- None",
+  "count": 1
+ },
+ {
+  "en": "- PWM",
+  "count": 1
+ },
+ {
+  "en": "- RPM",
+  "count": 1
+ },
+ {
+  "en": "- Turtle Mode enabled via AUX1",
+  "count": 1
+ },
+ {
+  "en": "- Turtle Mode enabled via AUX2",
+  "count": 1
+ },
+ {
+  "en": "- UART Passthrough Mode",
+  "count": 1
+ },
+ {
+  "en": "- VOXL ESC",
+  "count": 1
+ },
+ {
+  "en": "0.1 Hz",
+  "count": 1
+ },
+ {
+  "en": "0.2 Hz",
+  "count": 1
+ },
+ {
+  "en": "0.5 Hz",
+  "count": 1
+ },
+ {
+  "en": "0x80",
+  "count": 1
+ },
+ {
+  "en": "0x81",
+  "count": 1
+ },
+ {
+  "en": "0x82",
+  "count": 1
+ },
+ {
+  "en": "0x83",
+  "count": 1
+ },
+ {
+  "en": "0x84",
+  "count": 1
+ },
+ {
+  "en": "0x85",
+  "count": 1
+ },
+ {
+  "en": "0x86",
+  "count": 1
+ },
+ {
+  "en": "0x87",
+  "count": 1
+ },
+ {
+  "en": "1.5625 Hz",
+  "count": 1
+ },
+ {
+  "en": "1000 Hz",
+  "count": 1
+ },
+ {
+  "en": "1000hz",
+  "count": 1
+ },
+ {
+  "en": "100hz",
+  "count": 1
+ },
+ {
+  "en": "100Hz",
+  "count": 1
+ },
+ {
+  "en": "12.5 Hz",
+  "count": 1
+ },
+ {
+  "en": "1200Kts",
+  "count": 1
+ },
+ {
+  "en": "1250hz",
+  "count": 1
+ },
+ {
+  "en": "1475 Hz",
+  "count": 1
+ },
+ {
+  "en": "150Hz",
+  "count": 1
+ },
+ {
+  "en": "150Kts",
+  "count": 1
+ },
+ {
+  "en": "1538hz",
+  "count": 1
+ },
+ {
+  "en": "1kHz",
+  "count": 1
+ },
+ {
+  "en": "1Khz",
+  "count": 1
+ },
+ {
+  "en": "2 sample averaging",
+  "count": 1
+ },
+ {
+  "en": "2000 Hz",
+  "count": 1
+ },
+ {
+  "en": "2000hz",
+  "count": 1
+ },
+ {
+  "en": "200hz",
+  "count": 1
+ },
+ {
+  "en": "200Hz",
+  "count": 1
+ },
+ {
+  "en": "25 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "2500hz",
+  "count": 1
+ },
+ {
+  "en": "250Hz",
+  "count": 1
+ },
+ {
+  "en": "2950 Hz",
+  "count": 1
+ },
+ {
+  "en": "2D",
+  "count": 1
+ },
+ {
+  "en": "2D + Terrain: Maintain constant altitude relative to terrain below and track XY position",
+  "count": 1
+ },
+ {
+  "en": "2D Clockwise",
+  "count": 1
+ },
+ {
+  "en": "2D Counter Clockwise",
+  "count": 1
+ },
+ {
+  "en": "2D fix",
+  "count": 1
+ },
+ {
+  "en": "2D Tracking: Maintain constant altitude relative to home and track XY position only",
+  "count": 1
+ },
+ {
+  "en": "2kHz",
+  "count": 1
+ },
+ {
+  "en": "3.125 Hz",
+  "count": 1
+ },
+ {
+  "en": "3.3V",
+  "count": 1
+ },
+ {
+  "en": "300Hz",
+  "count": 1
+ },
+ {
+  "en": "300Kts",
+  "count": 1
+ },
+ {
+  "en": "3D",
+  "count": 1
+ },
+ {
+  "en": "3D Clockwise",
+  "count": 1
+ },
+ {
+  "en": "3D Counter Clockwise",
+  "count": 1
+ },
+ {
+  "en": "3D fix",
+  "count": 1
+ },
+ {
+  "en": "3D Tracking: Track target's altitude (be aware that GPS altitude bias usually makes this useless)",
+  "count": 1
+ },
+ {
+  "en": "4 Hz",
+  "count": 1
+ },
+ {
+  "en": "4 sample averaging",
+  "count": 1
+ },
+ {
+  "en": "40 Hz",
+  "count": 1
+ },
+ {
+  "en": "400hz",
+  "count": 1
+ },
+ {
+  "en": "45 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "4kHz",
+  "count": 1
+ },
+ {
+  "en": "5000hz",
+  "count": 1
+ },
+ {
+  "en": "500hz",
+  "count": 1
+ },
+ {
+  "en": "50hz",
+  "count": 1
+ },
+ {
+  "en": "50Hz",
+  "count": 1
+ },
+ {
+  "en": "5900 Hz",
+  "count": 1
+ },
+ {
+  "en": "5V",
+  "count": 1
+ },
+ {
+  "en": "6.25 Hz",
+  "count": 1
+ },
+ {
+  "en": "600Kts",
+  "count": 1
+ },
+ {
+  "en": "625hz",
+  "count": 1
+ },
+ {
+  "en": "65 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "6DoF Scripting",
+  "count": 1
+ },
+ {
+  "en": "738 Hz",
+  "count": 1
+ },
+ {
+  "en": "75Hz",
+  "count": 1
+ },
+ {
+  "en": "75Kts",
+  "count": 1
+ },
+ {
+  "en": "8 sample averaging",
+  "count": 1
+ },
+ {
+  "en": "80 degrees half cone angle.",
+  "count": 1
+ },
+ {
+  "en": "800 Hz",
+  "count": 1
+ },
+ {
+  "en": "8kHz",
+  "count": 1
+ },
+ {
+  "en": "A-Tail",
+  "count": 1
+ },
+ {
+  "en": "ACCEL1 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL2 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL3 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL4 Failure",
+  "count": 1
+ },
+ {
+  "en": "ACCEL5 Failure",
+  "count": 1
+ },
+ {
+  "en": "Acro Yaw deg/s",
+  "count": 1
+ },
+ {
+  "en": "Active high",
+  "count": 1
+ },
+ {
+  "en": "Active low",
+  "count": 1
+ },
+ {
+  "en": "airborne with &lt;1g acceleration",
+  "count": 1
+ },
+ {
+  "en": "airborne with &lt;2g acceleration",
+  "count": 1
+ },
+ {
+  "en": "airborne with &lt;4g acceleration",
+  "count": 1
+ },
+ {
+  "en": "Airborne1G",
+  "count": 1
+ },
+ {
+  "en": "Airborne2G",
+  "count": 1
+ },
+ {
+  "en": "Airborne4G",
+  "count": 1
+ },
+ {
+  "en": "Airship, controlled",
+  "count": 1
+ },
+ {
+  "en": "All (0xFFFF)",
+  "count": 1
+ },
+ {
+  "en": "All Channels neutral except Throttle is 950us",
+  "count": 1
+ },
+ {
+  "en": "All internal receivers",
+  "count": 1
+ },
+ {
+  "en": "All mission messages",
+  "count": 1
+ },
+ {
+  "en": "All sensors except mag",
+  "count": 1
+ },
+ {
+  "en": "Allow arming (no warning)",
+  "count": 1
+ },
+ {
+  "en": "Allow arming (with warning)",
+  "count": 1
+ },
+ {
+  "en": "along trajectory",
+  "count": 1
+ },
+ {
+  "en": "AltHold kP",
+  "count": 1
+ },
+ {
+  "en": "Altitude and Polygon",
+  "count": 1
+ },
+ {
+  "en": "Altitude following",
+  "count": 1
+ },
+ {
+  "en": "Always off",
+  "count": 1
+ },
+ {
+  "en": "Always on",
+  "count": 1
+ },
+ {
+  "en": "AM32",
+  "count": 1
+ },
+ {
+  "en": "AnalogPin",
+  "count": 1
+ },
+ {
+  "en": "Angular rate",
+  "count": 1
+ },
+ {
+  "en": "AntennaTracker",
+  "count": 1
+ },
+ {
+  "en": "Any",
+  "count": 1
+ },
+ {
+  "en": "AP Planner 2",
+  "count": 1
+ },
+ {
+  "en": "APM2-A0",
+  "count": 1
+ },
+ {
+  "en": "APM2-A1",
+  "count": 1
+ },
+ {
+  "en": "APM2-A2",
+  "count": 1
+ },
+ {
+  "en": "APM2-A3",
+  "count": 1
+ },
+ {
+  "en": "APM2-A4",
+  "count": 1
+ },
+ {
+  "en": "APM2-A5",
+  "count": 1
+ },
+ {
+  "en": "APM2-A6",
+  "count": 1
+ },
+ {
+  "en": "APM2-A7",
+  "count": 1
+ },
+ {
+  "en": "APM2-A8",
+  "count": 1
+ },
+ {
+  "en": "APM2-A9",
+  "count": 1
+ },
+ {
+  "en": "Apply the estimated scale after disarm",
+  "count": 1
+ },
+ {
+  "en": "Apply the estimated scale in air",
+  "count": 1
+ },
+ {
+  "en": "Apply the new gains in air",
+  "count": 1
+ },
+ {
+  "en": "ArduPlane",
+  "count": 1
+ },
+ {
+  "en": "ArmingOnly",
+  "count": 1
+ },
+ {
+  "en": "ArmOrDisarm",
+  "count": 1
+ },
+ {
+  "en": "Assume ACC_BODYFIX is perfectly aligned to the vehicle",
+  "count": 1
+ },
+ {
+  "en": "Assume first orientation was level",
+  "count": 1
+ },
+ {
+  "en": "AUAV L05D",
+  "count": 1
+ },
+ {
+  "en": "AUAV L10D",
+  "count": 1
+ },
+ {
+  "en": "AUAV L30D",
+  "count": 1
+ },
+ {
+  "en": "AUAV2.1",
+  "count": 1
+ },
+ {
+  "en": "Auto RTL",
+  "count": 1
+ },
+ {
+  "en": "Auto-detect",
+  "count": 1
+ },
+ {
+  "en": "AutoDetect",
+  "count": 1
+ },
+ {
+  "en": "Autodetect I2C address (TODO)",
+  "count": 1
+ },
+ {
+  "en": "automotive",
+  "count": 1
+ },
+ {
+  "en": "Automotive",
+  "count": 1
+ },
+ {
+  "en": "AutoThrottle",
+  "count": 1
+ },
+ {
+  "en": "Aviation",
+  "count": 1
+ },
+ {
+  "en": "Band 1",
+  "count": 1
+ },
+ {
+  "en": "Band 10",
+  "count": 1
+ },
+ {
+  "en": "Band 11",
+  "count": 1
+ },
+ {
+  "en": "Band 12",
+  "count": 1
+ },
+ {
+  "en": "Band 13",
+  "count": 1
+ },
+ {
+  "en": "Band 14",
+  "count": 1
+ },
+ {
+  "en": "Band 15",
+  "count": 1
+ },
+ {
+  "en": "Band 16",
+  "count": 1
+ },
+ {
+  "en": "Band 17",
+  "count": 1
+ },
+ {
+  "en": "Band 18",
+  "count": 1
+ },
+ {
+  "en": "Band 19",
+  "count": 1
+ },
+ {
+  "en": "Band 2",
+  "count": 1
+ },
+ {
+  "en": "Band 20",
+  "count": 1
+ },
+ {
+  "en": "Band 21",
+  "count": 1
+ },
+ {
+  "en": "Band 22",
+  "count": 1
+ },
+ {
+  "en": "Band 23",
+  "count": 1
+ },
+ {
+  "en": "Band 24",
+  "count": 1
+ },
+ {
+  "en": "Band 3",
+  "count": 1
+ },
+ {
+  "en": "Band 4",
+  "count": 1
+ },
+ {
+  "en": "Band 5",
+  "count": 1
+ },
+ {
+  "en": "Band 6",
+  "count": 1
+ },
+ {
+  "en": "Band 7",
+  "count": 1
+ },
+ {
+  "en": "Band 8",
+  "count": 1
+ },
+ {
+  "en": "Band 9",
+  "count": 1
+ },
+ {
+  "en": "Barometric pressure",
+  "count": 1
+ },
+ {
+  "en": "BDShot150",
+  "count": 1
+ },
+ {
+  "en": "BDShot300",
+  "count": 1
+ },
+ {
+  "en": "BDShot600",
+  "count": 1
+ },
+ {
+  "en": "BendyRuler",
+  "count": 1
+ },
+ {
+  "en": "BenewakeTF02",
+  "count": 1
+ },
+ {
+  "en": "BenewakeTFmini",
+  "count": 1
+ }
+]

@@ -20,6 +20,7 @@
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { startMockSource, type MockHandle } from './lib/mock';
   import { ingestStatustext } from './studio/messagesFeed';
+  import { currentLang, toggleLang } from './lib/i18n/lang.svelte';
   import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
   import { createMockRawSource } from './studio/mockRaw';
   import {
@@ -682,6 +683,14 @@
 <main class="app">
   <header class="bar">
     <span class="brand">rgcs</span>
+    <!-- 中文 / 英文原文切换：英文是"对照官方文档"用的，不是给外国人用的界面翻译 -->
+    <button
+      class="mini lang"
+      title={currentLang() === 'zh' ? '当前显示中文译文，点击查看英文原文' : '当前显示英文原文，点击回到中文'}
+      onclick={toggleLang}
+    >
+      {currentLang() === 'zh' ? '中文' : 'EN'}
+    </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
     <span class="kv"><b>RX</b> {ui.rxFps} fps</span>

@@ -22,13 +22,29 @@
 import { readFileSync } from 'node:fs';
 
 import { ENUM, enumZh, isKept } from '../web/src/lib/i18n/enums.ts';
+import { ZH_ENUMS, ZH_FIX_ENUMS, ZH_FIX_NAMES, ZH_NAMES } from '../web/src/lib/i18n/zh.generated.ts';
 import { nameZh } from '../web/src/lib/i18n/glossary.ts';
+import { isNoTranslateEnum, isNoTranslateName } from './lib/i18n-skip.mjs';
 
 const APM = 'data/apm.pdef.xml';
 const PX4 = 'data/px4-parameters.xml';
 
 /** 机翻常见错译：出现在词典里就算失败 */
-const BANNED = ['手臂', '修剪', '武装', '互锁', '锁定杆', '节流阀'];
+const BANNED = [
+  // 机翻常见直译（review 第一阶段整理）
+  '手臂',
+  '修剪',
+  '武装',
+  '互锁',
+  '锁定杆',
+  '节流阀',
+  // review 第二阶段实测过的技术错译
+  '洗航', // Piro Comp → 应为「原地旋转补偿」
+  '极对', // Nr. electrical poles → 应为「电机极数」
+  '上行流', // UPFLOW 是光流型号，硬件名不该译
+  '下垂风', // Wind coefficient down → 应为「向下风系数」
+  '留待', // Loiter 统一用「悬停」（社区通用），不再用「留待」
+];
 /**
  * 阈值是**基线防回退**，不是"达标线"。
  *
@@ -36,8 +52,8 @@ const BANNED = ['手臂', '修剪', '武装', '互锁', '锁定杆', '节流阀'
  * 一次性翻完不现实，但**已经译好的不许退化**——一旦有人改了词典把某条
  * 译回英文，这里立刻红。等覆盖率提升后再把基线调高（每次提高 5%）。
  */
-const MIN_ENUM = 0.72;
-const MIN_NAME = 0.58;
+const MIN_ENUM = 0.96;
+const MIN_NAME = 0.92;
 
 const topN = process.argv.includes('--top')
   ? Number(process.argv[process.argv.indexOf('--top') + 1] ?? 20)
@@ -83,8 +99,10 @@ function coverage(map, translate, kept = () => false) {
   return { total, done, keptCount, ratio: total === 0 ? 1 : done / total, missing, unique: map.size };
 }
 
-const e = coverage(enumTexts, enumZh, isKept);
-const n = coverage(names, nameZh);
+// kept = 有意保留原文（缩写/硬件专名）；isNoTranslate = 本来就不该译（波特率/键名）。
+// 两者都算"已处理"，否则覆盖率会被这些条目拖成噪声。
+const e = coverage(enumTexts, enumZh, (t) => isKept(t) || isNoTranslateEnum(t));
+const n = coverage(names, nameZh, isNoTranslateName);
 
 const pct = (x) => (x * 100).toFixed(1) + '%';
 
@@ -104,10 +122,25 @@ console.log('');
 let bad = 0;
 
 // 1) 黑名单
-const dictValues = [...Object.values(ENUM)];
-const banned = dictValues.filter((v) => BANNED.some((b) => v.includes(b)));
+// 必须扫**所有**词典来源：手写 ENUM、批量 ZH_ENUMS、审校修正 ZH_FIX_*。
+// 只扫 ENUM 的话，批量译文与 fixes 里的错译完全抓不到（review 第二阶段发现的漏洞）。
+const allDicts = {
+  'enums.ts': ENUM,
+  'params.zh.json': ZH_ENUMS,
+  'fixes.enums': ZH_FIX_ENUMS,
+  'fixes.names': ZH_FIX_NAMES,
+  'params.zh.names': ZH_NAMES,
+};
+const banned = [];
+for (const [src, dict] of Object.entries(allDicts)) {
+  for (const [k, v] of Object.entries(dict)) {
+    if (BANNED.some((b) => v.includes(b))) banned.push(k + ' → ' + v + '（' + src + '）');
+  }
+}
 if (banned.length > 0) {
-  console.log('禁用译法命中：' + banned.join(' / '));
+  console.log('禁用译法命中 ' + banned.length + ' 条：');
+  for (const b of banned.slice(0, 20)) console.log('  ' + b);
+  if (banned.length > 20) console.log('  …');
   bad++;
 }
 

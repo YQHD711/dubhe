@@ -33,6 +33,8 @@ const PHRASES: Readonly<Record<string, string>> = {
   'use compass for yaw': '用罗盘定航向',
   'compass orientation': '罗盘朝向',
   'compass declination': '罗盘磁偏角',
+  'optical flow': '光流',
+  'distance from the range finder to the ground': '测距仪到地面的距离',
   'landing gear': '起落架',
   'landing gear deploy': '起落架放下',
   'amps per volt': '每伏安培数',
@@ -67,7 +69,7 @@ const TERMS: Readonly<Record<string, string>> = {
   waypoint: '航点',
   waypoints: '航点',
   nav: '导航',
-  loiter: '留待',
+  loiter: '悬停',
   circle: '绕圈',
   radius: '半径',
   fence: '围栏',
@@ -154,7 +156,7 @@ const TERMS: Readonly<Record<string, string>> = {
   airspeed: '空速',
   rangefinder: '测距仪',
   sonar: '声呐',
-  optical: '光流',
+  optical: '光学',
   flow: '光流',
   gps: 'GPS',
   imu: 'IMU',
@@ -337,24 +339,69 @@ const TERMS: Readonly<Record<string, string>> = {
   width: '宽度',
   height: '高度',
   milligauss: '毫高斯',
+  error: '误差',
+  check: '检查',
+  mount: '挂载',
+  neutral: '中立',
+  retracted: '收起',
+  screen: '屏幕',
+  braking: '刹车',
+  pilot: '飞手',
+  gate: '门限',
+  glitch: '跳变',
+  bias: '偏置',
+  constant: '常数',
+  extra: '附加',
+  scaling: '缩放',
+  direction: '方向',
+  size: '尺寸',
+  compensation: '补偿',
+  terrain: '地形',
+  slew: '限速',
+  moving: '运动',
+  wind: '风',
+  failure: '故障',
+  configuring: '配置中',
+  diagonal: '对角',
+  rpm: '转速',
+  hz: 'Hz',
+  '1st': '第 1',
+  '2nd': '第 2',
+  '3rd': '第 3',
+  above: '以上',
+  after: '之后',
+  before: '之前',
+  than: '比',
+  then: '然后',
+  via: '经由',
+  soft: '柔性',
+  iron: '铁',
+  deg: '度',
   degrees: '度',
   seconds: '秒',
   meters: '米',
   percent: '百分比'
 };
 
+import { ZH_FIX_NAMES, ZH_NAMES } from './zh.generated.ts';
+
 /** 排序后的术语（长词优先，避免 "thr" 抢走 "throttle"） */
 const ORDERED = Object.keys(TERMS).sort((a, b) => b.length - a.length);
 
-/** 中文比例（用于判断替换结果是否值得用） */
-function zhRatio(s: string): number {
-  let zh = 0;
-  let other = 0;
-  for (const ch of s) {
-    if (/[\u4e00-\u9fa5]/.test(ch)) zh++;
-    else if (!/[\s（）()，。、：:;,./-]/.test(ch)) other++;
-  }
-  return zh + other === 0 ? 0 : zh / (zh + other);
+/**
+ * 可以留在中文句子里的英文（缩写、单位、协议名）。
+ *
+ * 判据用的是"**残留未译英文词**"而不是"中文占比"：短句里缩写占一半是正常的
+ * （"最大 PWM" 中文占比才 33%，但它是正确且好读的），而"解锁 check"看起来
+ * 中文占比 29% 却能判成合格——中文比例根本区分不了这两者。
+ */
+const KEEP_WORDS =
+  /^(GPS\d?|RTK|RTCM|NTRIP|EKF\d?|IMU|ESC|PWM|PPM|SBUS|CRSF|DSHOT|DShot|MAVLink\d?|DroneCAN|CAN|I2C|SPI|UART|ADC|PDOP|HDOP|SBF|RTL|RC|PID|FF|Hz|kHz|V|mV|A|mA|mAh|Ah|W|m|cm|mm|km|us|µs|ms|s|dB|Pa|rpm|deg|ADSB|ADS-B|MSP|SITL|LIDAR|LiDAR|GPIO|AUX|TELEM|CH|IO|FMU|ACRO|LOITER|AUTO|ARMING|MASK|ACC|GYRO|MAG|BARO|FLOW|RANGEFINDER)$/i;
+
+/** 译文里还剩几个"不在白名单里"的英文词 */
+function leftoverEn(s: string): number {
+  const words = s.match(/[A-Za-z][A-Za-z0-9_-]*/g) ?? [];
+  return words.filter((w) => !KEEP_WORDS.test(w)).length;
 }
 
 /**
@@ -366,8 +413,13 @@ function zhRatio(s: string): number {
 export function nameZh(en: string): string {
   const s = en.trim();
   if (s === '') return s;
+  // 顺序：审校修正 → 手写短语表 → 批量初稿 → 词级替换（同 enums.ts 的理由）
+  const fixed = ZH_FIX_NAMES[s];
+  if (fixed !== undefined) return fixed;
   const whole = PHRASES[s.toLowerCase()];
   if (whole !== undefined) return whole;
+  const zhWhole = ZH_NAMES[s];
+  if (zhWhole !== undefined) return zhWhole;
 
   let out = s;
   let changed = false;
@@ -380,7 +432,10 @@ export function nameZh(en: string): string {
   }
   if (!changed) return s;
   // 虚词不该留在中文句子里（"Compass offsets in milligauss on the X axis"）
-  out = out.replace(/\b(of|the|in|on|to|for|and|with|by|a|an|at|from|is|are|that|this|into|per)\b/gi, ' ');
+  out = out.replace(
+    /\b(of|the|in|on|to|for|and|with|by|a|an|at|from|is|are|that|this|into|per|when|while|if|so|as|will|should)\b/gi,
+    ' '
+  );
   out = out
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([，。、：；）])/g, '$1')
@@ -389,7 +444,9 @@ export function nameZh(en: string): string {
   // 「中 英」之间的空格保留，那是分隔符，去掉反而糊在一起。
   out = out.replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, '$1');
   // 中英对照里术语没覆盖到的部分太多时，中文反而不如原文好读
-  return zhRatio(out) >= 0.25 ? out : s;
+  // 残留 ≥2 个未译英文词说明这句术语表没覆盖住，拼出来是半英半中，比英文原文更难读。
+  // 只留 1 个还能接受（"偏航 PID"、"最大 PWM" 这类是正常的）。
+  return leftoverEn(out) <= 1 ? out : s;
 }
 
 /** 是否已本地化（覆盖率统计用） */

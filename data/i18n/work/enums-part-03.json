@@ -1,0 +1,802 @@
+[
+ {
+  "en": "BenewakeTFMiniPlus",
+  "count": 1
+ },
+ {
+  "en": "BetaFlightX",
+  "count": 1
+ },
+ {
+  "en": "BetaFlightXReversed",
+  "count": 1
+ },
+ {
+  "en": "BiCopter",
+  "count": 1
+ },
+ {
+  "en": "BK2425",
+  "count": 1
+ },
+ {
+  "en": "Blend",
+  "count": 1
+ },
+ {
+  "en": "BLHeli_S/BlueJay",
+  "count": 1
+ },
+ {
+  "en": "BLHeli_S/BlueJay+EDT",
+  "count": 1
+ },
+ {
+  "en": "BLHeli32/AM32/Kiss+EDT",
+  "count": 1
+ },
+ {
+  "en": "BLHeli32/Kiss/AM32",
+  "count": 1
+ },
+ {
+  "en": "Both",
+  "count": 1
+ },
+ {
+  "en": "BothFileAndMAVLink",
+  "count": 1
+ },
+ {
+  "en": "BQ40Z50 based",
+  "count": 1
+ },
+ {
+  "en": "BQ40Z80 based",
+  "count": 1
+ },
+ {
+  "en": "Bus6",
+  "count": 1
+ },
+ {
+  "en": "Calculate landing glide slope relative to the terrain estimate",
+  "count": 1
+ },
+ {
+  "en": "CC2500",
+  "count": 1
+ },
+ {
+  "en": "Ceiling",
+  "count": 1
+ },
+ {
+  "en": "Center",
+  "count": 1
+ },
+ {
+  "en": "Chan10",
+  "count": 1
+ },
+ {
+  "en": "Chan11",
+  "count": 1
+ },
+ {
+  "en": "Chan12",
+  "count": 1
+ },
+ {
+  "en": "Chan13",
+  "count": 1
+ },
+ {
+  "en": "Chan14",
+  "count": 1
+ },
+ {
+  "en": "Chan15",
+  "count": 1
+ },
+ {
+  "en": "Chan16",
+  "count": 1
+ },
+ {
+  "en": "Chan5",
+  "count": 1
+ },
+ {
+  "en": "Chan6",
+  "count": 1
+ },
+ {
+  "en": "Chan7",
+  "count": 1
+ },
+ {
+  "en": "Chan8",
+  "count": 1
+ },
+ {
+  "en": "Chan9",
+  "count": 1
+ },
+ {
+  "en": "CheckAndFix",
+  "count": 1
+ },
+ {
+  "en": "CheckOnly",
+  "count": 1
+ },
+ {
+  "en": "Circle and Polygon",
+  "count": 1
+ },
+ {
+  "en": "Clear all configurations not set by ardupilot (UBlox only)",
+  "count": 1
+ },
+ {
+  "en": "Climb Or Descend",
+  "count": 1
+ },
+ {
+  "en": "ClockwiseX",
+  "count": 1
+ },
+ {
+  "en": "CoaxCopter",
+  "count": 1
+ },
+ {
+  "en": "Coaxial helicopter",
+  "count": 1
+ },
+ {
+  "en": "COM0",
+  "count": 1
+ },
+ {
+  "en": "COM1",
+  "count": 1
+ },
+ {
+  "en": "cone",
+  "count": 1
+ },
+ {
+  "en": "config",
+  "count": 1
+ },
+ {
+  "en": "ConstantThrust",
+  "count": 1
+ },
+ {
+  "en": "Copter",
+  "count": 1
+ },
+ {
+  "en": "Crash Dump arming check active",
+  "count": 1
+ },
+ {
+  "en": "Crash Dump arming check deactivated",
+  "count": 1
+ },
+ {
+  "en": "Cube/Pixhawk2",
+  "count": 1
+ },
+ {
+  "en": "Current-based compensation (battery_status instance 0)",
+  "count": 1
+ },
+ {
+  "en": "Current-based compensation (battery_status instance 1)",
+  "count": 1
+ },
+ {
+  "en": "custom",
+  "count": 1
+ },
+ {
+  "en": "Custom participant",
+  "count": 1
+ },
+ {
+  "en": "CXOF",
+  "count": 1
+ },
+ {
+  "en": "cylinder",
+  "count": 1
+ },
+ {
+  "en": "CYRF6936",
+  "count": 1
+ },
+ {
+  "en": "Daiwa",
+  "count": 1
+ },
+ {
+  "en": "Dataman disabled",
+  "count": 1
+ },
+ {
+  "en": "Deca",
+  "count": 1
+ },
+ {
+  "en": "Default storage",
+  "count": 1
+ },
+ {
+  "en": "DefaultBus",
+  "count": 1
+ },
+ {
+  "en": "Dijkstra",
+  "count": 1
+ },
+ {
+  "en": "Dijkstra with BendyRuler",
+  "count": 1
+ },
+ {
+  "en": "Direct Drive Fixed Pitch (Tail RSC only)",
+  "count": 1
+ },
+ {
+  "en": "DirectDrive FixedPitch CCW",
+  "count": 1
+ },
+ {
+  "en": "DirectDrive FixedPitch CW",
+  "count": 1
+ },
+ {
+  "en": "DirectDrive VarPitch",
+  "count": 1
+ },
+ {
+  "en": "Direction of Flight",
+  "count": 1
+ },
+ {
+  "en": "Disable nudging",
+  "count": 1
+ },
+ {
+  "en": "Disable ranging beacon fusion",
+  "count": 1
+ },
+ {
+  "en": "Disable the terrain estimate",
+  "count": 1
+ },
+ {
+  "en": "Disables automatic configuration",
+  "count": 1
+ },
+ {
+  "en": "Disallow arming",
+  "count": 1
+ },
+ {
+  "en": "Distance based, always on",
+  "count": 1
+ },
+ {
+  "en": "DJIX",
+  "count": 1
+ },
+ {
+  "en": "Do not automatically apply the estimated scale",
+  "count": 1
+ },
+ {
+  "en": "Do not land (just Hover) (Very Strict)",
+  "count": 1
+ },
+ {
+  "en": "Do not require location",
+  "count": 1
+ },
+ {
+  "en": "Do not save config",
+  "count": 1
+ },
+ {
+  "en": "Do not track",
+  "count": 1
+ },
+ {
+  "en": "DodecaHexa",
+  "count": 1
+ },
+ {
+  "en": "Don't adjust the trims",
+  "count": 1
+ },
+ {
+  "en": "DoNotIncludeHome",
+  "count": 1
+ },
+ {
+  "en": "Downed",
+  "count": 1
+ },
+ {
+  "en": "Downward",
+  "count": 1
+ },
+ {
+  "en": "Drop",
+  "count": 1
+ },
+ {
+  "en": "DshotFW",
+  "count": 1
+ },
+ {
+  "en": "DSM",
+  "count": 1
+ },
+ {
+  "en": "DSM2",
+  "count": 1
+ },
+ {
+  "en": "DSMX",
+  "count": 1
+ },
+ {
+  "en": "Dynamic Scripting Matrix",
+  "count": 1
+ },
+ {
+  "en": "EKF-Learning",
+  "count": 1
+ },
+ {
+  "en": "EmergencySurf",
+  "count": 1
+ },
+ {
+  "en": "EmergencySurface",
+  "count": 1
+ },
+ {
+  "en": "Empty",
+  "count": 1
+ },
+ {
+  "en": "Enable automatic configuration for DroneCAN as well",
+  "count": 1
+ },
+ {
+  "en": "Enable automatic configuration for Serial GPSes only",
+  "count": 1
+ },
+ {
+  "en": "Enable ranging beacon fusion",
+  "count": 1
+ },
+ {
+  "en": "Enabled always Brake or Land",
+  "count": 1
+ },
+ {
+  "en": "Enabled always RTL",
+  "count": 1
+ },
+ {
+  "en": "Enabled always SmartRTL or Land",
+  "count": 1
+ },
+ {
+  "en": "Enabled always SmartRTL or RTL",
+  "count": 1
+ },
+ {
+  "en": "Enabled Auto DO_LAND_START/DO_RETURN_PATH_START or RTL",
+  "count": 1
+ },
+ {
+  "en": "Enabled constantly",
+  "count": 1
+ },
+ {
+  "en": "Enabled Continue with Mission in Auto Mode (Removed in 4.0+)",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT1",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT1 (except LANDING)",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT2",
+  "count": 1
+ },
+ {
+  "en": "Enabled if above MPC_LAND_ALT2 (except LANDING)",
+  "count": 1
+ },
+ {
+  "en": "Enabled in VTOL MC mode, listen to request from system in FW mode",
+  "count": 1
+ },
+ {
+  "en": "Enabled-Dynamic",
+  "count": 1
+ },
+ {
+  "en": "Enabled-FixedWhenArmed",
+  "count": 1
+ },
+ {
+  "en": "EnableNoFWUpdate",
+  "count": 1
+ },
+ {
+  "en": "EnableVersion1",
+  "count": 1
+ },
+ {
+  "en": "EnableVersion2",
+  "count": 1
+ },
+ {
+  "en": "Enforce for all modes",
+  "count": 1
+ },
+ {
+  "en": "Enforce Open Drone ID system presence",
+  "count": 1
+ },
+ {
+  "en": "Enforce SD card presence",
+  "count": 1
+ },
+ {
+  "en": "Enforced",
+  "count": 1
+ },
+ {
+  "en": "EPM",
+  "count": 1
+ },
+ {
+  "en": "EV reported variance (parameter lower bound)",
+  "count": 1
+ },
+ {
+  "en": "External GNSS messages",
+  "count": 1
+ },
+ {
+  "en": "External Gov SetPoint",
+  "count": 1
+ },
+ {
+  "en": "external HITL",
+  "count": 1
+ },
+ {
+  "en": "External only (0xFF00)",
+  "count": 1
+ },
+ {
+  "en": "External yaw sensor with compass fallback (Deprecated in 4.1+ see EK3_SRCn_YAW)",
+  "count": 1
+ },
+ {
+  "en": "ExternalI2C",
+  "count": 1
+ },
+ {
+  "en": "Extrapolated",
+  "count": 1
+ },
+ {
+  "en": "extvision",
+  "count": 1
+ },
+ {
+  "en": "extvisionmin",
+  "count": 1
+ },
+ {
+  "en": "Face along GPS course",
+  "count": 1
+ },
+ {
+  "en": "Face Lead Vehicle",
+  "count": 1
+ },
+ {
+  "en": "Face next waypoint",
+  "count": 1
+ },
+ {
+  "en": "Face next waypoint except RTL",
+  "count": 1
+ },
+ {
+  "en": "Fallback only to other airspeed sensors",
+  "count": 1
+ },
+ {
+  "en": "Fallback to groundspeed-minus-windspeed airspeed estimation",
+  "count": 1
+ },
+ {
+  "en": "Fallback to thrust based airspeed estimation",
+  "count": 1
+ },
+ {
+  "en": "Falling edge",
+  "count": 1
+ },
+ {
+  "en": "FirstCompass",
+  "count": 1
+ },
+ {
+  "en": "FirstGPS",
+  "count": 1
+ },
+ {
+  "en": "Fixed wing aircraft",
+  "count": 1
+ },
+ {
+  "en": "Fixed-wing",
+  "count": 1
+ },
+ {
+  "en": "Fixed-Wing",
+  "count": 1
+ },
+ {
+  "en": "FloatRTK",
+  "count": 1
+ },
+ {
+  "en": "Flybar",
+  "count": 1
+ },
+ {
+  "en": "Four PWMs",
+  "count": 1
+ },
+ {
+  "en": "Free balloon, uncontrolled",
+  "count": 1
+ },
+ {
+  "en": "from 1st armed until shutdown",
+  "count": 1
+ },
+ {
+  "en": "from boot until shutdown",
+  "count": 1
+ },
+ {
+  "en": "Front",
+  "count": 1
+ },
+ {
+  "en": "Front to Circle Center",
+  "count": 1
+ },
+ {
+  "en": "Full",
+  "count": 1
+ },
+ {
+  "en": "Full communication",
+  "count": 1
+ },
+ {
+  "en": "Gas",
+  "count": 1
+ },
+ {
+  "en": "General",
+  "count": 1
+ },
+ {
+  "en": "Generic micro air vehicle",
+  "count": 1
+ },
+ {
+  "en": "Geotagging messages",
+  "count": 1
+ },
+ {
+  "en": "Get absolute timestamp",
+  "count": 1
+ },
+ {
+  "en": "Get timestamp of mid exposure (active high)",
+  "count": 1
+ },
+ {
+  "en": "Get timestamp of mid exposure (active low)",
+  "count": 1
+ },
+ {
+  "en": "GHST",
+  "count": 1
+ },
+ {
+  "en": "GNSS",
+  "count": 1
+ },
+ {
+  "en": "Go to the last location where landing target was detected",
+  "count": 1
+ },
+ {
+  "en": "Go towards the approximate location of the detected landing target",
+  "count": 1
+ },
+ {
+  "en": "GPIO",
+  "count": 1
+ },
+ {
+  "en": "GPOS",
+  "count": 1
+ },
+ {
+  "en": "GPS configuration",
+  "count": 1
+ },
+ {
+  "en": "GPS Lock",
+  "count": 1
+ },
+ {
+  "en": "Ground",
+  "count": 1
+ },
+ {
+  "en": "Ground Control Station (UART2 outputs NMEA)",
+  "count": 1
+ },
+ {
+  "en": "Ground rover",
+  "count": 1
+ },
+ {
+  "en": "Groundspeed minus windspeed",
+  "count": 1
+ },
+ {
+  "en": "GSOF",
+  "count": 1
+ },
+ {
+  "en": "H",
+  "count": 1
+ },
+ {
+  "en": "H1 Straight Swash",
+  "count": 1
+ },
+ {
+  "en": "H3 CCPM Adjustable",
+  "count": 1
+ },
+ {
+  "en": "H3_140 CCPM",
+  "count": 1
+ },
+ {
+  "en": "Heading (Rover With Moving Base UART1 Connected to Autopilot Or Can Node At 921600)",
+  "count": 1
+ },
+ {
+  "en": "Heading (Rover With Moving Base UART1 Connected To Autopilot, UART2 Connected To Moving Base)",
+  "count": 1
+ },
+ {
+  "en": "Heli",
+  "count": 1
+ },
+ {
+  "en": "Heli_Dual",
+  "count": 1
+ },
+ {
+  "en": "Helicopter (Coaxial)",
+  "count": 1
+ },
+ {
+  "en": "Helicopter (tail ESC)",
+  "count": 1
+ },
+ {
+  "en": "Helicopter (tail Servo)",
+  "count": 1
+ },
+ {
+  "en": "HeliQuad",
+  "count": 1
+ },
+ {
+  "en": "Hexa",
+  "count": 1
+ },
+ {
+  "en": "Hexacopter",
+  "count": 1
+ },
+ {
+  "en": "Hexarotor",
+  "count": 1
+ },
+ {
+  "en": "HighIsOn",
+  "count": 1
+ },
+ {
+  "en": "HighlyManuv",
+  "count": 1
+ },
+ {
+  "en": "HighVortex",
+  "count": 1
+ },
+ {
+  "en": "HighVortexlarge",
+  "count": 1
+ },
+ {
+  "en": "Hirth engines",
+  "count": 1
+ },
+ {
+  "en": "HITL and SIH disabled",
+  "count": 1
+ },
+ {
+  "en": "Hold Front Tangent to Circle",
+  "count": 1
+ },
+ {
+  "en": "Hold Initial Heading",
+  "count": 1
+ },
+ {
+  "en": "I",
+  "count": 1
+ },
+ {
+  "en": "Imperial",
+  "count": 1
+ },
+ {
+  "en": "IMU 1",
+  "count": 1
+ },
+ {
+  "en": "IMU 2",
+  "count": 1
+ },
+ {
+  "en": "IMU 3",
+  "count": 1
+ }
+]

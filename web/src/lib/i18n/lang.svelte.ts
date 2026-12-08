@@ -1,0 +1,64 @@
+/**
+ * 界面语言（中 / 英）与「取哪种文案」的入口。
+ *
+ * ## 为什么需要开关
+ *
+ * 中文是默认（面向国内现场），但**英文原文必须能一键看回来**：
+ *   * 拿参数名/枚举名去搜官方文档、论坛、GitHub issue，只有英文对得上；
+ *   * 怀疑某条译文不准时，要能和固件定义逐字对照；
+ *   * 联调时和飞控厂商沟通，对方只认英文。
+ *
+ * 所以不是"翻译掉英文"，而是"中文在前、原文随时可切"。
+ *
+ * ## 数据从哪来
+ *
+ * `paramsFeed` 在收到元数据时本地化一次：`human_name` / `values[].text` 是中文，
+ * 原文留在 `human_name_en` / `text_en`。这里只按当前语言挑一个，不做翻译计算
+ * （渲染热路径上零开销）。
+ *
+ * 纯逻辑在 display.ts（可单测），本文件只持状态。
+ */
+
+import { pickEnum, pickEnumPair, pickName, type Lang } from './display.ts';
+
+export type { Lang };
+
+const LS_KEY = 'rgcs.lang';
+
+function load(): Lang {
+  if (typeof localStorage === 'undefined') return 'zh';
+  return localStorage.getItem(LS_KEY) === 'en' ? 'en' : 'zh';
+}
+
+let lang = $state<Lang>(load());
+
+export function currentLang(): Lang {
+  return lang;
+}
+
+export function setLang(v: Lang): void {
+  lang = v;
+  if (typeof localStorage !== 'undefined') localStorage.setItem(LS_KEY, v);
+}
+
+export function toggleLang(): void {
+  setLang(lang === 'zh' ? 'en' : 'zh');
+}
+
+/** 参数说明文字（human_name） */
+export function paramText(
+  m: { human_name?: string; human_name_en?: string } | null | undefined,
+  fallback = ''
+): string {
+  return pickName(m, lang, fallback);
+}
+
+/** 枚举 / 位掩码文字 */
+export function enumText(v: { text: string; text_en?: string }): string {
+  return pickEnum(v, lang);
+}
+
+/** 「中文（原文）」形式 */
+export function enumTextPair(v: { text: string; text_en?: string }): string {
+  return pickEnumPair(v, lang);
+}

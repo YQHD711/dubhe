@@ -16,6 +16,7 @@
    * 因此写入前会要求勾选确认，页面上也有常驻警告。
    */
   import { onMount } from 'svelte';
+  import { enumText } from '../../lib/i18n/lang.svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_AIRFRAME } from '../../lib/paramNames';
@@ -114,7 +115,7 @@
                 onchange={(e) => setParam(PX4_AIRFRAME.autoConfig, Number(e.currentTarget.value))}
               >
                 {#each getParamMeta(PX4_AIRFRAME.autoConfig)!.values! as o (o.value)}
-                  <option value={o.value}>{o.text}</option>
+                  <option value={o.value}>{enumText(o)}</option>
                 {/each}
               </select>
             {:else}
@@ -138,7 +139,7 @@
                 onchange={(e) => setParam('FRAME_CLASS', Number(e.currentTarget.value))}
               >
                 {#each getParamMeta('FRAME_CLASS')!.values! as o (o.value)}
-                  <option value={o.value}>{o.text}</option>
+                  <option value={o.value}>{enumText(o)}</option>
                 {/each}
               </select>
             {:else}
@@ -161,7 +162,7 @@
                 onchange={(e) => setParam('FRAME_TYPE', Number(e.currentTarget.value))}
               >
                 {#each getParamMeta('FRAME_TYPE')!.values! as o (o.value)}
-                  <option value={o.value}>{o.text}</option>
+                  <option value={o.value}>{enumText(o)}</option>
                 {/each}
               </select>
             {:else}

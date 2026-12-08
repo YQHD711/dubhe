@@ -1,0 +1,802 @@
+[
+ {
+  "en": "Camera Capture",
+  "count": 11
+ },
+ {
+  "en": "Hyperbolic",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk ADC3",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk ADC4",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk ADC6/Pixhawk2 ADC",
+  "count": 11
+ },
+ {
+  "en": "Pixhawk SBUS",
+  "count": 11
+ },
+ {
+  "en": "Pixracer",
+  "count": 11
+ },
+ {
+  "en": "SITL",
+  "count": 11
+ },
+ {
+  "en": "MSP",
+  "count": 10
+ },
+ {
+  "en": "ModeAcro",
+  "count": 9
+ },
+ {
+  "en": "ModeAltHold",
+  "count": 9
+ },
+ {
+  "en": "ModeAuto",
+  "count": 9
+ },
+ {
+  "en": "ModeAutoTune",
+  "count": 9
+ },
+ {
+  "en": "ModeBrake",
+  "count": 9
+ },
+ {
+  "en": "ModeCircle",
+  "count": 9
+ },
+ {
+  "en": "ModeDrift",
+  "count": 9
+ },
+ {
+  "en": "ModeLand",
+  "count": 9
+ },
+ {
+  "en": "ModeLoiter",
+  "count": 9
+ },
+ {
+  "en": "ModePosHold",
+  "count": 9
+ },
+ {
+  "en": "ModeRTL",
+  "count": 9
+ },
+ {
+  "en": "ModeSport",
+  "count": 9
+ },
+ {
+  "en": "ModeStabilize",
+  "count": 9
+ },
+ {
+  "en": "ModeThrow",
+  "count": 9
+ },
+ {
+  "en": "MotorLoadTest",
+  "count": 9
+ },
+ {
+  "en": "OneShot",
+  "count": 9
+ },
+ {
+  "en": "OpticalFlow",
+  "count": 9
+ },
+ {
+  "en": "TakePhoto",
+  "count": 9
+ },
+ {
+  "en": "ToggleMode",
+  "count": 9
+ },
+ {
+  "en": "ToggleSimpleMode",
+  "count": 9
+ },
+ {
+  "en": "ToggleSuperSimpleMode",
+  "count": 9
+ },
+ {
+  "en": "ToggleVideo",
+  "count": 9
+ },
+ {
+  "en": "(Not set)",
+  "count": 8
+ },
+ {
+  "en": "Airbrake",
+  "count": 8
+ },
+ {
+  "en": "Elevator",
+  "count": 8
+ },
+ {
+  "en": "Left A-tail",
+  "count": 8
+ },
+ {
+  "en": "Left Aileron",
+  "count": 8
+ },
+ {
+  "en": "Left Elevon",
+  "count": 8
+ },
+ {
+  "en": "Left Flap",
+  "count": 8
+ },
+ {
+  "en": "Left Spoiler",
+  "count": 8
+ },
+ {
+  "en": "Left V-Tail",
+  "count": 8
+ },
+ {
+  "en": "ModeFlowHold",
+  "count": 8
+ },
+ {
+  "en": "NMEA",
+  "count": 8
+ },
+ {
+  "en": "Right A-tail",
+  "count": 8
+ },
+ {
+  "en": "Right Aileron",
+  "count": 8
+ },
+ {
+  "en": "Right Elevon",
+  "count": 8
+ },
+ {
+  "en": "Right Flap",
+  "count": 8
+ },
+ {
+  "en": "Right Spoiler",
+  "count": 8
+ },
+ {
+  "en": "Right V-Tail",
+  "count": 8
+ },
+ {
+  "en": "Rudder",
+  "count": 8
+ },
+ {
+  "en": "Single Channel Aileron",
+  "count": 8
+ },
+ {
+  "en": "Steering Wheel",
+  "count": 8
+ },
+ {
+  "en": "All messages",
+  "count": 7
+ },
+ {
+  "en": "Automatic",
+  "count": 7
+ },
+ {
+  "en": "Major messages",
+  "count": 7
+ },
+ {
+  "en": "MAVLink2",
+  "count": 7
+ },
+ {
+  "en": "PWM 100 Hz",
+  "count": 7
+ },
+ {
+  "en": "PWM 200 Hz",
+  "count": 7
+ },
+ {
+  "en": "PWM 400 Hz",
+  "count": 7
+ },
+ {
+  "en": "PWM 50 Hz",
+  "count": 7
+ },
+ {
+  "en": "RESERVED",
+  "count": 7
+ },
+ {
+  "en": "Stabilized",
+  "count": 7
+ },
+ {
+  "en": "Acro Trainer",
+  "count": 6
+ },
+ {
+  "en": "ADSB-Avoidance",
+  "count": 6
+ },
+ {
+  "en": "ArmDisarm",
+  "count": 6
+ },
+ {
+  "en": "AttCon Feed Forward",
+  "count": 6
+ },
+ {
+  "en": "Auto Mission Reset",
+  "count": 6
+ },
+ {
+  "en": "Benewake",
+  "count": 6
+ },
+ {
+  "en": "Do Nothing",
+  "count": 6
+ },
+ {
+  "en": "External",
+  "count": 6
+ },
+ {
+  "en": "External Mode 1",
+  "count": 6
+ },
+ {
+  "en": "External Mode 2",
+  "count": 6
+ },
+ {
+  "en": "External Mode 3",
+  "count": 6
+ },
+ {
+  "en": "External Mode 4",
+  "count": 6
+ },
+ {
+  "en": "External Mode 5",
+  "count": 6
+ },
+ {
+  "en": "External Mode 6",
+  "count": 6
+ },
+ {
+  "en": "External Mode 7",
+  "count": 6
+ },
+ {
+  "en": "External Mode 8",
+  "count": 6
+ },
+ {
+  "en": "Follow Me",
+  "count": 6
+ },
+ {
+  "en": "Frsky D",
+  "count": 6
+ },
+ {
+  "en": "Frsky SPort",
+  "count": 6
+ },
+ {
+  "en": "FrSky SPort Passthrough (OpenTX)",
+  "count": 6
+ },
+ {
+  "en": "InvertedFlight",
+  "count": 6
+ },
+ {
+  "en": "KillIMU1",
+  "count": 6
+ },
+ {
+  "en": "KillIMU2",
+  "count": 6
+ },
+ {
+  "en": "Lidar360",
+  "count": 6
+ },
+ {
+  "en": "Lost Copter Sound",
+  "count": 6
+ },
+ {
+  "en": "MAVLink1",
+  "count": 6
+ },
+ {
+  "en": "Motor Emergency Stop",
+  "count": 6
+ },
+ {
+  "en": "Motor Interlock",
+  "count": 6
+ },
+ {
+  "en": "Object Avoidance",
+  "count": 6
+ },
+ {
+  "en": "Parachute 3pos",
+  "count": 6
+ },
+ {
+  "en": "Parachute Enable",
+  "count": 6
+ },
+ {
+  "en": "Parachute Release",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX1",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX2",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX3",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX4",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX5",
+  "count": 6
+ },
+ {
+  "en": "PixhawkAUX6",
+  "count": 6
+ },
+ {
+  "en": "Precision Land",
+  "count": 6
+ },
+ {
+  "en": "PrecLoiter",
+  "count": 6
+ },
+ {
+  "en": "RadarCAN (NanoRadar/Hexsoon)",
+  "count": 6
+ },
+ {
+  "en": "RC10",
+  "count": 6
+ },
+ {
+  "en": "RC11",
+  "count": 6
+ },
+ {
+  "en": "RC12",
+  "count": 6
+ },
+ {
+  "en": "RC5",
+  "count": 6
+ },
+ {
+  "en": "RC6",
+  "count": 6
+ },
+ {
+  "en": "RC7",
+  "count": 6
+ },
+ {
+  "en": "RC8",
+  "count": 6
+ },
+ {
+  "en": "RC9",
+  "count": 6
+ },
+ {
+  "en": "Relay On/Off",
+  "count": 6
+ },
+ {
+  "en": "Relay2 On/Off",
+  "count": 6
+ },
+ {
+  "en": "Relay3 On/Off",
+  "count": 6
+ },
+ {
+  "en": "Relay4 On/Off",
+  "count": 6
+ },
+ {
+  "en": "RPLidarA2",
+  "count": 6
+ },
+ {
+  "en": "Save WP",
+  "count": 6
+ },
+ {
+  "en": "SBus servo out",
+  "count": 6
+ },
+ {
+  "en": "Scripting2",
+  "count": 6
+ },
+ {
+  "en": "SmartRTL",
+  "count": 6
+ },
+ {
+  "en": "Sprayer",
+  "count": 6
+ },
+ {
+  "en": "Super Simple Mode",
+  "count": 6
+ },
+ {
+  "en": "TeraRangerTower",
+  "count": 6
+ },
+ {
+  "en": "TeraRangerTowerEvo",
+  "count": 6
+ },
+ {
+  "en": "TOFSenseP",
+  "count": 6
+ },
+ {
+  "en": "Upside Down",
+  "count": 6
+ },
+ {
+  "en": "USD1",
+  "count": 6
+ },
+ {
+  "en": "VerySlow",
+  "count": 6
+ },
+ {
+  "en": "Volz servo out",
+  "count": 6
+ },
+ {
+  "en": "Warning only",
+  "count": 6
+ },
+ {
+  "en": "WinchControl",
+  "count": 6
+ },
+ {
+  "en": "AirSimSITL",
+  "count": 5
+ },
+ {
+  "en": "Crisp",
+  "count": 5
+ },
+ {
+  "en": "CygbotD1",
+  "count": 5
+ },
+ {
+  "en": "Dead-reckoning",
+  "count": 5
+ },
+ {
+  "en": "File",
+  "count": 5
+ },
+ {
+  "en": "HexsoonRadar",
+  "count": 5
+ },
+ {
+  "en": "LD06",
+  "count": 5
+ },
+ {
+  "en": "LearnCalibration",
+  "count": 5
+ },
+ {
+  "en": "LightwareSF40c",
+  "count": 5
+ },
+ {
+  "en": "LightwareSF45B",
+  "count": 5
+ },
+ {
+  "en": "Low Bandwidth",
+  "count": 5
+ },
+ {
+  "en": "MR72_CAN",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT1",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT2",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT3",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT4",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT5",
+  "count": 5
+ },
+ {
+  "en": "Pixhawk AUXOUT6",
+  "count": 5
+ },
+ {
+  "en": "Soft",
+  "count": 5
+ },
+ {
+  "en": "Very Crisp",
+  "count": 5
+ },
+ {
+  "en": "Very Soft",
+  "count": 5
+ },
+ {
+  "en": "10Hz",
+  "count": 4
+ },
+ {
+  "en": "2D Fix",
+  "count": 4
+ },
+ {
+  "en": "30x16",
+  "count": 4
+ },
+ {
+  "en": "3D DGPS Fix",
+  "count": 4
+ },
+ {
+  "en": "3D Fix",
+  "count": 4
+ },
+ {
+  "en": "3D RTK Fixed",
+  "count": 4
+ },
+ {
+  "en": "3D RTK Float",
+  "count": 4
+ },
+ {
+  "en": "50x18",
+  "count": 4
+ },
+ {
+  "en": "5Hz",
+  "count": 4
+ },
+ {
+  "en": "60x22",
+  "count": 4
+ },
+ {
+  "en": "8Hz",
+  "count": 4
+ },
+ {
+  "en": "A1",
+  "count": 4
+ },
+ {
+  "en": "APM1 relay",
+  "count": 4
+ },
+ {
+  "en": "Be Moving Baseline Base",
+  "count": 4
+ },
+ {
+  "en": "Config",
+  "count": 4
+ },
+ {
+  "en": "Custom 1",
+  "count": 4
+ },
+ {
+  "en": "Custom 2",
+  "count": 4
+ },
+ {
+  "en": "Custom 4.1 and older",
+  "count": 4
+ },
+ {
+  "en": "Custom Euler Angle",
+  "count": 4
+ },
+ {
+  "en": "Dynamic FFT",
+  "count": 4
+ },
+ {
+  "en": "Emit HDT",
+  "count": 4
+ },
+ {
+  "en": "Emit THS",
+  "count": 4
+ },
+ {
+  "en": "Ethernet",
+  "count": 4
+ },
+ {
+  "en": "ExternalAHRS",
+  "count": 4
+ },
+ {
+  "en": "Fixed",
+  "count": 4
+ },
+ {
+  "en": "FlowHold",
+  "count": 4
+ },
+ {
+  "en": "KSXT",
+  "count": 4
+ },
+ {
+  "en": "Minimal",
+  "count": 4
+ },
+ {
+  "en": "No Fix",
+  "count": 4
+ },
+ {
+  "en": "No GPS connected",
+  "count": 4
+ },
+ {
+  "en": "Nova",
+  "count": 4
+ },
+ {
+  "en": "Onboard",
+  "count": 4
+ },
+ {
+  "en": "Onboard Low Bandwidth",
+  "count": 4
+ },
+ {
+  "en": "Pitch180",
+  "count": 4
+ },
+ {
+  "en": "Pitch180Roll270",
+  "count": 4
+ },
+ {
+  "en": "Pitch180Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pitch270",
+  "count": 4
+ },
+ {
+  "en": "Pitch270Roll180",
+  "count": 4
+ },
+ {
+  "en": "Pitch270Roll270",
+  "count": 4
+ },
+ {
+  "en": "Pitch270Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pitch315",
+  "count": 4
+ },
+ {
+  "en": "Pitch315Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pitch90",
+  "count": 4
+ },
+ {
+  "en": "Pitch90Roll180",
+  "count": 4
+ },
+ {
+  "en": "Pitch90Roll270",
+  "count": 4
+ },
+ {
+  "en": "Pitch90Roll90",
+  "count": 4
+ },
+ {
+  "en": "Pixhawk/Pixracer/Navio2/Pixhawk2_PM1",
+  "count": 4
+ },
+ {
+  "en": "Pixhawk2_PM2",
+  "count": 4
+ },
+ {
+  "en": "Relative to alternate GPS instance",
+  "count": 4
+ }
+]

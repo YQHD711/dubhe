@@ -1,0 +1,502 @@
+[
+ {
+  "en": "Stabilize Collective High",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective Low",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective Mid-High",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Collective Mid-Low",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 1",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 2",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 3",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mode Collective Point 4",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount pan/yaw angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount's roll angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize mount2 pan/yaw angle",
+  "count": 1
+ },
+ {
+  "en": "Stabilize Mount2's roll angle",
+  "count": 1
+ },
+ {
+  "en": "Start motors before throwing is detected",
+  "count": 1
+ },
+ {
+  "en": "Stillness threshold for detecting if we are moving",
+  "count": 1
+ },
+ {
+  "en": "Super Simple Mode",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking Filter Time Constant",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking Glitch threshold",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking glitched sample count",
+  "count": 1
+ },
+ {
+  "en": "Surface Tracking Mode",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Collective Direction",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Enable",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Phase Angle Comp",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Servo 1 Position",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Servo 2 Position",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 H3 Generic Servo 3 Position",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Maximum Collective Pitch",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Minimum Collective Pitch",
+  "count": 1
+ },
+ {
+  "en": "Swash 2 Phase Angle Compensation",
+  "count": 1
+ },
+ {
+  "en": "Swashplate 1 Phase Angle Compensation",
+  "count": 1
+ },
+ {
+  "en": "Swashplate 2 Phase Angle Compensation",
+  "count": 1
+ },
+ {
+  "en": "Swashplate Type",
+  "count": 1
+ },
+ {
+  "en": "System ID",
+  "count": 1
+ },
+ {
+  "en": "System identification axis",
+  "count": 1
+ },
+ {
+  "en": "System identification Chirp Magnitude",
+  "count": 1
+ },
+ {
+  "en": "System identification Fade in time",
+  "count": 1
+ },
+ {
+  "en": "System identification Fade out time",
+  "count": 1
+ },
+ {
+  "en": "System identification Start Frequency",
+  "count": 1
+ },
+ {
+  "en": "System identification Stop Frequency",
+  "count": 1
+ },
+ {
+  "en": "System identification Total Sweep length",
+  "count": 1
+ },
+ {
+  "en": "Tail Rotor Trim",
+  "count": 1
+ },
+ {
+  "en": "Tail RSC Throttle Ramp Time",
+  "count": 1
+ },
+ {
+  "en": "Takeoff maximum throttle during take-off ramp up",
+  "count": 1
+ },
+ {
+  "en": "Takeoff override",
+  "count": 1
+ },
+ {
+  "en": "Telem1 protocol selection",
+  "count": 1
+ },
+ {
+  "en": "Telemetry bandwidth limitting",
+  "count": 1
+ },
+ {
+  "en": "Terminate action",
+  "count": 1
+ },
+ {
+  "en": "Terminate Pin",
+  "count": 1
+ },
+ {
+  "en": "Terrain cache size",
+  "count": 1
+ },
+ {
+  "en": "Terrain Enable",
+  "count": 1
+ },
+ {
+  "en": "Terrain Following use control",
+  "count": 1
+ },
+ {
+  "en": "Terrain grid spacing",
+  "count": 1
+ },
+ {
+  "en": "Terrain options",
+  "count": 1
+ },
+ {
+  "en": "Terrain reference offset maximum",
+  "count": 1
+ },
+ {
+  "en": "Terrain warn level",
+  "count": 1
+ },
+ {
+  "en": "Tether Damping Constant",
+  "count": 1
+ },
+ {
+  "en": "Tether Maximum Line Length",
+  "count": 1
+ },
+ {
+  "en": "Tether Simulation Enable/Disable",
+  "count": 1
+ },
+ {
+  "en": "Tether Simulation MAVLink System ID",
+  "count": 1
+ },
+ {
+  "en": "Tether Spring Constant",
+  "count": 1
+ },
+ {
+  "en": "Tether Wire Density",
+  "count": 1
+ },
+ {
+  "en": "Thermal scenarios",
+  "count": 1
+ },
+ {
+  "en": "Third button Pin",
+  "count": 1
+ },
+ {
+  "en": "Third Relay Pin",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 0% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 100% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 25% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 50% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Curve at 75% Coll",
+  "count": 1
+ },
+ {
+  "en": "Throttle Ramp Time",
+  "count": 1
+ },
+ {
+  "en": "Throw mode's follow up mode",
+  "count": 1
+ },
+ {
+  "en": "Thrust compensation",
+  "count": 1
+ },
+ {
+  "en": "Tide direction",
+  "count": 1
+ },
+ {
+  "en": "Time for in-flight power re-engagement when exiting autorotations",
+  "count": 1
+ },
+ {
+  "en": "Time Horizon Fail",
+  "count": 1
+ },
+ {
+  "en": "Time Horizon Warn",
+  "count": 1
+ },
+ {
+  "en": "Time length for shove",
+  "count": 1
+ },
+ {
+  "en": "Timezone offset from UTC",
+  "count": 1
+ },
+ {
+  "en": "Tmode first mode",
+  "count": 1
+ },
+ {
+  "en": "Tmode flags",
+  "count": 1
+ },
+ {
+  "en": "Tmode second mode",
+  "count": 1
+ },
+ {
+  "en": "Total FlightTime",
+  "count": 1
+ },
+ {
+  "en": "Total number of lines",
+  "count": 1
+ },
+ {
+  "en": "Total RunTime",
+  "count": 1
+ },
+ {
+  "en": "Transceiver RF selection",
+  "count": 1
+ },
+ {
+  "en": "Transmitter buzzer adjustment",
+  "count": 1
+ },
+ {
+  "en": "transport type for first CAN interface",
+  "count": 1
+ },
+ {
+  "en": "transport type for second CAN interface",
+  "count": 1
+ },
+ {
+  "en": "Tuning Parameter for TRANSMITTER_TUNE2",
+  "count": 1
+ },
+ {
+  "en": "Twist time",
+  "count": 1
+ },
+ {
+  "en": "Twist x",
+  "count": 1
+ },
+ {
+  "en": "Twist y",
+  "count": 1
+ },
+ {
+  "en": "Twist z",
+  "count": 1
+ },
+ {
+  "en": "Type of BendyRuler",
+  "count": 1
+ },
+ {
+  "en": "Type of Electronic Fuel Injection",
+  "count": 1
+ },
+ {
+  "en": "Type of on-board I2C display",
+  "count": 1
+ },
+ {
+  "en": "UART byte loss percentage",
+  "count": 1
+ },
+ {
+  "en": "UAVCAN node that is used for Ardupilot",
+  "count": 1
+ },
+ {
+  "en": "Vibration frequency",
+  "count": 1
+ },
+ {
+  "en": "Visual odometery camera orientation",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry camera connection type",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry maximum velocity error",
+  "count": 1
+ },
+ {
+  "en": "Visual odometry minimum velocity error",
+  "count": 1
+ },
+ {
+  "en": "Volz fail mask",
+  "count": 1
+ },
+ {
+  "en": "Volz override mask",
+  "count": 1
+ },
+ {
+  "en": "Volz simulator enable/disable",
+  "count": 1
+ },
+ {
+  "en": "Warmup time constant",
+  "count": 1
+ },
+ {
+  "en": "Wave amplitude",
+  "count": 1
+ },
+ {
+  "en": "Wave direction",
+  "count": 1
+ },
+ {
+  "en": "Wave length",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning gain",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning max ground speed",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning min angle",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning min height",
+  "count": 1
+ },
+ {
+  "en": "weathervaning offset",
+  "count": 1
+ },
+ {
+  "en": "Weathervaning options",
+  "count": 1
+ },
+ {
+  "en": "Weight on wheels feedback pin",
+  "count": 1
+ },
+ {
+  "en": "Weight on wheels feedback pin polarity",
+  "count": 1
+ },
+ {
+  "en": "Weight on Wheels Pin",
+  "count": 1
+ },
+ {
+  "en": "Wheel odometry velocity error",
+  "count": 1
+ },
+ {
+  "en": "WheelEncoder 2 counts per revolution",
+  "count": 1
+ },
+ {
+  "en": "WheelEncoder counts per revolution",
+  "count": 1
+ },
+ {
+  "en": "WheelEncoder type",
+  "count": 1
+ },
+ {
+  "en": "Wind Profile Type",
+  "count": 1
+ },
+ {
+  "en": "Wind variation time constant",
+  "count": 1
+ },
+ {
+  "en": "Yaw behaviour during missions",
+  "count": 1
+ }
+]

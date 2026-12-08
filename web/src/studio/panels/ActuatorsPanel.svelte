@@ -20,6 +20,7 @@
    * 一切动作都要求先勾「桨已拆除」。命令走服务端白名单，前端禁用只是提示。
    */
   import { onMount } from 'svelte';
+  import { enumText } from '../../lib/i18n/lang.svelte';
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   // 滑块用 ACTUATOR_TEST（高频重发），按钮仍用 DO_SET_SERVO（持久设定）
@@ -834,7 +835,7 @@
                 onchange={(e) => setGroupProtocol(g.timParam, Number(e.currentTarget.value))}
               >
                 {#each tops as o (o.value)}
-                  <option value={o.value}>{o.text}</option>
+                  <option value={o.value}>{enumText(o)}</option>
                 {/each}
               </select>
             {:else}
@@ -874,7 +875,7 @@
                   onchange={(e) => setParam(r.fnName, Number(e.currentTarget.value))}
                 >
                   {#each opts as o (o.value)}
-                    <option value={o.value}>{o.text}</option>
+                    <option value={o.value}>{enumText(o)}</option>
                   {/each}
                 </select>
               {:else}
@@ -965,7 +966,7 @@
         {#if opts.length > 0}
           <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
             {#each opts as o (o.value)}
-              <option value={o.value}>{o.text}</option>
+              <option value={o.value}>{enumText(o)}</option>
             {/each}
           </select>
         {:else}

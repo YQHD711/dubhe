@@ -1,0 +1,314 @@
+[
+ {
+  "en": "TestMotor5",
+  "count": 1
+ },
+ {
+  "en": "TestMotor6",
+  "count": 1
+ },
+ {
+  "en": "TestMotor7",
+  "count": 1
+ },
+ {
+  "en": "TestMotor8",
+  "count": 1
+ },
+ {
+  "en": "TFMINI",
+  "count": 1
+ },
+ {
+  "en": "Thermal control off",
+  "count": 1
+ },
+ {
+  "en": "Thermal control unavailable",
+  "count": 1
+ },
+ {
+  "en": "ThirdCompass",
+  "count": 1
+ },
+ {
+  "en": "Three PWMs and One Capture",
+  "count": 1
+ },
+ {
+  "en": "Three side calibration",
+  "count": 1
+ },
+ {
+  "en": "Throttle-based compensation",
+  "count": 1
+ },
+ {
+  "en": "Tiltrotor",
+  "count": 1
+ },
+ {
+  "en": "Tiltrotor VTOL",
+  "count": 1
+ },
+ {
+  "en": "Time based, always on",
+  "count": 1
+ },
+ {
+  "en": "Time based, on command",
+  "count": 1
+ },
+ {
+  "en": "towards waypoint",
+  "count": 1
+ },
+ {
+  "en": "Tracks previous attitude setpoint",
+  "count": 1
+ },
+ {
+  "en": "TrafficLight",
+  "count": 1
+ },
+ {
+  "en": "Transceiever disable",
+  "count": 1
+ },
+ {
+  "en": "Transceiever enable",
+  "count": 1
+ },
+ {
+  "en": "Transverse",
+  "count": 1
+ },
+ {
+  "en": "TREvo3m",
+  "count": 1
+ },
+ {
+  "en": "TREvo600Hz",
+  "count": 1
+ },
+ {
+  "en": "TREvo60m",
+  "count": 1
+ },
+ {
+  "en": "Tri",
+  "count": 1
+ },
+ {
+  "en": "Tricopter",
+  "count": 1
+ },
+ {
+  "en": "TROne",
+  "count": 1
+ },
+ {
+  "en": "Tube Pressure Drop",
+  "count": 1
+ },
+ {
+  "en": "Turtle",
+  "count": 1
+ },
+ {
+  "en": "Two PWMs",
+  "count": 1
+ },
+ {
+  "en": "Two side calibration",
+  "count": 1
+ },
+ {
+  "en": "two step arm",
+  "count": 1
+ },
+ {
+  "en": "uavionix",
+  "count": 1
+ },
+ {
+  "en": "uAvionix-UCP",
+  "count": 1
+ },
+ {
+  "en": "uLanding",
+  "count": 1
+ },
+ {
+  "en": "Unconfigured",
+  "count": 1
+ },
+ {
+  "en": "Uncontrolled",
+  "count": 1
+ },
+ {
+  "en": "UnknownMaxSpeed",
+  "count": 1
+ },
+ {
+  "en": "UPFLOW",
+  "count": 1
+ },
+ {
+  "en": "Upward",
+  "count": 1
+ },
+ {
+  "en": "Upward Throw",
+  "count": 1
+ },
+ {
+  "en": "Use external yaw sensor (Deprecated in 4.1+ see EK3_SRCn_YAW)",
+  "count": 1
+ },
+ {
+  "en": "Use primary",
+  "count": 1
+ },
+ {
+  "en": "Use primary if 3D fix or better",
+  "count": 1
+ },
+ {
+  "en": "use same tolerance to auto rotate 45 deg rotations",
+  "count": 1
+ },
+ {
+  "en": "Use the terrain estimate to trigger the flare (only)",
+  "count": 1
+ },
+ {
+  "en": "UseBest",
+  "count": 1
+ },
+ {
+  "en": "V",
+  "count": 1
+ },
+ {
+  "en": "V-Tail",
+  "count": 1
+ },
+ {
+  "en": "V5 Nano",
+  "count": 1
+ },
+ {
+  "en": "Version 1 with auto-upgrade to v2 if detected",
+  "count": 1
+ },
+ {
+  "en": "Version 2",
+  "count": 1
+ },
+ {
+  "en": "Very Strict",
+  "count": 1
+ },
+ {
+  "en": "Vicon Failed",
+  "count": 1
+ },
+ {
+  "en": "Vicon Healthy",
+  "count": 1
+ },
+ {
+  "en": "VL53L0X",
+  "count": 1
+ },
+ {
+  "en": "VTOL Quad-rotor Tailsitter",
+  "count": 1
+ },
+ {
+  "en": "VTOL Standard (separate fixed rotors for hover and cruise flight)",
+  "count": 1
+ },
+ {
+  "en": "VTOL Tailsitter",
+  "count": 1
+ },
+ {
+  "en": "VTOL Tiltrotor",
+  "count": 1
+ },
+ {
+  "en": "VTOL Two-rotor Tailsitter",
+  "count": 1
+ },
+ {
+  "en": "WaitForPilotInput",
+  "count": 1
+ },
+ {
+  "en": "WARNING Apply the new gains in air",
+  "count": 1
+ },
+ {
+  "en": "WASP-LRF",
+  "count": 1
+ },
+ {
+  "en": "when armed until disarm (default)",
+  "count": 1
+ },
+ {
+  "en": "When autopilot is armed",
+  "count": 1
+ },
+ {
+  "en": "When autopilot is prearmed",
+  "count": 1
+ },
+ {
+  "en": "while manual input AUX1 &gt;30%",
+  "count": 1
+ },
+ {
+  "en": "WP Speed (4.6 and earlier)",
+  "count": 1
+ },
+ {
+  "en": "X",
+  "count": 1
+ },
+ {
+  "en": "XChaCha20",
+  "count": 1
+ },
+ {
+  "en": "Y4",
+  "count": 1
+ },
+ {
+  "en": "Y6",
+  "count": 1
+ },
+ {
+  "en": "Y6B",
+  "count": 1
+ },
+ {
+  "en": "Y6F",
+  "count": 1
+ },
+ {
+  "en": "Yes(0 PWM when disarmed)",
+  "count": 1
+ },
+ {
+  "en": "Yes(minimum PWM when disarmed)",
+  "count": 1
+ },
+ {
+  "en": "Zero thrust collective",
+  "count": 1
+ }
+]
