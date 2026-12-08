@@ -1399,11 +1399,17 @@ async fn pump(
                     // 期望帧率约 68 msg/s（见 docs/REVIEW.md 2.5），按此归一
                     st.set(41, (rxps / 68.0 * 100.0).min(100.0));
                 }).await;
-                // 只有"确实收到过消息"或"建链已超过宽限期"时，才用心跳超时判链路失效。
-                // 否则 SITL 刚接上、飞控还没发第一条心跳的那几百毫秒会被误判。
-                let ever_rx = counters.rx_msgs.load(std::sync::atomic::Ordering::Relaxed) > 0;
+                // 只有"确实收到过 HEARTBEAT"或"建链已超过宽限期"时，才用心跳超时判链路失效。
+                //
+                // 这里以前用的是 rx_msgs > 0（收到过任何消息），实测会被 SITL 打死：
+                // 建链后我们立刻请求参数，SITL 先把 PARAM_VALUE 吐回来（rx_msgs > 0），
+                // 而它自己的 HEARTBEAT 要等 1 Hz tick 才发 —— hb_age 此时是 inf，
+                // 于是「刚连上就判 5 秒没心跳」，链路被自己切断，SITL 也跟着退出。
+                // 判据必须是"见过心跳"，不是"见过任何消息"。
+                // heartbeat_age_s 在"从未收到心跳"时是 f32::INFINITY
+                let hb_seen = hb_age.is_finite();
                 let past_grace = established.elapsed() > Duration::from_secs(10);
-                if (ever_rx || past_grace) && hb_age > 5.0 {
+                if (hb_seen || past_grace) && hb_age > 5.0 {
                     warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
                     break;
                 }
