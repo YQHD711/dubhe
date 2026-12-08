@@ -9,6 +9,9 @@
 #   3. 重连后要**重新拉参数**（否则界面上的值是旧的）
 #
 # 用法：powershell -File scripts/reconnect-test.ps1
+#
+# 注意：本脚本只清理它自己在上一轮启动的进程（不碰你手边的 gcsd / SITL），
+# 并用 18080 端口，避免与开发实例抢 8080。
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,7 +33,16 @@ function Start-Sitl {
 }
 
 Write-Host '=== 链路重连韧性测试 ==='
-Get-Process ArduCopter,gcsd -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill() }
+//
+// 这里**不能**无差别 Kill 所有 ArduCopter / gcsd：
+// 开发者机器上通常同时开着自己的地面站实例、或用别的脚本起着 SITL，
+// 一行 Get-Process gcsd | Kill 会把它们全干掉，表现为「地面站莫名消失」。
+// 只清理**本脚本自己**上一轮留下的进程（按 PID 记，见文件末尾），
+# 并且用自己的端口（18080），不占用常用的 8080。
+$port = 18080
+foreach ($old in @($script:prevGcsd, $script:prevSitl)) {
+  if ($null -ne $old) { Get-Process -Id $old.Id -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill() } }
+}
 Start-Sleep -Seconds 2
 
 $sitl = Start-Sitl
@@ -38,8 +50,9 @@ Start-Sleep -Seconds 5
 
 $logOut = 'G:\RGCS\.tmp\gcsd-rc.out'
 $gcsd = Start-Process -FilePath "$root\target\debug\gcsd.exe" -PassThru `
-  -ArgumentList @("--source","tcp:127.0.0.1:5760","--listen","127.0.0.1:8080","--web","$root\web\dist") `
+  -ArgumentList @("--source","tcp:127.0.0.1:5760","--listen","127.0.0.1:$port","--web","$root\web\dist") `
   -RedirectStandardOutput $logOut
+$script:prevGcsd = $gcsd
 Start-Sleep -Seconds 10
 
 $pass = 0; $fail = 0
