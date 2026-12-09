@@ -95,6 +95,13 @@ if (!only || only === 'foxglove') {
   });
 }
 
+// 6. 固件刷写：自己起 gcsd（--synth 即可，不需要飞控），
+//    覆盖 REST + WS 的「失败也要有终态」这一条（proto/firmware.md §2）。
+if (!only || only === 'firmware') {
+  const r = run('firmware-probe.mjs', ['18125'], 180000);
+  push('firmware-probe', r.ok, r.tail);
+}
+
 const bad = results.filter((r) => !r.ok).length;
 console.log('---');
 console.log(`${results.length - bad}/${results.length} 通过`);

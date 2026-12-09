@@ -930,6 +930,55 @@ export interface ReplayProgressFrame {
 }
 
 /**
+ * 固件刷写的进度帧（`proto/firmware.md` §2）。
+ *
+ * `data` 是后端 `firmware::StageEvent` 的序列化结果。**进度只有一个来源**：
+ * 下载与刷写共用这一帧，靠 `stage` 区分——分成两种帧会让前端要维护两份进度条。
+ */
+export interface FirmwareProgressFrame {
+  type: 'firmware.progress';
+  execution: number;
+  stage: string;
+  progress: number;
+  detail: string;
+  bytes: number;
+  total: number;
+}
+
+export interface FirmwareDownloadedFrame {
+  type: 'firmware.downloaded';
+  ok: boolean;
+  path: string;
+  bytes: number;
+  from_cache: boolean;
+  source: string;
+  url: string;
+  elapsed_ms: number;
+}
+
+export interface FirmwareResultFrame {
+  type: 'firmware.result';
+  ok: boolean;
+  report: Record<string, unknown> | null;
+  code: string;
+  message: string;
+}
+
+export interface FirmwareErrorFrame {
+  type: 'firmware.error';
+  code: string;
+  message: string;
+}
+
+export interface FirmwareManifestFrame {
+  type: 'firmware.manifest';
+  state: string;
+  entries: number;
+  fetched_unix: number;
+  message: string;
+}
+
+/**
  * 未识别的控制帧。
  *
  * 为什么不复用 type 字段装原始字符串：那样 type 的类型就是 string，
@@ -995,6 +1044,11 @@ export type ControlFrame =
   | CommandLongFrame
   | MagCalProgressFrame
   | MagCalReportFrame
+  | FirmwareProgressFrame
+  | FirmwareDownloadedFrame
+  | FirmwareResultFrame
+  | FirmwareErrorFrame
+  | FirmwareManifestFrame
   | UnknownFrame;
 
 function num(o: Record<string, unknown>, k: string, dflt: number): number {
@@ -1661,6 +1715,56 @@ export function parseControlFrame(text: string): ControlFrame | null {
         duration_s: num(o, 'duration_s', 0),
         playing: o.playing === true,
         rate: num(o, 'rate', 1)
+      };
+    case 'firmware.progress': {
+      // 后端把 StageEvent 放在 data 里（与其它帧「字段平铺」不同）：
+      // 因为 StageEvent 会整体序列化，平铺会两侧各写一遍字段名。
+      const d = objOf(o, 'data');
+      return {
+        type: 'firmware.progress',
+        execution: num(d, 'execution', 0),
+        stage: str(d, 'stage', 'idle'),
+        progress: num(d, 'progress', 0),
+        detail: str(d, 'detail', ''),
+        bytes: num(d, 'bytes', 0),
+        total: num(d, 'total', 0)
+      };
+    }
+    case 'firmware.downloaded':
+      return {
+        type: 'firmware.downloaded',
+        ok: o.ok !== false,
+        path: str(o, 'path', ''),
+        bytes: num(o, 'bytes', 0),
+        from_cache: o.from_cache === true,
+        source: str(o, 'source', ''),
+        url: str(o, 'url', ''),
+        elapsed_ms: num(o, 'elapsed_ms', 0)
+      };
+    case 'firmware.result': {
+      const rep = o.report;
+      return {
+        type: 'firmware.result',
+        ok: o.ok === true,
+        report:
+          rep !== null && typeof rep === 'object' && !Array.isArray(rep) ? (rep as Record<string, unknown>) : null,
+        code: str(o, 'code', ''),
+        message: str(o, 'message', '')
+      };
+    }
+    case 'firmware.error':
+      return {
+        type: 'firmware.error',
+        code: str(o, 'code', 'unknown'),
+        message: str(o, 'message', '')
+      };
+    case 'firmware.manifest':
+      return {
+        type: 'firmware.manifest',
+        state: str(o, 'state', ''),
+        entries: num(o, 'entries', 0),
+        fetched_unix: num(o, 'fetched_unix', 0),
+        message: str(o, 'message', '')
       };
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段

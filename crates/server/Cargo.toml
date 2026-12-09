@@ -27,6 +27,8 @@ logparse = { workspace = true }
 transport = { workspace = true }
 # 参数通道（proto/params.md）：元数据索引与 PARAM_VALUE 快照都在这个 crate 里
 params = { workspace = true }
+# 固件刷写（proto/firmware.md）：下载器 + bootloader 协议 + 任务编排
+firmware = { workspace = true }
 # 瓦片代理：同步 HTTP（跑在 spawn_blocking 里），与参数元数据下载同一套用法
 ureq = { workspace = true }
 

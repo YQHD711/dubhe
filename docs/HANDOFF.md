@@ -143,5 +143,21 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 
 ## 7. 这个项目刻意**不做**的事
 
-固件刷写 / bootloader、冷门配置面板、SITL 启动管理、视频流、多机编队。
+冷门配置面板、SITL 启动管理、视频流、多机编队。
 遇到这些需求用 Mission Planner 兜底——**明确不做比半做更好**。
+
+### 7.1 曾经的硬边界「固件刷写」现在做了（D-014）
+
+现场没有第二台电脑时，只能靠这台地面站刷固件。契约见 [proto/firmware.md](../proto/firmware.md)，
+实现在 [crates/firmware](../crates/firmware)（协议 / APJ / 下载器）+ 
+[crates/server/src/firmware_api.rs](../crates/server/src/firmware_api.rs)（REST + 链路编排）。
+
+改这一块之前必须知道的三件事：
+
+1. **刷写会主动断开链路**：串口被独占，不先断开会 `Access denied` / `EBUSY`。
+2. **擦除前必须校验 `board_id`**：`CHIP_ERASE` 是整片擦，顺序写死在 `service.rs::flash_inner`。
+3. **默认不分片下载**：实测 8 分片在慢链路上可能比单连接慢 3.3×（8 次 TLS 握手）。
+   要复现/对比：`cargo run -p firmware --example fetch_probe -- <url> --conc 8 --chunk-kb 256`。
+
+没有硬件时能验证的部分：`cargo test -p firmware`（26 项，含 mock bootloader 的完整
+擦→写→CRC→重启端到端）。不能验证的：真机时序、擦写耗时、重启后 COM 号变化。

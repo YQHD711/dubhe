@@ -10,6 +10,7 @@ members = [
     "crates/server",
     "crates/recorder",
     "crates/gcsd",
+    "crates/firmware",
 ]
 
 [workspace.package]
@@ -28,6 +29,9 @@ num-traits = "0.2.19"
 mavlink = "0.21.0"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-serial = "5.5.0"
+# 固件刷写要用**阻塞**串口：tokio-serial 在 Windows 上的一次往返实测 30 ms，
+# 而同一个口用阻塞读只有 1.0 ms（详见 docs/PITFALLS.md E7）。
+serialport = "4.7"
 tokio-util = { version = "0.7.20", features = ["codec"] }
 axum = { version = "0.8.9", features = ["ws"] }
 tower-http = { version = "0.6.8", features = ["fs", "cors", "trace"] }
@@ -62,6 +66,13 @@ ureq = { version = "3.1.4", default-features = false, features = ["rustls"] }
 btleplug = "0.11.8"
 uuid = "1.16"
 
+# .apj 的下载与索引：压缩包解析（zlib / gzip）
+# 选 flate2 而不是引整套 async HTTP：固件索引与固件本体都是「一次性小下载」，
+# 真正需要性能的是**分片并发**，那由 firmware::source 自己的线程池负责。
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# APJ 的 image 是 base64 文本（crates.io 已有 0.22，与现有锁文件一致）
+base64 = { version = "0.22" }
+
 # 内部 crate
 mav-core = { path = "crates/mav-core" }
 transport = { path = "crates/transport" }
@@ -71,6 +82,7 @@ mission = { path = "crates/mission" }
 logparse = { path = "crates/logparse" }
 server = { path = "crates/server" }
 recorder = { path = "crates/recorder" }
+firmware = { path = "crates/firmware" }
 # cargo 的 unused_workspace_dependency 会在"依赖已声明、但本阶段还没 crate 使用"
 # 时报警（params/mission/logparse 等要到阶段 1/3/4 才用）。这是预期的分阶段状态，
 # 不是缺陷，所以在 workspace 级别关掉；单个 crate 的 unused dependency 仍然会报。

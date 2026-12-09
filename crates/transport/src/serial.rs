@@ -46,7 +46,19 @@ pub async fn open(port: &str, baud: u32) -> Result<Box<dyn Duplex>, TransportErr
     let open_task = {
         let normalized = normalized.clone();
         tokio::task::spawn_blocking(move || {
-            let builder = tokio_serial::new(&normalized, baud);
+            // **必须显式设置读超时**（真机踩出来的，2026-12-09）。
+            //
+            // 不设 timeout 时 serialport 在 Windows 上把 COMMTIMEOUTS 配成「非阻塞」：
+            // ReadFile 立刻返回 0 字节，而 tokio-serial 把「读到 0」映射成 EOF ——
+            // 于是链路一建立就 `read error: UnexpectedEof`，**一帧都收不到**。
+            //
+            // 症状极具误导性：设备明明在发 MAVLink（PowerShell 用 .NET SerialPort
+            // 同一时刻能读到 fd 09 00 00 … 心跳），Mission Planner 也连得上，
+            // 只有 gcsd 连不上；而 TCP/UDP 与 SITL 全部正常，所以一直没暴露。
+            //
+            // 100 ms 是折中：短到不会拖慢「没有数据」的判定，长到足够把一帧收全。
+            let builder =
+                tokio_serial::new(&normalized, baud).timeout(std::time::Duration::from_millis(100));
             tokio_serial::SerialStream::open(&builder)
         })
     };
@@ -70,7 +82,101 @@ pub async fn open(port: &str, baud: u32) -> Result<Box<dyn Duplex>, TransportErr
             )));
         }
     };
-    Ok(Box::new(stream))
+    // **包一层：串口读到 0 字节不是 EOF。**
+    //
+    // 真机（Pixhawk 6C / Windows，2026-12-09）实测：USB CDC 口在"这一刻没有数据"时
+    // 也会被报告为可读，底层 read 返回 0 字节；tokio-serial 如实返回 Ok(0)，
+    // 而 MAVLink 读循环把 Ok(0) 当 EOF → 链路一建立就断开，**一帧都收不到**。
+    //
+    // 同一时刻用 PowerShell 的 .NET SerialPort 能读到心跳，Mission Planner 也能连，
+    // 只有 gcsd 连不上 —— 这个 bug 一直在，因为 TCP/UDP/SITL 都不走这条路。
+    Ok(Box::new(NoEof::new(stream)))
+}
+
+/// 把"读到 0 字节"翻译成"暂时没数据，等一会儿再来"，而不是 EOF。
+///
+/// 1 ms 退避：串口没有数据时会被反复唤醒，纯 ready+重试会烧掉一个核；
+/// 1 ms 的等待让 CPU 占用回到噪声级，而 115200 波特率下一帧最短也有几十微秒，
+/// 不会因为多等 1 ms 丢帧（真丢也是 USB 缓冲溢出，不是这里）。
+struct NoEof<S> {
+    inner: S,
+    wait: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    /// 连续「读到 0 字节」的次数。用来区分「暂时没数据」与「设备真的没了」。
+    ///
+    /// 没有它，拔掉 USB 之后链路会永远挂着 connected（读永远 Pending）——
+    /// 那比误判 EOF 更糟：用户看到的是一条绿色链路配一架不存在的飞机。
+    empty_reads: u32,
+}
+
+/// 连续空读到这个次数（1 ms 一次 ≈ 30 s）就当作真断线，向上返回 EOF。
+const EMPTY_READS_BEFORE_EOF: u32 = 30_000;
+
+impl<S> NoEof<S> {
+    fn new(inner: S) -> Self {
+        Self {
+            inner,
+            wait: None,
+            empty_reads: 0,
+        }
+    }
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for NoEof<S> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        use std::task::Poll;
+        let me = self.get_mut();
+        if let Some(s) = me.wait.as_mut() {
+            if s.as_mut().poll(cx).is_pending() {
+                return Poll::Pending;
+            }
+            me.wait = None;
+        }
+        let before = buf.filled().len();
+        match std::pin::Pin::new(&mut me.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) if buf.filled().len() == before => {
+                me.empty_reads = me.empty_reads.saturating_add(1);
+                if me.empty_reads >= EMPTY_READS_BEFORE_EOF {
+                    // 真的没数据：把「0 字节」原样交上去，上层按 EOF 处理（走重连）
+                    return Poll::Ready(Ok(()));
+                }
+                let mut s = Box::pin(tokio::time::sleep(std::time::Duration::from_millis(1)));
+                let _ = s.as_mut().poll(cx);
+                me.wait = Some(s);
+                Poll::Pending
+            }
+            Poll::Ready(Ok(())) => {
+                me.empty_reads = 0;
+                Poll::Ready(Ok(()))
+            }
+            other => other,
+        }
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for NoEof<S> {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
 }
 
 #[cfg(test)]

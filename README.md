@@ -15,6 +15,7 @@
 | 2 | 参数写入 + **10 个声明式面板**（一份 JSON 驱动，7 种字段类型） |
 | 3 | 任务规划（上下传、地图编辑）+ 控制动作（命令白名单 + ACK） |
 | 4 | 日志分析：DataFlash `.bin` / `.tlog` / MCAP 回放 + 曲线 |
+| 5 | **固件刷写**：官方索引 / URL / 本机文件 → bootloader 擦写 + CRC 校验（见下） |
 
 **39 个面板**（含 13 个声明式项；新增「机架」页；罗盘 / 空速计 / 电池监控已并入「传感器校准」，电机测试已并入「执行器」，通用「可选定义」面板已删除），8 套预设布局：
 飞行 / 调试分析 / 传感器调校 / 规划 / 日志分析 / 参数调校 / 安全设置 / 装机检查。
@@ -119,7 +120,25 @@ node scripts/soak.mjs 60 3
 * [docs/PROVIDERS.md](docs/PROVIDERS.md) —— 地图 provider 坐标系实测表
 * [docs/REVIEW.md](docs/REVIEW.md) / [PLAN](docs/PLAN.md) / [TASKS](docs/TASKS.md) —— 原始规划与审阅
 
-## 不做的事（硬边界）
+## 固件刷写（曾经的硬边界，现在做了）
 
-固件刷写 / bootloader、冷门配置面板、SITL 启动管理、视频流、多机编队。
+早期版本的这一节写的是「固件刷写 / bootloader **不做**」。改了主意，理由只有一条：
+**装机现场最需要它的时候，恰好没有第二台电脑**（飞场、船上、田里）。
+让用户为了刷一次固件回去开 Mission Planner，等于把已经连着飞控的地面站废掉一半。
+
+| 做 | 不做 |
+|---|---|
+| ArduPilot / PX4 的 `.apj` / `.px4` / 裸 `.bin` | 厂家私有 DFU 工具链 |
+| 经典 bootloader 协议（AP_Bootloader 与 PX4 BL 共用） | SWD / JTAG |
+| 直连串口；官方索引 / URL / 本机文件三种来源 | libusb 的 STM32 DFU |
+| 先校验型号 → 擦 → 写 → CRC → 重启，可取消 | 「恢复出厂」这类无回滚路径的操作 |
+
+* 契约（REST + WS 帧）：[proto/firmware.md](proto/firmware.md)
+* 协议实现与实测：[crates/firmware/src/bl.rs](crates/firmware/src/bl.rs)、[source.rs](crates/firmware/src/source.rs)
+* 决策记录：[D-014](docs/DECISIONS.md)
+* 下载探针（可复现的加速结论）：`cargo run -p firmware --example fetch_probe -- <url>`
+
+## 仍然不做的事（硬边界）
+
+冷门配置面板、SITL 启动管理、视频流、多机编队。
 遇到这些需求，用 Mission Planner 兜底。

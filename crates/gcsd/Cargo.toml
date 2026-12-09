@@ -29,5 +29,6 @@ serde_json = { workspace = true }
 mcap = { version = "0.26.0", default-features = false }
 # 参数通道（T1-002 状态机 + ParamsHandle）
 params = { workspace = true }
+firmware = { workspace = true }
 # 参数元数据的软件内更新（下载 parameters.xml / apm.pdef.xml）
 ureq = { workspace = true }

@@ -355,6 +355,26 @@ impl Hub {
         }
     }
 
+    /// 当前链路阶段（idle / connecting / connected / disconnected）。
+    ///
+    /// 刷固件前要「断开并等它真的断」，靠的就是这里连轮询 ——
+    /// 不看阶段直接开串口，会撞上「读线程还攥着 COM 口」的 PermissionDenied。
+    pub fn link_phase(&self) -> &'static str {
+        self.link_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .phase
+    }
+
+    /// 当前链路的端点字符串（`serial:COM7:57600` 这种）。空串 = 还没有端点。
+    pub fn link_endpoint(&self) -> String {
+        self.link_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .endpoint
+            .clone()
+    }
+
     /// 同上，但给需要「往对象里插一份」的调用方（`hello` 帧的 `link` 字段）。
     pub fn link_status_json(&self) -> serde_json::Value {
         serde_json::to_value(self.link_status_frame()).expect("帧序列化")

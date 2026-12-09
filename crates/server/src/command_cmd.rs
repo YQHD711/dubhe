@@ -75,8 +75,13 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             ));
         }
     }
-    // 重启/关机：只允许"重启飞控"（param1=1）与"啥也不做"（param1=0），
-    // 不允许关机、不允许重启外设（param2..4 != 0 会重启传感器/IO 板）
+    // 重启/关机：只允许"啥也不做"（param1=0）、"重启飞控"（param1=1）、
+    // "重启到 bootloader"（param1=3，刷固件必需），不允许关机、不允许重启外设。
+    //
+    // **param1=3 曾经被当成"关机"拒掉**。那是错的：MAVLink 的定义是
+    // 0=无动作 / 1=重启飞控 / 2=关机 / 3=重启并停在 bootloader / 4=关机停在 bootloader。
+    // 于是"刷固件"这件事在很长一段时间里只能靠用户手动按 BOOT 键或拔插 USB，
+    // 而这条命令本来就能做到（ArduPilot 4.1+ 与 PX4 都支持）。
     // DO_SET_SERVO：param1 = 通道号（ArduPilot 是 1 基），param2 = PWM 微秒。
     // **范围收窄**：只允许 800..2200 —— 超出这个区间电调/舵机会堵转或烧毁，
     // 而地面站没有理由需要发更极端的值（行程两端已经够用）。
@@ -281,8 +286,10 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
         }
     }
     if command == 246 {
-        if params[0] != 0.0 && params[0] != 1.0 {
-            return Err("PREFLIGHT_REBOOT_SHUTDOWN 只允许 param1=0 或 1".into());
+        // 0=无动作 1=重启 3=重启进 bootloader。**2/4 是关机，仍然拒绝**：
+        // 关机之后地面站就再也连不上它了，这不是地面站该替人做的决定。
+        if params[0] != 0.0 && params[0] != 1.0 && params[0] != 3.0 {
+            return Err("PREFLIGHT_REBOOT_SHUTDOWN 只允许 param1=0（无动作）/1（重启）/3（进 bootloader）；关机请用遥控器或物理开关".into());
         }
         if params[1] != 0.0 || params[2] != 0.0 || params[3] != 0.0 {
             return Err("不允许重启外设（param2..4 必须为 0）".into());
@@ -386,10 +393,13 @@ mod tests {
 
     #[test]
     fn restricts_reboot_command() {
-        // 关机（param1=3）不允许
-        assert!(parse(&json!({"command": 246, "param1": 3})).is_err());
+        // 关机（param1=2 / 4）不允许：关机之后地面站就联系不上它了
+        assert!(parse(&json!({"command": 246, "param1": 2})).is_err());
+        assert!(parse(&json!({"command": 246, "param1": 4})).is_err());
         // 重启飞控允许
         assert!(parse(&json!({"command": 246, "param1": 1})).is_ok());
+        // param1=3 = 重启并停在 bootloader：刷固件必需（proto/firmware.md §4）
+        assert!(parse(&json!({"command": 246, "param1": 3})).is_ok());
         // 重启外设不允许
         assert!(parse(&json!({"command": 246, "param1": 1, "param2": 1})).is_err());
     }

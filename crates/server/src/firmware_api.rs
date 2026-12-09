@@ -1,0 +1,547 @@
+//! 固件刷写的 HTTP 入口与链路编排（契约见 `proto/firmware.md`）。
+//!
+//! ## 为什么刷固件要动链路
+//!
+//! 刷写要**独占串口**。如果 gcsd 正拿着 `serial:COM7:57600` 读 MAVLink，
+//! 再开一次同一个口只会得到 `Access denied`（Windows）或 `EBUSY`（Linux）。
+//! 所以一次刷写的完整时序是：
+//!
+//! ```text
+//! 1. 记下当前端点
+//! 2. hub.disconnect_link()             —— 断开且**不自动重连**
+//! 3. 轮询 link_phase 直到 idle/disconnected（最多 3 s）
+//! 4. firmware::flash(...)              —— 独占串口：sync → 识别 → 擦 → 写 → CRC
+//! 5. hub.switch_link(原端点)           —— 刷完自动连回来（可关）
+//! ```
+//!
+//! 第 2 步用 `disconnect_link` 而不是 `switch_link` 是因为后者会自动重连，
+//! 而重连会在刷写过程中把串口抢回去 —— 症状是「刷到 40% 突然不动」。
+//!
+//! ## 鉴权
+//!
+//! 写操作的规则与 `POST /logs/import` 一致：回环来源，或带对 `?token=`。
+//! 刷固件比导入日志危险得多（刷错了要拆壳接 SWD），所以**默认只允许本机**。
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{ConnectInfo, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tracing::{info, warn};
+
+use crate::{AppState, Hub};
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct TokenQ {
+    pub token: Option<String>,
+}
+
+/// `want` = 服务端配置的 token（None = 未启用鉴权），`given` = 请求里带的。
+///
+/// 语义刻意是「回环永远放行」：本地开发者不该为了刷一次固件去配 token；
+/// 而局域网来源必须凭 token —— 「能连上」不等于「允许刷固件」。
+fn authed(addr: &SocketAddr, want: Option<&str>, given: Option<&str>) -> bool {
+    if addr.ip().is_loopback() {
+        return true;
+    }
+    match want {
+        None => false,
+        Some(w) => given == Some(w),
+    }
+}
+
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"ok": false, "error": "固件刷写只允许本机，或带上正确的 token"})),
+    )
+        .into_response()
+}
+
+fn no_service() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({"ok": false, "error": "固件子系统未启用（gcsd 启动时没初始化）"})),
+    )
+        .into_response()
+}
+
+/// `GET /firmware/status`
+pub(crate) async fn status_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = &st.fw else {
+        return no_service();
+    };
+    let mut body = fw.service.status_json();
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("ok".into(), json!(true));
+        obj.insert("ports".into(), json!(ports_json()));
+        obj.insert(
+            "link".into(),
+            json!({ "phase": st.hub.link_phase(), "endpoint": st.hub.link_endpoint() }),
+        );
+        let m = fw.manifest();
+        obj.insert(
+            "manifest".into(),
+            json!({
+                "loaded": m.is_some(),
+                "entries": m.as_ref().map(|x| x.len()).unwrap_or(0),
+                "fetched_unix": m.as_ref().map(|x| x.fetched_unix).unwrap_or(0),
+                "url": fw.manifest_url,
+            }),
+        );
+    }
+    Json(body).into_response()
+}
+
+/// 本机串口（带描述与 USB 标记）。与 WS 的 `serial.ports` 同源，
+/// 但这里是 REST —— 刷写面板不需要为此单独走一条 WS 请求。
+pub(crate) fn ports_json() -> Vec<Value> {
+    transport::list_serial_ports()
+        .into_iter()
+        .map(|p| json!({"name": p.name, "desc": p.desc, "kind": p.kind}))
+        .collect()
+}
+
+/// `GET /firmware/ports`
+pub(crate) async fn ports_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    Json(json!({"ok": true, "ports": ports_json()})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct DownloadReq {
+    pub url: String,
+}
+
+/// `POST /firmware/download` —— 立刻返回，进度走 `firmware.progress`。
+pub(crate) async fn download_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+    Json(req): Json<DownloadReq>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = st.fw.clone() else {
+        return no_service();
+    };
+    if !req.url.starts_with("http://") && !req.url.starts_with("https://") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "url 必须是 http(s) 地址"})),
+        )
+            .into_response();
+    }
+    let hub = st.hub.clone();
+    let url = req.url.clone();
+    tokio::spawn(async move {
+        match fw.service.download(&url).await {
+            Ok(d) => hub.broadcast_control(
+                json!({
+                    "type": "firmware.downloaded",
+                    "ok": true,
+                    "path": d.path.display().to_string(),
+                    "bytes": d.bytes,
+                    "from_cache": d.from_cache,
+                    "source": d.source,
+                    "url": d.url,
+                    "elapsed_ms": d.elapsed_ms,
+                })
+                .to_string(),
+            ),
+            Err(e) => hub.broadcast_control(
+                json!({"type": "firmware.error", "code": "download_failed", "message": e.to_string()})
+                    .to_string(),
+            ),
+        }
+    });
+    Json(json!({"ok": true, "started": true})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct FlashReq {
+    /// 串口名。缺省 = 当前链路的串口（从 `serial:COM7:57600` 里取）
+    pub port: Option<String>,
+    pub baud: Option<u32>,
+    /// 固件文件（缓存路径或本机绝对路径）
+    pub file: String,
+    pub board_id: Option<u32>,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub full_erase: bool,
+    /// 刷完是否把链路连回来（默认 true）
+    #[serde(default = "default_true")]
+    pub restore_link: bool,
+    /// 断开链路**之前**先让飞控重启进 bootloader（MAV_CMD 246, param1=3）。
+    ///
+    /// 默认 false，但界面上默认勾选：飞控在正常运行时要靠这条命令才能进 bootloader，
+    /// 否则用户得手动按 BOOT 键或拔插 USB。链路不是 MAVLink（回放/合成源）时自动跳过。
+    #[serde(default)]
+    pub reboot_to_bootloader: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// 从 `serial:COM7:57600` 里取出 `(port, baud)`。
+pub(crate) fn serial_from_endpoint(ep: &str) -> Option<(String, u32)> {
+    let rest = ep.strip_prefix("serial:")?;
+    let (port, baud) = rest.rsplit_once(':')?;
+    let baud = baud.parse().ok()?;
+    Some((port.to_string(), baud))
+}
+
+/// `POST /firmware/flash`
+pub(crate) async fn flash_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+    Json(req): Json<FlashReq>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = st.fw.clone() else {
+        return no_service();
+    };
+    // ---- 端口：显式给的优先，否则用链路端点的 ----
+    let link_ep = st.hub.link_endpoint();
+    let (port, baud) = match req.port.clone() {
+        Some(p) => (p, req.baud.unwrap_or(115200)),
+        None => match serial_from_endpoint(&link_ep) {
+            Some((p, b)) => (p, req.baud.unwrap_or(b)),
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "ok": false,
+                        "error": "没有指定串口，且当前链路不是串口端点（刷写只能走串口/USB）"
+                    })),
+                )
+                    .into_response();
+            }
+        },
+    };
+    // 刷写期间必须独占串口：先断开链路
+    let hub: Arc<Hub> = st.hub.clone();
+    let restore = req.restore_link;
+    let reboot_to_bl = req.reboot_to_bootloader;
+    let flash_req = firmware::FlashRequest {
+        port: port.clone(),
+        baud,
+        file: std::path::PathBuf::from(&req.file),
+        board_id: req.board_id,
+        force: req.force,
+        full_erase: req.full_erase,
+    };
+    info!(port = %port, baud, file = %req.file, force = req.force, "开始刷写");
+    tokio::spawn(async move {
+        // ---- 先请飞控自己跳进 bootloader（刷固件的第一半）----
+        //
+        // 顺序很重要：必须在断开链路**之前**发 —— 这条命令要走那条还活着的 MAVLink 链路。
+        // 发完等 1.5 s：够命令上链路，也够飞控准备重启（ArduPilot 会先 ACK 再重启）。
+        if reboot_to_bl && !link_ep.is_empty() {
+            match hub.submit_command(246, [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
+                Ok(id) => info!(id, "已请求飞控重启进 bootloader（246 param1=3）"),
+                Err(e) => warn!(
+                    error = e,
+                    "无法请求进 bootloader（链路不支持），改为直接握手 —— 可能需要手动按 BOOT 键"
+                ),
+            }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        if !link_ep.is_empty() {
+            if let Err(e) = hub.disconnect_link() {
+                warn!(error = e, "断开链路失败，继续尝试刷写（可能仍被占用）");
+            }
+            // 等读线程真的松手。轮询而不是 sleep 固定值：
+            // 串口释放是异步的，快了会撞 Access denied，慢了白等。
+            for _ in 0..60 {
+                if !matches!(hub.link_phase(), "connected" | "connecting") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            hub.set_link_phase("firmware", &link_ep);
+        }
+        let res = fw.service.flash(flash_req).await;
+        match &res {
+            Ok(r) => hub.broadcast_control(
+                json!({"type": "firmware.result", "ok": true, "report": r}).to_string(),
+            ),
+            Err(e) => hub.broadcast_control(
+                json!({"type": "firmware.result", "ok": false, "code": "flash_failed", "message": e.to_string()})
+                    .to_string(),
+            ),
+        }
+        // 连回来：刷写完成后飞控要重新枚举 USB，COM 号可能变，
+        // 所以这里给的是原端点；连不上是常态，让 supervisor 自己退避重试。
+        if restore && !link_ep.is_empty() {
+            let _ = hub.switch_link(link_ep);
+        }
+    });
+    Json(json!({"ok": true, "started": true, "port": port, "baud": baud})).into_response()
+}
+
+/// `POST /firmware/upload?name=<文件名>` —— 把本机选的 `.apj` 交给后端。
+///
+/// **为什么需要**：浏览器拿不到本地文件的真实路径（`File.path` 不存在，
+/// Web 端只能拿到 File 对象）。而刷写必须要一个后端能打开的路径，
+/// 所以只能把字节传过来，落到缓存目录再由 `/firmware/flash` 引用。
+///
+/// 原始字节而不是 multipart：与 `POST /logs/import` 同一套理由，
+/// 浏览器直接 `fetch(file)` 就能发，不需要 boundary。
+pub(crate) async fn upload_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<UploadQ>,
+    State(st): State<AppState>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = &st.fw else {
+        return no_service();
+    };
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "文件是空的"})),
+        )
+            .into_response();
+    }
+    // 只取最后一段文件名，且限制扩展名 —— 不能让请求决定写哪个路径
+    let raw = q.name.clone().unwrap_or_else(|| "upload.apj".into());
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("upload.apj");
+    let ext = std::path::Path::new(base)
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "apj" | "px4" | "bin" | "hex") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "只接受 .apj / .px4 / .bin / .hex"})),
+        )
+            .into_response();
+    }
+    let safe: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let path = fw
+        .service
+        .downloader()
+        .cache_dir()
+        .join(format!("upload-{safe}"));
+    if let Err(e) = std::fs::write(&path, &body) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"ok": false, "error": format!("写盘失败：{e}")})),
+        )
+            .into_response();
+    }
+    info!(path = %path.display(), bytes = body.len(), "固件已上传到缓存目录");
+    Json(json!({"ok": true, "path": path.display().to_string(), "bytes": body.len()}))
+        .into_response()
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct UploadQ {
+    pub token: Option<String>,
+    pub name: Option<String>,
+}
+
+/// `POST /firmware/cancel`
+pub(crate) async fn cancel_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = &st.fw else {
+        return no_service();
+    };
+    fw.service.cancel();
+    Json(json!({"ok": true, "cancelling": true})).into_response()
+}
+
+/// `GET /firmware/manifest?vehicle=&platform=&q=` —— 板子列表 / 版本列表
+pub(crate) async fn manifest_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<ManifestQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = &st.fw else {
+        return no_service();
+    };
+    let Some(m) = fw.manifest() else {
+        return Json(
+            json!({"ok": true, "loaded": false, "vehicles": [], "platforms": [], "entries": []}),
+        )
+        .into_response();
+    };
+    let platforms = if let Some(v) = &q.vehicle {
+        m.platforms(v)
+    } else {
+        Vec::new()
+    };
+    let mut entries: Vec<Value> = Vec::new();
+    let needle = q.q.as_deref().map(|s| s.to_ascii_lowercase());
+    if let Some(n) = &needle
+        && q.vehicle.is_none()
+    {
+        // 跨机型的模糊检索：几百块板子里找 `MatekF405`，靠下拉翻不动
+        let mut list: Vec<&firmware::ManifestEntry> = m
+            .entries
+            .iter()
+            .filter(|e| e.latest && e.is_apj())
+            .filter(|e| {
+                e.platform.to_ascii_lowercase().contains(n.as_str())
+                    || e.brand_name.to_ascii_lowercase().contains(n.as_str())
+                    || e.vehicletype.to_ascii_lowercase().contains(n.as_str())
+            })
+            .collect();
+        list.sort_by(|a, b| a.platform.cmp(&b.platform));
+        for e in list.iter().take(200) {
+            entries.push(json!({
+                "board_id": e.board_id,
+                "url": e.url,
+                "platform": e.platform,
+                "vehicletype": e.vehicletype,
+                "version": e.version,
+                "latest": e.latest,
+                "brand_name": e.brand_name,
+                "label": e.label(),
+                "usb_ids": e.usb_ids,
+            }));
+        }
+    }
+    if let Some(v) = &q.vehicle {
+        let mut list: Vec<&firmware::ManifestEntry> = m
+            .entries
+            .iter()
+            .filter(|e| e.vehicletype.eq_ignore_ascii_case(v) && e.is_apj())
+            .filter(|e| match &q.platform {
+                Some(p) => e.platform.eq_ignore_ascii_case(p),
+                // 没给平台时只列「当前发布版本」，否则一块板子能刷出几十行历史版本
+                None => e.latest,
+            })
+            .collect();
+        list.sort_by(|a, b| b.latest.cmp(&a.latest).then(b.version.cmp(&a.version)));
+        for e in list.iter().take(500) {
+            entries.push(json!({
+                "board_id": e.board_id,
+                "url": e.url,
+                "platform": e.platform,
+                "vehicletype": e.vehicletype,
+                "version": e.version,
+                "latest": e.latest,
+                "brand_name": e.brand_name,
+                "label": e.label(),
+                "usb_ids": e.usb_ids,
+            }));
+        }
+    }
+    Json(json!({
+        "ok": true,
+        "loaded": true,
+        "entries_total": m.len(),
+        "fetched_unix": m.fetched_unix,
+        "vehicles": m.vehicles(),
+        "platforms": platforms,
+        "entries": entries,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct ManifestQ {
+    pub token: Option<String>,
+    pub vehicle: Option<String>,
+    pub platform: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+}
+
+/// `POST /firmware/manifest/refresh` —— 重新下载官方索引。
+pub(crate) async fn manifest_refresh_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = st.fw.clone() else {
+        return no_service();
+    };
+    let hub = st.hub.clone();
+    tokio::spawn(async move {
+        hub.broadcast_control(json!({"type": "firmware.manifest", "state": "loading"}).to_string());
+        let url = fw.manifest_url.clone();
+        let out = tokio::task::spawn_blocking(move || -> Result<(usize, u64), String> {
+            let dl = fw.service.downloader().clone();
+            let mut sink = |_: u64, _: u64| {};
+            let no_cancel = || false;
+            let d = dl
+                .fetch(&url, &mut sink, &no_cancel)
+                .map_err(|e| e.to_string())?;
+            // 官方是 .gz；但我们自己缓存过的可能是明文（见 firmware::Manifest::to_json 的注释）
+            let raw = std::fs::read(&d.path).map_err(|e| e.to_string())?;
+            let m = firmware::Manifest::parse_gz(&raw)
+                .or_else(|_| firmware::Manifest::from_path(&d.path))?;
+            let n = m.len();
+            let unix = m.fetched_unix;
+            fw.set_manifest(m);
+            Ok((n, unix))
+        })
+        .await;
+        match out {
+            Ok(Ok((n, unix))) => hub.broadcast_control(
+                json!({"type": "firmware.manifest", "state": "ready", "entries": n, "fetched_unix": unix})
+                    .to_string(),
+            ),
+            Ok(Err(e)) => hub.broadcast_control(
+                json!({"type": "firmware.manifest", "state": "failed", "message": e}).to_string(),
+            ),
+            Err(e) => hub.broadcast_control(
+                json!({"type": "firmware.manifest", "state": "failed", "message": e.to_string()})
+                    .to_string(),
+            ),
+        }
+    });
+    Json(json!({"ok": true, "started": true})).into_response()
+}

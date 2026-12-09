@@ -315,17 +315,24 @@ export const PRESETS: readonly Preset[] = [
     id: 'paramcfg',
     name: '参数与备份',
     group: '配置与安全',
-    summary: '参数表 + 备份/导入 + 串口协议 + 日志记录与通知：装机完一次性配齐',
+    summary: '参数表 + 备份/导入 + 串口协议 + 日志记录与通知 + 固件刷写：装机完一次性配齐',
     build: () => ({
       version: 1,
       name: '参数与备份',
       // 这几块都是"改一次就不再动"的配置，同屏放着是为了改完当场导出备份。
-      root: row(
-        [0.46, 0.27, 0.27],
+      // 固件刷写放最下面：它是同一件事的另一半——换固件之后参数要重新走一遍。
+      root: col(
+        [0.7, 0.3],
         [
-          panel('params'),
-          col([0.5, 0.5], [panel('backup'), panel('def-serial')]),
-          col([0.5, 0.5], [panel('def-logging'), panel('def-notify')])
+          row(
+            [0.46, 0.27, 0.27],
+            [
+              panel('params'),
+              col([0.5, 0.5], [panel('backup'), panel('def-serial')]),
+              col([0.5, 0.5], [panel('def-logging'), panel('def-notify')])
+            ]
+          ),
+          panel('firmware')
         ]
       )
     })

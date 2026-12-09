@@ -6,6 +6,7 @@
 
 pub mod actuator_cmd;
 pub mod command_cmd;
+pub mod firmware_api;
 pub mod frames;
 pub mod guided_cmd;
 pub mod hub;
@@ -79,6 +80,11 @@ pub struct ServerConfig {
     ///
     /// 由 gcsd 传入（它知道 cwd 与 --web 的相对关系），server 本身不做路径推断。
     pub tiles: Option<crate::tiles::TileOptions>,
+    ///
+    /// 固件子系统（proto/firmware.md）；`None` = 不提供 /firmware/*（功能关闭）。
+    ///
+    /// 由 gcsd 构造：它知道 data_dir，也持有链路（刷写前要断开链路）。
+    pub firmware: Option<Arc<firmware::FirmwareState>>,
 }
 
 #[derive(Clone)]
@@ -94,6 +100,8 @@ pub(crate) struct AppState {
     tiles: Option<Arc<crate::tiles::TileStore>>,
     /// RTK / NTRIP 注入服务
     rtk: Option<Arc<crate::rtk::RtkService>>,
+    /// 固件刷写（proto/firmware.md）
+    fw: Option<Arc<firmware::FirmwareState>>,
 }
 
 /// POST /logs/import?name=<文件名>（proto/log.md §3）。
@@ -237,7 +245,31 @@ pub async fn serve_on(
         shutdown: cfg.shutdown.clone(),
         tiles,
         rtk,
+        fw: cfg.firmware.clone(),
     };
+
+    // ---- 固件进度 → WS 控制帧 ----
+    //
+    // 用 broadcast 而不是让 handler 直接写 hub：一次刷写只应有一条事件流，
+    // 而 handler 可能有多个（下载 / 刷写 / 取消），谁都不该拥有它。
+    if let Some(fw) = &cfg.firmware {
+        let hub2 = hub.clone();
+        let mut rx = fw.service.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => hub2.broadcast_control(
+                        json!({"type": "firmware.progress", "data": ev}).to_string(),
+                    ),
+                    Err(RecvError::Lagged(n)) => {
+                        warn!(skipped = n, "固件进度事件积压，跳过若干帧");
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+        info!("固件刷写已启用（/firmware/*）");
+    }
 
     let mut app = Router::new()
         .route("/ws", get(ws_handler))
@@ -265,6 +297,33 @@ pub async fn serve_on(
             "/logs/import",
             axum::routing::post(log_import_handler)
                 .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
+        // ---- 固件刷写（proto/firmware.md）----
+        // 全部是**写**操作或读硬件状态，鉴权规则与 /logs/import 一致（回环或 token）。
+        .route("/firmware/status", get(firmware_api::status_handler))
+        .route("/firmware/ports", get(firmware_api::ports_handler))
+        .route(
+            "/firmware/download",
+            axum::routing::post(firmware_api::download_handler),
+        )
+        .route(
+            "/firmware/flash",
+            axum::routing::post(firmware_api::flash_handler),
+        )
+        .route(
+            "/firmware/cancel",
+            axum::routing::post(firmware_api::cancel_handler),
+        )
+        // 本机选的 .apj：浏览器只能给字节，不能给路径（proto/firmware.md §1）
+        .route(
+            "/firmware/upload",
+            axum::routing::post(firmware_api::upload_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/firmware/manifest", get(firmware_api::manifest_handler))
+        .route(
+            "/firmware/manifest/refresh",
+            axum::routing::post(firmware_api::manifest_refresh_handler),
         )
         .route("/shutdown", axum::routing::post(shutdown_handler))
         .with_state(state);

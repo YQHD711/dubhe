@@ -39,7 +39,7 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 | 205 | `DO_MOUNT_CONTROL` | 云台角度（param7 只允许 2） |
 | 209 | `DO_MOTOR_TEST` | 电机测试（拆桨后） |
 | 241 | `PREFLIGHT_CALIBRATION` | 校准（参数位见 §2.1） |
-| 246 | `PREFLIGHT_REBOOT_SHUTDOWN` | **仅允许 param1 = 0/1 且 param2..4 = 0** |
+| 246 | `PREFLIGHT_REBOOT_SHUTDOWN` | **仅允许 param1 = 0/1/3 且 param2..4 = 0**（3 = 重启并停在 bootloader，刷固件用） |
 | 300 | `MISSION_START` | 开始任务 |
 | 400 | `COMPONENT_ARM_DISARM` | 解锁/上锁 |
 | 511 | `SET_MESSAGE_INTERVAL` | 只允许 IMU 类消息（26/27/105），1..400 Hz |

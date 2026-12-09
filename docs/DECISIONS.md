@@ -203,3 +203,48 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 - **N4**：桌面特有的东西（原生文件对话框打开日志、托盘、开机自启）
 
 本轮做 **N1**，验收标准是：`cargo tauri build` 出可执行文件，启动后能看到界面并连上 gcsd。
+---
+
+## D-014 固件刷写：从「硬边界」变成能力（2026-12）
+
+**背景**：README 与 HANDOFF 都把「固件刷写 / bootloader」写成**明确不做**，
+理由是「明确不做比半做更好」。这条判断在开发机上成立，在现场不成立：
+装机/换固件的时候，手边通常只有这台连着飞控的地面站。
+
+**决定**：做，但把边界写进代码（`crates/firmware/src/lib.rs` 的头注释）：
+
+| 做 | 不做 |
+|---|---|
+| `.apj` / `.px4` / 裸 `.bin` | 厂家私有 DFU 工具链 |
+| 经典 bootloader 协议（`AP_Bootloader` 与 `PX4-Bootloader` 共用） | SWD / JTAG |
+| 直连串口（USB CDC / UART） | libusb 的 STM32 DFU |
+| 型号校验 → 擦 → 写 → CRC → 重启，可取消 | 「恢复出厂」这类无回滚路径的操作 |
+
+**协议来源**（不是猜的，逐条对过上游）：
+
+* `ArduPilot/Tools/AP_Bootloader/bl_protocol.cpp` —— 帧格式、状态码、`PROG_MULTI_MAX=64`
+* `ArduPilot/Tools/scripts/uploader.py` —— 主机侧顺序、APJ 解析、CRC 补 `0xFF` 语义
+* `PX4/PX4-Autopilot/platforms/nuttx/src/bootloader/common/bl.c` —— 同一套协议
+
+**关键取舍**
+
+1. **擦除前必须校验 board_id**。`CHIP_ERASE` 是整片擦：先擦后校验 = 送用户一块砖。
+   所以顺序被写死在 `service.rs` 的 `flash_inner`，并有单测钉住（`board_mismatch_rejected_without_force`）。
+2. **刷写必须独占串口**。链路是 `serial:` 时先 `disconnect_link()` 并轮询到 `idle`，
+   否则 Windows 给 `Access denied`、Linux 给 `EBUSY`。这是 server 层的编排，不是 firmware crate 的事。
+3. **下载器自己写，而且默认不分片**。实测（国内家宽，同一 1.36 MB `.apj`）：
+   单连接 10.5–11.4 s（117–127 KB/s）；8×256 KB 分片 9.9 s–38.0 s（波动极大，最差慢 3.3×）。
+   原因是 8 个分片 = 8 次 TCP+TLS 握手，在慢链路上每次 3–8 s，
+   而固件基本 ≤ 2 MB，省下的带宽盖不过握手。所以默认 `chunk=4 MB`（小文件天然单连接），
+   分片留给 manifest 这类大件；镜像竞速只在用户配了镜像时才做。
+   这条结论可复现：`cargo run -p firmware --example fetch_probe -- <url> --conc 8 --chunk-kb 256`。
+4. **索引流式解析**。官方 `manifest.json.gz` 压缩 2.14 MB、**解压 92.2 MB / 37919 条**。
+   先建 `serde_json::Value` 再挑字段的峰值内存是流式的 4–6 倍（Orin / 手机上会 OOM），
+   所以 `Manifest` 用自定义 `Deserialize` 直接流式读需要的 15 列。
+
+**代价**
+
+* 多了一个 crate（`firmware`）与一个前端面板，`server` 多 6 个 REST 端点。
+* 「没有验证」的部分必须留在文档里：真机刷写、擦写耗时、PX4 bl_rev≥5、
+  重启后 COM 号变化 —— 见 `proto/firmware.md` §6。
+* `gcsd` 在刷写期间会**主动断开链路**（这是功能要求，不是 bug）。

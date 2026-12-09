@@ -46,6 +46,7 @@
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
+  import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
   import { ingestManualError, setManualTransport } from './studio/manualFeed';
   import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
@@ -551,6 +552,7 @@
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
+          if (ingestFirmwareFrame(frame)) return;
           if (frame.type === 'hello') {
             ui.server = frame.server;
             ui.proto = frame.proto;

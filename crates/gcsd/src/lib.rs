@@ -376,6 +376,37 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         });
     }
 
+    // ---- 固件刷写（proto/firmware.md）----
+    //
+    // 缓存目录与配置都跟着 data_dir 走：桌面壳 / Android 的 cwd 各不相同，
+    // 用相对 cwd 的 "firmware/" 会让原生 App 每次都重新下载一遍固件。
+    //
+    // 索引（manifest）失败不影响刷本地文件，所以这里不因为「没有索引」而禁用功能。
+    let firmware_state = {
+        let cache = data_dir.join("firmware");
+        let cfg_path = data_dir.join("firmware.json");
+        let mirrors_url = {
+            // manifest_url 允许被 firmware.json 覆盖（镜像站可以在同一份配置里给索引地址）
+            std::fs::read_to_string(&cfg_path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| {
+                    v.get("manifest_url")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string())
+                })
+        };
+        let dl = firmware::Downloader::from_config_file(cache.clone(), &cfg_path);
+        let svc = firmware::FirmwareService::new(dl);
+        let st = firmware::FirmwareState::new(svc, cache.join("manifest.cache.json"), mirrors_url);
+        info!(
+            dir = %cache.display(),
+            mirrors = st.service.downloader().cfg().mirrors.len(),
+            "固件子系统已就绪"
+        );
+        Some(st)
+    };
+
     // ---- HTTP/WS ----
     let shutdown_notify = Arc::new(tokio::sync::Notify::new());
     let cfg = ServerConfig {
@@ -408,6 +439,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
         // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）
         shutdown: Some(shutdown_notify.clone()),
+        firmware: firmware_state,
     };
     if let Some(t) = &args.token {
         info!("已启用 token 鉴权（长度 {}）", t.len());
@@ -2165,6 +2197,7 @@ mod guided_ws_tests {
                 params: None,
                 log_dir: None,
                 shutdown: None,
+                firmware: None,
             };
             let _ = server::serve_on(cfg, h2, http).await;
         });
@@ -2616,6 +2649,7 @@ mod vehicle_info_link_tests {
                 params: None,
                 log_dir: None,
                 shutdown: None,
+                firmware: None,
             };
             let _ = server::serve_on(cfg, h2, http).await;
         });
@@ -2691,6 +2725,7 @@ mod params_coverage_ws_tests {
                 params: Some(handle),
                 log_dir: None,
                 shutdown: None,
+                firmware: None,
             };
             let _ = server::serve_on(cfg, h2, http).await;
         });

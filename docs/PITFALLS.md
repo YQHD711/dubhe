@@ -622,3 +622,58 @@ Alt 被留在左轴，被 96000 的刻度压成一条贴底的线；右轴因为
 y 轴范围用 0.5%/99.5% 分位（一个 0 值不再能把整条曲线压平）。
 另外图例可点击手动切换左右轴——两根轴装不下三组量级时，人能自己解决。
 
+### E6. 串口「读到 0 字节」不是 EOF —— 真机一帧都收不到（2026-12-09，用户报障）
+
+**现象**：`gcsd --source serial:COM5:115200` 连 Pixhawk 6C，日志是
+`链路已建立` → 18 ms 后 `mavlink read error: Kind(UnexpectedEof)` → 无限重连。
+一帧收不到，参数 0 条，`AUTOPILOT_VERSION` 无响应。
+同一时刻：**Mission Planner 连得好好的，串口助手也能看到 `fd 09 00 00 …` 心跳**。
+
+**根因**：Windows 的 COM 口在「这一刻没有数据」时也可能报告可读，
+底层 `ReadFile` 返回 0 字节；`tokio-serial` 如实返回 `Ok(0)`，
+而 `mav-core` 的读循环把 `Ok(0)` 当 EOF。于是链路刚建好就被判死。
+
+为什么一直没暴露：TCP / UDP / SITL / 回放都不走这条路，
+而 MP 与串口助手用的是**阻塞读**——0 字节在它们那里等价于「超时，继续等」，
+语义完全不同。**同一个口，两种读法，两种结论**。
+
+**修法**（`crates/transport/src/serial.rs`）：
+
+1. `open()` 显式设 `timeout(100ms)` —— 不给 timeout 时 `serialport` 会把
+   `COMMTIMEOUTS` 配成非阻塞；
+2. 返回一个 `NoEof` 包装：`Ok(0)` 翻译成「1 ms 后再试」而不是 EOF；
+3. 但**连续 30 s 都是 0 字节**时仍然返回 EOF —— 否则拔掉 USB 后链路永远挂着
+   `connected`，用户看到一条绿链路配一架不存在的飞机（比误判更糟）。
+
+**验证**：同一条命令现在 3 秒内拿到 `vehicle.info`：
+`ArduPilot / ArduCopter 4.7.3 / Quadrotor`，`vendor_id=12642 (0x3162) product_id=83 (0x53)`，
+参数拉到 799 条并继续补齐。
+
+**教训**：`Ok(0)` 的语义由**设备类型**决定，不由 `Read` 决定。串口、管道、
+`read(2)` 在 0 字节上的含义各不相同 —— 凡是自己决定「0 字节 = 结束」的地方，
+都要能说清这句判断对**这个设备**成立。
+### E7. tokio-serial 在 Windows 上每次往返多 29 ms —— 刷固件慢 9 倍（2026-12-09，用户报障）
+
+**现象**：刷 1.5 MB `.apj` 用 205 s（7.8 KB/s），而官方 `uploader.py` 刷同一个文件只用 **21.9 s**。
+一开始我把它归因于「PX4 bootloader 逐 word 写 flash 的物理成本」——**这个结论是错的**。
+
+**实测**（同一块 Pixhawk 6C、同一条 `GET_SYNC` 往返、40 次取平均）：
+
+| 实现 | 一次往返 |
+|---|---|
+| pyserial（阻塞 `ReadFile`） | **0.99 ms** |
+| 裸 tokio-serial（`bench2` 例子） | **30.29 ms** |
+| 我们的 `NoEof` 包装 + tokio-serial | 30.25 ms |
+
+6378 块 × 29 ms ≈ 185 s —— 与第一版实测的写入 190 s 完全吻合。
+所以慢的**不是设备、不是协议、也不是我们的 `NoEof`**，是 tokio-serial 在 Windows 上的唤醒开销。
+
+**修法**：刷写专用一条**阻塞串口**（`crates/firmware/src/port.rs`，`serialport` crate），
+整个刷写流程放进 `spawn_blocking` —— 与 uploader.py / Mission Planner 同构（它们本来就是阻塞的）。
+MAVLink 链路继续用 tokio-serial：30 ms 的唤醒延迟对 1 Hz 心跳毫无影响，对刷写就是 9 倍。
+
+改完实测：**1.5 MB / 25.8 s / CRC 0xd6f32994**，与官方脚本同一量级。
+
+**教训**：性能问题里，「同一操作在两种实现下差 30 倍」必须**两边都量**。
+只量自己这一侧（31 ms/块）就得出「硬件极限」的结论，等于把锅甩给设备 ——
+而对照实验只要 20 行代码（`cargo run -p firmware --example bl_bench` vs `bench2`）。

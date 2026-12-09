@@ -36,6 +36,7 @@ import JoystickPanel from './panels/JoystickPanel.svelte';
 import StreamRatesPanel from './panels/StreamRatesPanel.svelte';
 import RtkPanel from './panels/RtkPanel.svelte';
 import SpectrumPanel from './panels/SpectrumPanel.svelte';
+import FirmwarePanel from './panels/FirmwarePanel.svelte';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -542,6 +543,17 @@ export const PANELS: readonly PanelSpec[] = [
     group: '参数与机型配置',
     // 等于「全部参数」面板：不需要单独的配置面板，全量列表 + 搜索就是它
     description: '全量参数表：按名称搜索，可查看与修改飞控的每一个参数'
+  },
+  {
+    type: 'firmware',
+    title: '固件刷写',
+    defaultConfig: {},
+    // 数据在 studio/firmwareFeed 单例里；组件不消费 props（同 params/table）
+    component: FirmwarePanel as unknown as Component<PanelProps>,
+    // 150 ms 轮询的是「任务进度」，不是遥测：低频面板，但必须实时反应
+    highFrequency: false,
+    group: '参数与机型配置',
+    description: '刷写飞控固件：官方索引 / URL / 本机文件 → bootloader 擦写 + CRC 校验'
   },
   {
     type: 'table',

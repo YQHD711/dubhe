@@ -1,0 +1,28 @@
+[package]
+name = "firmware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+# 固件索引与服务端的同步 HTTP（跑在 spawn_blocking 里，与 params 的元数据更新同一套用法）
+ureq = { workspace = true }
+# .apj 里的 image 是 base64(zlib(binary))：解压必须真的做 DEFLATE
+flate2 = { workspace = true }
+base64 = { workspace = true }
+# 刷写走串口时复用既有传输层（Windows 的 \\\.\\COM10 规范化在这里）
+transport = { workspace = true }
+serialport = { workspace = true }
+[dev-dependencies]
+# 只为 examples/bl_bench 的对照实验：绕开 transport 的 NoEof 包装，
+# 直接量 tokio-serial 的往返延迟（定位「比官方脚本慢 30 倍」）。
+tokio-serial = { workspace = true }
