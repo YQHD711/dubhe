@@ -17,6 +17,30 @@
   let containerEl: HTMLDivElement | undefined = $state();
 
   /**
+   * 按面板类型给最小高度。
+   *
+   * 统一 300 px 对「一行行读」的面板（参数表、日志）够用，但 HUD / 地图 / 曲线
+   * 是**按形状看**的：300 px 高、390 px 宽会把它们压成一条扁缝 ——
+   * HUD 的姿态球半径只剩 60 出头，地图还没铺开就撞到边。所以这几类单独给高。
+   */
+  function cellMinH(n: LayoutNode): string | undefined {
+    if (n.kind !== 'panel') return undefined;
+    switch (n.type) {
+      case 'hud':
+        // 接近正方形：姿态球 + 底部状态行都要位置
+        return '460px';
+      case 'map':
+      case 'scene':
+        return '400px';
+      case 'plot':
+      case 'spectrum':
+        return '340px';
+      default:
+        return undefined;
+    }
+  }
+
+  /**
    * 拖动分隔条：delta 换算成"占容器的比例"，只重分配相邻两格，总和保持不变。
    * 用 pointerdown 时的快照算，避免"边拖边读当前值"带来的累积误差。
    */
@@ -66,7 +90,11 @@
     style:flex-direction={node.direction === 'row' ? 'row' : 'column'}
   >
     {#each node.children as child, i (child.id)}
-      <div class="cell" style:flex="{node.sizes[i] ?? 1 / node.children.length} 1 0">
+      <div
+        class="cell"
+        style:flex="{node.sizes[i] ?? 1 / node.children.length} 1 0"
+        style:min-height={cellMinH(child)}
+      >
         <Self node={child} {editing} {actions} />
       </div>
       {#if i < node.children.length - 1}

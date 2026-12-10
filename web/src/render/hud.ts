@@ -255,19 +255,30 @@ function render(
   ctx.fillRect(0, 0, w, h);
 
   // **布局随配置变化**：关掉的带不再占位置，否则中间会留一块空白。
-  const showSpeed = cfg.speedTape;
-  const showAlt = cfg.altTape;
-  const tapeW = showSpeed || showAlt ? clamp(w * 0.15, 52, 96) : 0;
-  const headH = cfg.headingTape ? clamp(h * 0.11, 28, 46) : 0;
+  //
+  // 再加一层**尺寸降级**：手机单列时容器可能只有 320-400 px 宽，两条侧带
+  // 各吃 52-96 px，中间姿态球就只剩一条缝（圆半径从 120 掉到 60 出头，
+  // 俯仰梯的数字开始互相压）。这种情况下宁可不要侧带：姿态球是 HUD 的主体，
+  // 速度/高度在底部状态行里仍有数字。
+  const wantTape = cfg.speedTape || cfg.altTape;
+  const probeTapeW = wantTape ? clamp(w * 0.15, 52, 96) : 0;
+  const tapeFits = w - 2 * probeTapeW >= 200;
+  const showSpeed = cfg.speedTape && tapeFits;
+  const showAlt = cfg.altTape && tapeFits;
+  const tapeW = showSpeed || showAlt ? probeTapeW : 0;
+  // 航向带吃掉约 1/8 高度；容器本身就矮时它也关掉
+  const showHead = cfg.headingTape && h >= 200;
+  const headH = showHead ? clamp(h * 0.11, 28, 46) : 0;
   const leftPad = showSpeed ? tapeW : 0;
   const rightPad = showAlt ? tapeW : 0;
   const attCx = (leftPad + (w - rightPad)) / 2;
   const bodyTop = headH;
   const bodyH = h - headH;
   const attCy = bodyTop + bodyH / 2;
-  const attR = Math.max(10, Math.min((w - leftPad - rightPad) / 2 - 10, bodyH / 2 - 10));
+  // 底部状态行要 16 px，圆再减 4 px 留白：两者叠在一起时数字会糊在天地线上
+  const attR = Math.max(10, Math.min((w - leftPad - rightPad) / 2 - 12, bodyH / 2 - 20));
 
-  if (cfg.headingTape) drawHeadingTape(ctx, v, 0, 0, w, headH);
+  if (showHead) drawHeadingTape(ctx, v, 0, 0, w, headH);
   if (showSpeed) drawSpeedTape(ctx, v, 0, bodyTop, tapeW, bodyH);
   if (showAlt) drawAltTape(ctx, v, w - tapeW, bodyTop, tapeW, bodyH);
   drawAttitude(ctx, v, attCx, attCy, attR);

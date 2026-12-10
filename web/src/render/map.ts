@@ -350,7 +350,17 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   }
 
   function recomputeScale(): void {
-    extraZ = Math.max(0, Math.ceil(Math.log2(Math.max(1, dpr))));
+    /*
+     * 额外层级 **封顶 1**。
+     *
+     * 原来的 ceil(log2(dpr)) 在 dpr=3 的手机上给 2，于是 tileZ = zoom + 2：
+     * 同样一块屏幕要拉 4 倍的瓦片（一屏 20 张变 80 张），而清晰度只是从
+     * "放大 1.5 倍"提升到"像素完美"。现场常常是弱网，这个交换不划算 ——
+     * 1.5 倍插值在地图这种低频图像上肉眼几乎看不出，流量和首屏时间却是 4 倍。
+     *
+     * dpr=2（iPad / 常见笔记本）本来就是 1，不受影响。
+     */
+    extraZ = Math.min(1, Math.max(0, Math.ceil(Math.log2(Math.max(1, dpr)))));
     worldPerCss = 2 ** extraZ;
     // zoom 上限让 tileZ 不超过 18（高德最大级别）
     if (zoom + extraZ > MAX_ZOOM) zoom = MAX_ZOOM - extraZ;
