@@ -1276,12 +1276,21 @@
     而「Throttle ac...」这种截断说明等于没有信息。
     也不砍参数名——那是用户唯一能拿去搜的东西。
   */
+  /*
+    窄面板：四列压到两列（参数名 + 值）。
+    640px 这档原来还留着「说明」列，但 130px 的说明只能显示六七个字
+    （"油门加速度控制器 D 增"就断了）—— 半截说明等于没有，反而把参数名
+    挤到 90px，连 ATC_RAT_PIT_FLTD 都显示不全。
+    说明改由 title 承载：hover / 长按参数名能看到完整注释。
+  */
   @container paramspanel (max-width: 640px) {
     .thead,
     .row {
-      grid-template-columns: minmax(150px, 1.1fr) 80px minmax(130px, 1fr);
+      grid-template-columns: minmax(0, 1fr) 72px;
+      gap: 8px;
     }
-    .c-unit {
+    .c-unit,
+    .c-human {
       display: none;
     }
   }

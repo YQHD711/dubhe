@@ -736,6 +736,8 @@
     height: 100%;
     min-height: 0;
     font-size: 11px;
+    /* 按面板自身宽度判断，不看窗口 */
+    container-type: inline-size;
   }
   .bar {
     display: flex;
@@ -811,6 +813,23 @@
     flex: 1 1 auto;
     min-height: 0;
     display: flex;
+  }
+  /*
+    窄面板改成「上列表 + 下曲线」。
+    240px 的侧栏是按文件名长度定的（见 .side 的注释），在 492px 宽的面板里
+    它吃掉一半，右侧曲线区只剩 250px —— 曲线面板里连坐标轴都画不开。
+  */
+  @container (max-width: 700px) {
+    .body {
+      flex-direction: column;
+    }
+    .side {
+      width: auto;
+      min-width: 0;
+      max-height: 42%;
+      border-right: none;
+      border-bottom: 1px solid #101a24;
+    }
   }
   .side {
     /*
