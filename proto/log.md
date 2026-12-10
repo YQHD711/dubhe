@@ -258,3 +258,38 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 
 > tlog 是**地面站**录的链路全量帧，同一次飞行它比飞控内部日志大一个数量级。
 > 分析飞行本身优先用 `.bin` / `.ulg`；tlog 用来回答「当时界面看到了什么」。
+
+---
+
+## 5. 下载速度（2026-12-10 实测，PX4 1.18 / Pixhawk 6C / USB）
+
+`log.remote.download` 走 **MAVFTP BurstReadFile**（不是 `LOG_REQUEST_DATA`）：
+后者是「发 90 B 等 90 B」，吞吐 = 90 B / RTT；前者一次请求、飞控按 35 KB 一段
+连续灌包，吞吐 = 链路能给的带宽。
+
+| 文件 | 耗时 | 吞吐 |
+|---|---|---|
+| 529 KB `.ulg` | 2.0 s | 264 KB/s |
+| 2.8 MB `.ulg` | 7.7–8.2 s | 340–361 KB/s |
+
+同一条链路上，独立探针（`cargo run -p gcsd --example ftp_speed`，只做 FTP 不做别的）
+是 325 KB/s —— 说明**瓶颈不在 gcsd 的处理**，而在「PX4 每 35 KB 收一次 burst 请求」这条
+协议节奏上。想再快只能提高链路波特率或换 `LOG_REQUEST_DATA` 之外的通道。
+
+**协议实现的三个硬约束**（写错任何一个都会退化成 0 B/s，详见 PITFALLS E8）：
+
+1. **ACK 的 `data` 没有 error 前缀** —— 只有 NAK 的 `data[0]` 才是错误码；
+2. **PX4 的 `BurstReadFile` 请求里 `size` 必须 ≤ 239** —— 固件只用它做合法性检查
+   （`size > 239` → NAK 3），真正的长度由飞控按 35 KB 分段决定；
+3. **RESET 与 OPEN 必须串行** —— 等 RESET 的应答到了再发 OPEN，否则 PX4 回 103。
+
+回归口径：
+
+```bash
+# 需要飞控在 COM14 上；id 用 log.remote.entries 里的编号
+node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws 134
+# 期望：kbps ≥ 150（USB），stalls 不随文件变大而增加
+```
+
+**列表**：PX4 的日志列表是遍历 `@MAV_LOG` 下的日期目录得到的（`LOG_REQUEST_LIST` 报的
+size 与真实文件大小对不上）。每个目录靠「静默 150 ms 或空应答」推进，20 个目录约 6 s。

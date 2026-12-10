@@ -9,6 +9,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agent"
+version = "0.1.0"
+dependencies = [
+ "logparse",
+ "serde",
+ "serde_json",
+ "telemetry",
+ "tempfile",
+ "tracing",
+ "tuning",
+ "ureq",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1047,6 +1061,7 @@ dependencies = [
 name = "gcsd"
 version = "0.1.0"
 dependencies = [
+ "agent",
  "anyhow",
  "clap",
  "firmware",
@@ -1062,6 +1077,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "transport",
+ "tuning",
  "ureq",
 ]
 
@@ -1501,6 +1517,7 @@ version = "0.1.0"
 dependencies = [
  "mav-core",
  "serde_json",
+ "telemetry",
  "thiserror 2.0.21",
 ]
 
@@ -2404,6 +2421,7 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "agent",
  "axum",
  "bytes",
  "criterion",
@@ -2939,6 +2957,14 @@ dependencies = [
  "rand 0.10.4",
  "sha1 0.11.0",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tuning"
+version = "0.1.0"
+dependencies = [
+ "logparse",
+ "serde_json",
 ]
 
 [[package]]

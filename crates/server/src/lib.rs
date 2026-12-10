@@ -40,6 +40,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::{debug, info, warn};
 
 use crate::hub::Hub;
+pub mod settings;
 use crate::params_ws::ParamClientMsg;
 use params::ParamsHandle;
 
@@ -85,6 +86,13 @@ pub struct ServerConfig {
     ///
     /// 由 gcsd 构造：它知道 data_dir，也持有链路（刷写前要断开链路）。
     pub firmware: Option<Arc<firmware::FirmwareState>>,
+    /// 运行期设置文件路径（GET/POST /settings）。`None` = 用 data/settings.json。
+    pub settings_path: Option<PathBuf>,
+    /// MCP 工具层 + 站内 AI；`None` = 不提供 /mcp 与 /ai/*。
+    ///
+    /// 由 gcsd 构造：它实现了 agent::Backend（持有 Hub），server 只负责把
+    /// HTTP 请求转成一行 JSON-RPC。这样协议层不碰飞控，飞控也不碰 HTTP。
+    pub agent: Option<Arc<agent::Ctx>>,
 }
 
 #[derive(Clone)]
@@ -102,6 +110,11 @@ pub(crate) struct AppState {
     rtk: Option<Arc<crate::rtk::RtkService>>,
     /// 固件刷写（proto/firmware.md）
     fw: Option<Arc<firmware::FirmwareState>>,
+    /// MCP + 站内 AI（agent crate）
+    agent: Option<Arc<agent::Ctx>>,
+    /// 运行期设置（内存里一份，写盘一份）
+    settings: Arc<std::sync::Mutex<settings::AppSettings>>,
+    settings_path: PathBuf,
 }
 
 /// POST /logs/import?name=<文件名>（proto/log.md §3）。
@@ -154,6 +167,244 @@ pub(crate) struct ImportQuery {
     name: Option<String>,
     /// --listen 0.0.0.0 时局域网浏览器要带它
     token: Option<String>,
+}
+
+/// /mcp、/ai/* 的鉴权：与 /ws 同一套 token，走请求头。
+///
+/// 为什么不用 query 参数：MCP 客户端把 URL 记在配置里，query 里的 token
+/// 会被写进别人的配置文件并被同步到云端；请求头不会。
+fn agent_auth(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    match state.token.as_deref() {
+        None => true,
+        Some(want) => headers
+            .get("x-gcs-token")
+            .and_then(|v| v.to_str().ok())
+            .map(|got| got == want)
+            .unwrap_or(false),
+    }
+}
+
+/// POST /mcp：一行 JSON-RPC 进，一行 JSON-RPC 出。
+///
+/// 通知（没有 id）返回 202 + 空体 —— 规范里通知本来就没有响应。
+async fn mcp_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> (axum::http::StatusCode, axum::response::Response) {
+    use axum::response::IntoResponse;
+    let Some(ctx) = state.agent.clone() else {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            "MCP 未启用（gcsd 启动时没传 agent 上下文）".into_response(),
+        );
+    };
+    if !agent_auth(&state, &headers) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            "token 不匹配：请在请求头带上 x-gcs-token".into_response(),
+        );
+    }
+    // 设置面板可以整体关掉 MCP（现场不需要外部 agent 时）
+    let enabled = state
+        .settings
+        .lock()
+        .map(|g| g.mcp_enabled)
+        .unwrap_or(true);
+    if !enabled {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            "MCP 已在设置里关闭".into_response(),
+        );
+    }
+    let text = String::from_utf8_lossy(&body).to_string();
+    match agent::mcp::handle_line(&ctx, &text) {
+        Some(out) => (
+            axum::http::StatusCode::OK,
+            ([("content-type", "application/json")], out).into_response(),
+        ),
+        None => (axum::http::StatusCode::ACCEPTED, "".into_response()),
+    }
+}
+
+/// GET /ai/status：模型是否可用。**不返回 key**，只返回有没有。
+async fn ai_status_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> (axum::http::StatusCode, String) {
+    if state.agent.is_none() {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            json!({"available": false, "error": "agent 未启用"}).to_string(),
+        );
+    }
+    match agent::llm::LlmCfg::from_env() {
+        Some(c) => (
+            axum::http::StatusCode::OK,
+            json!({"available": true, "llm": c.describe()}).to_string(),
+        ),
+        None => (
+            axum::http::StatusCode::OK,
+            json!({
+                "available": false,
+                "hint": "设置 RGCS_AI_KEY（可选 RGCS_AI_BASE / RGCS_AI_MODEL）后重启"
+            })
+            .to_string(),
+        ),
+    }
+}
+
+/// POST /ai/ask：站内 AI 的唯一入口。
+///
+/// 请求：{ "question": "...", "log": "可选日志路径" }
+/// 返回：{ "answer": "...", "model": "...", "context": {...} }
+///
+/// context 原样返回是**故意的**：飞手要能看到模型到底看了什么才敢信它。
+async fn ai_ask_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> (axum::http::StatusCode, String) {
+    let Some(ctx) = state.agent.clone() else {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            json!({"error": "agent 未启用"}).to_string(),
+        );
+    };
+    if !agent_auth(&state, &headers) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            json!({"error": "token 不匹配"}).to_string(),
+        );
+    }
+    let v: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                json!({"error": format!("body 不是 JSON: {e}")}).to_string(),
+            );
+        }
+    };
+    let question = v.get("question").and_then(|x| x.as_str()).unwrap_or_default();
+    if question.is_empty() {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            json!({"error": "缺少 question"}).to_string(),
+        );
+    }
+    let log = v.get("log").and_then(|x| x.as_str()).map(|s| s.to_string());
+    let Some(cfg) = agent::llm::LlmCfg::from_env() else {
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "未配置模型：设置环境变量 RGCS_AI_KEY 后重启"}).to_string(),
+        );
+    };
+
+    // 模型调用是阻塞的（ureq），必须离开 async worker 线程
+    let q = question.to_string();
+    let out = tokio::task::spawn_blocking(move || {
+        agent::llm::ask(&ctx, &cfg, &q, log.as_deref())
+    })
+    .await;
+    match out {
+        Ok(Ok(a)) => (
+            axum::http::StatusCode::OK,
+            json!({"answer": a.text, "model": a.model, "context": a.context}).to_string(),
+        ),
+        Ok(Err(e)) => (
+            axum::http::StatusCode::BAD_GATEWAY,
+            json!({"error": e}).to_string(),
+        ),
+        Err(_) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "模型调用任务异常"}).to_string(),
+        ),
+    }
+}
+
+/// GET /settings：当前运行期设置 + 只读的运行状态。
+///
+/// **不返回任何密钥**：AI key 只从环境变量读，这里只说有没有。
+async fn settings_get(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> (axum::http::StatusCode, String) {
+    let st = state
+        .settings
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let mut v = serde_json::to_value(&st).unwrap_or_else(|_| json!({}));
+    v["agent_present"] = json!(state.agent.is_some());
+    v["tool_count"] = json!(agent::tool_defs().as_array().map(|a| a.len()).unwrap_or(0));
+    v["ai_key_present"] = json!(agent::llm::LlmCfg::from_env().is_some());
+    v["settings_path"] = json!(state.settings_path.display().to_string());
+    (axum::http::StatusCode::OK, v.to_string())
+}
+
+/// POST /settings：改设置并落盘。
+///
+/// 只接受**局部补丁**（给了哪个字段改哪个），没给的保持不变 ——
+/// 否则前端少传一个字段就会把自主级别重置成 read-only，非常难查。
+async fn settings_post(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> (axum::http::StatusCode, String) {
+    if !agent_auth(&state, &headers) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            json!({"error": "token 不匹配"}).to_string(),
+        );
+    }
+    let patch: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                json!({"error": format!("body 不是 JSON: {e}")}).to_string(),
+            );
+        }
+    };
+    let mut g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = patch.get("mcp_enabled").and_then(|x| x.as_bool()) {
+        g.mcp_enabled = v;
+    }
+    if let Some(v) = patch.get("autonomy").and_then(|x| x.as_str()) {
+        g.autonomy = v.to_string();
+    }
+    if let Some(v) = patch.get("ai_model").and_then(|x| x.as_str()) {
+        g.ai_model = v.to_string();
+    }
+    if let Some(v) = patch.get("ai_base_url").and_then(|x| x.as_str()) {
+        g.ai_base_url = v.to_string();
+    }
+    if let Some(v) = patch.get("push_hz").and_then(|x| x.as_f64()) {
+        g.push_hz = v as f32;
+    }
+    g.normalize();
+    let snapshot = g.clone();
+    drop(g);
+
+    let saved = snapshot.save(&state.settings_path);
+    if let Some(a) = &state.agent {
+        a.policy.set_dangerous_allowed(snapshot.dangerous_allowed());
+        a.audit.record(
+            "settings.change",
+            &patch,
+            &agent::ToolResult { text: String::new(), is_error: saved.is_err() },
+            std::time::Duration::ZERO,
+        );
+    }
+    match saved {
+        Ok(()) => (
+            axum::http::StatusCode::OK,
+            json!({"ok": true, "settings": snapshot}).to_string(),
+        ),
+        Err(e) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok": false, "error": e}).to_string(),
+        ),
+    }
 }
 
 /// POST /shutdown：请进程自己收尾退出。
@@ -246,6 +497,23 @@ pub async fn serve_on(
         tiles,
         rtk,
         fw: cfg.firmware.clone(),
+        agent: cfg.agent.clone(),
+        settings: {
+            let sp = cfg
+                .settings_path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("data/settings.json"));
+            let st = settings::AppSettings::load(&sp);
+            // 把自主级别应用到 agent 策略上：设置面板改的就是这个
+            if let Some(a) = &cfg.agent {
+                a.policy.set_dangerous_allowed(st.dangerous_allowed());
+            }
+            Arc::new(std::sync::Mutex::new(st))
+        },
+        settings_path: cfg
+            .settings_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("data/settings.json")),
     };
 
     // ---- 固件进度 → WS 控制帧 ----
@@ -326,6 +594,13 @@ pub async fn serve_on(
             axum::routing::post(firmware_api::manifest_refresh_handler),
         )
         .route("/shutdown", axum::routing::post(shutdown_handler))
+        // ---- MCP + 站内 AI（agent crate）----
+        // /mcp 必须**显式注册**：下面还有 ServeDir 兜底，未注册的 POST 会拿到 index.html。
+        .route("/mcp", axum::routing::post(mcp_handler))
+        .route("/ai/status", axum::routing::get(ai_status_handler))
+        .route("/ai/ask", axum::routing::post(ai_ask_handler))
+        // ---- 运行期设置 ----
+        .route("/settings", axum::routing::get(settings_get).post(settings_post))
         .with_state(state);
 
     if let Some(dir) = &cfg.web_dir {

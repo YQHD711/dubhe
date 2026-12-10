@@ -10,6 +10,8 @@
    */
   import { onMount } from 'svelte';
   import Layout from './studio/Layout.svelte';
+  import AiDock from './studio/AiDock.svelte';
+  import SettingsDock from './studio/SettingsDock.svelte';
   import type { PanelActions } from './studio/PanelFrame.svelte';
   import type { LayoutDoc, LayoutNode } from './studio/types';
   import { changePanelType, removePanel, splitPanel, validateLayout } from './studio/layout';
@@ -1037,6 +1039,14 @@
   {#if ui.datasource === 'replay'}
     <Timeline />
   {/if}
+
+  <!--
+    站内 AI 抽屉（studio/AiDock.svelte）。
+    挂成固定层而不是布局里的一格：问「刚才为什么抖」时人可能停在曲线或参数页，
+    做成面板会逼他先切页签，而且还要为它做布局序列化。
+  -->
+  <AiDock />
+  <SettingsDock />
 </main>
 
 <style>

@@ -1,0 +1,84 @@
+//! 站内设置：一份 JSON，GET/POST /settings。
+//!
+//! 为什么不做成命令行开关：MCP 开关、AI 模型、自主级别都是**运行期**要改的东西
+//! （飞行现场不会为了改一个开关重启地面站）。命令行只管启动参数，这里管运行期状态。
+//!
+//! 落盘位置 data/settings.json —— 与其它数据一致，跟着 cwd 走。
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    /// 是否对外提供 /mcp（关闭后 agent 一律 404）
+    pub mcp_enabled: bool,
+    /// 自主级别：read-only | write | full
+    ///
+    /// full 会跳过危险动作的确认令牌 —— 只应在无人值守的自动化场景打开，
+    /// 而且前端要常驻红标提醒。
+    pub autonomy: String,
+    /// 模型名（空 = 用环境变量或默认）
+    pub ai_model: String,
+    /// OpenAI 兼容端点（空 = 用环境变量或默认）
+    pub ai_base_url: String,
+    /// 数据帧推送频率（Hz）
+    pub push_hz: f32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            mcp_enabled: true,
+            autonomy: "read-only".into(),
+            ai_model: String::new(),
+            ai_base_url: String::new(),
+            push_hz: 20.0,
+        }
+    }
+}
+
+impl AppSettings {
+    /// read-only：危险动作必须令牌。full：跳过令牌。
+    /// write 这一档目前等价于 read-only —— 「允许写但危险要确认」就是默认行为。
+    pub fn dangerous_allowed(&self) -> bool {
+        self.autonomy == "full"
+    }
+
+    pub fn normalize(&mut self) {
+        if !matches!(self.autonomy.as_str(), "read-only" | "write" | "full") {
+            self.autonomy = "read-only".into();
+        }
+        if !(1.0..=120.0).contains(&self.push_hz) {
+            self.push_hz = 20.0;
+        }
+        // 端点白名单：只允许 http(s)，防止被写进 file:// 之类
+        if !self.ai_base_url.is_empty() && !self.ai_base_url.starts_with("http") {
+            self.ai_base_url.clear();
+        }
+    }
+
+    pub fn load(path: &PathBuf) -> Self {
+        let Ok(txt) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str::<Self>(&txt) {
+            Ok(mut s) => {
+                s.normalize();
+                s
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "settings.json 解析失败，用默认值");
+                Self::default()
+            }
+        }
+    }
+
+    pub fn save(&self, path: &PathBuf) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("建目录失败：{e}"))?;
+        }
+        let txt = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, txt).map_err(|e| format!("写盘失败：{e}"))
+    }
+}

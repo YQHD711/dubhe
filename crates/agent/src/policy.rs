@@ -1,0 +1,162 @@
+//! 危险动作的确认协议。
+//!
+//! 白名单防「乱发命令」，不防「命令是对的但时机是错的」（没拆桨就测电机、
+//! 电池 12% 就刷固件）。所以危险命令要两步：先要令牌，再带令牌执行。
+//!
+//! 令牌绑定 (tool, args_hash)，60 秒过期。绑定参数是为了防
+//! 「批准了 param1=0 的降落、实际发出 param1=1」这种偷换。
+
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// 需要两步确认的 MAV_CMD。
+///
+/// 与 command_cmd::ALLOWED 不重复：那张表是「允许发什么」，
+/// 这张是「允许发的里面哪些还要再确认一次」。
+pub const NEEDS_CONFIRM: &[u16] = &[
+    21,   // NAV_LAND
+    22,   // NAV_TAKEOFF
+    246,  // PREFLIGHT_REBOOT_SHUTDOWN
+    400,  // COMPONENT_ARM_DISARM
+    300,  // MISSION_START
+    209,  // DO_MOTOR_TEST
+    241,  // PREFLIGHT_CALIBRATION
+    42424, // DO_START_MAG_CAL
+];
+
+pub const TOKEN_TTL: Duration = Duration::from_secs(60);
+
+struct Pending {
+    args_hash: u64,
+    issued: Instant,
+}
+
+pub struct Policy {
+    /// 是否允许无人值守执行危险动作。默认 false。
+    ///
+    /// 用 AtomicBool 而不是 bool：设置面板要能在线切换（read-only / full），
+    /// 而 Ctx 是 Arc 共享的、构造后不再重建。
+    allow_dangerous: std::sync::atomic::AtomicBool,
+    pending: Mutex<HashMap<String, Pending>>,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            allow_dangerous: std::sync::atomic::AtomicBool::new(false),
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+fn hash_args(v: &Value) -> u64 {
+    // **必须先剔除 confirm_token 本身**：第二次请求会带上它，若参与哈希，
+    // 那么「批准后原样带回」永远不可能通过校验（实测踩过）。
+    let mut v2 = v.clone();
+    if let Some(o) = v2.as_object_mut() {
+        o.remove("confirm_token");
+    }
+    // FNV-1a，够用：这里防的是「参数被换」，不是抗碰撞攻击
+    let s = serde_json::to_string(&v2).unwrap_or_default();
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+impl Policy {
+    /// 当前是否允许无人值守执行危险动作。
+    pub fn dangerous_allowed(&self) -> bool {
+        self.allow_dangerous.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 设置面板切换自主级别时用。
+    pub fn set_dangerous_allowed(&self, v: bool) {
+        self.allow_dangerous.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 这个命令要不要两步确认。
+    pub fn needs_confirm(command: u16) -> bool {
+        NEEDS_CONFIRM.contains(&command)
+    }
+
+    /// 发一个令牌（人批准之后调用；v1 由前端按钮触发）。
+    pub fn issue(&self, tool: &str, args: &Value) -> String {
+        // 令牌也绑定工具名：防止拿 command.send 的令牌去走别的高危路径
+        let seed = hash_args(args) ^ hash_args(&Value::String(tool.to_string()));
+        let token = format!("{:016x}", seed ^ (Instant::now().elapsed().as_nanos() as u64));
+        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|_, p| p.issued.elapsed() < TOKEN_TTL); // 顺手清理过期
+        g.insert(
+            token.clone(),
+            Pending {
+                args_hash: hash_args(args),
+                issued: Instant::now(),
+            },
+        );
+        token
+    }
+
+    /// 校验并**消费**令牌（一次性）。
+    pub fn consume(&self, token: &str, args: &Value) -> Result<(), String> {
+        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(p) = g.remove(token) else {
+            return Err("confirm_token 无效或已被使用".into());
+        };
+        if p.issued.elapsed() >= TOKEN_TTL {
+            return Err(format!("confirm_token 已过期（{} 秒）", TOKEN_TTL.as_secs()));
+        }
+        if p.args_hash != hash_args(args) {
+            return Err("confirm_token 与本次参数不匹配（参数被改过，令牌作废）".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn token_is_bound_to_args() {
+        let p = Policy::default();
+        let a = json!({"command": 400, "param1": 0});
+        let t = p.issue("command.send", &a);
+        // 换参数 -> 令牌作废
+        let b = json!({"command": 400, "param1": 1});
+        assert!(p.consume(&t, &b).is_err());
+    }
+
+    /// 回归钉：带令牌的第二次请求，其 args 里多了一个 confirm_token 字段，
+    /// 若把它算进哈希，正常的「批准后执行」永远失败。
+    #[test]
+    fn token_survives_the_token_field_itself() {
+        let p = Policy::default();
+        let a = json!({"command": 400, "param1": 1});
+        let t = p.issue("command.send", &a);
+        let b = json!({"command": 400, "param1": 1, "confirm_token": t.clone()});
+        assert!(p.consume(&t, &b).is_ok(), "带回令牌本身不该让哈希失配");
+    }
+
+    #[test]
+    fn token_is_single_use() {
+        let p = Policy::default();
+        let a = json!({"command": 21});
+        let t = p.issue("command.send", &a);
+        assert!(p.consume(&t, &a).is_ok());
+        assert!(p.consume(&t, &a).is_err(), "令牌必须一次性");
+    }
+
+    #[test]
+    fn dangerous_set_covers_arm_takeoff_land() {
+        for c in [21u16, 22, 400] {
+            assert!(Policy::needs_confirm(c), "{c} 必须需要确认");
+        }
+        assert!(!Policy::needs_confirm(176), "切模式不该需要确认");
+    }
+}

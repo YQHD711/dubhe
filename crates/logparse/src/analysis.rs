@@ -145,7 +145,9 @@ fn rel_s(t_us: u64, t0: u64) -> f64 {
     round2(t_us.saturating_sub(t0) as f64 / 1e6)
 }
 
-fn time_span(lf: &LogFile) -> (u64, u64) {
+/// 时间范围（跳过没有时间字段的记录）。brief 与 analyze 必须用同一判据，
+/// 各自 min() 一遍就会分叉 —— 见 brief.rs 里的注释。
+pub(crate) fn time_span(lf: &LogFile) -> (u64, u64) {
     let mut lo = u64::MAX;
     let mut hi = 0u64;
     for m in &lf.messages {

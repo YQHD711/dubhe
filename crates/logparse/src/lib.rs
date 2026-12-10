@@ -46,6 +46,8 @@
 //! ```
 
 pub mod analysis;
+pub mod brief;
+pub mod mapping;
 mod error;
 mod format;
 mod parser;
@@ -55,6 +57,7 @@ pub mod ulog;
 pub use analysis::{
     Analysis, Check, EventOut, Flight, ModeChange, analyze, autopilot_name, firmware_banner,
 };
+pub use brief::{BRIEF_VERSION, Brief, Budget, brief};
 pub use error::{LogError, Result};
 pub use format::{
     FMT_PAYLOAD_LEN, FMT_RECORD_LEN, FieldKind, FieldLayout, FieldValue, Format, HEAD_BYTE1,

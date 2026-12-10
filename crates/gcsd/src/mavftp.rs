@@ -33,6 +33,15 @@ pub const OP_READ: u8 = 5;
 /// 一次请求、连续回多个包。读大文件必须用它。
 pub const OP_BURST_READ: u8 = 15;
 pub const OP_ACK: u8 = 128;
+/// 失败应答。**PX4 的失败一律走 NAK，不是「ACK + 错误码」** ——
+/// 只认 ACK 的话，open 失败会被静默丢掉（实测表现为「下载进度永远 0，
+/// 日志里连一句报错都没有」）。
+pub const OP_NAK: u8 = 129;
+
+/// PX4 的日志虚拟目录：`@MAV_LOG` 会被 `_constructPath` 映射到 `/fs/microsd/log`。
+/// 直接用 `/fs/microsd/log` 也能打开，但虚拟目录是 PX4 的**公开接口**
+/// （见 `mavlink_ftp.cpp` 的 `_constructPath`），不会随文件系统布局变化。
+pub const PX4_LOG_DIR: &str = "@MAV_LOG";
 
 /// 一次 `BurstReadFile` 要多少字节。
 ///
@@ -73,13 +82,39 @@ pub fn parse_reply(msg: &MavMessage) -> Option<Reply<'_>> {
         return None;
     };
     let p = &ft.payload;
-    if p[3] != OP_ACK {
+    if p[3] != OP_ACK && p[3] != OP_NAK {
         return None;
     }
     let size = p[4] as usize;
     let end = (12 + size).min(PACKET_LEN);
     let raw = if end > 12 { &p[12..end] } else { &p[12..12] };
-    let error = raw.first().copied().unwrap_or(0);
+    // **ACK 与 NAK 的 data 语义完全不同**（mavlink.io/en/services/ftp.html）：
+    //
+    //   NAK：data[0] 是错误码，后面可能还有 errno
+    //   ACK：data 就是净数据，**没有 error 前缀**
+    //
+    // 老代码一刀切地把 `data[0]` 当 error，于是 `BurstReadFile` 的每个数据包
+    // 都被认成"错误码非 0"——数据一个字节都进不了缓冲，而 burst_pending 被清掉、
+    // 上层立刻再发一个 burst 请求，飞控就从同一 offset 重发。
+    // 症状：PX4 上进度永远是 0，只能靠 5 s 超时报 not_supported（实测）。
+    //
+    // `OpenFileRO` 的应答还多一层差异（两个固件都实现，格式不同）：
+    //
+    //   PX4      ：ACK + data=[size(4)]           → size 字段 = 4
+    //   ArduPilot：ACK + data=[err(0), size(4)]   → size 字段 = 5
+    //
+    // 所以 OPEN 的长度判定留给 `on_reply`，这里只按长度把 data 交上去。
+    let is_nak = p[3] == OP_NAK;
+    let error = if is_nak {
+        raw.first().copied().unwrap_or(1)
+    } else {
+        0
+    };
+    let data = if is_nak {
+        if raw.len() > 1 { &raw[1..] } else { &raw[0..0] }
+    } else {
+        raw
+    };
     Some(Reply {
         seq: read_u16(p, 0),
         session: p[2],
@@ -88,7 +123,7 @@ pub fn parse_reply(msg: &MavMessage) -> Option<Reply<'_>> {
         offset: read_u32(p, 8),
         burst_complete: p[6] != 0,
         error,
-        data: if raw.len() > 1 { &raw[1..] } else { &raw[0..0] },
+        data,
     })
 }
 
@@ -102,11 +137,39 @@ fn encode(
     offset: u32,
     data: &[u8],
 ) -> MavMessage {
+    encode_sized(
+        target,
+        seq,
+        session,
+        opcode,
+        req_opcode,
+        offset,
+        data,
+        data.len().min(DATA_LEN) as u8,
+    )
+}
+
+/// 同 `encode`，但 `size` 字段由调用方指定。
+///
+/// **PX4 的 `BurstReadFile` 用 `size` 字段表示「要读多少字节」**
+/// （`_workBurst` 里 `stream_size = payload->size`），而 ArduPilot 用 data 里的 u16。
+/// 以前我们只按 AP 发（size=2），PX4 于是每次只回 2 字节 —— 进度几乎不动。
+#[allow(clippy::too_many_arguments)]
+fn encode_sized(
+    target: (u8, u8),
+    seq: u16,
+    session: u8,
+    opcode: u8,
+    req_opcode: u8,
+    offset: u32,
+    data: &[u8],
+    size: u8,
+) -> MavMessage {
     let mut payload = [0u8; PACKET_LEN];
     payload[0..2].copy_from_slice(&seq.to_le_bytes());
     payload[2] = session;
     payload[3] = opcode;
-    payload[4] = data.len().min(DATA_LEN) as u8;
+    payload[4] = size;
     payload[5] = req_opcode;
     payload[8..12].copy_from_slice(&offset.to_le_bytes());
     let n = data.len().min(DATA_LEN);
@@ -135,6 +198,12 @@ pub struct FtpDownload {
     pub opened: bool,
     /// 有一段 burst 正在传输（还没收到 burst_complete）
     burst_pending: bool,
+    /// 飞控最近一次 NAK 的错误码（0 = 没有）。
+    /// **必须暴露出来**：PX4 的失败全走 NAK，只看 `opened` 的话
+    /// 「路径不存在」和「还没回包」长得一模一样（都是超时）。
+    pub last_error: Option<u8>,
+    /// true = PX4 的 FTP（burst 的长度在 `size` 字段里，最多 255 字节）
+    pub px4: bool,
 }
 
 impl FtpDownload {
@@ -142,7 +211,7 @@ impl FtpDownload {
         Self {
             path,
             size: 0,
-            session: 1,
+            session: 0,
             seq: 0,
             target,
             ofs: 0,
@@ -151,6 +220,8 @@ impl FtpDownload {
             last_rx: Instant::now(),
             opened: false,
             burst_pending: false,
+            last_error: None,
+            px4: false,
         }
     }
 
@@ -181,15 +252,37 @@ impl FtpDownload {
     /// 发一段 burst 请求。[offset, offset+len) 会被飞控拆成多个包连续回。
     fn burst_read(&mut self, offset: u32, len: u16) -> MavMessage {
         let seq = self.next_seq();
-        encode(
-            self.target,
-            seq,
-            self.session,
-            OP_BURST_READ,
-            0,
-            offset,
-            &len.to_le_bytes(),
-        )
+        if self.px4 {
+            let _ = len; // PX4 的 burst 长度由固件定，这里只发一个合法的 size=0
+            // **PX4 的 `size` 字段不是"要读多少"**（`_workBurst` 里根本没读它，
+            // 长度由固件按 35 KB 一段自己管），它只参与合法性检查：
+            // `payload->size > kMaxDataLength(239)` → `kErrInvalidDataSize`(3)。
+            //
+            // 老代码填 `min(255)` 想"一次多要一点"，结果每个 burst 请求都被
+            // NAK 3 弹回来，一个字节的数据都收不到 —— 实测 PX4 1.18 上，
+            // 界面表现就是"进度 0、状态 running 永远不动"。
+            encode_sized(
+                self.target,
+                seq,
+                self.session,
+                OP_BURST_READ,
+                0,
+                offset,
+                &[],
+                0,
+            )
+        } else {
+            // ArduPilot：长度在 data 的 u16 里（可以要 8 KB 以上）
+            encode(
+                self.target,
+                seq,
+                self.session,
+                OP_BURST_READ,
+                0,
+                offset,
+                &len.to_le_bytes(),
+            )
+        }
     }
 
     /// 没有 burst 在途就发下一段。上层在每次收到包之后调用即可。
@@ -209,21 +302,51 @@ impl FtpDownload {
 
     /// 处理一条应答。返回 true 表示这条消息属于本下载。
     pub fn on_reply(&mut self, msg: &MavMessage) -> bool {
+        if let MavMessage::FILE_TRANSFER_PROTOCOL(ft) = msg
+            && ft.payload[3] == OP_NAK
+        {
+            self.last_error = Some(ft.payload[12]);
+        }
         let Some(r) = parse_reply(msg) else {
             return false;
         };
+        // **session 语义（实测 PX4 1.18 + QGC 的实现）**：
+        //
+        // * 请求里 session 用 0（QGC 的 open/reset 也是 `request.hdr.session = 0`）；
+        // * PX4 的 open 应答把 `payload->session` 写成 0，后续 read/burst
+        //   **必须**带 0，否则 `_workRead` 直接回 kErrInvalidSession。
+        //
+        // 老代码固定用 session=1 并且严格校验应答的 session —— 于是 open 的成功应答
+        // （session=0）被当成别人的包丢掉，表现为「打开超时、进度 0」。 */
         if r.session != self.session {
-            return false;
+            if r.req_opcode == OP_OPEN_RO {
+                self.session = r.session;
+            } else {
+                return false;
+            }
         }
         self.last_rx = Instant::now();
         match r.req_opcode {
             OP_OPEN_RO => {
                 if r.error != 0 {
+                    self.last_error = Some(r.error);
                     return true;
                 }
-                if r.data.len() >= 4 {
-                    self.size = read_u32(r.data, 0);
-                    self.buf.reserve(self.size as usize);
+                // **两个固件的 OPEN 成功应答格式不同**：
+                //   PX4      : data = [size(4)]              —— 共 4 字节（失败走 NAK）
+                //   ArduPilot: data = [error(=0), size(4)]   —— 共 5 字节
+                // 按长度区分，不要按「data[0] 是错误码」一刀切：PX4 的 size 低字节
+                // 会被当成错误码（实测 err=227/103），于是 open 永远"没成功"。
+                let size = match r.data.len() {
+                    4 => read_u32(r.data, 0),
+                    n if n >= 5 => read_u32(r.data, 1),
+                    _ => 0,
+                };
+                if size > 0 {
+                    self.size = size;
+                    // 是一次 reserve(size) 会为 300 MB 的日志直接要 300 MB 常驻：
+                    // 留 8 MB 起步，其余按需增长（Vec 的摊还扩容足够快）。
+                    self.buf.reserve(size.min(8 * 1024 * 1024) as usize);
                 }
                 self.opened = true;
                 true
@@ -272,6 +395,7 @@ impl FtpDownload {
 mod tests {
     use super::*;
 
+    /// 构造一条 ACK。**ACK 的 data 就是净数据，没有 error 前缀**（NAK 才有）。
     fn ack(
         session: u8,
         seq: u16,
@@ -284,12 +408,11 @@ mod tests {
         payload[0..2].copy_from_slice(&seq.to_le_bytes());
         payload[2] = session;
         payload[3] = OP_ACK;
-        payload[4] = (body.len() + 1) as u8;
+        payload[4] = body.len() as u8;
         payload[5] = req_opcode;
         payload[6] = u8::from(burst_complete);
         payload[8..12].copy_from_slice(&offset.to_le_bytes());
-        payload[12] = 0; // error = 0
-        payload[13..13 + body.len()].copy_from_slice(body);
+        payload[12..12 + body.len()].copy_from_slice(body);
         MavMessage::FILE_TRANSFER_PROTOCOL(FILE_TRANSFER_PROTOCOL_DATA {
             target_network: 0,
             target_system: 1,
@@ -302,9 +425,21 @@ mod tests {
     fn open_reads_file_size() {
         let mut d = FtpDownload::new("/APM/LOGS/00000001.BIN".into(), (1, 1));
         let _ = d.open();
-        let reply = ack(1, 1, OP_OPEN_RO, 0, &512u32.to_le_bytes(), false);
+        // ArduPilot 形式：data = [err(0), size(4)]
+        let reply = ack(1, 1, OP_OPEN_RO, 0, &[0, 0, 2, 0, 0], false);
         assert!(d.on_reply(&reply));
         assert_eq!(d.size, 512);
+        assert!(d.opened);
+    }
+
+    #[test]
+    fn open_accepts_px4_style_size_only() {
+        // PX4 形式：data = [size(4)]，没有 error 前缀
+        let mut d = FtpDownload::new("@MAV_LOG/x.ulg".into(), (1, 1));
+        let _ = d.open();
+        let reply = ack(0, 1, OP_OPEN_RO, 0, &2854137u32.to_le_bytes(), false);
+        assert!(d.on_reply(&reply));
+        assert_eq!(d.size, 2854137);
         assert!(d.opened);
     }
 
@@ -328,6 +463,7 @@ mod tests {
     #[test]
     fn burst_stream_reassembles_and_marks_complete() {
         let mut d = FtpDownload::new("/x".into(), (1, 1));
+        d.session = 1;
         d.size = 6;
         d.opened = true;
         let _ = d.pump();
@@ -343,6 +479,7 @@ mod tests {
     #[test]
     fn out_of_order_chunk_waits_for_gap() {
         let mut d = FtpDownload::new("/x".into(), (1, 1));
+        d.session = 1;
         d.size = 6;
         d.opened = true;
         let _ = d.pump();
@@ -352,14 +489,17 @@ mod tests {
         assert_eq!(d.buf, vec![1, 2, 3, 4, 5, 6]);
     }
 
+    /// NAK 的 data[0] 才是错误码 —— 它不能进缓冲，也不该被当成数据。
+    /// （反过来，ACK 的数据一个字节都不能被剥掉，这是曾经把下载拖到 0 B/s 的那个 bug。）
     #[test]
-    fn error_code_does_not_corrupt_buffer() {
+    fn nak_does_not_corrupt_buffer() {
         let mut d = FtpDownload::new("/x".into(), (1, 1));
+        d.session = 1;
         d.size = 100;
         d.opened = true;
         let mut payload = [0u8; PACKET_LEN];
         payload[2] = 1;
-        payload[3] = OP_ACK;
+        payload[3] = OP_NAK;
         payload[4] = 1;
         payload[5] = OP_BURST_READ;
         payload[12] = 9; // error = 9
@@ -371,5 +511,112 @@ mod tests {
         });
         assert!(d.on_reply(&msg));
         assert!(d.buf.is_empty());
+        assert_eq!(d.last_error, Some(9));
     }
+
+    /// 一整段 burst 的数据必须**逐字节**按 offset 拼回去（含首字节 0 与非 0 两种）。
+    #[test]
+    fn burst_payload_keeps_every_byte() {
+        let mut d = FtpDownload::new("/x".into(), (1, 1));
+        d.session = 1;
+        d.size = 6;
+        d.opened = true;
+        let _ = d.pump();
+        assert!(d.on_reply(&ack(1, 1, OP_BURST_READ, 0, &[0xa3, 0x95, 0x00], false)));
+        assert!(d.on_reply(&ack(1, 2, OP_BURST_READ, 3, &[0xff, 0x01, 0x7f], true)));
+        assert_eq!(d.buf, vec![0xa3, 0x95, 0x00, 0xff, 0x01, 0x7f]);
+        assert!(d.is_done());
+    }
+}
+/// 构造一条 `ListDirectory` 请求。`offset` 是**条目序号**（不是字节偏移）。
+pub fn list_request(
+    path: &str,
+    offset: u32,
+    seq: u16,
+    session: u8,
+    target: (u8, u8),
+) -> MavMessage {
+    let mut data = path.as_bytes().to_vec();
+    data.push(0);
+    encode(target, seq, session, OP_LIST, 0, offset, &data)
+}
+
+/// 一个目录项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub size: u32,
+    pub is_dir: bool,
+}
+
+/// 解析 LIST 的应答数据。
+///
+/// **两个固件的格式不一样，这里都要吃**：
+///
+/// * PX4（实测 1.18）：变长 —— `类型字符("D"/"F") + 名字 + "\t" + 十进制大小 + NUL`
+/// * ArduPilot：定长 —— `name[32] + size(u32) + type(u8) + flags(u8)`（38 字节）
+///
+/// 判别方式：PX4 的第一个字节是 ASCII `'D'/'F'` 且后面紧跟名字；
+/// AP 的 name 也以字母开头，但第 33..37 字节（size）会是合理的小整数、
+/// 而 PX4 的 38 字节切法会立刻出现荒唐的 size（实测 8 亿）。所以：
+/// **先按 PX4 解析，若一条都解不出来再按 AP 解析**。
+pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
+    fn px4(raw: &[u8]) -> Vec<DirEntry> {
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < raw.len() {
+            let ty = raw[i] as char;
+            i += 1;
+            if ty != 'D' && ty != 'F' {
+                return Vec::new(); // 不是 PX4 格式，整体放弃
+            }
+            let start = i;
+            while i < raw.len() && raw[i] != 0 {
+                i += 1;
+            }
+            if i >= raw.len() {
+                break;
+            }
+            let s = String::from_utf8_lossy(&raw[start..i]).to_string();
+            i += 1;
+            let (name, size) = match s.split_once('\t') {
+                Some((n, sz)) => (n.to_string(), sz.parse::<u32>().unwrap_or(0)),
+                None => (s, 0),
+            };
+            out.push(DirEntry {
+                name,
+                size,
+                is_dir: ty == 'D',
+            });
+        }
+        out
+    }
+
+    fn apm(raw: &[u8]) -> Vec<DirEntry> {
+        let mut out = Vec::new();
+        for c in raw.chunks(38) {
+            if c.len() < 37 {
+                break;
+            }
+            let end = c[..32].iter().position(|b| *b == 0).unwrap_or(32);
+            if end == 0 {
+                continue;
+            }
+            let name = String::from_utf8_lossy(&c[..end]).to_string();
+            let size = u32::from_le_bytes([c[32], c[33], c[34], c[35]]);
+            // AP 的 type：0=file 1=dir
+            out.push(DirEntry {
+                name,
+                size,
+                is_dir: c[36] == 1,
+            });
+        }
+        out
+    }
+
+    let a = px4(raw);
+    if !a.is_empty() {
+        return a;
+    }
+    apm(raw)
 }

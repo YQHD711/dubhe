@@ -18,6 +18,9 @@ mission = { workspace = true }
 transport = { workspace = true }
 telemetry = { workspace = true }
 server = { workspace = true }
+# MCP 工具层 + 站内 AI：这里把 Hub 接成它的 Backend
+agent = { workspace = true }
+tuning = { workspace = true }
 recorder = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }

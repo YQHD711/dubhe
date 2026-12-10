@@ -355,6 +355,20 @@ impl Hub {
         }
     }
 
+    /// 已识别出的固件类型（MAV_AUTOPILOT_*：3=ArduPilot、12=PX4）。None = 还不知道。
+    ///
+    /// 日志下载要用它选路径：ArduPilot 是 `/APM/LOGS/<id>.BIN`，
+    /// PX4 是 `@MAV_LOG/<日期>/<文件>.ulg` —— 猜错就是 open 失败。
+    pub fn vehicle_autopilot(&self) -> Option<u8> {
+        self.vehicle_info
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|v| v.get("autopilot"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u8)
+    }
+
     /// 当前链路阶段（idle / connecting / connected / disconnected）。
     ///
     /// 刷固件前要「断开并等它真的断」，靠的就是这里连轮询 ——
@@ -608,6 +622,51 @@ impl Hub {
         } else {
             None
         }
+    }
+
+    /// 读侧快照：给 agent / REST 用。**纯读**，不加任何新状态。
+    ///
+    /// 与 WS 二进制帧是同一份数据的两种投影：帧为了省带宽（只发 dirty 字段），
+    /// 快照为了可读（全量 + 显示单位 + 字段 id）。
+    ///
+    /// 单位用 `disp_unit` 而不是 SI：内部算 rad 是对的，但把 rad 交给模型
+    /// 等于让它自己乘 57.3 —— 那是错误来源，不是它的工作。
+    pub async fn snapshot_json(&self) -> serde_json::Value {
+        let g = self.state.lock().await;
+        let mut fields = serde_json::Map::new();
+        let mut n = 0usize;
+        for f in telemetry::fields::FIELDS {
+            if !g.is_valid(f.id) {
+                continue;
+            }
+            n += 1;
+            fields.insert(
+                f.name.into(),
+                serde_json::json!({
+                    "v": g.value(f.id),
+                    "u": f.disp_unit,
+                    "id": f.id,
+                    "stat": format!("{:?}", f.stat).to_lowercase(),
+                }),
+            );
+        }
+        serde_json::json!({
+            "t": self.uptime_s(),
+            "link": self.link_status_json(),
+            "vehicle": self
+                .vehicle_info
+                .lock()
+                .ok()
+                .and_then(|v| v.as_ref().map(|a| (**a).clone())),
+            "field_count": n,
+            "fields": fields,
+            "counters": {
+                "rx_frames": self.rx_frames.load(std::sync::atomic::Ordering::Relaxed),
+                "drop_frames": self.drop_frames.load(std::sync::atomic::Ordering::Relaxed),
+                "clients": self.clients.load(std::sync::atomic::Ordering::Relaxed),
+                "uptime_s": (self.uptime_s() * 10.0).round() / 10.0,
+            },
+        })
     }
 
     /// 记录并广播一次飞控身份（`vehicle.info`，见 [`crate::vehicle_info`]）。

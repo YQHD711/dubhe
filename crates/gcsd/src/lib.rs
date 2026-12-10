@@ -15,6 +15,7 @@
 //! 3. 把消息喂给 `telemetry` 聚合，再交给 `server` 推给浏览器
 //! 4. 断线重连
 
+pub mod agent_bridge;
 pub mod command_link;
 pub mod log_link;
 pub mod mavftp;
@@ -436,6 +437,18 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
             d
         },
         params: params.clone(),
+        // 运行期设置（MCP 开关 / 自主级别 / AI 模型）。跟着 data/ 走，不依赖 cwd。
+        settings_path: Some(data_dir.join("settings.json")),
+        // MCP + 站内 AI：把 Hub 接成 agent::Backend（缓存 100 ms 刷新）。
+        // 挂了 /mcp 与 /ai/* 才需要它；没挂时工具调用会返回 404。
+        agent: Some(crate::agent_bridge::make(
+            hub.clone(),
+            params.clone(),
+            args.log_dir
+                .clone()
+                .unwrap_or_else(|| data_dir.join("logs")),
+            &data_dir,
+        )),
         // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
         // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）
         shutdown: Some(shutdown_notify.clone()),
@@ -975,6 +988,13 @@ async fn pump(
     // 误判"5 秒无心跳"并立刻断链。先把这个立即 tick 吃掉。
     sec.tick().await;
     let established = std::time::Instant::now();
+    // 机载日志的 FTP 超时检查按 100 ms 跑。
+    // 1 Hz 的 sec tick 上做这件事的代价：一次 burst 丢包要等 1–2 s 才重发，
+    // 而 PX4 一次 burst 只有 35 KB —— 恢复慢会直接把平均吞吐砍掉一半以上。
+    // `LogTransfer::tick()` 内部全部按 elapsed 判断，多调几次是幂等的。
+    let mut log_tick = tokio::time::interval(Duration::from_millis(100));
+    log_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    log_tick.tick().await;
 
     loop {
         tokio::select! {
@@ -1407,9 +1427,11 @@ async fn pump(
                     }
                 }
             }
-            _ = sec.tick() => {
-                // 机载日志下载：列表静默超时 / 分段重传（协议细节在 log_link.rs）
+            _ = log_tick.tick() => {
+                // 机载日志下载：打开超时 / 分段重传 / 列表静默（协议细节在 log_link.rs）
                 log_transfer.tick().await;
+            }
+            _ = sec.tick() => {
                 // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃
                 if mission_idle.elapsed() > std::time::Duration::from_secs(3) {
                     if let Some(d) = downloader.as_mut() {

@@ -677,3 +677,38 @@ MAVLink 链路继续用 tokio-serial：30 ms 的唤醒延迟对 1 Hz 心跳毫�
 **教训**：性能问题里，「同一操作在两种实现下差 30 倍」必须**两边都量**。
 只量自己这一侧（31 ms/块）就得出「硬件极限」的结论，等于把锅甩给设备 ——
 而对照实验只要 20 行代码（`cargo run -p firmware --example bl_bench` vs `bench2`）。
+
+### E8. MAVFTP 的三处协议错位把机载日志下载拖成 0 B/s（2026-12-10，用户报障「比 QGC 慢」）
+
+**现象**：PX4 1.18（Pixhawk 6C / USB CDC，`serial:COM14:115200`）上下载 2.8 MB 的 `.ulg`，
+10 分钟没下完（< 4.6 KB/s），界面进度长期停在 0；偶尔报
+`MAVFTP 打开失败（飞控 NAK，错误码 3）`。同一台机器上 QGC 是几十秒下完。
+
+**三个独立错误叠在一起**，修掉任何一个都还是慢，所以先前几次"看起来改了但还是不动"：
+
+| # | 错在哪 | 后果 | 修法 |
+|---|---|---|---|
+| 1 | `parse_reply` 把**所有**应答的 `data[0]` 当错误码 | MAVFTP 的 ACK **没有 error 前缀**，于是每个数据包的第一字节（真实数据）被当成错误码、且整包被丢弃；`burst_pending` 被清 → 上层立刻再发一个 burst → 飞控从同一 offset 重发。进度永远是 0 | ACK 与 NAK 分开处理：只有 NAK 的 `data[0]` 是错误码 |
+| 2 | PX4 的 burst 请求把 `size` 填成 `min(255)`，注释还写着"PX4 用 size 表示要读多少" | **错**。PX4 的 `_workBurst` 根本不读 `size`（长度由固件按 35 KB 一段自己管），它只做合法性检查：`size > 239` → `kErrInvalidDataSize`（=3）。每个 burst 都被 NAK 3 弹回，一个字节的日志都收不到 | PX4 分支发 `size = 0` |
+| 3 | RESET 与 OPEN 连发 | PX4 的会话状态机不接受：OPEN 回 103（`kErrInvalidSession`）。`ftp_speed` 例子里早就写着这条，主程序没照做 | 收到 RESET 的应答后才发 OPEN |
+
+**还有一处不算错、但用户会当成"下载慢"的**：PX4 的日志列表要遍历 `@MAV_LOG` 下 20 个日期目录，
+每个目录死等 800 ms → **17 秒**列表。改成"静默 150 ms 或空应答即推进"后是 **6 秒**。
+（注意：**不能用"应答不足 239 字节"判断目录列完了** —— 实测那样会漏掉一整目录，144 条变 133 条。）
+
+**改完实测**（同一飞控、同一条 USB、`cargo build --release`）：
+
+| 项目 | 修复前 | 修复后 |
+|---|---|---|
+| 2.8 MB `.ulg` | 600 s 未完成（< 4.6 KB/s） | **7.7–8.2 s = 340–361 KB/s** |
+| 529 KB `.ulg` | 同上，进度 0 | 2.0 s = 264 KB/s |
+| 日志列表（20 个日期目录） | 17 s | 6 s |
+| 独立探针 `examples/ftp_speed`（同一协议、极简实现） | — | 325 KB/s |
+
+**教训**：三个错都藏在"看起来合理的注释"里 —— 旧注释写着「PX4 的 OPEN 应答没有 error 前缀」，
+但代码只对 OPEN 做了特例，没意识到**所有 ACK 都没有**。协议实现要按「ACK 语义」而不是
+「我见过的那个固件的行为」写；每一条错都值得一个单测
+（`mavftp::tests::burst_payload_keeps_every_byte` / `open_accepts_px4_style_size_only`）。
+
+**回归口径**：`node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>`，
+PX4 + USB 上 `kbps` 不得低于 **150 KB/s**，且 `stalls` 不得随文件变大而增长。

@@ -60,3 +60,6 @@ data/firmware/
 
 # CodeGraph 索引（本地知识图谱，8 MB 二进制；各人自己 codegraph init 生成）
 .codegraph/
+# 运行时产物：设置与 agent 审计（每台机器各自一份，不该进版本库）
+data/settings.json
+data/agent-audit.jsonl

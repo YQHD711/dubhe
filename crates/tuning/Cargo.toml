@@ -1,0 +1,16 @@
+[package]
+name = "tuning"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# 只为把真实飞行日志接进来验证频响；tuning 本身不依赖日志格式。
+logparse = { workspace = true }
