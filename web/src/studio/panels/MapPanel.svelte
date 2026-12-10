@@ -14,6 +14,7 @@
    */
   import { onMount } from 'svelte';
   import { createMap, type MapHandle } from '../../render/map';
+  import { createHud, HUD_CONFIG_DEFAULT } from '../../render/hud';
   import { logState } from '../logFeed';
   import { registerPanelFps } from '../fpsBus';
   import { PROVIDERS, providerById, resolveProvider } from '../../lib/providers';
@@ -999,6 +1000,32 @@
       return '';
     })()
   );
+
+  // ---- 姿态仪画中画 ----
+  //
+  // 为什么嵌在地图上而不是单独一块面板：地形/航点/姿态是**同一眼要看的东西**
+  // （"现在机身什么姿态、相对这条航线偏没偏"），分成上下两块面板就得来回瞟。
+  // 单列布局下更明显：一块 HUD 面板要占 460px，等于把地图挤成一条。
+  //
+  // 用独立 canvas 而不是在地图上直接画：hud.ts 的 render 会 fillRect 整幅清屏，
+  // 和地图共用一个画布只能二选一。独立画布的开销（148×148）可以忽略。
+  //
+  // pointer-events: none —— 它是纯显示，不能挡住地图的拖动与缩放。
+  let hudEl: HTMLCanvasElement | undefined = $state();
+  /** 面板配置里可以关掉（config.mapHud === false） */
+  const hudOn = $derived(config.mapHud !== false);
+
+  $effect(() => {
+    // 读一次让依赖建立：hudOn 从 true -> false 时要停掉 rAF
+    if (!hudOn || hudEl === undefined) return;
+    const h = createHud(hudEl, {
+      // 画中画只要姿态球 + 底部读数：三条侧带在 148px 宽下本来就会被我
+      // 在 hud.ts 里的尺寸降级关掉，这里显式关掉是为了连探测都不做。
+      config: { ...HUD_CONFIG_DEFAULT, speedTape: false, altTape: false, headingTape: false }
+    });
+    h.start();
+    return () => h.stop();
+  });
 </script>
 
 <div class="mp" class:edit>
@@ -1240,6 +1267,12 @@
 
     <div class="cw">
       <canvas bind:this={el}></canvas>
+
+      {#if hudOn}
+        <div class="hud-pip" title="姿态仪（画中画）">
+          <canvas bind:this={hudEl}></canvas>
+        </div>
+      {/if}
 
       <!-- 右键菜单。定位用屏幕坐标（地图可能还跟着飞机动），
            但发命令用地理坐标——两样都要。 -->
@@ -1995,6 +2028,29 @@
     width: 100%;
     height: 100%;
     touch-action: none;
+  }
+  /*
+    姿态仪画中画：右上角、正方形、不接指针事件。
+    为什么是 148px：HUD 在 148 宽时我的尺寸降级会把三条侧带全关掉，
+    只留姿态球 + 底部读数——正是画中画需要的信息密度。
+    再小（<120）俯仰梯的数字就会糊在一起。
+  */
+  .hud-pip {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    width: 148px;
+    height: 148px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #2a4d66;
+    box-shadow: 0 4px 16px #0009;
+    pointer-events: none;
+    z-index: 3;
+  }
+  .hud-pip canvas {
+    width: 100%;
+    height: 100%;
   }
   .modal {
     position: absolute;
