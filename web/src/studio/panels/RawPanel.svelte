@@ -412,12 +412,20 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    /* 窄屏兜底：四列里只有一列是弹性的，压到 160px 以下就没法读，
+       宁可让整行横向滚动，也不要它把每格都挤成一两个字 */
+    overflow-x: auto;
     font-size: 11px;
   }
+  /*
+    固定列从 5.5/4.5/4rem（=224px）收到 4.2/3.6/3.2rem（=176px）：
+    390px 宽下面原来的弹性列只剩 166px，现在有 214px。
+    这几列装的都是数字（RSSI、长度、计数），缩到 67/57/51px 仍然放得下 4-5 位数。
+  */
   .shead,
   .srow {
     display: grid;
-    grid-template-columns: 1fr 5.5rem 4.5rem 4rem;
+    grid-template-columns: 1fr 4.2rem 3.6rem 3.2rem;
     gap: 6px;
     padding: 2px 8px;
     align-items: center;
@@ -483,12 +491,15 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    overflow-x: hidden;
+    /* 原来是 hidden：横向一旦放不下就直接裁掉，用户看不到被裁的部分也没有任何提示。
+       改成 auto 后至少能滑出来。 */
+    overflow-x: auto;
     contain: strict;
   }
+  /* 68/52/62px（=182）收到 56/44/52（=152），给中间的字段名多留 30px */
   .row {
     display: grid;
-    grid-template-columns: 68px 1fr 52px 62px;
+    grid-template-columns: 56px 1fr 44px 52px;
     gap: 6px;
     align-items: center;
     width: 100%;

@@ -180,7 +180,9 @@
   .thead,
   .row {
     display: grid;
-    grid-template-columns: 1fr 5rem 5rem 4rem;
+    /* 5/5/4rem（=224px）收到 4/4/3.2rem（=179px）：三列都是数字（Hz、间隔、计数），
+       64/64/51px 仍然够放，把省下的 45px 还给流名字那一列 */
+    grid-template-columns: 1fr 4rem 4rem 3.2rem;
     gap: 6px;
     align-items: baseline;
     padding: 2px 4px;
