@@ -270,6 +270,20 @@ function normalizeNode(raw: unknown, depth: number): LayoutNode | null {
 }
 
 /** 统计面板数量 + 是否含某类型（UI 上用来判断"布局里有没有高频面板在跑"） */
+/**
+ * 把任意布局压成**单列纵向**（深度优先顺序 = 人从上往下扫的顺序）。
+ *
+ * 项目只有一种形态：手机。桌面也按单列渲染 —— 单列 + 每块最小高度 + 可滚动，
+ * 两种屏都不挤；按设备分叉只会让两边各调一遍，而且窄屏的 bug 没人天天遇到。
+ */
+export function toSingleColumn(root: LayoutNode): LayoutNode {
+  const panels: PanelNode[] = [];
+  walkPanels(root, (p) => panels.push(p));
+  if (panels.length === 0) return root;
+  if (panels.length === 1) return panels[0]!;
+  return createSplit('column', panels);
+}
+
 export function walkPanels(node: LayoutNode, visit: (p: PanelNode) => void): void {
   if (node.kind === 'panel') {
     visit(node);

@@ -748,12 +748,13 @@
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
-    <span class="kv sm-hide"><b>RX</b> {ui.rxFps} fps</span>
-    <span class="kv sm-hide"><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
-    <span class="kv sm-hide" class:warn={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
-    <span class="kv sm-hide"><b>字段</b> {ui.seen}</span>
+    <!-- 四个次要指标合并成一项：分散成四项时窄屏会多折两行，
+         而它们本来就是同一件事（数据在不在流、流得干不干净）。 -->
+    <span class="kv tele" class:warn={ui.drop > 0}>
+      {ui.rxFps} fps · seq {ui.seq < 0 ? '—' : ui.seq} · 丢 {ui.drop} · 字段 {ui.seen}
+    </span>
     {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
-      <span class="kv mission sm-hide" class:dirty={ui.missionTouched}>
+      <span class="kv mission" class:dirty={ui.missionTouched}>
         <b>任务</b>
         本地 {ui.missionLocal} / 飞控 {ui.missionRemote}
         {#if ui.missionTouched}<span class="dim">· 未上传</span>{/if}
@@ -962,11 +963,11 @@
       </div>
     {/if}
     {#if ui.server}
-      <span class="kv dim sm-hide">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
+      <span class="kv dim">{ui.server}{ui.proto ? ' · proto ' + ui.proto : ''}</span>
     {/if}
     {#if ui.vehicle !== null}
       <!-- 飞控身份：固件名 + 版本 + uid。hover 给出硬件编号与内部版本号。 -->
-      <span class="kv vehicle sm-hide" title={vehicleTip(ui.vehicle)}>
+      <span class="kv vehicle" title={vehicleTip(ui.vehicle)}>
         {ui.vehicle.label}
       </span>
     {/if}
@@ -1009,8 +1010,8 @@
     <button class="btn" class:on={editing} onclick={() => (editing = !editing)}>
       {editing ? '完成编辑' : '编辑布局'}
     </button>
-    <button class="btn sm-hide" onclick={exportLayout}>导出</button>
-    <label class="btn sm-hide">
+    <button class="btn" onclick={exportLayout}>导出</button>
+    <label class="btn">
       导入
       <input
         type="file"
@@ -1023,7 +1024,7 @@
         }}
       />
     </label>
-    <button class="btn sm-hide" onclick={copyShareLink}>分享</button>
+    <button class="btn" onclick={copyShareLink}>分享</button>
     <button class="btn" onclick={resetLayout}>重置</button>
   </header>
 
@@ -1399,7 +1400,8 @@
   .workspace {
     flex: 1 1 auto;
     min-height: 0;
-    padding: 4px;
+    /* 8px：面板边框与屏幕边缘之间要留出可点的空白，2-4px 在手机上像贴边了 */
+    padding: 8px;
     display: flex;
   }
   .workspace > :global(*) {
@@ -1408,72 +1410,25 @@
     min-height: 0;
   }
 
-  /* ---- 移动端（横屏手机 / 小平板，宽度 < 1100）----
-     横屏可用高度只有 ~380 px，顶栏多一行就等于砍掉一块面板；
-     所以窄屏下只留「链路 / 数据源 / 连接 / 布局」这些必须能点的东西。 */
-  /* ---- 移动端密度 ----
-     这套字体/控件尺寸是照 1920 宽定的。搬到 986×549 的横屏手机上，
-     所有东西等于放大一倍，一屏能读到的行数只剩桌面的一半。
-     这里把面板里的基础控件统一压一档（用 !important 是因为各面板的
-     scoped 样式优先级更高，正常写法压不住）。 */
-  @media (max-width: 1100px), (max-height: 700px) {
-    .workspace :global(button) {
-      font-size: 10px !important;
-      padding: 2px 6px !important;
-      min-height: 22px;
-    }
-    .workspace :global(select),
-    .workspace :global(input) {
-      font-size: 10px !important;
-      padding: 1px 4px !important;
-    }
-    .workspace :global(th),
-    .workspace :global(td) {
-      font-size: 10px !important;
-      padding: 1px 4px !important;
-    }
+  /* ---- 统一密度：只有一种形态（手机）----
+     原来按 max-width:1100px 分两档，其中一档把面板里的字号压到 10px、
+     padding 压到 1px —— 那就是"挤"的直接来源。现在不区分设备：
+     控件 12px、触摸目标 30px、表格行留 3px 呼吸。
+     用 !important 是因为各面板的 scoped 样式优先级更高，正常写法压不住。 */
+  .workspace :global(button) {
+    font-size: 12px !important;
+    padding: 4px 10px !important;
+    min-height: 30px;
   }
-
-  @media (max-width: 1100px), (max-height: 700px) {
-    .bar {
-      padding: calc(2px + env(safe-area-inset-top)) 8px 2px;
-      gap: 3px 8px;
-      font-size: 11px;
-    }
-    .sm-hide,
-    /* 布局名在下拉的当前值里已经有了；数据源详情在「连接」浮层里。
-       这一行窄屏下每省一项，就能少折一行（40 px ≈ 一块面板标题栏）。 */
-    .kv.name,
-    .kv.src {
-      display: none;
-    }
-    .brand {
-      font-size: 12px;
-    }
-    .hint {
-      padding: 2px 8px;
-      font-size: 10px;
-    }
-    .workspace {
-      padding: 2px;
-    }
-    .sel {
-      max-width: 110px;
-      font-size: 10px;
-      padding: 1px 3px;
-    }
-    /* 顶栏在 549 px 高的屏上占一行 40 px 就是 7% 的画面。
-       按钮再压一档：22 px 高、10 px 字，仍然够手指点（48 dp 是理想值，
-       但这块屏只有这么大，只能折中）。 */
-    .btn,
-    .mini,
-    .pill {
-      font-size: 10px;
-      padding: 1px 6px;
-      min-height: 22px;
-    }
-    .bar {
-      gap: 2px 6px;
-    }
+  .workspace :global(select),
+  .workspace :global(input) {
+    font-size: 12px !important;
+    padding: 3px 6px !important;
+    min-height: 28px;
+  }
+  .workspace :global(th),
+  .workspace :global(td) {
+    font-size: 12px !important;
+    padding: 3px 6px !important;
   }
 </style>

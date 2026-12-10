@@ -24,7 +24,7 @@
  */
 
 import type { LayoutDoc, LayoutNode } from './types';
-import { newId } from './layout';
+import { newId, toSingleColumn } from './layout';
 
 function panel(type: string, config: Record<string, unknown> = {}): LayoutNode {
   return { kind: 'panel', id: newId(), type, config };
@@ -46,16 +46,14 @@ function row(sizes: number[], children: LayoutNode[]): LayoutNode {
 }
 
 /** 预设分组。数组顺序 = 下拉里的 optgroup 顺序 */
-export type PresetGroup = '飞行操作' | '装机与校准' | '调校与诊断' | '配置与安全' | '规划与数据' | '移动端';
+export type PresetGroup = '飞行操作' | '装机与校准' | '调校与诊断' | '配置与安全' | '规划与数据';
 
 export const PRESET_GROUPS: readonly PresetGroup[] = [
   '飞行操作',
   '装机与校准',
   '调校与诊断',
   '配置与安全',
-  '规划与数据',
-  // 放最后：桌面用户不该第一眼看到「手机」这一组
-  '移动端'
+  '规划与数据'
 ];
 
 export interface Preset {
@@ -80,7 +78,7 @@ function plotSeries(windowS: number) {
   };
 }
 
-export const PRESETS: readonly Preset[] = [
+const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
     id: 'flight',
@@ -403,70 +401,27 @@ export const PRESETS: readonly Preset[] = [
       )
     })
   },
-
-  // ---------------------------------------------------------------- 移动端
-  // 手机**锁定横屏**（AndroidManifest: screenOrientation=sensorLandscape）。
-  // 横屏 CSS 可用区约 986×549，扣掉顶栏只剩 ~480 高。
-  // 这个尺寸下三列会让每栏只剩 300 px（标题栏都截断），所以移动端一律**两列**：
-  // 左地图占一半以上，右列上下两块（每块 ~410×250，接近桌面面板的长宽比）。
-  {
-    id: 'mobile',
-    name: '手机横屏',
-    group: '移动端',
-    summary: '左地图 + 右列 HUD/状态：横屏手机的默认页',
-    build: () => ({
-      version: 1,
-      name: '手机横屏',
-      root: row(
-        [0.58, 0.42],
-        [
-          panel('map', { provider: 'amap-road' }),
-          // 状态总览有十几行字段，400 px 高只放得下四行；给它让一点高度
-          col([0.56, 0.44], [panel('hud'), panel('status')])
-        ]
-      )
-    })
-  },
-  {
-    id: 'mobile-fly',
-    name: '手机飞行',
-    group: '移动端',
-    summary: '左地图 + 右列 HUD/动作：飞行中拇指够得着解锁与模式',
-    build: () => ({
-      version: 1,
-      name: '手机飞行',
-      root: row(
-        [0.6, 0.4],
-        [panel('map', { provider: 'amap-road' }), col([0.62, 0.38], [panel('hud'), panel('actions')])]
-      )
-    })
-  },
-  {
-    id: 'mobile-tune',
-    name: '手机调参',
-    group: '移动端',
-    summary: '左参数表 + 右列 PID/EKF：现场改参数不用挤在一条缝里',
-    build: () => ({
-      version: 1,
-      name: '手机调参',
-      root: row([0.55, 0.45], [panel('params'), col([0.5, 0.5], [panel('pid'), panel('def-ekf')])])
-    })
-  },
-  {
-    id: 'mobile-log',
-    name: '手机日志',
-    group: '移动端',
-    summary: '上日志/曲线，下地图：落地复盘用',
-    build: () => ({
-      version: 1,
-      name: '手机日志',
-      root: col(
-        [0.55, 0.45],
-        [panel('log'), row([0.6, 0.4], [panel('plot', plotSeries(120)), panel('map', { provider: 'amap-road' })])]
-      )
-    })
-  }
 ];
+
+/**
+ * 对外只给**单列**版本。
+ *
+ * 为什么在导出处统一压平，而不是每个预设自己写单列：
+ * 布局树里有 17 套手工排的比例，一套套改既容易漏，也会让「桌面怎么排」的
+ * 旧知识一直留在文件里。压平只依赖一件事 —— 面板的深度优先顺序，
+ * 那正是人从上往下扫的顺序。
+ *
+ * 原来还有一组「移动端」预设（横屏两列：左地图 + 右列上下面板）。统一单列后
+ * 它们与「飞行操作」「日志分析」几乎重复，只差一个 row/col 方向，所以删掉了：
+ * 留着会让人以为别的预设不适合手机。
+ */
+export const PRESETS: readonly Preset[] = RAW_PRESETS.map((p) => ({
+  ...p,
+  build: () => {
+    const doc = p.build();
+    return { ...doc, root: toSingleColumn(doc.root) };
+  }
+}));
 
 export function presetById(id: string): Preset | undefined {
   return PRESETS.find((p) => p.id === id);

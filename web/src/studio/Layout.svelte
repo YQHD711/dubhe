@@ -59,7 +59,12 @@
 </script>
 
 {#if node.kind === 'split'}
-  <div class="split" bind:this={containerEl} style:flex-direction={node.direction === 'row' ? 'row' : 'column'}>
+  <div
+    class="split"
+    class:vertical={node.direction !== 'row'}
+    bind:this={containerEl}
+    style:flex-direction={node.direction === 'row' ? 'row' : 'column'}
+  >
     {#each node.children as child, i (child.id)}
       <div class="cell" style:flex="{node.sizes[i] ?? 1 / node.children.length} 1 0">
         <Self node={child} {editing} {actions} />
@@ -87,6 +92,19 @@
     min-width: 0;
     min-height: 0;
   }
+  /*
+    单列（= 本项目唯一的形态）允许纵向滚动，并给每块面板一个最小高度。
+    没有这两条时，5 块面板在手机上各分 20% 高 —— 标题栏 + 两行就没了，
+    也就是"挤"的真正来源。最小高度 300px 的依据：标题栏 34px + 6 行 13px 文本。
+  */
+  .split.vertical {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+  }
+  .split.vertical > .cell {
+    min-height: 300px;
+  }
   .cell {
     min-width: 0;
     min-height: 0;
@@ -98,9 +116,10 @@
     min-width: 0;
     min-height: 0;
   }
+  /* 分隔条加宽到 10px：手机上 5px 抓不住，而它没有任何视觉信息，只是拖拽目标 */
   .divider {
     flex: 0 0 auto;
-    width: 5px;
+    width: 10px;
     cursor: col-resize;
     background: #0d1720;
     border-left: 1px solid #16232e;
@@ -109,7 +128,7 @@
   }
   .divider.vertical {
     width: auto;
-    height: 5px;
+    height: 10px;
     cursor: row-resize;
     border-left: none;
     border-right: none;

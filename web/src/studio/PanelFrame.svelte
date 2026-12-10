@@ -173,18 +173,20 @@
     border-radius: 3px;
     overflow: hidden;
   }
+  /* 标题栏统一按手机给尺寸：34px 高、13px 字、左右各 10px。
+     原来的 22px/11px 是按桌面鼠标密度定的，手指点不到、也读不清。 */
   .head {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 6px;
+    gap: 8px;
+    padding: 6px 10px;
     background: #0d1720;
     border-bottom: 1px solid #16232e;
-    font-size: 11px;
+    font-size: 13px;
     color: #8ea4b5;
     flex: 0 0 auto;
-    min-height: 22px;
+    min-height: 34px;
   }
   .title {
     font-weight: 600;
@@ -202,7 +204,7 @@
     color: #ffb020;
     border: 1px solid #4a3a12;
     border-radius: 3px;
-    padding: 0 4px;
+    padding: 1px 5px;
     font-size: 10px;
   }
   .fps {
