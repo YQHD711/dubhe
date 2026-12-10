@@ -156,7 +156,7 @@
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -173,7 +173,7 @@
     flex: 1 1 auto;
   }
   .stat {
-    font-size: 10px;
+    font-size: 11px;
     color: #35d07f;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -183,7 +183,7 @@
     gap: 12px;
     padding: 1px 6px 2px;
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     flex: 0 0 auto;
   }
   .sub b {

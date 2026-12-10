@@ -264,7 +264,7 @@
     gap: 8px;
   }
   .tag {
-    font-size: 10px;
+    font-size: 11px;
     padding: 1px 6px;
     border-radius: 3px;
     background: #3a1d1d;
@@ -307,14 +307,14 @@
   }
   .pn {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     font-family: ui-monospace, monospace;
   }
   .grow {
     flex: 1;
   }
   .st {
-    font-size: 10px;
+    font-size: 11px;
   }
   .st.ok {
     color: #35d07f;
@@ -336,7 +336,7 @@
     color: #8aa4bb;
   }
   .cur {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     margin-top: 2px;
   }
@@ -378,12 +378,12 @@
     cursor: pointer;
   }
   .hint {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     margin-top: 3px;
   }
   .note {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     line-height: 1.6;
     margin-top: 4px;

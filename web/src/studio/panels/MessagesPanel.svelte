@@ -157,7 +157,7 @@
     flex: 1;
   }
   .cnt {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
   }
   .cnt .bad {
@@ -204,10 +204,10 @@
   .t {
     color: #5d7486;
     font-family: ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 11px;
   }
   .sevname {
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
   }
   .text {
@@ -217,7 +217,7 @@
   .src {
     color: #3d4f5e;
     font-family: ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 11px;
     text-align: right;
   }
 </style>

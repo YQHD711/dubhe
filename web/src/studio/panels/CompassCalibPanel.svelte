@@ -748,7 +748,7 @@
   }
   .fc {
     margin-left: auto;
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
   }
@@ -833,7 +833,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
   }
@@ -890,7 +890,7 @@
     font-size: 11px;
   }
   .ss {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
     font-family: ui-monospace, monospace;
   }
@@ -899,7 +899,7 @@
     color: #35d07f;
   }
   .hint {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
   }
   .percomp {
@@ -978,7 +978,7 @@
     color: #8aa4bb;
   }
   .tips {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     line-height: 1.7;
     background: #0b131a;

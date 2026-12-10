@@ -748,7 +748,7 @@
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -762,7 +762,7 @@
   }
   .tag {
     color: #4aa3ff;
-    font-size: 10px;
+    font-size: 11px;
     max-width: 200px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -770,7 +770,7 @@
   }
   /* 格式徽标：一眼看出这是 ArduPilot / PX4 / tlog */
   .badge {
-    font-size: 9px;
+    font-size: 11px;
     color: #06090d;
     background: #4aa3ff;
     border-radius: 7px;
@@ -779,20 +779,20 @@
   }
   .kv {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .grow {
     flex: 1 1 auto;
   }
   .stat {
     color: #35d07f;
-    font-size: 10px;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .note {
     padding: 2px 8px;
-    font-size: 10px;
+    font-size: 11px;
     color: #ffb020;
     background: #1a1205;
     border-bottom: 1px solid #4a3a12;
@@ -841,7 +841,7 @@
   .tab {
     flex: 1 1 auto;
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     background: transparent;
     border: 1px solid transparent;
@@ -871,7 +871,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
   }
   .pbar {
@@ -890,7 +890,7 @@
     justify-content: space-between;
     gap: 4px;
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: transparent;
     border: none;
@@ -918,7 +918,7 @@
     padding: 3px 6px;
     background: #2a1414;
     border-bottom: 1px solid #4a2020;
-    font-size: 10px;
+    font-size: 11px;
     color: #ff9b9b;
   }
   .delbar .grow {
@@ -930,7 +930,7 @@
     border-color: #5a2020;
   }
   .day {
-    font-size: 9px;
+    font-size: 11px;
     color: #4d6373;
     padding: 3px 6px 1px;
     border-bottom: 1px solid #101a24;
@@ -967,7 +967,7 @@
     color: #ff8c8c;
   }
   .confirm .dim {
-    font-size: 10px;
+    font-size: 11px;
     color: #8a6a6a;
     line-height: 1.5;
   }
@@ -982,7 +982,7 @@
     padding: 3px 4px;
   }
   .sortbar .dim {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
   }
   .sortbar .grow {
@@ -994,7 +994,7 @@
     color: #8aa4bb;
     border: 1px solid #24303d;
     border-radius: 3px;
-    font-size: 10px;
+    font-size: 11px;
     padding: 1px 6px;
     cursor: pointer;
   }
@@ -1004,7 +1004,7 @@
     border-color: #2f557f;
   }
   .meta {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
     font-family: ui-monospace, monospace;
   }
@@ -1015,7 +1015,7 @@
   .empty {
     padding: 8px 6px;
     color: #3f5567;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.6;
   }
   .main {
@@ -1059,7 +1059,7 @@
   }
   .glabel {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .gchip {
     display: inline-flex;
@@ -1069,7 +1069,7 @@
     border-radius: 8px;
     padding: 0 4px 0 2px;
     background: #0a1219;
-    font-size: 10px;
+    font-size: 11px;
   }
   .gchip.on {
     border-color: #4aa3ff;
@@ -1106,7 +1106,7 @@
   }
   .addbtn {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #4aa3ff;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -1128,11 +1128,11 @@
   }
   .flabel {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .chip {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -1147,11 +1147,11 @@
   }
   .split {
     color: #ffb020;
-    font-size: 10px;
+    font-size: 11px;
   }
   .dim {
     color: #3f5567;
-    font-size: 10px;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
 
@@ -1191,7 +1191,7 @@
   }
   .cl {
     color: #5d7486;
-    font-size: 9px;
+    font-size: 11px;
   }
   .cv {
     color: #35d07f;
@@ -1210,7 +1210,7 @@
   }
   .slabel {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
     padding-bottom: 1px;
   }
@@ -1222,7 +1222,7 @@
   }
   .mode {
     color: #6d8496;
-    font-size: 10px;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
   .mode b {
@@ -1232,7 +1232,7 @@
     display: flex;
     align-items: baseline;
     gap: 6px;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
   }
   .check b {
@@ -1255,7 +1255,7 @@
   .ev {
     display: flex;
     gap: 6px;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
   }
   .et {
@@ -1271,21 +1271,21 @@
   .lv-info {
     flex: 0 0 40px;
     color: #5d7486;
-    font-size: 9px;
+    font-size: 11px;
   }
   .lv-warn {
     flex: 0 0 40px;
     color: #ffb020;
-    font-size: 9px;
+    font-size: 11px;
   }
   .lv-error {
     flex: 0 0 40px;
     color: #ff6b6b;
-    font-size: 9px;
+    font-size: 11px;
   }
   .note2 {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.6;
   }
 </style>

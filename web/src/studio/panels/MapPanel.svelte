@@ -1501,19 +1501,40 @@
 </div>
 
 <style>
-  /* 主体：左列表 + 右地图 */
+  /* 主体：宽面板是「左列表 + 右地图」 */
   .body {
     flex: 1;
     min-height: 0;
     display: flex;
   }
   .wplist {
+    flex: 0 0 15rem;
     width: 15rem;
-    min-width: 12rem;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     border-right: 1px solid #1b2733;
     background: #0b131a;
+    min-height: 0;
+  }
+
+  /*
+    窄面板改成「上列表 + 下地图」。
+    判据用**面板宽度**（container query）而不是视口：同一块屏上用户可能把地图
+    拖成半宽，那时也该切竖排。15rem 的侧栏 + 剩下的地图在 390 px 宽下
+    地图只剩一条缝，航点坐标还折行，两边都不能用。
+  */
+  @container (max-width: 860px) {
+    .body {
+      flex-direction: column;
+    }
+    .wplist {
+      flex: 0 0 auto;
+      width: auto;
+      max-height: 34%;
+      border-right: none;
+      border-bottom: 1px solid #1b2733;
+    }
   }
   .wl-h {
     display: flex;
@@ -1575,7 +1596,7 @@
     grid-column: 2 / span 2;
     color: #6c8399;
     font-family: ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.25;
   }
   .wl-empty {
@@ -1603,6 +1624,8 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+    /* 让下面的 @container 以面板自身宽度为判据，而不是视口宽度 */
+    container-type: inline-size;
   }
   .bar {
     display: flex;
@@ -1615,7 +1638,7 @@
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -1659,7 +1682,7 @@
     color: #ffc9c9;
   }
   .cpwarn {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.6;
     color: #b8a3a6;
   }
@@ -1671,7 +1694,7 @@
     grid-template-columns: auto 1fr;
     gap: 8px;
     align-items: center;
-    font-size: 10px;
+    font-size: 11px;
     color: #9ab8d4;
   }
   .cprow code {
@@ -1696,7 +1719,7 @@
   }
   .tbb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -1736,11 +1759,11 @@
   }
   .seg .dots {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     padding: 0 6px 0 2px;
   }
   .cnote {
-    font-size: 10px;
+    font-size: 11px;
     color: #8ee9b0;
   }
   /* 地图源下拉：宽度随内容，别让它挤掉按钮 */
@@ -1766,7 +1789,7 @@
     flex: 1 1 auto;
   }
   .cnt {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     white-space: nowrap;
   }
@@ -1786,7 +1809,7 @@
   }
   .note {
     padding: 2px 6px;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     background: #0a1219;
     border-bottom: 1px solid #101a24;
@@ -1801,7 +1824,7 @@
     position: absolute;
     left: 8px;
     top: 30px;
-    font-size: 10px;
+    font-size: 11px;
     color: #4aa3ff;
     background: rgba(6, 9, 13, 0.8);
     padding: 1px 5px;
@@ -1879,7 +1902,7 @@
     font-style: normal;
   }
   .wc-hint {
-    font-size: 10px;
+    font-size: 11px;
     color: #d9a441;
     background: #2a2113;
     border: 1px solid #4a3a1d;
@@ -1902,7 +1925,7 @@
   }
   /* 错误原因条：和 .wc-hint 同尺寸，但走红色系，避免和「不参与导航」那条混在一起 */
   .wc-err {
-    font-size: 10px;
+    font-size: 11px;
     color: #ff9d9d;
     background: #2a1414;
     border: 1px solid #4a2020;
@@ -1961,7 +1984,7 @@
   }
   .ctxcoord {
     font-family: ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     padding: 2px 4px 4px;
     border-bottom: 1px solid #16222d;
@@ -1984,7 +2007,7 @@
     padding: 1px 4px;
   }
   .ctxalt .unit {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
   }
   .ctxitem {
@@ -2011,7 +2034,7 @@
     font-weight: 600;
   }
   .ctxnote {
-    font-size: 10px;
+    font-size: 11px;
     color: #ffb020;
     padding: 4px 6px 2px;
     line-height: 1.5;
@@ -2084,7 +2107,7 @@
   }
   .dim {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .row {
     display: flex;
@@ -2104,7 +2127,7 @@
     }
     .mp .tb {
       padding: 2px 6px;
-      font-size: 10px;
+      font-size: 11px;
     }
   }
 </style>

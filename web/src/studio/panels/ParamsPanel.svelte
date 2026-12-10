@@ -974,7 +974,7 @@
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -992,14 +992,14 @@
     border: 1px solid #4a3a12;
     border-radius: 3px;
     padding: 0 5px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .grow {
     flex: 1 1 auto;
   }
   .stat {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     white-space: nowrap;
   }
   .stat.warn {
@@ -1024,7 +1024,7 @@
     gap: 12px;
     padding: 2px 6px;
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
     overflow-x: auto;
     white-space: nowrap;
@@ -1043,7 +1043,7 @@
   .stats .src {
     color: #4aa3ff;
     font-family: ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 11px;
   }
   .stats .src b {
     color: #8ec7ff;
@@ -1051,7 +1051,7 @@
   /* 版本陈旧提示：黄色警示但不刺眼（缺的只是说明，功能照常） */
   .stats .stale {
     color: #d9a441;
-    font-size: 10px;
+    font-size: 11px;
   }
   /* 更新按钮：小、靠右、与统计项同一行；禁用时不要变成灰底（会显得像坏了） */
   .stats .upd {
@@ -1059,7 +1059,7 @@
     color: #8ec7ff;
     border: 1px solid #2f557f;
     border-radius: 3px;
-    font-size: 10px;
+    font-size: 11px;
     padding: 1px 7px;
     cursor: pointer;
     font-family: ui-sans-serif, system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -1074,11 +1074,11 @@
   }
   .stats .updok {
     color: #35d07f;
-    font-size: 10px;
+    font-size: 11px;
   }
   .stats .upderr {
     color: #ff8c8c;
-    font-size: 10px;
+    font-size: 11px;
   }
   .body {
     flex: 1 1 auto;
@@ -1094,7 +1094,7 @@
   }
   .gh {
     color: #4d6373;
-    font-size: 10px;
+    font-size: 11px;
     padding: 2px 6px;
   }
   .grow1 {
@@ -1111,7 +1111,7 @@
     border: none;
     color: #5d7486;
     cursor: pointer;
-    font-size: 10px;
+    font-size: 11px;
     padding: 0;
   }
   .gexp:hover {
@@ -1119,7 +1119,7 @@
   }
   .gitem.sub {
     padding-left: 1.4rem;
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .gitem {
@@ -1127,7 +1127,7 @@
     justify-content: space-between;
     width: 100%;
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: transparent;
     border: none;
@@ -1166,7 +1166,7 @@
     gap: 6px;
     padding: 2px 6px;
     color: #4d6373;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
     flex: 0 0 auto;
   }
@@ -1287,14 +1287,14 @@
   }
   .c-unit {
     color: #4d6373;
-    font-size: 10px;
+    font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .c-human {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1319,7 +1319,7 @@
     align-items: center;
     padding: 3px 6px;
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
   }
   .dhead b {
@@ -1336,7 +1336,7 @@
   .kv {
     display: flex;
     gap: 8px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .kv span {
     color: #4d6373;
@@ -1350,7 +1350,7 @@
   .doc {
     margin-top: 4px;
     color: #8ea4b5;
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     /* 官方说明里有换行，保留；窄面板里靠 wrap 折行 */
     white-space: pre-wrap;

@@ -500,7 +500,7 @@
     position: absolute;
     left: 4px;
     bottom: 2px;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     pointer-events: none;
   }
@@ -533,7 +533,7 @@
     padding: 2px 5px;
   }
   .k {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
   }
   .v {

@@ -523,7 +523,7 @@
       padding: 4px 6px;
     }
     .bt {
-      font-size: 10px;
+      font-size: 11px;
       margin-bottom: 2px;
     }
     .cell {

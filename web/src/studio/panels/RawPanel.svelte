@@ -346,7 +346,7 @@
   }
   .chip {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -361,7 +361,7 @@
   }
   .sel {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -370,7 +370,7 @@
   }
   .kw {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #c9d7e2;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -380,7 +380,7 @@
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -403,7 +403,7 @@
   }
   .shint {
     padding: 3px 8px;
-    font-size: 10px;
+    font-size: 11px;
     color: #6c8399;
     background: #0d151d;
     border-bottom: 1px solid #16222d;
@@ -461,7 +461,7 @@
     gap: 12px;
     padding: 2px 6px;
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
     flex: 0 0 auto;
     overflow-x: auto;
@@ -542,7 +542,7 @@
     align-items: center;
     padding: 2px 6px;
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
   }
   .dhead b {

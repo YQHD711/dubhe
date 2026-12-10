@@ -37,8 +37,15 @@ const rules = [
       for (const m of css.matchAll(/grid-template-columns\s*:\s*([^;]+);/g)) {
         const v = m[1].trim();
         if (v.includes('auto-fit') || v.includes('auto-fill') || v.includes('minmax(')) continue;
-        const cols = v.split(/\s+/).filter((x) => x !== '').length;
-        if (cols >= 3) out.push(v);
+        // 判据不是「列数 >= 3」而是**固定列宽之和**：4.5rem + 1fr + 4rem
+        // 在 390 px 里也放得下（200px 固定 + 190px 给 1fr），列数判据会误报一片。
+        let fixed = 0;
+        for (const c of v.split(/\s+/)) {
+          const mm = /^(\d+(?:\.\d+)?)(rem|px)$/.exec(c);
+          if (!mm) continue;
+          fixed += mm[2] === 'rem' ? Number(mm[1]) * 16 : Number(mm[1]);
+        }
+        if (fixed > NARROW * 0.55) out.push(v + ' → 固定 ' + Math.round(fixed) + 'px');
       }
       return out;
     }

@@ -215,7 +215,7 @@
     font-size: 11px;
   }
   .dim.small {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.65;
   }
   .warn {
@@ -264,7 +264,7 @@
     min-width: 140px;
   }
   .wh {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
   }
   .confirm {

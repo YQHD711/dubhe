@@ -523,7 +523,7 @@
     padding: 1px 8px;
     border: 1px solid #24303d;
     border-radius: 999px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .st[data-tone='ok'] {
     color: #35d07f;
@@ -541,14 +541,14 @@
     color: #7b8fa1;
   }
   .src {
-    font-size: 10px;
+    font-size: 11px;
     color: #6c8399;
   }
   .src code {
     color: #9ab8d4;
   }
   .err {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     padding: 4px 6px;
     color: #ff9b9b;
@@ -571,7 +571,7 @@
     border-radius: 3px;
   }
   .k {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
   }
   .v {
@@ -591,7 +591,7 @@
     color: #ff6b6b;
   }
   .hint {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.6;
     color: #6c8399;
   }
@@ -604,7 +604,7 @@
   .sep {
     margin-top: 4px;
     padding-top: 5px;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     border-top: 1px solid #16222d;
   }
@@ -620,7 +620,7 @@
     gap: 6px;
   }
   .form label > span {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
   }
   .form input:not([type='checkbox']) {
@@ -644,7 +644,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 6px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .cdot {
     width: 8px;
@@ -673,7 +673,7 @@
     display: inline-flex;
     gap: 4px;
     padding: 1px 5px;
-    font-size: 10px;
+    font-size: 11px;
     color: #9ab8d4;
     background: #0d1922;
     border: 1px solid #1b2a36;
@@ -723,7 +723,7 @@
     border-color: #4a2128;
   }
   .note {
-    font-size: 10px;
+    font-size: 11px;
     color: #8ee9b0;
   }
 </style>

@@ -196,14 +196,14 @@
   }
   .kv {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .kv b {
     color: #c9d7e2;
   }
   .note {
     padding: 2px 8px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .note.err {
     color: #ff6b6b;
@@ -220,13 +220,13 @@
   }
   .dim {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
     margin: 2px 0 6px;
     line-height: 1.5;
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -244,14 +244,14 @@
   }
   .ok {
     color: #35d07f;
-    font-size: 10px;
+    font-size: 11px;
     margin-left: 8px;
   }
   .diff {
     display: flex;
     gap: 14px;
     margin: 4px 0;
-    font-size: 10px;
+    font-size: 11px;
   }
   .d {
     color: #5d7486;
@@ -267,7 +267,7 @@
   }
   .warn {
     color: #ffb020;
-    font-size: 10px;
+    font-size: 11px;
     margin: 4px 0;
   }
   .row {
@@ -296,19 +296,19 @@
   }
   .pnum {
     color: #c9d7e2;
-    font-size: 10px;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
   .errs {
     margin-top: 4px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .erritem {
     color: #ff6b6b;
   }
   input[type='file'] {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     max-width: 100%;
   }

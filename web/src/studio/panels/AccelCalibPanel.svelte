@@ -618,7 +618,7 @@
   }
   .fc {
     margin-left: auto;
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
   }
@@ -664,7 +664,7 @@
     display: flex;
     align-items: baseline;
     gap: 6px;
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
   }
@@ -676,7 +676,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
   }
   .pbar {
@@ -727,10 +727,10 @@
     border-color: #1f5a35;
   }
   .fl {
-    font-size: 10px;
+    font-size: 11px;
   }
   .count {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
   }
   .count b {
@@ -770,7 +770,7 @@
     border-color: #1f5a35;
   }
   .face .fd {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
     font-family: ui-monospace, monospace;
   }
@@ -778,7 +778,7 @@
     color: #35d07f;
   }
   .tips {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     line-height: 1.7;
     background: #0b131a;

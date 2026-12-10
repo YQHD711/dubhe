@@ -392,7 +392,7 @@
     padding: 6px 8px;
   }
   .fctitle {
-    font-size: 10px;
+    font-size: 11px;
     color: #d9a441;
     margin-bottom: 3px;
   }
@@ -406,7 +406,7 @@
     color: #ff8c8c;
   }
   .fchint {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     margin-top: 3px;
   }
@@ -451,12 +451,12 @@
     min-width: 5rem;
   }
   .dt {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
   }
   .fix {
-    font-size: 10px;
+    font-size: 11px;
     color: #d9a441;
     margin-top: 2px;
     line-height: 1.5;

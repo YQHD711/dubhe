@@ -162,7 +162,7 @@
     color: #ffd479;
   }
   .hint {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     background: #0d1a22;
     border-left: 3px solid #4aa3ff;
@@ -187,7 +187,7 @@
   }
   .thead {
     color: #4d6373;
-    font-size: 10px;
+    font-size: 11px;
     border-bottom: 1px solid #101a24;
   }
   .row {
@@ -216,7 +216,7 @@
   }
   .pct {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .row.bad .pct {
     color: #ff8c8c;

@@ -1053,7 +1053,7 @@
     font-size: 11px;
   }
   .dim.small {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.6;
   }
   .grow {
@@ -1155,7 +1155,7 @@
   .thead {
     display: flex;
     gap: 4px;
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     border-bottom: 1px solid #16222d;
     padding-bottom: 3px;
@@ -1210,7 +1210,7 @@
     color: #c9d7e2;
   }
   .wh {
-    font-size: 9px;
+    font-size: 11px;
     color: #8aa4bb;
     white-space: nowrap;
   }
@@ -1244,13 +1244,13 @@
   .live {
     width: 52px;
     flex: none;
-    font-size: 9px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
     text-align: right;
   }
   .warn.small {
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.6;
   }
   .warn code {
@@ -1278,7 +1278,7 @@
     width: 150px;
   }
   .gsub {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
     font-family: ui-monospace, monospace;
   }

@@ -454,19 +454,19 @@
     color: #c9d7e2;
   }
   .detail {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
     font-family: ui-monospace, monospace;
     margin-top: 3px;
   }
   .fix {
-    font-size: 10px;
+    font-size: 11px;
     color: #d9a441;
     margin-top: 3px;
     line-height: 1.5;
   }
   .why {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     margin-top: 3px;
     line-height: 1.5;

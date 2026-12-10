@@ -298,7 +298,7 @@
   }
   .add {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -308,7 +308,7 @@
   }
   .tb {
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
@@ -322,11 +322,11 @@
     border-color: #35d07f;
   }
   .note {
-    font-size: 10px;
+    font-size: 11px;
     color: #35d07f;
   }
   .stat {
-    font-size: 10px;
+    font-size: 11px;
     color: #35d07f;
     margin-left: auto;
     font-variant-numeric: tabular-nums;
@@ -347,7 +347,7 @@
     border: 1px solid #1b2a36;
     border-radius: 3px;
     padding: 1px 3px;
-    font-size: 10px;
+    font-size: 11px;
     color: #c9d7e2;
     background: #0a1219;
     white-space: nowrap;
@@ -371,7 +371,7 @@
   .ax,
   .x {
     font: inherit;
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
     background: transparent;
     border: 1px solid #1b2a36;
@@ -385,7 +385,7 @@
     border-color: #35d07f;
   }
   .empty {
-    font-size: 10px;
+    font-size: 11px;
     color: #4d6373;
   }
   .canvas-wrap {

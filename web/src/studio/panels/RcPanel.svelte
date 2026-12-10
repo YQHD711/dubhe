@@ -199,7 +199,7 @@
   .ax {
     width: 2.4rem;
     color: #4aa3ff;
-    font-size: 10px;
+    font-size: 11px;
   }
   .row {
     display: flex;

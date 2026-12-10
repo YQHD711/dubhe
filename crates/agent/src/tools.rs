@@ -394,10 +394,7 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
         Some("ardupilot") => Firmware::ArduPilot,
         _ => ctx.backend.firmware(),
     };
-    let params = ctx.backend.params();
-    if params.is_empty() {
-        return ToolResult::err("没有参数：链路未连接或参数还没拉完，先不要调参");
-    }
+    let live = ctx.backend.params();
     match args.get("log").and_then(|v| v.as_str()) {
         Some(p) => {
             let path = resolve(p);
@@ -405,12 +402,34 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
                 Ok(l) => l,
                 Err(e) => return ToolResult::err(format!("解析失败 {}：{e}", path.display())),
             };
+            /*
+             * 参数优先用实时的，没有就用**日志里的 PARM 快照**。
+             *
+             * 这条回退很关键：飞后复盘时链路早断了，但日志里带着当时的参数表
+             * （DataFlash 的 PARM / ULog 的 P 记录）。没有它，离线分析永远只能
+             * 回一句「没有参数」—— 而那正是最需要调参建议的时候。
+             */
+            let params = if live.is_empty() { lf.params.clone() } else { live };
+            if params.is_empty() {
+                return ToolResult::err(
+                    "参数为空：实时的没连上，这份日志里也没有参数快照（PARM / P 记录）",
+                );
+            }
             let s = slices_from(&lf, fw);
-            let rep = tuning::analyze(fw, &params, Some(&s));
+            let mut rep = tuning::analyze(fw, &params, Some(&s));
+            if lf.params.len() == params.len() && !params.is_empty() {
+                rep.warnings
+                    .push(format!("参数取自日志快照（{} 条），不是实时值", params.len()));
+            }
             ToolResult::ok(&rep.to_json())
         }
         None => {
-            let rep = tuning::analyze(fw, &params, None);
+            if live.is_empty() {
+                return ToolResult::err(
+                    "没有参数：链路未连接或参数还没拉完。可以传 log 参数，用日志里的参数快照离线分析",
+                );
+            }
+            let rep = tuning::analyze(fw, &live, None);
             ToolResult::ok(&rep.to_json())
         }
     }

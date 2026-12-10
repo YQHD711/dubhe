@@ -490,7 +490,7 @@
     color: #8aa4bb;
     border: 1px solid #24303d;
     border-radius: 3px;
-    font-size: 10px;
+    font-size: 11px;
     padding: 2px 7px;
     cursor: pointer;
     white-space: nowrap;
@@ -517,7 +517,7 @@
     background: #0d1a22;
     border-left: 3px solid #4aa3ff;
     border-radius: 3px;
-    font-size: 10px;
+    font-size: 11px;
     color: #9fb4c7;
     line-height: 1.65;
   }
@@ -570,7 +570,7 @@
     color: #ffb020;
   }
   .st {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     text-align: right;
   }

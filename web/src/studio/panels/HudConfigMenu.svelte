@@ -191,7 +191,8 @@
     top: 100%;
     right: 0;
     z-index: 30;
-    width: 380px;
+    /* 380 在 390 宽的手机上会顶到两边，溢出被裁掉一截；留 16px 给两边的空白 */
+    width: min(380px, calc(100vw - 16px));
     max-height: 70vh;
     overflow-y: auto;
     background: #0b131a;
@@ -210,7 +211,7 @@
   }
   .dim {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .grow {
     flex: 1;
@@ -244,7 +245,7 @@
   }
   .hint {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .sep {
     height: 1px;
@@ -265,7 +266,7 @@
     color: #8aa4bb;
     border-radius: 3px;
     padding: 1px 6px;
-    font-size: 10px;
+    font-size: 11px;
     cursor: pointer;
   }
   .chips {
@@ -279,7 +280,7 @@
     color: #8aa4bb;
     border-radius: 3px;
     padding: 1px 5px;
-    font-size: 10px;
+    font-size: 11px;
     cursor: pointer;
     font-family: ui-monospace, monospace;
   }
@@ -304,7 +305,7 @@
     color: #cfe3f5;
     border: 1px solid #24303d;
     border-radius: 3px;
-    font-size: 10px;
+    font-size: 11px;
     padding: 1px 3px;
   }
   .sel {
@@ -321,7 +322,7 @@
     font-family: ui-monospace, monospace;
   }
   .unit {
-    font-size: 9px;
+    font-size: 11px;
     color: #5d7486;
     min-width: 1.8rem;
   }

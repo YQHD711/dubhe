@@ -327,7 +327,7 @@
   }
   .dim {
     color: #5d7486;
-    font-size: 10px;
+    font-size: 11px;
   }
   .grow {
     flex: 1;
@@ -394,7 +394,7 @@
     border: 1px solid #5a2020;
   }
   .kv {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
   }
   .kv b {
@@ -405,11 +405,11 @@
     color: #ffb020;
   }
   .note {
-    font-size: 10px;
+    font-size: 11px;
     color: #8aa4bb;
   }
   .hint {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     line-height: 1.6;
   }

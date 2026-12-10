@@ -218,7 +218,7 @@
     cursor: not-allowed;
   }
   .hint {
-    font-size: 10px;
+    font-size: 11px;
     color: #5d7486;
     line-height: 1.6;
   }
