@@ -29,7 +29,14 @@ const F_LON = 8;
 const F_ALT_REL = 10;
 
 const MIN_ZOOM = 3;
-const MAX_ZOOM = 18;
+/**
+ * 允许放到的最高级别。
+ *
+ * 比数据源的上限（高德卫星 18）高 2 级：再往上没有更细的瓦片，
+ * 靠 sc 把 z18 的瓦片放大 4 倍 —— 糊，但能看清单栋楼、单个航点的相对位置。
+ * 观察现场细节时"糊而能对齐"比"不能放大"有用；要精确读数还是看坐标数字。
+ */
+const MAX_ZOOM = 20;
 /** 轨迹环形缓冲上限（点数，不是字节） */
 const TRACK_CAPACITY = 4096;
 /** 航点上限（性能验收要求 1000+，留 4 倍余量） */
@@ -725,6 +732,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COLOR_BG;
     ctx.fillRect(0, 0, cssW, cssH);
+    /*
+     * 放大超过数据源上限时（sc > 1），关掉双线性插值：
+     * 逐像素放大的边界更利落，而且省掉每张瓦片的插值开销 ——
+     * 一屏 40 张 256×256 图在软件渲染下这笔钱不小。缩小（sc < 1）时保留插值，
+     * 否则瓦片边缘会出现锯齿。
+     */
+    ctx.imageSmoothingEnabled = sc <= 1.2;
 
     // ---- 瓦片 ----
     const maxTile = 2 ** tileZ - 1;
