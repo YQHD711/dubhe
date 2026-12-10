@@ -425,7 +425,7 @@ const RAW_PRESETS: readonly Preset[] = [
  *
  * 没有地图的预设（参数调校那几套）保留独立 HUD —— 那里它是唯一的态度指示。
  */
-function dropHudWhenMapPresent(root: LayoutNode): LayoutNode {
+export function dropHudWhenMapPresent(root: LayoutNode): LayoutNode {
   const panels: PanelNode[] = [];
   walkPanels(root, (p) => panels.push(p));
   if (!panels.some((p) => p.type === 'map')) return root;

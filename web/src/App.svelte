@@ -15,7 +15,7 @@
   import type { PanelActions } from './studio/PanelFrame.svelte';
   import type { LayoutDoc, LayoutNode } from './studio/types';
   import { changePanelType, removePanel, splitPanel, validateLayout } from './studio/layout';
-  import { PRESETS, PRESET_GROUPS, presetById, presetsInGroup } from './studio/presets';
+  import { PRESETS, PRESET_GROUPS, dropHudWhenMapPresent, presetById, presetsInGroup } from './studio/presets';
   import { getPanel } from './studio/registry';
   import {
     clearPresetLayout,
@@ -87,22 +87,35 @@
     return 'flight';
   }
 
+  /**
+   * 去掉「地图 + 独立 HUD 面板」这种重复搭配。
+   *
+   * 必须在**所有加载路径**上做，而不只是预设展开时：用户手里的布局存在
+   * localStorage（或从分享链接来），那里面还留着旧组合。只在 presets 里修，
+   * 老用户刷新一次看到的仍然是两个姿态仪 —— 因为它们根本不走预设这条路径。
+   */
+  function dedupeHud(doc: LayoutDoc): LayoutDoc {
+    const root = dropHudWhenMapPresent(doc.root);
+    return root === doc.root ? doc : { ...doc, root };
+  }
+
   /** 优先级：分享链接 > 本地存储 > 预设（见 studio/storage.ts 头注释） */
   function initialLayout(): { doc: LayoutDoc; source: Source; presetId: string | null } {
     const fromUrl = loadFromUrl(location.search);
     // 分享链接里的旧面板类型也要接住（链接可能是几天前生成的）
-    if (fromUrl !== null) return { doc: migrateLayout(fromUrl).doc, source: 'url', presetId: null };
+    if (fromUrl !== null) return { doc: dedupeHud(migrateLayout(fromUrl).doc), source: 'url', presetId: null };
     const stored = loadFromStorage();
     if (stored !== null) {
       const m = migrateLayout(stored);
-      // 迁移结果写回：否则每次刷新都要再算，而且用户下次打开还是旧的
-      if (m.changed) saveToStorage(m.doc);
+      const doc = dedupeHud(m.doc);
+      // 迁移与去重结果都写回：否则每次刷新都要再算，而且用户下次打开还是旧的
+      if (m.changed || doc !== m.doc) saveToStorage(doc);
       // 记着「这份布局是从哪套预设改出来的」：刷新后再编辑要能写回那套的存档
-      return { doc: m.doc, source: 'storage', presetId: loadCurrentPresetId() };
+      return { doc, source: 'storage', presetId: loadCurrentPresetId() };
     }
     const id = defaultPresetId();
     const saved = loadPresetLayout(id);
-    const doc = saved ?? (presetById(id) ?? presetById('flight')!).build();
+    const doc = saved !== null ? dedupeHud(saved) : (presetById(id) ?? presetById('flight')!).build();
     return { doc, source: 'preset', presetId: id };
   }
 

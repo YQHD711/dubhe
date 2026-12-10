@@ -997,6 +997,31 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       cssH - 8
     );
 
+    /*
+     * 诊断行（右下角）。瓦片只铺了一半时靠它一眼看出是哪一环错的：
+     *   css 视口尺寸 —— canvas 位图尺寸 —— dpr —— zoom+extraZ→实际 tileZ —— sc
+     * 正常应该是「cv = css × dpr」，且 sc = 2^(zoom+extraZ-tileZ) / worldPerCss。
+     * 若 cv 与 css×dpr 不符，那是 resize 没被触发；若 sc 与后面几个数推不出来，
+     * 那是 recomputeScale 与 tileZoom 用了不同的 dpr。
+     */
+    {
+      const dTz = tileZoom();
+      const dSc = Math.pow(2, zoom + extraZ - dTz) / worldPerCss;
+      ctx.textAlign = 'right';
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = COLOR_DIM;
+      ctx.fillText(
+        'css ' + cssW + '×' + cssH +
+          '  cv ' + canvas.width + '×' + canvas.height +
+          '  dpr ' + dpr +
+          '  z' + zoom + '+' + extraZ + '→' + dTz +
+          '  sc ' + dSc.toFixed(2),
+        cssW - 10,
+        cssH - 8
+      );
+      ctx.textAlign = 'left';
+    }
+
     // RTK 标记的**文字伴随**：点位可能只有几个像素、又可能恰好在视野外，
     // 光靠三角/圆圈容易被当成噪点。有坐标就写一行出来，让人能确认数据到了。
     if (rtkBase !== null || rtkGga !== null) {
