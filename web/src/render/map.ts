@@ -1143,6 +1143,28 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     stats.waypoints = waypointCount;
     stats.trackPoints = trackPoints;
     stats.drawnTiles = drawn;
+
+    /*
+     * 排查用：把这一帧的几何数字写进 document.title。
+     *
+     * 为什么是 title：浏览器无头模式只能 --dump-dom 拿到 DOM，而 canvas 里画的东西
+     * 抓不到；title 是唯一能被脚本读到、又不污染画面的位置。只在 URL 带
+     * ?mapdiag=1 时写，平时不打扰用户。
+     */
+    if (typeof location !== 'undefined' && location.search.includes('mapdiag')) {
+      document.title =
+        'MAP css' + cssW + 'x' + cssH +
+        ' cv' + canvas.width + 'x' + canvas.height +
+        ' dpr' + dpr +
+        ' z' + zoom + '+' + extraZ + '>' + tileZ +
+        ' sc' + sc.toFixed(3) +
+        ' tx' + tx0 + '..' + tx1 +
+        ' ty' + ty0 + '..' + ty1 +
+        ' drawn' + drawn +
+        ' win' + window.innerWidth +
+        ' body' + document.body.scrollWidth +
+        ' cw' + (canvas.parentElement?.clientWidth ?? -1);
+    }
     stats.visibleWaypoints = visibleWp;
     // 渲染层视角：标记有没有坐标。排查「面板显示有、地图没画」时看这个字段，
     // 能立刻区分「渲染层没收到」和「收到了但画不出来」。

@@ -1624,6 +1624,9 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+    /* 兜底：任何子元素都不许把面板撑得比容器宽。溢出会把 canvas 一起撑宽，
+       而 canvas 撑宽后地图内容就不再和容器对齐 —— 这是"看起来只画了一半"的根源。 */
+    overflow: hidden;
     /* 让下面的 @container 以面板自身宽度为判据，而不是视口宽度 */
     container-type: inline-size;
   }
@@ -1631,6 +1634,11 @@
     display: flex;
     align-items: center;
     gap: 5px;
+    /* 窄屏必须允许换行：这一排有「图源下拉 + 瓦片数 + 跟随 + 回中 + 拖拽提示」，
+       不换行时整条 bar 会把面板撑到 478px（390px 窗口里横向溢出 88px），
+       而面板溢出后 canvas 跟着变宽 —— 看起来就像"地图只画了一部分"。 */
+    flex-wrap: wrap;
+    row-gap: 4px;
     padding: 3px 5px;
     border-bottom: 1px solid #101a24;
     flex: 0 0 auto;
