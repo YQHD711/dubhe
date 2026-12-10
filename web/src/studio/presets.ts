@@ -24,7 +24,8 @@
  */
 
 import type { LayoutDoc, LayoutNode } from './types';
-import { newId, toSingleColumn } from './layout';
+import { createSplit, newId, toSingleColumn, walkPanels } from './layout';
+import type { PanelNode } from './types';
 
 function panel(type: string, config: Record<string, unknown> = {}): LayoutNode {
   return { kind: 'panel', id: newId(), type, config };
@@ -415,11 +416,31 @@ const RAW_PRESETS: readonly Preset[] = [
  * 它们与「飞行操作」「日志分析」几乎重复，只差一个 row/col 方向，所以删掉了：
  * 留着会让人以为别的预设不适合手机。
  */
+/**
+ * 有地图就把独立 HUD 面板去掉。
+ *
+ * 地图面板自带姿态仪画中画（MapPanel 里那块 148×148），同屏再摆一块 HUD
+ * 面板就是**两个姿态仪**：一个跟着地形走、一个是面板，头一回看会以为是渲染重了。
+ * 预设里原本就是「地图 + HUD」的搭配，加了画中画之后这个搭配重复了。
+ *
+ * 没有地图的预设（参数调校那几套）保留独立 HUD —— 那里它是唯一的态度指示。
+ */
+function dropHudWhenMapPresent(root: LayoutNode): LayoutNode {
+  const panels: PanelNode[] = [];
+  walkPanels(root, (p) => panels.push(p));
+  if (!panels.some((p) => p.type === 'map')) return root;
+  const kept = panels.filter((p) => p.type !== 'hud');
+  if (kept.length === panels.length) return root;
+  if (kept.length === 0) return root;
+  if (kept.length === 1) return kept[0]!;
+  return createSplit('column', kept);
+}
+
 export const PRESETS: readonly Preset[] = RAW_PRESETS.map((p) => ({
   ...p,
   build: () => {
     const doc = p.build();
-    return { ...doc, root: toSingleColumn(doc.root) };
+    return { ...doc, root: dropHudWhenMapPresent(toSingleColumn(doc.root)) };
   }
 }));
 
