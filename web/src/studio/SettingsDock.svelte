@@ -2,7 +2,11 @@
   /**
    * 设置抽屉：MCP 开关、agent 自主级别、AI 端点与模型、推流频率。
    *
-   * 只提交**改动过的字段**（后端的 POST /settings 是局部补丁语义）：
+   * 界面里刻意写了不少**说明文字**：这几项改错的后果不对称 ——
+   * 自主级别调到 full 会跳过起飞确认，AI 密钥写进配置文件会跟着 data/ 被同步出去。
+   * 说明放在控件旁边，而不是写进 README，因为改设置的人不会去翻文档。
+   *
+   * 只提交**改动过的字段**（后端 POST /settings 是局部补丁语义）：
    * 少传一个字段不该把自主级别重置成 read-only。
    */
   import { onMount } from 'svelte';
@@ -20,11 +24,31 @@
     error?: string;
   };
 
+  const AUTONOMY: Record<string, { label: string; hint: string; tone: string }> = {
+    'read-only': {
+      label: 'read-only',
+      hint: '只读工具随时可用；起飞、降落、解锁、电机测试这些会要一个 60 秒有效的一次性令牌，由人在站内点确认。默认值。',
+      tone: 'ok'
+    },
+    write: {
+      label: 'write',
+      hint: '与 read-only 相同：参数写入、切链路放行，危险动作仍要人工确认。留这一档是为了让「允许写」和「允许动飞机」分开表达。',
+      tone: 'ok'
+    },
+    full: {
+      label: 'full',
+      hint: '跳过确认令牌，agent 可以直接起飞、降落、转电机。只在模拟器或拆桨的台架上用；真机上一旦模型判断错，没有任何一步会拦住它。',
+      tone: 'bad'
+    }
+  };
+
   let open = $state(false);
   let st = $state<Settings>({});
   let msg = $state('');
   let err = $state('');
   let busy = $state(false);
+  let copied = $state(false);
+  let showAdvanced = $state(false);
 
   // 编辑副本：只有真的点「保存」才写回，避免边输入边落盘
   let draft = $state<Settings>({});
@@ -33,6 +57,19 @@
     const u = new URLSearchParams(location.search).get('token');
     if (u !== null && u !== '') return u;
     return localStorage.getItem('rgcs.token') ?? '';
+  }
+
+  const mcpEndpoint = (): string => location.origin + '/mcp';
+  const hasToken = (): boolean => token() !== '';
+
+  async function copyEndpoint(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(mcpEndpoint());
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch {
+      copied = false;
+    }
   }
 
   async function load(): Promise<void> {
@@ -55,7 +92,6 @@
     busy = true;
     err = '';
     msg = '';
-    // 只发真正变了的字段
     const patch: Settings = {};
     if (draft.mcp_enabled !== st.mcp_enabled) patch.mcp_enabled = draft.mcp_enabled;
     if (draft.autonomy !== st.autonomy) patch.autonomy = draft.autonomy;
@@ -77,7 +113,7 @@
       if (j.ok !== true) {
         err = j.error ?? '保存失败';
       } else {
-        msg = '已保存（推流频率等部分项需重启 gcsd 才完全生效）';
+        msg = '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd。';
         await load();
       }
     } catch (e) {
@@ -95,52 +131,83 @@
       <button class="x" onclick={() => (open = false)} title="收起">×</button>
     </header>
 
+    <!-- ------------------------------------------------ MCP -->
     <section>
       <h4>MCP 服务</h4>
       <label class="row">
         <input type="checkbox" bind:checked={draft.mcp_enabled} />
-        <span>对外提供 /mcp（关闭后外部 agent 一律 404）</span>
+        <span>对外提供 /mcp</span>
       </label>
-      <p class="kv">
-        工具数 {st.tool_count ?? '—'} · agent 上下文 {st.agent_present ? '已挂载' : '未挂载'}
+      <p class="hint">
+        开启后外部 agent（Claude Code / Codex CLI / 自建编排器）可以调用
+        {st.tool_count ?? 15} 个工具：读快照与日志、查改参数、切链路、发命令。
+        关闭后该端点直接返回 404，站内其它功能不受影响。
       </p>
+
+      <div class="endpoint">
+        <code>{mcpEndpoint()}</code>
+        <button class="mini" onclick={copyEndpoint}>{copied ? '已复制' : '复制'}</button>
+      </div>
+      <p class="hint">
+        请求头需要 <code>x-gcs-token</code>{hasToken() ? '（本页地址里带了 token）' : '（当前未设 token，仅回环可用）'}。
+        token 放在请求头而不是 URL 参数：客户端会把 URL 写进它的配置文件并可能同步到云端。
+      </p>
+      <p class="kv">agent 上下文：{st.agent_present ? '已挂载（能读实时遥测）' : '未挂载（只读离线数据）'}</p>
+
       <label class="field">
         <span>自主级别</span>
         <select bind:value={draft.autonomy}>
-          <option value="read-only">read-only（危险动作必须人工确认）</option>
-          <option value="write">write（等同 read-only：允许写，危险仍要确认）</option>
-          <option value="full">full（跳过确认令牌，无人值守用）</option>
+          <option value="read-only">read-only</option>
+          <option value="write">write</option>
+          <option value="full">full</option>
         </select>
       </label>
-      {#if draft.autonomy === 'full'}
-        <p class="warn">full 会跳过起飞/降落/电机测试的确认令牌。只在自动化台架或模拟器上用。</p>
+      {#if AUTONOMY[draft.autonomy ?? 'read-only']}
+        <p class="hint" class:bad={AUTONOMY[draft.autonomy ?? 'read-only'].tone === 'bad'}>
+          {AUTONOMY[draft.autonomy ?? 'read-only'].hint}
+        </p>
       {/if}
     </section>
 
+    <!-- ------------------------------------------------ AI -->
     <section>
       <h4>站内 AI</h4>
-      <p class="kv">
-        密钥：{st.ai_key_present ? '已在环境变量里配置' : '未配置（设 RGCS_AI_KEY 后重启）'}
+      <p class="kv" class:bad={!st.ai_key_present}>
+        密钥：{st.ai_key_present ? '已在环境变量里配置' : '未配置 —— 站内 AI 会返回 503，MCP 工具不受影响'}
       </p>
+      <p class="hint">
+        密钥只能从环境变量读，本页不提供输入框：写进 data/settings.json 会让它跟着
+        data/ 一起被同步、备份、发出去。设置完重启 gcsd：
+      </p>
+      <pre class="env">RGCS_AI_KEY   必填
+RGCS_AI_BASE  可选，默认 https://api.openai.com/v1
+RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
+
       <label class="field">
         <span>模型</span>
-        <input bind:value={draft.ai_model} placeholder="留空用环境变量或默认" />
+        <input bind:value={draft.ai_model} placeholder="留空 = 用环境变量或默认" />
       </label>
       <label class="field">
         <span>端点</span>
         <input bind:value={draft.ai_base_url} placeholder="https://api.openai.com/v1" />
       </label>
-      <p class="kv">
-        密钥不在这里填：写进配置文件会让它跟着 data/ 被同步、备份、发出去。
+      <p class="hint">
+        回答问题前后端会先跑 tuning.analyze 与 log.brief，把结果整块交给模型；
+        模型只做叙述，数字都由工具算。回答下面能展开「模型看到的依据」。
       </p>
     </section>
 
+    <!-- ------------------------------------------------ 推送 -->
     <section>
-      <h4>推送</h4>
+      <h4>数据推送</h4>
       <label class="field">
-        <span>数据帧频率 (Hz)</span>
+        <span>帧频率 (Hz)</span>
         <input type="number" min="1" max="120" bind:value={draft.push_hz} />
       </label>
+      <p class="hint">
+        影响遥测帧的推送频率（1–120 Hz，越界会归到 20）。**改完要重启 gcsd** ——
+        推送任务在启动时就按这个值建好了。
+      </p>
     </section>
 
     <div class="row">
@@ -148,7 +215,14 @@
       {#if msg !== ''}<span class="ok">{msg}</span>{/if}
     </div>
     {#if err !== ''}<p class="err">{err}</p>{/if}
-    <p class="kv path">{st.settings_path ?? ''}</p>
+
+    <button class="adv" onclick={() => (showAdvanced = !showAdvanced)}>
+      {showAdvanced ? '收起文件与路径' : '文件与路径'}
+    </button>
+    {#if showAdvanced}
+      <p class="kv path">设置文件：{st.settings_path ?? 'data/settings.json'}</p>
+      <p class="kv path">审计记录：同目录下 agent-audit.jsonl（每次工具调用一行）</p>
+    {/if}
   </div>
 {/if}
 
@@ -179,8 +253,8 @@
     right: 18px;
     bottom: 76px;
     z-index: 60;
-    width: min(440px, calc(100vw - 36px));
-    max-height: min(76vh, 680px);
+    width: min(460px, calc(100vw - 36px));
+    max-height: min(78vh, 720px);
     overflow: auto;
     display: flex;
     flex-direction: column;
@@ -190,7 +264,7 @@
     border: 1px solid #1d3a52;
     background: #0b1723;
     color: #cfe3f3;
-    font: 13px/1.5 system-ui, sans-serif;
+    font: 13px/1.55 system-ui, sans-serif;
     box-shadow: 0 12px 40px #000a;
   }
   header {
@@ -221,10 +295,10 @@
   }
   .field {
     display: grid;
-    grid-template-columns: 96px 1fr;
+    grid-template-columns: 92px 1fr;
     align-items: center;
     gap: 8px;
-    margin: 4px 0;
+    margin: 6px 0 2px;
   }
   .field span {
     color: #8aa4bb;
@@ -255,12 +329,63 @@
   }
   .kv.path {
     word-break: break-all;
-    opacity: 0.7;
+    opacity: 0.75;
   }
-  .warn {
-    margin: 4px 0 0;
-    font-size: 12px;
+  .kv.bad {
     color: #f0a85a;
+  }
+  .hint {
+    margin: 4px 0 6px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #6f8ba1;
+  }
+  .hint.bad {
+    color: #f0a85a;
+  }
+  .hint code,
+  .endpoint code {
+    background: #14202c;
+    padding: 0 3px;
+    border-radius: 3px;
+    font: 11px/1.4 ui-monospace, monospace;
+    color: #9fc0d6;
+  }
+  .endpoint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #071019;
+    border: 1px solid #1d3a52;
+    border-radius: 6px;
+    padding: 5px 8px;
+    margin: 4px 0;
+  }
+  .endpoint code {
+    flex: 1;
+    background: none;
+    padding: 0;
+    word-break: break-all;
+  }
+  .mini {
+    background: #16324a;
+    border: 1px solid #24506f;
+    color: #cfe3f3;
+    border-radius: 5px;
+    padding: 2px 8px;
+    font: 11px/1.4 system-ui, sans-serif;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .env {
+    margin: 4px 0 6px;
+    padding: 6px 8px;
+    background: #071019;
+    border: 1px solid #17324a;
+    border-radius: 6px;
+    font: 11px/1.5 ui-monospace, monospace;
+    color: #9fc0d6;
+    overflow-x: auto;
   }
   .ok {
     font-size: 12px;
@@ -281,5 +406,16 @@
   }
   .go:disabled {
     opacity: 0.5;
+  }
+  .adv {
+    align-self: flex-start;
+    background: none;
+    border: none;
+    color: #6fb3e0;
+    cursor: pointer;
+    padding: 0;
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-color: #2a4d66;
   }
 </style>
