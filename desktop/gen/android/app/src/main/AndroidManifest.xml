@@ -26,13 +26,18 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- 插上飞控（USB 串口）时，系统弹出的「用哪个应用打开」里会有 rgcs -->
-            <intent-filter>
-                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
-            </intent-filter>
-            <meta-data
-                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
-                android:resource="@xml/usb_device_filter" />
+            <!--
+              刻意**不**声明 USB_DEVICE_ATTACHED 的 intent-filter。
+
+              声明了它，插上飞控、以及飞控重启进 bootloader（USB 重新枚举）时，
+              系统会先弹一个「用哪个应用打开」的列表。用户很容易误点到别的应用，
+              那个应用一旦 claimInterface 抢走设备，我们就再也打不开了 ——
+              表现是「USB 插着但没反应」。
+
+              现在改由 UsbSerialBridge 的 watchdog 每 1.5 s 扫 UsbManager.deviceList：
+              发现 CDC 设备就自己申请权限，只剩一个「允许 rgcs 访问 PX4 FMU … 吗？」
+              的授权框，不会选错应用。
+            -->
         </activity>
 
         <provider
@@ -42,7 +47,8 @@
           android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
+                android:resource="@xml/file_paths"
+            />
         </provider>
     </application>
 </manifest>

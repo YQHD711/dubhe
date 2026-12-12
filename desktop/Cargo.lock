@@ -9,6 +9,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "agent"
+version = "0.1.0"
+dependencies = [
+ "logparse",
+ "serde",
+ "serde_json",
+ "telemetry",
+ "tracing",
+ "tuning",
+ "ureq",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1300,6 +1313,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
+name = "firmware"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "serde",
+ "serde_json",
+ "serialport",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "transport",
+ "ureq",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1501,8 +1530,10 @@ dependencies = [
 name = "gcsd"
 version = "0.1.0"
 dependencies = [
+ "agent",
  "anyhow",
  "clap",
+ "firmware",
  "mav-core",
  "mcap",
  "mission",
@@ -1515,6 +1546,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "transport",
+ "tuning",
  "ureq",
 ]
 
@@ -2530,6 +2562,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "libudev"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78b324152da65df7bb95acfcaab55e3097ceaab02fb19b228a9eb74d55f135e0"
+dependencies = [
+ "libc",
+ "libudev-sys",
+]
+
+[[package]]
+name = "libudev-sys"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c8469b4a23b962c1396b9b451dda50ef5b283e8dd309d69033475fa9b334324"
+dependencies = [
+ "libc",
+ "pkg-config",
+]
+
+[[package]]
 name = "link-section"
 version = "0.19.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2562,6 +2614,7 @@ version = "0.1.0"
 dependencies = [
  "mav-core",
  "serde_json",
+ "telemetry",
  "thiserror 2.0.21",
 ]
 
@@ -4032,6 +4085,7 @@ dependencies = [
  "core-foundation",
  "core-foundation-sys",
  "io-kit-sys",
+ "libudev",
  "mach2",
  "nix 0.26.4",
  "scopeguard",
@@ -4043,8 +4097,10 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "agent",
  "axum",
  "bytes",
+ "firmware",
  "logparse",
  "mav-core",
  "mission",
@@ -5138,6 +5194,13 @@ dependencies = [
  "rand 0.10.4",
  "sha1 0.11.0",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tuning"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

@@ -35,9 +35,23 @@ import java.net.InetAddress
 object UsbSerialBridge {
     private const val TAG = "rgcs-usb"
     private const val UDP_PORT = 14550
+    /**
+     * 刷写独占通道的本地 TCP 端口。
+     *
+     * 有连接进来就把 USB 端点交给这条连接（MAVLink 的 UDP 转发自动让位），
+     * 连接断开就恢复。刷写期间飞控本来就在 bootloader 里、没有 MAVLink 可跑，
+     * 所以"让位"不会丢任何东西。
+     */
+    private const val FLASH_PORT = 14551
     private const val ACTION_PERM = "com.rgcs.gcs.USB_PERMISSION"
 
     @Volatile private var running = false
+    /** 刷写通道监听（常驻；Rust 侧每次刷写新建一条连接） */
+    private var flashServer: java.net.ServerSocket? = null
+    /** 当前独占这条 USB 的连接；非 null 时 MAVLink 转发让位 */
+    @Volatile private var flash: java.net.Socket? = null
+    /** 两个方向都可能写 USB（UDP 路径与刷写路径），串行化避免交错 */
+    private val usbWriteLock = Any()
     private var connection: UsbDeviceConnection? = null
     private var epIn: UsbEndpoint? = null
     private var epOut: UsbEndpoint? = null
@@ -169,7 +183,61 @@ object UsbSerialBridge {
         writer = Thread({ writeLoop() }, "rgcs-usb-write").also { it.isDaemon = true; it.start() }
 
         Log.i(TAG, "USB 串口已桥接到 udp://127.0.0.1:" + UDP_PORT)
+        startFlashServer()
         toast(ctx, "飞控已连接（USB 串口 → 本机 14550）")
+    }
+
+
+    /**
+     * **USB 重枚举守护**：每 1.5 s 扫一遍。
+     *
+     * 飞控重启进 bootloader 时 USB 会断开再连上，设备节点从 /001/003 变成 /001/005，
+     * 而 Android 只在"插入事件"时给 Activity 发 intent —— 应用在前台时这条 intent
+     * 不一定送到，于是桥停在 running=false，刷写通道里一个字节都没有
+     * （实测：identify 报"没有 bootloader 应答"，但 /dev/bus/usb 下已经是新设备）。
+     *
+     * 轮询比接 intent 可靠：不依赖 Activity 生命周期，也不依赖厂商 ROM 的广播行为。
+     */
+    private var watchdog: Thread? = null
+    /**
+     * 已经为哪些设备申请过权限。
+     *
+     * 没有这个集合时，watchdog 每 4 秒就会重新 requestPermission 一次 ——
+     * 系统会**反复弹授权框**，用户点一次的时间都等不到就被下一个弹窗顶掉。
+     * 同一个 deviceName 只问一次；被拒之后要等用户手动重启应用才会再问。
+     */
+    private val askedPerm = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun startWatchdog(ctx: Context) {
+        if (watchdog != null) return
+        val app = ctx.applicationContext
+        val t = Thread({
+            val mgr = app.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return@Thread
+            var lastReq = 0L
+            while (true) {
+                try {
+                    if (!running) {
+                        val dev = mgr.deviceList.values.firstOrNull { isCandidate(it) }
+                        if (dev != null) {
+                            if (mgr.hasPermission(dev)) {
+                                Log.i(TAG, "watchdog: 接管 USB 串口 " + dev.deviceName)
+                                open(app, mgr, dev)
+                            } else if (!askedPerm.contains(dev.deviceName) && System.currentTimeMillis() - lastReq > 1000) {
+                                lastReq = System.currentTimeMillis()
+                                askedPerm.add(dev.deviceName)
+                                Log.i(TAG, "watchdog: 申请权限 " + dev.deviceName)
+                                requestPermission(app, mgr, dev)
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+                Thread.sleep(1500)
+            }
+        }, "rgcs-usb-watchdog")
+        t.isDaemon = true
+        t.start()
+        watchdog = t
     }
 
     private fun pickEndpoints(device: UsbDevice): Picked? {
@@ -235,6 +303,19 @@ object UsbSerialBridge {
                 continue
             }
             if (n == 0) continue
+            // 刷写通道独占时，USB 上跑的是 bootloader 协议，必须原样交给它，
+            // 不能再塞进 14550 给 gcsd 的 MAVLink 解析器
+            val f = flash
+            if (f != null) {
+                try {
+                    f.getOutputStream().write(buf, 0, n)
+                    f.getOutputStream().flush()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "刷写通道写失败: " + t.message)
+                    dropFlash(f)
+                }
+                continue
+            }
             try {
                 socket?.send(DatagramPacket(buf, n, loopback, UDP_PORT))
             } catch (t: Throwable) {
@@ -243,6 +324,92 @@ object UsbSerialBridge {
             }
         }
         Log.i(TAG, "USB 读线程退出")
+    }
+
+    // ---- 刷写独占通道 ----
+
+    /**
+     * 起本地 TCP 监听：**有连接进来即独占 USB 端点**。
+     *
+     * 为什么不干脆让 gcsd 直接开 /dev/ttyACM*：Android 上普通应用没有那个节点，
+     * 也没有权限；USB 只能经 UsbManager 的 bulkTransfer 读写。所以"直连串口"
+     * 在 Android 上只能是"本机一条独占的字节通道"，这条 TCP 就是它。
+     *
+     * 端口固定 14551（Rust 侧 firmware::port 认 tcp: 前缀）。
+     */
+    private fun startFlashServer() {
+        if (flashServer != null) return
+        try {
+            val ss = java.net.ServerSocket(FLASH_PORT, 1, InetAddress.getByName("127.0.0.1"))
+            flashServer = ss
+            Log.i(TAG, "刷写通道监听 127.0.0.1:" + FLASH_PORT)
+            Thread({
+                while (!ss.isClosed) {
+                    val client = try {
+                        ss.accept()
+                    } catch (t: Throwable) {
+                        break
+                    }
+                    Log.i(TAG, "刷写通道已接入: " + client.remoteSocketAddress)
+                    flash?.let { dropFlash(it) }
+                    flash = client
+                    Thread({ flashReadLoop(client) }, "rgcs-usb-flash").also {
+                        it.isDaemon = true
+                        it.start()
+                    }
+                }
+            }, "rgcs-usb-flash-accept").also {
+                it.isDaemon = true
+                it.start()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "刷写通道监听失败: " + t.message)
+        }
+    }
+
+    /** 从独占连接读（= bootloader 收到的字节），原样写进 USB */
+    private fun flashReadLoop(sock: java.net.Socket) {
+        val buf = ByteArray(4096)
+        try {
+            val ins = sock.getInputStream()
+            while (flash === sock) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                if (n == 0) continue
+                writeUsb(buf, n)
+            }
+        } catch (t: Throwable) {
+            Log.i(TAG, "刷写通道结束: " + t.message)
+        } finally {
+            dropFlash(sock)
+        }
+    }
+
+    private fun writeUsb(data: ByteArray, n: Int) {
+        val c = connection
+        val e = epOut
+        if (c == null || e == null) {
+            // bootloader 重枚举的间隙：这一包直接丢，bootloader 会重发
+            return
+        }
+        synchronized(usbWriteLock) {
+            try {
+                c.bulkTransfer(e, data, n, 500)
+            } catch (t: Throwable) {
+                Log.w(TAG, "USB 写失败: " + t.message)
+            }
+        }
+    }
+
+    private fun dropFlash(sock: java.net.Socket) {
+        if (flash === sock) {
+            flash = null
+            Log.i(TAG, "刷写通道关闭，恢复 MAVLink 转发")
+        }
+        try {
+            sock.close()
+        } catch (_: Throwable) {
+        }
     }
 
     private fun writeLoop() {

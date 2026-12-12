@@ -578,6 +578,11 @@ pub async fn serve_on(
             "/firmware/flash",
             axum::routing::post(firmware_api::flash_handler),
         )
+        // 只读识别：问 bootloader 板子是谁，不写 flash（Android 刷写通道的自检入口）
+        .route(
+            "/firmware/identify",
+            axum::routing::post(firmware_api::identify_handler),
+        )
         .route(
             "/firmware/cancel",
             axum::routing::post(firmware_api::cancel_handler),

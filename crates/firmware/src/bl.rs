@@ -145,10 +145,18 @@ impl<S: Port> Bootloader<S> {
     }
 
     /// 把输入缓冲区里的东西读干净（上电日志、上一次失败留下的半帧）。
+    ///
+    /// **必须给总时长上限**。原来的循环是"读到超时才退出"，它假设对端是
+    /// bootloader —— bootloader 只在被问到的时候说话。但走 USB 独占通道时，
+    /// 飞控可能还在跑固件、30 Hz 心跳加遥测从不间断，于是每一次 read 都成功，
+    /// 循环永远退不出去（实测：identify 卡 30 秒以上不返回）。
+    /// 串口场景下这个上限也无害：bootloader 的上电日志只有几 KB。
     fn drain(&mut self, quiet: Duration) {
         self.io.set_timeout(quiet);
         let mut buf = [0u8; 256];
-        loop {
+        let budget = quiet.saturating_mul(8).max(Duration::from_millis(150));
+        let deadline = std::time::Instant::now() + budget;
+        while std::time::Instant::now() < deadline {
             match self.io.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => self.noise_bytes += n as u64,

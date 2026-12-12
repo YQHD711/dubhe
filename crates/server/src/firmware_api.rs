@@ -108,10 +108,21 @@ pub(crate) async fn status_handler(
 /// 本机串口（带描述与 USB 标记）。与 WS 的 `serial.ports` 同源，
 /// 但这里是 REST —— 刷写面板不需要为此单独走一条 WS 请求。
 pub(crate) fn ports_json() -> Vec<Value> {
-    transport::list_serial_ports()
+    #[allow(unused_mut)]
+    let mut out: Vec<Value> = transport::list_serial_ports()
         .into_iter()
         .map(|p| json!({"name": p.name, "desc": p.desc, "kind": p.kind}))
-        .collect()
+        .collect();
+    // Android：没有 /dev/tty 可枚举，USB 由壳层的独占通道暴露（见 UsbSerialBridge.kt
+    // 的 startFlashServer）。把它当成一个"USB 串口"报给前端，前端的串口下拉、
+    // 刷写按钮、自动选端口全都不用改。
+    #[cfg(target_os = "android")]
+    out.push(json!({
+        "name": "tcp:127.0.0.1:14551",
+        "desc": "USB 直连（刷写通道）",
+        "kind": "usb"
+    }));
+    out
 }
 
 /// `GET /firmware/ports`
@@ -202,6 +213,116 @@ pub(crate) struct FlashReq {
 
 fn default_true() -> bool {
     true
+}
+
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct IdentifyReq {
+    pub port: String,
+    /// bootloader 的波特率；USB CDC 无所谓，默认 115200
+    #[serde(default)]
+    pub baud: Option<u32>,
+    /// 先请飞控自己跳进 bootloader（发 MAV_CMD 246 param1=3）。
+    /// 默认 true：飞控正常运行着固件时，USB 上永远是 MAVLink 流，握手不可能成功。
+    #[serde(default = "default_true")]
+    pub enter_bootloader: bool,
+}
+
+/// `POST /firmware/identify` —— **只读**识别：问 bootloader 它是谁。
+///
+/// 只发 `GET_SYNC` + `GET_DEVICE`，**一个字节都不写 flash**。
+/// 它的用途是先把"独占通道 + bootloader 握手"这条链验证通，再去开写；
+/// 手机（Android）上这就是唯一能验证的方式 —— 那边没有 /dev/tty 可试。
+pub(crate) async fn identify_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+    Json(req): Json<IdentifyReq>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let port = req.port.trim().to_string();
+    if port.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "没有指定端口"})),
+        )
+            .into_response();
+    }
+    let baud = req.baud.unwrap_or(115200);
+
+    // ---- 先请飞控进 bootloader ----
+    //
+    // 顺序照抄 flash_handler：**必须在断开链路之前发**，因为这条命令要走那条
+    // 还活着的 MAVLink 链路。发完等 1.5 s（够上车、也够飞控准备重启），再断链，
+    // 让 USB 端点空出来给独占通道。
+    let mut hint = String::new();
+    if req.enter_bootloader {
+        let hub = st.hub.clone();
+        let link_ep = hub.link_endpoint();
+        if !link_ep.is_empty() {
+            match hub.submit_command(246, [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
+                Ok(_) => {
+                    info!("identify: 已请求飞控重启进 bootloader（246 param1=3）");
+                    hint = "已请求飞控进 bootloader".to_string();
+                }
+                Err(e) => warn!(error = e, "identify: 无法请求进 bootloader，改为直接握手"),
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let _ = hub.disconnect_link();
+            for _ in 0..60 {
+                if !matches!(hub.link_phase(), "connected" | "connecting") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+    let p = port.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        // **45 秒窗口内反复试**：飞控进 bootloader 时 USB 会重新枚举成一个新设备，
+        // Android 会为它弹一次系统授权框（"允许 rgcs 访问 PX4 FMU v6C 吗？"）。
+        // 用户点确定之前，本地刷写通道根本没在监听（connect 被拒），握手窗口一过就永远失败。
+        // 所以这里不能只试一次：等到用户授权完，链自然就通了。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        let mut last_err = String::from("没有尝试");
+        loop {
+            match firmware::port::open(&p, baud) {
+                Ok(io) => {
+                    let mut bl = firmware::Bootloader::new(io);
+                    match bl.sync(4) {
+                        Ok(()) => {
+                            let info = bl
+                                .identify()
+                                .map_err(|e| format!("GET_DEVICE 失败：{e}"))?;
+                            return Ok(json!({
+                                "board_id": info.board_id,
+                                "board_rev": info.board_rev,
+                                "bl_rev": info.bl_rev,
+                                "flash_size": info.flash_size,
+                            }));
+                        }
+                        Err(e) => last_err = format!("没有 bootloader 应答（{e}）"),
+                    }
+                }
+                Err(e) => last_err = e,
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "{last_err}：45 秒内没等到 bootloader。检查飞控是否真的重启进了 bootloader，\
+                     以及系统弹出 USB 授权框时有没有点确定"
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(v)) => Json(json!({"ok": true, "port": port, "info": v, "hint": hint})).into_response(),
+        Ok(Err(e)) => Json(json!({"ok": false, "port": port, "error": e, "hint": hint})).into_response(),
+        Err(e) => Json(json!({"ok": false, "error": format!("任务异常：{e}")})).into_response(),
+    }
 }
 
 /// 从 `serial:COM7:57600` 里取出 `(port, baud)`。

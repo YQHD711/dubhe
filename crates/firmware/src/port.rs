@@ -17,8 +17,51 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
+
+/// 本机 TCP 通道 —— **Android 的 USB 刷写通道**走这条。
+///
+/// Android 上普通应用拿不到 /dev/ttyACM*（没有节点、没有权限），USB 只能经
+/// `UsbManager.bulkTransfer` 读写。所以壳层在 127.0.0.1:14551 起了一个独占通道：
+/// 有连接进来就把 USB 端点交给它，`MAVLink` 的 UDP 转发让位（见 UsbSerialBridge.kt）。
+/// 刷写期间飞控在 bootloader 里、本来就没有 MAVLink 可跑，所以让位不丢东西。
+struct TcpPort {
+    s: std::net::TcpStream,
+}
+
+impl Read for TcpPort {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.s.read(buf)
+    }
+}
+
+impl Write for TcpPort {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.s.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.s.flush()
+    }
+}
+
+impl Port for TcpPort {
+    fn set_timeout(&mut self, d: Duration) {
+        let _ = self.s.set_read_timeout(Some(d));
+        let _ = self.s.set_write_timeout(Some(d));
+    }
+}
 /// 打开一个阻塞串口。读超时 500 ms：bootloader 的应答通常在 1–3 ms 内到。
+///
+/// `port` 以 `tcp:` 开头时走本机 TCP 通道（Android 的 USB 刷写通道），不碰串口。
 pub fn open(port: &str, baud: u32) -> Result<Box<dyn Port>, String> {
+    if let Some(addr) = port.strip_prefix("tcp:") {
+        let sock = std::net::TcpStream::connect(addr)
+            .map_err(|e| format!("连接刷写通道 {addr} 失败：{e}"))?;
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = sock.set_write_timeout(Some(Duration::from_millis(500)));
+        // bootloader 的握手是"一问一答"，Nagle 会把小包攒起来，延迟直接翻倍
+        let _ = sock.set_nodelay(true);
+        return Ok(Box::new(TcpPort { s: sock }));
+    }
     let name = transport::serial::normalize_port(port);
     let sp: Box<dyn serialport::SerialPort> = serialport::new(&name, baud)
         .timeout(Duration::from_millis(500))
