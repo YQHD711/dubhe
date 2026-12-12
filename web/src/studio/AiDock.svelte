@@ -147,6 +147,27 @@
     background: #16405e;
     color: #dff1ff;
   }
+  /*
+    横屏手机（可用高度 400 上下）：46 px 的圆钮会盖住右下那一格面板的
+    最后两行数据。压到 38 px 并贴边，面积少一半；它不是常用入口，
+    真正要开的时候点得中就行。
+  */
+  @media (max-height: 520px) {
+    .fab {
+      width: 38px;
+      height: 38px;
+      right: 10px;
+      bottom: 10px;
+      border-radius: 19px;
+      font-size: 12px;
+      opacity: 0.9;
+    }
+    .drawer {
+      right: 10px;
+      bottom: 54px;
+      max-height: min(80vh, 640px);
+    }
+  }
   .drawer {
     position: fixed;
     right: 18px;

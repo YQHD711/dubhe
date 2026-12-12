@@ -124,7 +124,7 @@
   </div>
 
   <div class="grid">
-    {#each quick as m (m)}
+    {#each [...new Set(quick)] as m (m)}
       <button
         class="mb"
         class:cur={mode === m}

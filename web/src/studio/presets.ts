@@ -24,7 +24,7 @@
  */
 
 import type { LayoutDoc, LayoutNode } from './types';
-import { createSplit, newId, toSingleColumn, walkPanels } from './layout';
+import { newId, normalizeSizes, toFitGrid, walkPanels } from './layout';
 import type { PanelNode } from './types';
 
 function panel(type: string, config: Record<string, unknown> = {}): LayoutNode {
@@ -405,15 +405,20 @@ const RAW_PRESETS: readonly Preset[] = [
 ];
 
 /**
- * 对外只给**单列**版本。
+ * 对外只给**一屏单列**版本。
  *
  * 为什么在导出处统一压平，而不是每个预设自己写单列：
  * 布局树里有 17 套手工排的比例，一套套改既容易漏，也会让「桌面怎么排」的
  * 旧知识一直留在文件里。压平只依赖一件事 —— 面板的深度优先顺序，
  * 那正是人从上往下扫的顺序。
  *
- * 原来还有一组「移动端」预设（横屏两列：左地图 + 右列上下面板）。统一单列后
- * 它们与「飞行操作」「日志分析」几乎重复，只差一个 row/col 方向，所以删掉了：
+ * **压平之后还要排成一屏网格**（`toFitGrid`）：手机是横屏用的
+ * （约 890×400），一列竖排会把 4 块面板各压到 90 px。网格按面板数选
+ * 2–3 列 × 1–2 行，行高、列宽都按"形状类 2.5 : 逐行读类 1.5"的份额给。
+ * 原本各预设里那套 0.56 / 0.22 的宽度比例是给 1920 px 桌面写的，不参与计算。
+ *
+ * 原来还有一组「移动端」预设（横屏两列：左地图 + 右列上下面板）。
+ * 现在所有预设都是一屏网格，它们与「飞行操作」「日志分析」完全重复，所以删掉了：
  * 留着会让人以为别的预设不适合手机。
  */
 /**
@@ -425,6 +430,28 @@ const RAW_PRESETS: readonly Preset[] = [
  *
  * 没有地图的预设（参数调校那几套）保留独立 HUD —— 那里它是唯一的态度指示。
  */
+/**
+ * 递归删掉指定类型的面板，并把只剩一个孩子的 split 折叠掉。
+ * 结构与其余 share 保持不变 —— 这是"只删不重排"的实现。
+ */
+function stripType(node: LayoutNode, type: string): LayoutNode | null {
+  if (node.kind === 'panel') return node.type === type ? null : node;
+  const kept: LayoutNode[] = [];
+  const sizes: number[] = [];
+  node.children.forEach((child, i) => {
+    const next = stripType(child, type);
+    if (next === null) return;
+    kept.push(next);
+    sizes.push(node.sizes[i] ?? 1 / node.children.length);
+  });
+  if (kept.length === 0) return null;
+  if (kept.length === 1) return kept[0]!;
+  normalizeSizes(sizes);
+  return { ...node, children: kept, sizes };
+}
+
+const stripHud = (root: LayoutNode): LayoutNode | null => stripType(root, 'hud');
+
 export function dropHudWhenMapPresent(root: LayoutNode): LayoutNode {
   const panels: PanelNode[] = [];
   walkPanels(root, (p) => panels.push(p));
@@ -432,15 +459,19 @@ export function dropHudWhenMapPresent(root: LayoutNode): LayoutNode {
   const kept = panels.filter((p) => p.type !== 'hud');
   if (kept.length === panels.length) return root;
   if (kept.length === 0) return root;
-  if (kept.length === 1) return kept[0]!;
-  return createSplit('column', kept);
+  // **只删不重排**：这里原来直接 createSplit(column, kept) 压成一列，
+  // 于是用户存下来的自定义布局只要带地图，一刷新就被抹成单列。
+  // 压平是 toFitGrid 的事，这个函数只管拿走重复的 HUD。
+  const stripped = stripHud(root);
+  return stripped ?? root;
 }
 
 export const PRESETS: readonly Preset[] = RAW_PRESETS.map((p) => ({
   ...p,
   build: () => {
     const doc = p.build();
-    return { ...doc, root: dropHudWhenMapPresent(toSingleColumn(doc.root)) };
+    // 先去掉重复的 HUD，再排成一屏网格 —— 顺序反了会把删掉的那格空出来
+    return { ...doc, root: toFitGrid(dropHudWhenMapPresent(doc.root)) };
   }
 }));
 

@@ -18,10 +18,18 @@ const root = resolve(here, '..');
 const vite = await createServer({ root, logLevel: 'error', server: { middlewareMode: true }, appType: 'custom' });
 const { PRESETS, PRESET_GROUPS, presetById, presetsInGroup } = await vite.ssrLoadModule('/src/studio/presets.ts');
 
-const VIEW_W = 1920;
-const VIEW_H = 1040;
-const MIN_W = 380;
-const MIN_H = 240;
+/**
+ * 断言按**手机横屏的实际可用区**算，不再按 1920×1040 桌面算。
+ *
+ * 手机是横屏用的（Android 壳锁 sensorLandscape）。896×414 的横屏视口：
+ * 顶栏 40、工作区四边留白 8、最多 3 条 6 px 的分隔条 ——
+ * 面板能用的区域约 884×356。预设的唯一形态是「一屏网格」，所以只需要这两个数。
+ */
+const VIEW_W = 884;
+const VIEW_H = 356;
+/** 一块面板的下限：标题栏 26 + 两行正文 + 留白；宽度够放四个汉字标题。 */
+const MIN_CELL_W = 240;
+const MIN_CELL_H = 140;
 
 const results = [];
 function check(name, fn) {
@@ -79,28 +87,54 @@ for (const preset of PRESETS) {
     assert.ok(panels.length <= 6, '面板太多：' + panels.length + ' — ' + panels.map((p) => p.type).join(', '));
   });
 
-  check(preset.name + '：每块 ≥ ' + MIN_W + 'x' + MIN_H + ' px', () => {
-    for (const p of flatten(preset.build().root, VIEW_W, VIEW_H)) {
-      assert.ok(
-        p.w >= MIN_W && p.h >= MIN_H,
-        p.type + ' 只有 ' + Math.round(p.w) + 'x' + Math.round(p.h) + '（路径 ' + p.path + '）'
-      );
-    }
-  });
-
-  check(preset.name + '：split 孩子 ≤ 3，column 不直接叠 3 块面板', () => {
-    const walk = (node, path) => {
+  check(preset.name + '：一屏网格（最多 2 层 split、每行最多 3 列）', () => {
+    const walk = (node, depth, path) => {
       if (node.kind === 'panel') return;
       assert.ok(node.children.length >= 2, '单孩子 split 会多出一条分隔条：' + path);
       assert.ok(node.children.length <= 3, '一个 split 分 ' + node.children.length + ' 格太碎：' + path);
       assert.equal(node.sizes.length, node.children.length, 'sizes 与 children 数量不一致：' + path);
-      if (node.direction === 'column') {
-        const panelKids = node.children.filter((c) => c.kind === 'panel').length;
-        assert.ok(panelKids <= 2, 'column 里直接叠了 ' + panelKids + ' 块面板：' + path);
+      assert.ok(depth <= 2, '一屏网格最多 2 层（行 → 列）：' + path);
+      if (depth === 1) {
+        assert.equal(node.direction, 'row', '第一层（行容器）下面应该直接排面板：' + path);
       }
-      node.children.forEach((c, i) => walk(c, path + '/' + i));
+      for (const c of node.children) walk(c, depth + 1, path + '/' + c.id);
     };
-    walk(preset.build().root, preset.id);
+    walk(preset.build().root, 0, preset.id);
+  });
+
+  check(preset.name + '：一屏塞得下，每块 ≥ ' + MIN_CELL_W + '×' + MIN_CELL_H + ' px', () => {
+    for (const p of flatten(preset.build().root, VIEW_W, VIEW_H)) {
+      assert.ok(
+        p.w >= MIN_CELL_W && p.h >= MIN_CELL_H,
+        p.type + ' 在 ' + VIEW_W + '×' + VIEW_H + ' 的一屏里只有 ' +
+          Math.round(p.w) + '×' + Math.round(p.h) + '（路径 ' + p.path + '）'
+      );
+    }
+  });
+
+  check(preset.name + '：每一层的份额都归一化', () => {
+    const walk = (node) => {
+      if (node.kind === 'panel') return;
+      const sum = node.sizes.reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(sum - 1) < 1e-6, 'sizes 之和是 ' + sum + '，应为 1');
+      node.children.forEach(walk);
+    };
+    walk(preset.build().root);
+  });
+
+  check(preset.name + '：格子一律等分（同一行/列的份额相同）', () => {
+    const walk = (node) => {
+      if (node.kind === 'panel') return;
+      const first = node.sizes[0];
+      for (const s of node.sizes) {
+        assert.ok(
+          Math.abs(s - first) < 1e-9,
+          '一屏网格应当等分，实际份额是 ' + node.sizes.map((x) => x.toFixed(3)).join(' / ')
+        );
+      }
+      node.children.forEach(walk);
+    };
+    walk(preset.build().root);
   });
 }
 

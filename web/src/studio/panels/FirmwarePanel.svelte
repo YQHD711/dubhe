@@ -16,8 +16,10 @@
    * 高频数据不进响应式状态，但这里频率是 6–7 Hz，成本可忽略。
    */
   import { onMount } from 'svelte';
+  import { currentVehicleInfo } from '../../lib/vehicleInfo';
   import {
     cancel,
+    identifyBoard,
     fwState,
     loadManifest,
     manifestCache,
@@ -48,9 +50,20 @@
   let port = $state('');
   let baud = $state(115200);
   let boardIdText = $state('');
+  /** 只读识别（刷写通道自检）的状态 */
+  let identBusy = $state(false);
+  let identMsg = $state('');
 
   /** fwState 的快照（普通对象 → $state，供模板响应） */
   let s = $state({ ...fwState });
+  /**
+   * 飞控身份的本地快照。
+   *
+   * `currentVehicleInfo()` 是个**普通对象**（和 paramsFeed 同一套约定：低频、面板自己轮询），
+   * 直接在 $derived 里读它只会拿到首帧那一刻的值 —— 那时心跳还没到，永远是 null，
+   * 而且之后也不会更新。所以跟 fwState 一样，在 150 ms 的定时器里取一次。
+   */
+  let boardInfo = $state(currentVehicleInfo());
   let vehicles = $state<string[]>([]);
   let platforms = $state<string[]>([]);
   let entries = $state([...manifestCache.entries]);
@@ -60,6 +73,7 @@
     void loadManifest(vehicle);
     const timer = window.setInterval(() => {
       s = { ...fwState };
+      boardInfo = currentVehicleInfo();
       vehicles = [...manifestCache.vehicles];
       platforms = [...manifestCache.platforms];
       entries = [...manifestCache.entries];
@@ -73,6 +87,52 @@
   });
 
   const busy = $derived(s.busy);
+  /**
+   * 当前链路是不是网络链路（udp / tcp）。
+   *
+   * 手机 USB 直连飞控时也是 true —— UsbSerialBridge 把 USB 字节搬进
+   * 127.0.0.1:14550，所以 gcsd 看到的就是 udpin。这个判断只用来把
+   * "刷不了"的原因讲清楚，不改变任何连接行为。
+   */
+  const netLink = $derived(/^(udp|tcp)/i.test(s.linkEndpoint));
+
+  /**
+   * **自动检测板子**。
+   *
+   * ArduPilot：AP_BoardConfig 把 board_version 填成 (BOARD_ID << 16) | BOARD_REV，
+   * 而 BOARD_ID 正是 bootloader 的 GET_DEVICE 返回、APJ 元数据里也写着的那一个数 ——
+   * 三者同一个值，所以**不用碰串口**就能知道该配哪一份固件，直接自动匹配索引。
+   *
+   * PX4：运行时拿不到 board_id（它只存在于 bootloader 的 GET_DEVICE 里），
+   * AUTOPILOT_VERSION 只给 board_version 与 USB VID:PID。这里如实显示这两个数，
+   * **不猜板名** —— 猜错了就是刷错板，代价比多看一眼大得多。
+   */
+  const detectedBoard = $derived.by(() => {
+    const v = boardInfo;
+    if (v === null) return null;
+    if (v.autopilot === 3) {
+      const id = (v.board_version >>> 16) & 0xffff;
+      if (id <= 0) return null;
+      return { kind: 'ap' as const, boardId: id as number | null, text: 'board_id ' + id };
+    }
+    if (v.vendor_id > 0 || v.product_id > 0) {
+      return {
+        kind: 'px4' as const,
+        boardId: null as number | null,
+        text: 'USB ' + v.vendor_id + ':' + v.product_id + ' · board_version ' + v.board_version
+      };
+    }
+    return null;
+  });
+
+  /** 索引里与检测到的 board_id 对得上的那一条（优先 latest） */
+  const detectedEntry = $derived(
+    detectedBoard === null || detectedBoard.boardId === null
+      ? null
+      : (entries.find((e) => e.board_id === detectedBoard.boardId && e.latest) ??
+          entries.find((e) => e.board_id === detectedBoard.boardId) ??
+          null)
+  );
   // 上面 const 与模板里的 s.* 混用：busy 只取一次，避免模板里写 s.busy 两遍
   const canStart = $derived(
     !busy && confirmed && s.filePath !== '' && (port !== '' || s.linkEndpoint.startsWith('serial:'))
@@ -115,6 +175,37 @@
     filePath = r.path;
     fwState.filePath = r.path;
     msg = '已上传到后端缓存：' + r.path;
+  }
+
+  /**
+   * 只读识别：让后端通过所选端口跟 bootloader 握手（GET_SYNC + GET_DEVICE）。
+   *
+   * 它不是随手点一下这么轻：独占通道建立后 MAVLink 会断（USB 端点被这条连接占住），
+   * 而且飞控必须**已经在 bootloader 里**，否则会读满 10 秒的 MAVLink 垃圾再超时。
+   * 所以按钮的提示里要写清这两点。
+   */
+  async function identify(): Promise<void> {
+    const p = port !== '' ? port : (s.ports[0]?.name ?? '');
+    if (p === '') {
+      identMsg = '没有可用端口';
+      return;
+    }
+    identBusy = true;
+    identMsg = '请飞控进 bootloader 并握手（约 20 秒）…';
+    const r = await identifyBoard(p, baud);
+    identBusy = false;
+    if (r.ok && r.info !== null) {
+      identMsg =
+        'bootloader 在线：board_id ' +
+        r.info.board_id +
+        ' · board_rev ' +
+        r.info.board_rev +
+        ' · flash ' +
+        Math.round(r.info.flash_size / 1024) +
+        ' KB';
+    } else {
+      identMsg = r.error !== '' ? r.error : '识别失败';
+    }
   }
 
   async function doFlash(): Promise<void> {
@@ -192,13 +283,15 @@
   {#if src === 'index'}
     <div class="row">
       <select value={vehicle} onchange={(e) => pickVehicle((e.currentTarget as HTMLSelectElement).value)}>
-        {#each vehicles.length > 0 ? vehicles : ['Copter', 'Plane', 'Rover', 'Sub'] as v (v)}
+        <!-- 去重：key 直接是型号名，manifest 里出现同名两项就会触发
+             each_key_duplicate，整块面板停止更新（表现为"选了型号没反应"） -->
+        {#each [...new Set(vehicles.length > 0 ? vehicles : ['Copter', 'Plane', 'Rover', 'Sub'])] as v (v)}
           <option value={v}>{v}</option>
         {/each}
       </select>
       <select value={platform} onchange={(e) => pickPlatform((e.currentTarget as HTMLSelectElement).value)}>
         <option value="">（选板子）</option>
-        {#each platforms as p (p)}
+        {#each [...new Set(platforms)] as p (p)}
           <option value={p}>{p}</option>
         {/each}
       </select>
@@ -235,6 +328,30 @@
     <div class="hint">文件会上传到后端缓存目录（浏览器拿不到本地真实路径）</div>
   {/if}
 
+  <!-- ---- 板子检测 ---- -->
+  {#if detectedBoard !== null}
+    <div class="detected">
+      <b>检测到板子</b>
+      {#if detectedEntry !== null}
+        <span class="dname">{detectedEntry.label || detectedEntry.platform} · {detectedEntry.version}</span>
+        <span class="did">{detectedBoard.text}</span>
+        <button
+          class="mini"
+          disabled={busy}
+          title="把这一条固件设为要刷的镜像"
+          onclick={() => void downloadUrl(detectedEntry.url)}
+        >
+          用这条
+        </button>
+      {:else}
+        <span class="dname warn">{detectedBoard.text}</span>
+        <span class="did">{detectedBoard.kind === 'px4'
+          ? 'PX4 的 board_id 只在 bootloader 里，运行时看不到；按上面的 USB ID 在索引里挑板子'
+          : '当前索引里没有这一条：换车型或刷新索引'}</span>
+      {/if}
+    </div>
+  {/if}
+
   <!-- ---- 固件 ---- -->
   <div class="file">
     {#if s.filePath !== ''}
@@ -250,20 +367,44 @@
     {/if}
   </div>
 
+  {#if s.ports.some((p) => p.name.startsWith('tcp:'))}
+    <div class="hint">
+      <b>手机刷写通道已就绪（USB 直连）</b>
+      点「检测 bootloader」后飞控会重启进 bootloader，此时 Android 会**先弹一次 USB 设备选择/授权框**
+      （设备名会变成「PX4 FMU v6C」之类）—— 点<b>确定</b>，通道才会通。
+      在授权之前握手一定失败，那不是 bug；本页会在 45 秒窗口里一直等。
+    </div>
+  {/if}
+
+  <!-- ---- 刷写通道自检（只读） ---- -->
+  <div class="row">
+    <button
+      class="mini"
+      disabled={busy || identBusy || port === ''}
+      title="先发 MAV_CMD 246 让飞控重启进 bootloader，再只读握手（GET_SYNC + GET_DEVICE），不写 flash。飞控会重启，链路会断约 20 秒"
+      onclick={() => void identify()}
+    >
+      {identBusy ? '握手…' : '检测 bootloader'}
+    </button>
+    {#if identMsg !== ''}<span class="iinfo" class:bad={identMsg.includes('失败') || identMsg.includes('没有')}>{identMsg}</span>{/if}
+  </div>
+
   <!-- ---- 刷写 ---- -->
   <div class="row">
     <select bind:value={port} disabled={busy}>
       {#if s.ports.length === 0}
         <option value="">（没有检测到串口）</option>
       {/if}
-      {#each s.ports as p (p.name)}
+      <!-- 串口名同样可能重复（Android 的 USB 桥会同时报"设备名"和"usb"），
+           重复的 key 会让整块固件面板停在上一帧，刷写按钮就永远点不动 -->
+      {#each s.ports.filter((p, i, arr) => arr.findIndex((q) => q.name === p.name) === i) as p (p.name)}
         <option value={p.name}>{p.name}{p.desc !== '' ? ' · ' + p.desc : ''}</option>
       {/each}
     </select>
     <input class="baud" bind:value={baud} disabled={busy} title="bootloader 波特率（多数板子 115200）" />
     <input
       class="bid"
-      placeholder="board_id"
+      placeholder={detectedBoard?.boardId != null ? '检测到 ' + detectedBoard.boardId : 'board_id'}
       bind:value={boardIdText}
       disabled={busy}
       title="留空 = 用固件里带的 board_id"
@@ -286,7 +427,15 @@
   </label>
 
   <div class="row">
-    <button class="big ok" onclick={doFlash} disabled={!canStart}>开始刷写</button>
+    <button
+      class="big ok"
+      onclick={doFlash}
+      disabled={!canStart}
+      title={netLink && s.ports.length === 0
+        ? '当前是网络链路（' + s.linkEndpoint + '），刷写需要 bootloader 串口，见下方说明'
+        : '开始刷写'}
+      >开始刷写</button
+    >
     <button class="big warn" onclick={() => void cancel()} disabled={!busy}>取消</button>
   </div>
 
@@ -295,7 +444,23 @@
     <div class="note" class:bad={!s.resultOk}>{s.resultText}</div>
   {/if}
   {#if s.ports.length === 0}
-    <div class="hint">没有串口：USB 没插好 / 驱动没装 / 飞控已在 bootloader 但设备没枚举</div>
+    {#if netLink}
+      <!--
+        这条不是"USB 没插好"，而是**结构上没有串口**：
+        Android 没有 /dev/tty，USB 由 UsbManager 读出来之后转成本地 UDP 桥给 gcsd，
+        所以 gcsd 眼里永远是一条网络链路 —— 串口列表永远是空的，
+        bootloader 的块协议根本没地方跑。写清楚，别让人反复插拔试。
+      -->
+      <div class="hint blocked">
+        <b>这台设备刷不了固件：链路是 {s.linkEndpoint}</b>
+        刷写要走 bootloader 的串口协议（逐块写入 + 应答），网络链路只搬 MAVLink，搬不了固件字节。
+        Android 上也没有可以直接打开的 <code>/dev/ttyACM*</code>：USB 是经系统 API 读出来、
+        再转成本地 UDP 喂给后端的，所以后端看到的始终是 UDP。
+        刷固件请把飞控接到电脑，用 Mission Planner / QGC 刷。
+      </div>
+    {:else}
+      <div class="hint">没有串口：USB 没插好 / 驱动没装 / 飞控已在 bootloader 但设备没枚举</div>
+    {/if}
   {/if}
 </div>
 
@@ -308,6 +473,59 @@
     padding: 8px;
     font-size: 12px;
     overflow: auto;
+  }
+  .iinfo {
+    font-size: 11px;
+    color: #8ee9b0;
+    line-height: 1.4;
+  }
+  .iinfo.bad {
+    color: #f0b429;
+  }
+
+  /* 板子检测条：一行说清「你以为要手填的 board_id，其实已经知道了」 */
+  .detected {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: #0d1c26;
+    border: 1px solid #1f3b4d;
+    font-size: 12px;
+  }
+  .detected b {
+    color: #6fa8c8;
+    font-weight: 600;
+  }
+  .detected .dname {
+    color: #8ee9b0;
+  }
+  .detected .dname.warn {
+    color: #f0b429;
+  }
+  .detected .did {
+    color: #6c8399;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 「刷不了」的原因块：比普通 hint 更显眼，因为它要替代用户反复试错 */
+  .hint.blocked {
+    color: #f0b429;
+    background: #1d1708;
+    border: 1px solid #4a3a12;
+    border-radius: 6px;
+    padding: 8px 10px;
+    line-height: 1.55;
+  }
+  .hint.blocked b {
+    display: block;
+    color: #ffd479;
+    margin-bottom: 4px;
+  }
+  .hint.blocked code {
+    color: #9ab8d4;
   }
   .hdr {
     display: flex;

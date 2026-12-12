@@ -269,19 +269,41 @@ function normalizeNode(raw: unknown, depth: number): LayoutNode | null {
   return null;
 }
 
-/** 统计面板数量 + 是否含某类型（UI 上用来判断"布局里有没有高频面板在跑"） */
+/** 某棵子树里是否还有这个面板 id（放大模式据此决定要不要渲染这一格） */
+export function subtreeHasPanel(node: LayoutNode, id: string): boolean {
+  if (node.kind === 'panel') return node.id === id;
+  for (const child of node.children) if (subtreeHasPanel(child, id)) return true;
+  return false;
+}
+
 /**
- * 把任意布局压成**单列纵向**（深度优先顺序 = 人从上往下扫的顺序）。
+ * 一屏网格：预设的出口形态。
  *
- * 项目只有一种形态：手机。桌面也按单列渲染 —— 单列 + 每块最小高度 + 可滚动，
- * 两种屏都不挤；按设备分叉只会让两边各调一遍，而且窄屏的 bug 没人天天遇到。
+ * **手机是横屏用的**（Android 壳锁 sensorLandscape，横屏 CSS 可用区约 890×400，
+ * 高度只有 400 上下）。竖着堆一列的话，4 块面板每块连 100 px 都不到 ——
+ * 那正是"一屏看全"和"看不看得清"打架的地方。横屏的宽度是富余的，
+ * 所以把面板排成 **2–3 列 × 1–2 行**：
+ *
+ *   1 块 → 1×1      2 块 → 1 行 2 列     3 块 → 1 行 3 列
+ *   4 块 → 2×2      5–6 块 → 2 行 3 列
+ *
+ * **一律等分**，不按面板类型加权。原因是加权会造出"地图 442 宽、参数表 294 宽"
+ * 这种参差：横屏这一屏本来就是看板（每块都小），参差只会让每一块都不够用，
+ * 而且第一眼找不到对齐线。要看细节有 ⤢ 放大，那块才是真正的"给足尺寸"。
+ *
+ * 深度优先顺序 = 从左到右、从上到下，所以预设里最先声明的面板落在左上角。
  */
-export function toSingleColumn(root: LayoutNode): LayoutNode {
+export function toFitGrid(root: LayoutNode): LayoutNode {
   const panels: PanelNode[] = [];
   walkPanels(root, (p) => panels.push(p));
   if (panels.length === 0) return root;
-  if (panels.length === 1) return panels[0]!;
-  return createSplit('column', panels);
+  const n = panels.length;
+  if (n === 1) return panels[0]!;
+  const cols = n <= 3 ? n : n === 4 ? 2 : 3;
+  const rows: PanelNode[][] = [];
+  for (let i = 0; i < n; i += cols) rows.push(panels.slice(i, i + cols));
+  const rowNodes = rows.map((r) => (r.length === 1 ? r[0]! : createSplit('row', r)));
+  return rowNodes.length === 1 ? rowNodes[0]! : createSplit('column', rowNodes);
 }
 
 export function walkPanels(node: LayoutNode, visit: (p: PanelNode) => void): void {

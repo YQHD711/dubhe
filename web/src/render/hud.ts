@@ -647,11 +647,20 @@ function drawStatusLine(
   ctx.textBaseline = 'bottom';
 
   // ---- 左：链路统计 ----
+  //
+  // **按宽度降级**：这行和右边那串（VIBE/EKF/GPS/电池）是同一个底边上的两拨字，
+  // 窄的时候（地图画中画 148 px、分格视图 300 px）两边会撞在一起，
+  // 屏幕上看起来就是「GPS rep」这种糊成一团的字。
+  // 所以先砍左半句：放得下就全给，放不下只留"有问题的那个数"。
   if (cfg.statusLink) {
     ctx.textAlign = 'left';
     ctx.fillStyle = COLOR_DIM;
-    const text = `seq ${stats.seq < 0 ? '—' : stats.seq}  ${fps.toFixed(0)}Hz  rx ${stats.fps.toFixed(0)}Hz  drop ${stats.dropFrames}`;
-    ctx.fillText(text, leftPad, y);
+    const seq = stats.seq < 0 ? '—' : stats.seq;
+    const full = `seq ${seq}  ${fps.toFixed(0)}Hz  rx ${stats.fps.toFixed(0)}Hz  drop ${stats.dropFrames}`;
+    const mid = `seq ${seq}  rx ${stats.fps.toFixed(0)}Hz`;
+    // 丢帧非 0 时它比刷新率更值得占这几十个像素
+    const mini = stats.dropFrames > 0 ? `drop ${stats.dropFrames}` : `rx ${stats.fps.toFixed(0)}Hz`;
+    ctx.fillText(w >= 380 ? full : w >= 260 ? mid : mini, leftPad, y);
   }
 
   // ---- 中：自定义字段（最多 4 个） ----
@@ -715,7 +724,9 @@ function drawStatusLine(
 
   ctx.textAlign = 'right';
   let x = w - 8;
-  for (const s of segs) {
+  // 窄的时候只留最靠右的两段（电池 + GPS）：再多就压到左边那行上了
+  const shown = w < 260 ? segs.slice(-2) : segs;
+  for (const s of shown) {
     ctx.fillStyle = s.color;
     ctx.fillText(s.text, x, y);
     x -= ctx.measureText(s.text).width + 12;

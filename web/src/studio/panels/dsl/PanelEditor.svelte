@@ -578,7 +578,7 @@
                               class="inp"
                               onchange={(e) => setInputVal(it, inp, (e.currentTarget as HTMLSelectElement).value)}
                             >
-                              {#each inp.values ?? [] as o (o.value)}
+                              {#each inp.values ?? [] as o, oi (o.value + '#' + oi)}
                                 <option value={String(o.value)} selected={inputVal(it, inp) === o.value}>
                                   {enumText(o)} ({o.value})
                                 </option>
@@ -638,7 +638,7 @@
                       {#if values[it.param] === null || values[it.param] === undefined}
                         <option value="">—</option>
                       {/if}
-                      {#each enumVals as o (o.value)}
+                      {#each enumVals as o, oi (o.value + '#' + oi)}
                         <option value={String(o.value)} selected={values[it.param] === o.value}>
                           {o.value} · {enumText(o)}
                         </option>

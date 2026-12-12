@@ -579,7 +579,15 @@ export function requestSearch(q: string, limit = 200): void {
  * 且界面上看不出任何错误（实测：面板显示"正在拉取参数…"但一条请求都没发出）。
  */
 export function onLinkReady(): void {
-  if (acquireCount > 0 && allRows.length === 0) requestList();
+  if (acquireCount === 0) return;
+  // 有元数据、但**一条值都没有** → 也要重拉。
+  //
+  // 场景：飞控重启（刷固件、进 bootloader 再回来）后元数据列表还在缓存里，
+  // 于是 allRows 非空、原条件不成立，PARAM_REQUEST_LIST 一次都没再发出去 ——
+  // 表现就是「行 2918（有值 0）」：列表整整齐齐，值全是空的。
+  // 值只能靠重新请求才会回来，所以判据要看「有没有值」，不是「有没有行」。
+  const hasAnyValue = allRows.some((r) => r.value !== null);
+  if (allRows.length === 0 || !hasAnyValue) requestList();
 }
 
 let lastAutopilot = -1;

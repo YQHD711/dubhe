@@ -25,6 +25,7 @@
     formatValue,
     isSearchActive,
     paramsState,
+    requestList,
     requestSearch,
     type ParamEntry
   } from '../paramsFeed';
@@ -599,6 +600,18 @@
       oninput={(e) => onKeyword((e.currentTarget as HTMLInputElement).value)}
     />
     <button class="tb" class:on={onlyWithValue} onclick={toggleOnlyValue}>只显示有值</button>
+    <!--
+      手动兜底：飞控重启后元数据还在缓存里、值却是空的，自动重拉只在
+      「链路状态变化」时触发；链路一直连着（gcsd 的 udpin 不会断）时它不会触发，
+      这时点一下这个按钮就能重新发 PARAM_REQUEST_LIST。
+    -->
+    <button
+      class="tb"
+      title="重新向飞控请求一遍参数值（飞控重启后值会清空，用这个重新拉）"
+      onclick={() => requestList()}
+    >
+      重新拉取
+    </button>
     <button
       class="tb"
       class:on={showAdvanced}
@@ -869,7 +882,7 @@
                         if (ev.key === 'Escape') editing = null;
                       }}
                     >
-                      {#each opts as v (v.value)}
+                      {#each opts as v, vi (v.value + '#' + vi)}
                         <option value={String(v.value)}>{v.value} · {enumText(v)}</option>
                       {/each}
                     </select>

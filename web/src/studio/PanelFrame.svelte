@@ -16,11 +16,33 @@
     close(id: string): void;
     changeType(id: string, type: string): void;
     changeConfig(id: string, patch: Record<string, unknown>): void;
+    /** 把这一块放大到占满工作区 / 还原（同一块再按一次就还原） */
+    expand(id: string): void;
     /** 布局被就地改过（目前只有拖分隔条）：通知外壳落盘 */
     changed(): void;
   }
 
-  let { node, editing, actions }: { node: PanelNode; editing: boolean; actions: PanelActions } = $props();
+  let {
+    node,
+    editing,
+    actions,
+    expanded = false,
+    bare = false
+  }: {
+    node: PanelNode;
+    editing: boolean;
+    actions: PanelActions;
+    /** 这块面板当前是不是被放大成整屏 */
+    expanded?: boolean;
+    /**
+     * 不画标题栏。
+     *
+     * 单格视图下面板标题（"地图"）和页签上那个高亮的"地图"是同一句话，
+     * 两条各占 28 px；在 317 px 高的真机上，这就是地图本体的 1/6。
+     * 单格时标题交给页签，这里只剩内容。
+     */
+    bare?: boolean;
+  } = $props();
 
   /** HUD 配置浮层是否展开（只在编辑模式出现） */
   let hudMenuOpen = $state(false);
@@ -49,6 +71,34 @@
   }
   const title = $derived(spec?.title ?? node.type);
 
+  /**
+   * 这一格是不是"矮"（一屏网格里常见：180 px 高，减掉标题栏只剩 150）。
+   *
+   * 矮的时候某些面板的顶部工具条会把整格吃掉 —— 最典型的是地图：
+   * 图源下拉 + 瓦片计数 + 跟随/回中 + 一行提示，加起来比格子本身还高，
+   * 结果"地图面板"里一块地图都看不见。矮格子里先把本体让出来，
+   * 工具条等放大（⤢）之后再出现。
+   */
+  let frameEl: HTMLElement | undefined = $state();
+  let short = $state(false);
+  /*
+    320：真机单格视图下面板是 246 px（317 视口 - 33 顶栏 - 26 页签 - 留白），
+    分格时是 110–180。门槛必须比"最高的单格"还高，否则最常见的形态
+    （单格看地图）反而不压缩 —— 那是这条规则第一次上线时的 bug。
+  */
+  const SHORT_H = 320;
+  $effect(() => {
+    const el = frameEl;
+    if (el === undefined) return;
+    const measure = () => {
+      short = el.clientHeight > 0 && el.clientHeight < SHORT_H;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   // 5 Hz 读一次 fps：这是低频读数字，不是把高频数据塞进响应式
   let fps = $state<number | null>(null);
   onMount(() => {
@@ -67,7 +117,8 @@
   ];
 </script>
 
-<section class="frame">
+<section class="frame" class:short bind:this={frameEl}>
+  {#if !bare}
   <header class="head">
     <span class="title">{title}</span>
     {#if spec?.placeholder}
@@ -88,6 +139,19 @@
     {/if}
 
     <span class="grow"></span>
+
+    <!--
+      放大 / 还原：一屏概览下每块只有几行高，看细节必须先把它撑满。
+      常驻（不藏在编辑模式里）—— 这是移动端最常用的操作，不是"配置"。
+    -->
+    <button
+      class="ic exp"
+      title={expanded ? '还原（回到一屏）' : '放大这块面板'}
+      aria-label={expanded ? '还原面板' : '放大面板'}
+      onclick={() => actions.expand(node.id)}
+    >
+      {expanded ? '⤡' : '⤢'}
+    </button>
 
     {#if node.type === 'map'}
       <!-- 与地图面板自己的图源下拉重复；窄屏下这句会挤掉标题，直接藏起来 -->
@@ -139,6 +203,7 @@
       />
     {/if}
   </header>
+  {/if}
 
   <div class="body">
     {#if spec === undefined}
@@ -168,10 +233,16 @@
     height: 100%;
     min-width: 0;
     min-height: 0;
-    background: #0a1017;
-    border: 1px solid #16232e;
-    border-radius: 3px;
+    background: #0a1119;
+    border: 1px solid #1a2836;
+    border-radius: 6px;
     overflow: hidden;
+    /* 一格顶边一道极淡的高光：一屏网格里 4–6 个同色方块，靠边框分不清层次 */
+    box-shadow: inset 0 1px 0 #ffffff08;
+    transition: border-color 120ms ease;
+  }
+  .frame:hover {
+    border-color: #24384a;
   }
   /* 标题栏统一按手机给尺寸：34px 高、13px 字、左右各 10px。
      原来的 22px/11px 是按桌面鼠标密度定的，手指点不到、也读不清。 */
@@ -179,18 +250,19 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    background: #0d1720;
+    gap: 6px;
+    padding: 3px 8px;
+    background: linear-gradient(#101d28, #0c1620);
     border-bottom: 1px solid #16232e;
-    font-size: 13px;
+    font-size: 12px;
     color: #8ea4b5;
     flex: 0 0 auto;
-    min-height: 34px;
+    min-height: 28px;
   }
   .title {
     font-weight: 600;
-    color: #c9d7e2;
+    color: #d6e5f1;
+    letter-spacing: 0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -243,25 +315,95 @@
     color: #ff6b6b;
     border-color: #ff6b6b;
   }
+  /*
+    面板内容自己可滚：一屏概览下每块只有几十到两百 px，内容必然放不下 ——
+    以前这里是 overflow:hidden，超出的行直接被切掉（状态总览第三行"手令率"就是这么没的）。
+    改成 auto 后，"看得全"仍靠 ⤢ 放大，但至少矮卡片里也能上下划两下看剩余行。
+    overscroll-behavior: contain 防止划到底以后把滚动传给整页（一屏模式不该整页动）。
+  */
   .body {
     flex: 1 1 auto;
     min-height: 0;
     position: relative;
+    overflow: auto;
+    overscroll-behavior: contain;
   }
   .unknown {
     padding: 12px;
     color: #ff6b6b;
     font-size: 12px;
   }
-  /* ---- 窄屏（横屏手机）----
-     标题栏 22 px + 11 px 字在 480 px 高的可用区里占掉一成，太贵；
-     压到 18 px / 10 px，同时把 fps 读数藏起来（它只在调性能时有用）。 */
+  /* 放大按钮：手机上要能一指点中，所以给足 34×26 的触点。
+     它只有一个字符，视觉上仍然很小 —— 放大的是可点区域，不是图标。 */
+  .ic.exp {
+    min-width: 34px;
+    min-height: 26px;
+    padding: 0 4px;
+    font-size: 13px;
+    line-height: 1;
+    background: #101d28;
+    border-color: #1f3140;
+    border-radius: 5px;
+  }
+  .ic.exp:hover {
+    background: #16283a;
+  }
+
+  /*
+    矮格子（分格视图里很常见：整格 234 px，减掉标题栏只剩 206）。
+    地图面板的工具栏本身是 flex-wrap 的，两行就吃掉 96 px，再加一行提示，
+    地图本体只剩几十 px —— 看着像"地图面板里没有地图"。
+    这里**不整条隐藏**（那样跟随/回中/图源都没了），而是压成一行、允许横滑，
+    提示行收掉。类名来自 MapPanel 的结构（跨组件，只能用 :global）。
+  */
+  /*
+    工具栏改成**浮在地图上**（绝对定位），不再占布局高度：
+    36 px 在 234 px 的面板上是六分之一，而工具栏本来就是"偶尔点一下"的东西。
+    浮层贴面板顶边，下面那块地图可以照常拖动 —— 想完全让开就点 ⤢ 之外的
+    空白处拖地图。半透明底保证压在地形图上也能读。
+  */
+  .frame.short :global(.mp) {
+    position: relative;
+  }
+  .frame.short :global(.mp > .bar) {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    right: 4px;
+    z-index: 3;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: #0a1119e0;
+    backdrop-filter: blur(3px);
+    scrollbar-width: none;
+  }
+  .frame.short :global(.mp > .bar)::-webkit-scrollbar {
+    display: none;
+  }
+  .frame.short :global(.mp > .bar .src),
+  .frame.short :global(.mp > .bar .fsel-btn) {
+    flex: 0 0 auto;
+    max-width: 160px;
+  }
+  .frame.short :global(.mp > .note),
+  .frame.short :global(.mp > .hover) {
+    display: none;
+  }
+
+  /* ---- 窄屏（手机）----
+     原来压到 18 px / 10 px 是"省高度"的老账：现在一屏概览下每块面板只有
+     几十到两百 px，标题栏省出来的 8 px 换不来可读性，反而让 ⤢ 按钮点不中。
+     所以窄屏只把 fps / 图源下拉藏掉，标题栏保持 26 px。 */
   @media (max-width: 1100px), (max-height: 700px) {
     .head {
-      min-height: 18px;
-      padding: 1px 5px;
-      font-size: 10px;
-      gap: 4px;
+      min-height: 26px;
+      padding: 2px 6px;
+      font-size: 11.5px;
+      gap: 5px;
     }
     .fps {
       display: none;
@@ -273,8 +415,8 @@
       max-width: 84px;
     }
     .ic {
-      font-size: 11px;
-      padding: 1px 4px;
+      font-size: 12px;
+      padding: 2px 5px;
     }
   }
 </style>

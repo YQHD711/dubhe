@@ -14,7 +14,7 @@
   import SettingsDock from './studio/SettingsDock.svelte';
   import type { PanelActions } from './studio/PanelFrame.svelte';
   import type { LayoutDoc, LayoutNode } from './studio/types';
-  import { changePanelType, removePanel, splitPanel, validateLayout } from './studio/layout';
+  import { changePanelType, removePanel, splitPanel, validateLayout, walkPanels } from './studio/layout';
   import { PRESETS, PRESET_GROUPS, dropHudWhenMapPresent, presetById, presetsInGroup } from './studio/presets';
   import { getPanel } from './studio/registry';
   import {
@@ -74,17 +74,54 @@
   type Source = 'url' | 'storage' | 'preset';
 
   /**
-   * 这台设备该用哪套预设。
+   * 没有任何存档时用哪套预设。
    *
-   * 手机竖屏的 CSS 宽度约 412 px，三栏布局每栏只剩 137 px（标题栏都会截断），
-   * 所以**首次打开**直接给移动预设；横屏手机（约 892 px）足够看三栏，仍走「飞行」。
-   * 只在没有存档/分享链接时生效——用户自己排过的布局永远优先。
+   * 以前按屏幕分叉（手机给 'mobile'、桌面给 'flight'），但那套 'mobile' 预设
+   * 在统一成一屏单列之后已经删除，分叉只剩一个**指向不存在 id** 的分支 ——
+   * presetById('mobile') 返回 undefined，兜底回 flight，等于白写。
+   * 现在所有预设都是「一屏单列 + 按份额分高」，两种屏看到的是同一份东西，不再分叉。
    */
   function defaultPresetId(): string {
-    // 手机（含横屏）与小平板：宽度不足 1100 或高度不足 700，三栏里每栏只剩 300 px，
-    // 标题栏都要截断，直接给移动预设。
-    if (window.innerWidth < 1100 || window.innerHeight < 700) return 'mobile';
     return 'flight';
+  }
+
+  /**
+   * 观看方式：**一屏概览**（true）还是**滚动阅读**（false）。
+   *
+   * 默认一屏：预设的份额就是按"整屏看全"算的，切过去不该还要先滚两屏找面板。
+   * 滚动阅读留给"我要在参数表里连续翻 30 行"这种场面，在顶栏「⋯」里切。
+   */
+  const FIT_KEY = 'rgcs.view.fit';
+  function loadFitMode(): boolean {
+    try {
+      return window.localStorage.getItem(FIT_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  }
+  function saveFitMode(): void {
+    try {
+      window.localStorage.setItem(FIT_KEY, fitMode ? '1' : '0');
+    } catch {
+      /* 隐私模式：不落盘，本次会话照常 */
+    }
+  }
+
+  /** 单格 / 分格。默认单格 —— 分格在 375 px 高的屏上每块都不可用（见 singleView 的注释） */
+  const SINGLE_KEY = 'rgcs.view.single';
+  function loadSingleView(): boolean {
+    try {
+      return window.localStorage.getItem(SINGLE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  }
+  function saveSingleView(): void {
+    try {
+      window.localStorage.setItem(SINGLE_KEY, singleView ? '1' : '0');
+    } catch {
+      /* 同上 */
+    }
   }
 
   /**
@@ -99,12 +136,44 @@
     return root === doc.root ? doc : { ...doc, root };
   }
 
+  /**
+   * 布局"代数"。改布局形态（三列手排 → 一屏网格 → 单格页签）时要加一。
+   *
+   * 为什么需要：localStorage 里的旧布局会**一直赢过新预设**，于是每次改完 UI，
+   * 老用户看到的仍然是上次存下的三列结构 —— 界面上看着像"改了没用"。
+   * 代数对不上就把存储丢掉、用新预设重建一次。自定义布局会因此丢一次，
+   * 但旧结构在新手机上本来就摆不下。
+   */
+  const LAYOUT_GEN = '2';
+  function layoutGenCurrent(): boolean {
+    try {
+      if (window.localStorage.getItem('rgcs.layoutGen') === LAYOUT_GEN) return true;
+      window.localStorage.setItem('rgcs.layoutGen', LAYOUT_GEN);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
   /** 优先级：分享链接 > 本地存储 > 预设（见 studio/storage.ts 头注释） */
   function initialLayout(): { doc: LayoutDoc; source: Source; presetId: string | null } {
     const fromUrl = loadFromUrl(location.search);
     // 分享链接里的旧面板类型也要接住（链接可能是几天前生成的）
     if (fromUrl !== null) return { doc: dedupeHud(migrateLayout(fromUrl).doc), source: 'url', presetId: null };
-    const stored = loadFromStorage();
+    // 代数对不上：丢掉旧布局，下面走预设那条路
+    const genOk = layoutGenCurrent();
+    const stored = genOk ? loadFromStorage() : null;
+    if (!genOk) {
+      clearStorage();
+      // 视图偏好也跟着重置：旧代数下用户可能把"分格"存下来了，
+      // 而那正是新界面里最挤的形态
+      try {
+        window.localStorage.removeItem('rgcs.view.single');
+        window.localStorage.removeItem('rgcs.view.fit');
+      } catch {
+        /* 隐私模式 */
+      }
+    }
     if (stored !== null) {
       const m = migrateLayout(stored);
       const doc = dedupeHud(m.doc);
@@ -127,6 +196,61 @@
   let layoutSource = $state<Source>(initial.source);
   /** 当前这份布局是从哪套预设改出来的（null = 分享链接导入的自定义布局） */
   let currentPresetId = $state<string | null>(initial.presetId);
+  /** 一屏概览 / 滚动阅读（只在「分格」视图下有意义） */
+  let fitMode = $state(loadFitMode());
+  /**
+   * 视图：**单格**（默认）还是**分格**。
+   *
+   * 为什么默认单格：真机是 834×375 的横屏 —— 分 4 格时每格只有 409×159，
+   * 减掉标题栏剩 131 px，任何面板都得滚着看，"一屏看全"变成"一屏全看不清"。
+   * 单格下一块面板拿到 834×330（一样零滚动），切换靠下面那条页签。
+   * 想同时看几块就在「⋯ → 分格」里切回去。
+   */
+  let singleView = $state(loadSingleView());
+  /** 单格视图里当前是哪一块（null = 还没选，取布局里的第一块） */
+  let activeId = $state<string | null>(null);
+
+  /** 布局里的全部面板，按布局顺序（= 预设里"主 → 次"的顺序） */
+  const panelList = $derived.by(() => {
+    const out: { id: string; type: string; title: string }[] = [];
+    walkPanels(layout.root, (p) => out.push({ id: p.id, type: p.type, title: getPanel(p.type)?.title ?? p.type }));
+    return out;
+  });
+
+  /**
+   * 传给 Layout 的放大目标 —— **必须同时满足"在单格视图"和"在布局里真实存在"**。
+   *
+   * 切预设 / 关掉这块之后 activeId 会指向不存在的节点，
+   * 那时 Layout 会把所有格都 display:none，用户看到的就是白屏。
+   * 布局里一块都没有时退回 null（分格视图照常显示）。
+   */
+  const activePanelId = $derived(
+    singleView && panelList.length > 0
+      ? (activeId !== null && panelList.some((p) => p.id === activeId) ? activeId : panelList[0]!.id)
+      : null
+  );
+  /** 顶栏「⋯」浮层 */
+  let moreOpen = $state(false);
+  /**
+   * 顶栏收起。真机上顶栏 33 px ≈ 一张牌子的高度；飞行时它是"看一眼状态"的东西，
+   * 收起后靠页签条左端那个 ▾ 唤回。持久化：收起一次就别每次开机都弹回来。
+   */
+  let barHidden = $state(loadBarHidden());
+  function loadBarHidden(): boolean {
+    try {
+      return window.localStorage.getItem('rgcs.view.barhidden') === '1';
+    } catch {
+      return false;
+    }
+  }
+  function setBarHidden(v: boolean): void {
+    barHidden = v;
+    try {
+      window.localStorage.setItem('rgcs.view.barhidden', v ? '1' : '0');
+    } catch {
+      /* 隐私模式 */
+    }
+  }
   let hint = $state('');
 
   let ui = $state({
@@ -431,6 +555,17 @@
       node.config = { ...node.config, ...patch };
       persist();
     },
+    expand(id) {
+      // 单格视图里按 ⤢ = "给我看全部"；分格视图里按 ⤢ = "把这一块撑满"
+      if (singleView && activePanelId === id) {
+        singleView = false;
+        saveSingleView();
+        return;
+      }
+      singleView = true;
+      saveSingleView();
+      activeId = id;
+    },
     changed() {
       persist();
     }
@@ -442,6 +577,8 @@
     // 这套预设改过就用改过的，没改过才用默认布局
     layout = loadPresetLayout(id) ?? preset.build();
     currentPresetId = id;
+    // 换页回到第一块：上一页的面板 id 在新布局里不存在
+    activeId = null;
     saveCurrentPresetId(id);
     persist();
   }
@@ -467,6 +604,7 @@
           return;
         }
         layout = ok;
+        activeId = null;
         // 导入的是「别人的布局」，不挂到任何预设上，否则会把当前预设的存档覆盖掉
         currentPresetId = null;
         saveCurrentPresetId(null);
@@ -504,6 +642,7 @@
     clearStorage();
     const preset = presetById(id) ?? presetById('flight')!;
     layout = preset.build();
+    activeId = null;
     currentPresetId = preset.id;
     saveCurrentPresetId(preset.id);
     layoutSource = 'preset';
@@ -749,7 +888,7 @@
 </script>
 
 <main class="app">
-  <header class="bar">
+  <header class="bar" class:collapsed={barHidden}>
     <span class="brand">rgcs</span>
     <!-- 中文 / 英文原文切换：英文是"对照官方文档"用的，不是给外国人用的界面翻译 -->
     <button
@@ -989,8 +1128,14 @@
 
     <label class="kv">
       <b>布局</b>
+      <!--
+        自绘下拉（studio/Picker.svelte）：原生 <select> 在 Android WebView 里
+        弹的是系统列表，字体比界面大一圈、配色也不跟页面走。
+        17 套预设仍然按"我现在要干什么"分组（组名就是 optgroup 的位置）。
+      -->
       <select
         class="sel"
+        title="切换预设页面（每套对应一个使用场景）"
         value={PRESETS.find((p) => p.name === layout.name)?.id ?? ''}
         onchange={(e) => applyPreset((e.currentTarget as HTMLSelectElement).value)}
       >
@@ -998,10 +1143,7 @@
           <!-- 自定义布局：不给这一项的话，下拉会显示第一个预设，看起来像"切回飞行了" -->
           <option value="">自定义：{layout.name}</option>
         {/if}
-        <!--
-          17 套预设平铺在一个下拉里没人找得到，按"我现在要干什么"分组（optgroup）；
-          title 给出这一页是给什么场面的，省得来回切着试。
-        -->
+        <!-- 17 套预设平铺在一个下拉里没人找得到，按"我现在要干什么"分组 -->
         {#each PRESET_GROUPS as g (g)}
           {@const items = presetsInGroup(g)}
           {#if items.length > 0}
@@ -1020,11 +1162,22 @@
     >
       {layout.name}{layoutSource === 'url' ? ' ⧉' : ''}
     </span>
-    <button class="btn" class:on={editing} onclick={() => (editing = !editing)}>
+    <button
+      class="btn editbtn"
+      class:on={editing}
+      onclick={() => {
+        editing = !editing;
+        // 编辑要能看到整棵树（拆分 / 关闭别的格子），所以进编辑先退出单格
+        if (editing && singleView) {
+          singleView = false;
+          saveSingleView();
+        }
+      }}
+    >
       {editing ? '完成编辑' : '编辑布局'}
     </button>
-    <button class="btn" onclick={exportLayout}>导出</button>
-    <label class="btn">
+    <button class="btn wide-only" onclick={exportLayout}>导出</button>
+    <label class="btn wide-only">
       导入
       <input
         type="file"
@@ -1037,16 +1190,186 @@
         }}
       />
     </label>
-    <button class="btn" onclick={copyShareLink}>分享</button>
-    <button class="btn" onclick={resetLayout}>重置</button>
+    <button class="btn wide-only" onclick={copyShareLink}>分享</button>
+    <button class="btn wide-only" onclick={resetLayout}>重置</button>
+
+    <!--
+      「⋯」：手机上顶栏只有一行，次要项必须收起来，否则 flex-wrap 会折成三行，
+      把一屏概览的可用高度吃掉 80 px —— 正好是两块面板。
+    -->
+    <!--
+      顶栏开关：▴ 收起 / 页签条上的 ▾ 展开。
+      做成**顶栏上就有的按钮**而不是只藏在「⋯」里 —— 它是飞行中会反复切的开关，
+      藏进菜单等于每次要点两下再等一个浮层。
+    -->
+    <button
+      class="btn collapse"
+      title="收起顶栏（把这一行让给面板）"
+      aria-label="收起顶栏"
+      onclick={() => setBarHidden(true)}
+    >
+      ▴
+    </button>
+    <button class="btn more" class:on={moreOpen} title="更多设置" onclick={() => (moreOpen = !moreOpen)}>
+      {moreOpen ? '×' : '⋯'}
+    </button>
+
+    {#if moreOpen}
+      <div class="morepop">
+        <div class="lpsep">顶栏</div>
+        <button
+          class="mini wide"
+          class:on={barHidden}
+          onclick={() => {
+            setBarHidden(!barHidden);
+            moreOpen = false;
+          }}
+        >
+          {barHidden ? '展开顶栏' : '收起顶栏（多出 33 px 给面板）'}
+        </button>
+
+        <div class="lpsep">视图</div>
+        <button
+          class="mini wide"
+          class:on={singleView}
+          onclick={() => {
+            singleView = true;
+            saveSingleView();
+          }}
+        >
+          单格分页（一屏一块，靠页签切换）
+        </button>
+        <button
+          class="mini wide"
+          class:on={!singleView}
+          onclick={() => {
+            singleView = false;
+            saveSingleView();
+          }}
+        >
+          分格（一屏看全部）
+        </button>
+        {#if !singleView}
+          <button
+            class="mini wide"
+            class:on={!fitMode}
+            onclick={() => {
+              fitMode = !fitMode;
+              saveFitMode();
+            }}
+          >
+            {fitMode ? '分格：铺满一屏 · 改为可滚动' : '分格：可滚动 · 改为铺满一屏'}
+          </button>
+        {/if}
+        <div class="fnote">
+          单格分页：一块面板占满工作区，页签切换，零滚动 —— 375 px 高的屏上这是唯一能把面板用起来的形态。
+          分格：所有面板铺满一屏，适合一眼扫全景；分格下每块只有 ~180 px 高，要点 ⤢ 放大才能操作。
+        </div>
+
+        <div class="lpsep">布局</div>
+        <button
+          class="mini wide"
+          class:on={editing}
+          onclick={() => {
+            editing = !editing;
+            moreOpen = false;
+          }}
+        >
+          {editing ? '完成编辑（收起拆分/换类型按钮）' : '编辑布局（拆分 / 换类型 / 关闭）'}
+        </button>
+        <div class="mrow">
+          <button class="mini" onclick={() => { exportLayout(); moreOpen = false; }}>导出</button>
+          <button class="mini" onclick={() => { copyShareLink(); moreOpen = false; }}>分享链接</button>
+          <button class="mini" onclick={() => { resetLayout(); moreOpen = false; }}>重置这一页</button>
+          <label class="mini filebtn">
+            导入
+            <input
+              type="file"
+              accept="application/json,.json"
+              style="display:none"
+              onchange={(e) => {
+                const f = (e.currentTarget as HTMLInputElement).files?.[0];
+                if (f) importLayout(f);
+                (e.currentTarget as HTMLInputElement).value = '';
+              }}
+            />
+          </label>
+        </div>
+        <div class="fnote">导出/导入的是整棵面板树；分享链接把它编码进 ?layout=。</div>
+
+        <div class="lpsep">运行指标</div>
+        <div class="mrows">
+          <span><b>帧率</b> {ui.rxFps} fps</span>
+          <span><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
+          <span class:danger={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
+          <span><b>字段</b> {ui.seen}</span>
+          <span><b>任务</b> 本地 {ui.missionLocal} / 飞控 {ui.missionRemote}{ui.missionTouched ? ' · 未上传' : ''}</span>
+          <span><b>数据源</b> {ui.datasource === 'replay' ? 'replay' : ui.endpoint || PHASE_LABEL[ls.phase]}</span>
+        </div>
+      </div>
+    {/if}
   </header>
 
   {#if hint !== ''}
     <div class="hint">{hint}</div>
   {/if}
 
-  <div class="workspace">
-    <Layout node={layout.root} {editing} {actions} />
+  <!--
+    面板页签：单格视图下切换"这一屏看哪一块"。
+    做成页签而不是下拉：地勤/飞手是边看边换，一次点击 vs 两次点击 + 一个展开动画。
+  -->
+  {#if barHidden || (singleView && panelList.length > 1)}
+    <nav class="ptabs" aria-label="面板切换">
+      {#if barHidden}
+        <!-- 顶栏收起时，唤回的入口就是这条页签条的第一个格子（26 px 内解决） -->
+        <button
+          class="ptab restore"
+          title="展开顶栏（连接 / 布局 / 更多）"
+          aria-label="展开顶栏"
+          onclick={() => setBarHidden(false)}
+        >
+          ▼
+        </button>
+      {/if}
+      {#if singleView && panelList.length > 1}
+        {#each panelList as p (p.id)}
+          <button
+            class="ptab"
+            class:on={p.id === activePanelId}
+            title={p.title}
+            onclick={() => (activeId = p.id)}
+          >
+            {p.title.replace(/（.*?）|\s*\/.*$/, '').trim() || p.title}
+          </button>
+        {/each}
+        <span class="grow"></span>
+        <span class="pcount">{panelList.findIndex((p) => p.id === activePanelId) + 1}/{panelList.length}</span>
+        <!-- 面板标题栏在单格视图里被省掉了，「看全部」这个动作落到页签条右端 -->
+        <button
+          class="ptab all"
+          title="分格：一屏看全部面板"
+          onclick={() => {
+            singleView = false;
+            saveSingleView();
+          }}
+        >
+          ⊞
+        </button>
+      {:else}
+        <span class="grow"></span>
+        <button class="ptab all" title="单格分页" onclick={() => { singleView = true; saveSingleView(); }}>▣</button>
+      {/if}
+    </nav>
+  {/if}
+
+  <div class="workspace" class:fit={singleView || fitMode}>
+    <Layout
+      node={layout.root}
+      {editing}
+      {actions}
+      fit={singleView || fitMode}
+      expandedId={activePanelId}
+    />
   </div>
 
   <!-- 时间轴只在确认是回放源时出现；live 模式下隐藏（proto/replay.md 头）。 -->
@@ -1100,12 +1423,13 @@
     background: #1d2c3a;
   }
 
+  /* 同上：顶栏会 overflow-x 横滑，absolute 浮层会被裁掉，一律 fixed */
   .linkpop {
-    position: absolute;
+    position: fixed;
     top: 38px;
     left: 50%;
     transform: translateX(-50%);
-    z-index: 50;
+    z-index: 300;
     width: 340px;
     padding: 8px;
     background: #0e1620;
@@ -1311,7 +1635,15 @@
     color: #f0b429;
   }
 
+  .bar.collapsed {
+    display: none;
+  }
+  .ptab.restore {
+    color: #9db2c4;
+    background: #101d28;
+  }
   .bar {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     gap: 6px 12px;
@@ -1363,33 +1695,32 @@
   .kv.name {
     color: #35d07f;
   }
-  .sel {
-    font: inherit;
-    font-size: 11px;
-    color: #c9d7e2;
-    background: #0d1922;
-    border: 1px solid #1b2a36;
-    border-radius: 3px;
-    padding: 1px 4px;
-  }
+
   .pill {
-    padding: 1px 8px;
+    padding: 2px 10px;
     border-radius: 999px;
     border: 1px solid #23404f;
-    font-size: 11px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    letter-spacing: 0.01em;
   }
   /* 胶囊只有 data-tone 一种着色来源（见下方 [data-tone] 组），
      这里不再按 data-state 分支：两套配色迟早会不一致。 */
 
   .btn {
     font: inherit;
-    font-size: 11px;
-    color: #8ea4b5;
+    font-size: 12px;
+    color: #9db2c4;
     background: #0d1922;
-    border: 1px solid #1b2a36;
-    border-radius: 3px;
-    padding: 2px 8px;
+    border: 1px solid #1e2e3d;
+    border-radius: 5px;
+    padding: 3px 9px;
     cursor: pointer;
+    white-space: nowrap;
+    transition:
+      color 120ms ease,
+      border-color 120ms ease,
+      background 120ms ease;
   }
   .btn:hover {
     color: #35d07f;
@@ -1401,6 +1732,65 @@
     border-color: #35d07f;
   }
 
+  /* ---- 顶栏「⋯」与浮层 ---- */
+  .btn.more,
+  .btn.collapse {
+    min-width: 34px;
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 13px;
+    line-height: 1;
+  }
+  /*
+    **fixed 而不是 absolute**：横屏媒体查询给 .bar 加了 overflow-x: auto（一行放不下时横滑），
+    而 overflow 非 visible 的容器会把 absolute 子元素裁掉 —— 表现就是"点 ⋯ 什么都不出来"。
+    fixed 定位不受容器裁剪，位置按视口算（顶栏 33 px，所以 top: 38）。
+  */
+  .morepop {
+    position: fixed;
+    /* 上沿贴顶栏、下沿贴屏幕底：这一屏只有 375 px 高，
+       限定 72dvh 会让内容滚到看不见开头，用户以为"点了没东西" */
+    top: 38px;
+    bottom: 8px;
+    right: 8px;
+    z-index: 300;
+    width: min(380px, calc(100vw - 16px));
+    overflow-y: auto;
+    padding: 8px;
+    background: #0e1620;
+    border: 1px solid #24303d;
+    border-radius: 5px;
+    box-shadow: 0 8px 24px #0008;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mrows {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px 8px;
+    font-size: 11px;
+    color: #8ea4b5;
+  }
+  .mrows b {
+    color: #5d7486;
+    font-weight: 600;
+    margin-right: 4px;
+  }
+  .mrows .danger {
+    color: #ffb020;
+  }
+  .filebtn {
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+  }
+
   .hint {
     padding: 3px 10px;
     background: #16260f;
@@ -1408,6 +1798,61 @@
     font-size: 11px;
     border-bottom: 1px solid #1d3a1d;
     flex: 0 0 auto;
+  }
+
+  /* ---- 面板页签（单格视图）----
+     30 px 高、横向可滑。它替代的是"滚动找面板"：834 px 宽能放下 4–5 个页签，
+     再多就横滑，不会折行吃掉面板高度。 */
+  .ptabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    height: 26px;
+    flex: 0 0 auto;
+    background: #0a1219;
+    border-bottom: 1px solid #16232e;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .ptabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ptab {
+    flex: 0 0 auto;
+    font: inherit;
+    font-size: 11.5px;
+    color: #8ea4b5;
+    background: #0d1922;
+    border: 1px solid #1e2e3d;
+    border-radius: 5px;
+    padding: 1px 8px;
+    min-height: 22px;
+    line-height: 1.5;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ptab.all {
+    padding: 1px 7px;
+    color: #7f97a9;
+  }
+  .ptab:hover {
+    color: #c9d7e2;
+    border-color: #2b3d4f;
+  }
+  .ptab.on {
+    color: #05130b;
+    background: #35d07f;
+    border-color: #35d07f;
+    font-weight: 600;
+  }
+  .pcount {
+    flex: 0 0 auto;
+    padding-right: 4px;
+    font-size: 11px;
+    color: #5d7486;
+    font-variant-numeric: tabular-nums;
   }
 
   .workspace {
@@ -1421,6 +1866,14 @@
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
+  }
+  /*
+    一屏概览：四边留白压到 4/6 px。8 px 在 400 px 宽的屏上是可观的宽度损失，
+    而且一屏模式没有滚动、不需要"手指从边缘划进来"的余量。
+  */
+  .workspace.fit {
+    padding: 6px;
+    overflow: hidden;
   }
 
   /* ---- 统一密度：只有一种形态（手机）----
@@ -1443,5 +1896,68 @@
   .workspace :global(td) {
     font-size: 12px !important;
     padding: 3px 6px !important;
+  }
+
+  /* ---- 手机顶栏：强制一行 ----
+     横屏（高度 ≤ 520）与竖屏（宽度 ≤ 760）都命中。
+     竖屏折行是"宽度不够"，横屏折行是"一行放不下" —— 两种都忍不了：
+     400 px 高的屏上折成两行就是 40 px，等于一整条面板。
+     横屏宽度富余，所以导出/导入/分享/重置/编辑原样留着；真正放不下的
+     长文本（帧率、数据源、任务）一律收进「⋯」，那里有一份完整读数。 */
+  @media (max-height: 520px), (max-width: 760px) {
+    .bar {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overflow-y: hidden;
+      gap: 4px 8px;
+      padding: calc(2px + env(safe-area-inset-top)) 8px 2px;
+      scrollbar-width: none;
+    }
+    .bar::-webkit-scrollbar {
+      display: none;
+    }
+    /* 这些都是"第二眼信息"，全部在「⋯」里有一份 */
+    .tele,
+    .mission,
+    .src,
+    .name,
+    .wide-only,
+    .kv.dim {
+      display: none;
+    }
+    .bar :global(.btn),
+    .bar :global(.mini) {
+      flex: 0 0 auto;
+      min-height: 28px;
+      padding: 2px 8px;
+    }
+    .pill,
+    .sel {
+      flex: 0 0 auto;
+    }
+    /*
+      「⋯」钉在右边：顶栏横滑时它必须一直能点到 ——
+      它装的是"其余全部操作"，滑出去等于手机上没有入口。
+    */
+    .btn.more {
+      position: sticky;
+      right: 0;
+      background: #0a1219;
+      border-color: #24303d;
+      z-index: 2;
+    }
+  }
+
+  /* 竖屏再兜一层：宽度本来就紧，按钮也收进「⋯」 */
+  @media (max-width: 760px) {
+    .wide-only,
+    .editbtn,
+    .lang {
+      display: none;
+    }
+    /* 「布局」两个字让位给下拉：下拉里本来就显示当前预设名 */
+    .bar :global(.kv > b) {
+      display: none;
+    }
   }
 </style>

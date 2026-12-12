@@ -230,6 +230,51 @@ export async function startDownload(u: string): Promise<string> {
   return '';
 }
 
+
+export interface IdentifyInfo {
+  board_id: number;
+  board_rev: number;
+  bl_rev: number;
+  flash_size: number;
+}
+
+export interface IdentifyResult {
+  ok: boolean;
+  port: string;
+  info: IdentifyInfo | null;
+  error: string;
+}
+
+/**
+ * **只读**识别 bootloader：问它是谁，不写 flash。
+ *
+ * 存在的意义：Android 上没有 /dev/tty 可试，刷写通道（USB → 127.0.0.1:14551）
+ * 到底通不通，只能靠这条"只读握手"来判定。通了再谈写。
+ */
+export async function identifyBoard(
+  port: string,
+  baud = 115200,
+  enterBootloader = true
+): Promise<IdentifyResult> {
+  const r = await postJson('/firmware/identify', { port, baud, enter_bootloader: enterBootloader });
+  const info = r.info;
+  const parsed =
+    info !== null && typeof info === "object"
+      ? ({
+          board_id: Number((info as Record<string, unknown>).board_id ?? 0),
+          board_rev: Number((info as Record<string, unknown>).board_rev ?? 0),
+          bl_rev: Number((info as Record<string, unknown>).bl_rev ?? 0),
+          flash_size: Number((info as Record<string, unknown>).flash_size ?? 0)
+        } as IdentifyInfo)
+      : null;
+  return {
+    ok: r.ok === true,
+    port: typeof r.port === "string" ? r.port : port,
+    info: parsed,
+    error: typeof r.error === "string" ? r.error : ""
+  };
+}
+
 export interface FlashOptions {
   port: string;
   baud: number;

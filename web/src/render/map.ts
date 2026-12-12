@@ -1004,7 +1004,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
      * 若 cv 与 css×dpr 不符，那是 resize 没被触发；若 sc 与后面几个数推不出来，
      * 那是 recomputeScale 与 tileZoom 用了不同的 dpr。
      */
-    {
+    // **只在 ?mapdiag=1 时画**：这行是"瓦片铺了一半"时的排查工具，
+    // 常驻在右下角会和 AI / 设置两个浮钮压在一起，两块字互相糊住。
+    if (typeof location !== 'undefined' && location.search.includes('mapdiag')) {
       const dTz = tileZoom();
       const dSc = Math.pow(2, zoom + extraZ - dTz) / worldPerCss;
       ctx.textAlign = 'right';

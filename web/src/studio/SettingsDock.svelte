@@ -248,6 +248,23 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     background: #16405e;
     color: #dff1ff;
   }
+  /* 横屏手机：与 AiDock 一样缩到 38 px，两个钮并排贴右下（理由见 AiDock） */
+  @media (max-height: 520px) {
+    .fab {
+      width: 38px;
+      height: 38px;
+      right: 56px;
+      bottom: 10px;
+      border-radius: 19px;
+      font-size: 15px;
+      opacity: 0.9;
+    }
+    .drawer {
+      right: 10px;
+      bottom: 54px;
+      max-height: min(84vh, 720px);
+    }
+  }
   .drawer {
     position: fixed;
     right: 18px;
