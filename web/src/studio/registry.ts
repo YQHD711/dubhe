@@ -461,7 +461,9 @@ export const PANELS: readonly PanelSpec[] = [
   },
   {
     type: 'def-ekf',
-    title: 'EKF3 状态估计',
+    // 面板栏里给中性名字：AP 叫 EKF3、PX4 叫 EKF2，面板头会按当前固件细分
+    // （见 PanelEditor 的 px4Title），这里写死哪一个都会在另一边误导。
+    title: 'EKF 状态估计',
     defaultConfig: { def: 'ekf' },
     component: PanelEditor,
     highFrequency: false,

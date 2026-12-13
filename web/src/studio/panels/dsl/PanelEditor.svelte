@@ -669,7 +669,7 @@
       {#if lockedDef}
         <!-- def-xxx 类型的定义由面板类型决定，这里只显示名字不给改；
              要换定义请用面板头部的「换面板类型」下拉。 -->
-        <span class="deflock">{def.title}</span>
+        <span class="deflock">{px4 ? (def.px4Title ?? def.title) : def.title}</span>
       {:else}
         <select class="defsel" onchange={(e) => pickDef((e.currentTarget as HTMLSelectElement).value)}>
           {#each SELECTABLE_DEFS as d (d.id)}
@@ -677,7 +677,10 @@
           {/each}
         </select>
       {/if}
-      <span class="tag">{def.vehicle ?? '通用'}</span>
+      <!-- 适用范围标签：按当前固件说，别把 ArduPilot 的名字挂在 PX4 上 -->
+      <span class="tag" title={def.vehicle}>
+        {def.px4Groups !== undefined ? (px4 ? 'PX4' : 'ArduPilot') : '仅 ArduPilot'}
+      </span>
       <span class="grow"></span>
       <span class="dim">参数由飞控提供，改动即时写入</span>
     </div>

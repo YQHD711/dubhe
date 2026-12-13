@@ -139,6 +139,14 @@ export interface PanelDef {
   /** 稳定 id；永不用显示名做逻辑（PITFALLS C3） */
   id: string;
   title: string;
+  /**
+   * PX4 下的标题（可选）。
+   *
+   * 有些面板在两边的**名字本来就不一样**：EKF 在 ArduPilot 叫 EKF3、在 PX4 叫 EKF2，
+   * 同一个面板标题写死成「EKF3 状态估计」，PX4 用户看到的就是错的。
+   * 没写这个字段就沿用 title（大多数面板两边同名）。
+   */
+  px4Title?: string;
   /** 适用机型；不匹配时面板置灰而不是隐藏（§2） */
   vehicle?: string;
   /** §6：每个面板都必须有危险提示 */
