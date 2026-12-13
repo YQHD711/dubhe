@@ -8,6 +8,20 @@
 # 注意：sidecar 的**文件名必须带 target triple 后缀**，否则 Tauri 找不到；
 # 而 tauri.conf.json 里写的是不带后缀的逻辑名。这是最容易错的一步。
 
+#
+# ---- MSI（-Targets msi）的 WiX 依赖 ----
+#
+# Tauri 2 打 MSI 需要 WiX 3.14，它从 %LOCALAPPDATA%\tauri\WixTools-3.14.1 找
+# candle.exe / light.exe；目录不在或文件不全就联网下 wix314-binaries.zip（41 MB），
+# 国内经常卡在这一步、看起来像"打包卡死"（其实只是下载慢）。
+#
+# 离线准备（一次即可）：
+#   1. 下载 https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
+#   2. 完整解压到 %LOCALAPPDATA%\tauri\WixTools-3.14.1\（注意目录名带版本号，
+#      不是 Tauri 1 时代的 WixTools314 —— 名字不对它会认为"没装"，重新下载）
+#   3. npx @tauri-apps/cli@^2 build --bundles msi
+#
+# 只想发安装包（不折腾 WiX）就用默认的 nsis：功能一样，支持 /S /D= 静默安装。
 param(
   [switch]$SkipBackend,
   [string]$Targets = 'nsis'
