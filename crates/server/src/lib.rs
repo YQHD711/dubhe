@@ -44,7 +44,11 @@ pub mod settings;
 use crate::params_ws::ParamClientMsg;
 use params::ParamsHandle;
 
-pub const SERVER_ID: &str = "gcsd/0.1.0";
+/// 握手/状态栏里报的服务端标识。
+///
+/// **版本必须从 Cargo 取**：写死成 gcsd/0.1.0 之后，0.2.0 的安装包启动了
+/// 还在报 0.1.0（用户在界面右上角看到的就是它），而没有任何测试会去比对这个字符串。
+pub const SERVER_ID: &str = concat!("gcsd/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
