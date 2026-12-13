@@ -1,16 +1,11 @@
 # RGCS（RGCS）地面站
 
-> **RGCS** 是北斗七星的第一颗星，中文名 **RGCS**。英文名用于包名 / 仓库 / 分发（`RGCS`、
-> `RGCS.exe`、`RGCS_<版本>_x64-setup.exe`），**中文界面一律显示"RGCS"**（顶栏、窗口标题），
-> 不做中英混排。古人夜里靠它找北极星，也就是靠它定方向；
-> "枢"本身是枢纽、中枢——一个地面站做的正是这件事：给飞行器定方向、当指挥中枢。
-> 短、好念、搜索引擎上不撞车（不像 Tower / Waypoint / Hangar 那样满地都是）。
->
-> 原名 `rgcs`。对外产品名统一为 **RGCS**；仓库里的内部标识（crate 名、二进制 `gcsd`、
-> 数据目录 `com.rgcs.gcs`、localStorage 前缀 `rgcs.*`）**故意保留**——
-> 改了它们会让老用户的参数缓存、瓦片缓存和布局全部失效。见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#改名与兼容)。
-
 跨平台、前后端分离的 ArduPilot 地面站。**能力对标 Mission Planner 的日常高频部分**，不追求对标它的全部代码。
+
+> 名字：**RGCS** 是北斗七星的第一颗星，中文名"RGCS"——古人靠它找北极星定方向，"枢"即中枢，
+> 正是地面站做的事。英文名用于包名 / 仓库 / 分发文件，**中文界面一律显示"RGCS"**（顶栏、窗口标题）。
+> 内部标识（crate 名、二进制 `gcsd`、数据目录 `com.rgcs.gcs`、`localStorage` 前缀 `rgcs.*`）
+> 沿用旧名，改了会让老用户的参数缓存、瓦片缓存与布局失效（见 [DEVELOPMENT.md §10](docs/DEVELOPMENT.md#10-改名与兼容)）。
 
 二进制名 `gcsd`。目标平台：**Windows x64 / Linux x64 / Linux aarch64（Jetson Orin）**，不做 macOS（[D-003](docs/DECISIONS.md)）。
 
@@ -33,13 +28,14 @@
 
 > 完整的当下状态与验证证据见 [docs/SUMMARY.md](docs/SUMMARY.md)。
 
-三种交付形态，**共用同一份后端与同一份 UI**：
+四端共用同一份后端与同一份 UI（[Releases](https://github.com/YQHD711/rgcs/releases) 上都有现成产物）：
 
-| 形态 | 用法 |
+| 端 | 产物 / 用法 |
 |---|---|
-| 网页（开发） | `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
-| 网页（部署） | `gcsd --source tcp:127.0.0.1:5760 --web web/dist` |
-| **原生 App** | `powershell -File scripts/build-desktop.ps1` → `RGCS_<版本>_x64-setup.exe`（约 8.7 MB，含后端） |
+| **网页** | `rgcs-web-<版本>.zip`（解压后任意静态服务器托管）；开发用 `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
+| **Windows** | `RGCS_<版本>_x64-setup.exe`（NSIS，8.7 MB，支持 `/S /D=<目录>`）或 `.msi`（12 MB） |
+| **Android** | `rgcs-<版本>-android-universal.apk`（minSdk 24；自带 gcsd，USB-OTG / 网络都能连飞控） |
+| **Linux** | `cargo build -p gcsd --release`（x64 / aarch64，含 Jetson Orin） |
 
 ## 快速开始
 
