@@ -126,6 +126,7 @@ node scripts/soak.mjs 60 3
 * [docs/PANEL_DSL.md](docs/PANEL_DSL.md) —— 声明式面板的 7 种字段类型
 * [docs/PROVIDERS.md](docs/PROVIDERS.md) —— 地图 provider 坐标系实测表
 * [docs/REVIEW.md](docs/REVIEW.md) / [PLAN](docs/PLAN.md) / [TASKS](docs/TASKS.md) —— 原始规划与审阅
+* [CONTRIBUTING.md](CONTRIBUTING.md) / [SECURITY.md](SECURITY.md) —— 怎么贡献（DCO 签名）/ 怎么报漏洞（别开公开 issue）
 
 ## 固件刷写（曾经的硬边界，现在做了）
 
