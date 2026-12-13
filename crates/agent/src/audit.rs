@@ -25,7 +25,13 @@ impl Audit {
 
     /// 只记账，不参与决策。**写失败不能让工具调用失败** ——
     /// 审计是旁路，它坏掉时应该继续干活并留下 warn。
-    pub fn record(&self, tool: &str, args: &serde_json::Value, out: &ToolResult, d: std::time::Duration) {
+    pub fn record(
+        &self,
+        tool: &str,
+        args: &serde_json::Value,
+        out: &ToolResult,
+        d: std::time::Duration,
+    ) {
         let line = json!({
             "ts": std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -154,7 +154,10 @@ pub fn ask(ctx: &Ctx, cfg: &LlmCfg, question: &str, log: Option<&str>) -> Result
     ctx.audit.record(
         "ai.context",
         &json!({ "question": question, "log": log }),
-        &crate::ToolResult { text: String::new(), is_error: false },
+        &crate::ToolResult {
+            text: String::new(),
+            is_error: false,
+        },
         t0.elapsed(),
     );
 

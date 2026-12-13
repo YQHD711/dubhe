@@ -106,7 +106,9 @@ const rules = [
   }
 ];
 
-const files = readdirSync(DIR).filter((f) => f.endsWith('.svelte')).sort();
+const files = readdirSync(DIR)
+  .filter((f) => f.endsWith('.svelte'))
+  .sort();
 const rows = [];
 
 for (const file of files) {
@@ -123,7 +125,12 @@ for (const file of files) {
     }
     const count = Array.isArray(res) ? res.length : res;
     if (count > 0) {
-      hits.push({ id: r.id, severity: r.severity, desc: r.desc, sample: Array.isArray(res) ? res.slice(0, 3).join(', ') : count });
+      hits.push({
+        id: r.id,
+        severity: r.severity,
+        desc: r.desc,
+        sample: Array.isArray(res) ? res.slice(0, 3).join(', ') : count
+      });
     }
   }
   const score = hits.reduce((a, h) => a + h.severity, 0);

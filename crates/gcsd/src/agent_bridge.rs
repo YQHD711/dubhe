@@ -126,20 +126,19 @@ impl Backend for HubBackend {
     }
 
     fn actuator(&self, function: f32, value: f32, timeout_s: f32) -> Result<(), String> {
-        self.hub.submit_actuator(server::actuator_cmd::ActuatorTest {
-            function,
-            value,
-            timeout_s,
-        })
+        self.hub
+            .submit_actuator(server::actuator_cmd::ActuatorTest {
+                function,
+                value,
+                timeout_s,
+            })
     }
 }
 
 /// ParamMeta -> JSON。只挑对模型有用、且不会让它误读的字段：
 /// 位掩码与枚举一起给，否则「EK3_ENABLE=5」这种值它没法解释。
 fn meta_json(m: &params::ParamMeta) -> Value {
-    let range = m.range.map(|r| {
-        json!({"min": r.min, "max": r.max})
-    });
+    let range = m.range.map(|r| json!({"min": r.min, "max": r.max}));
     json!({
         "name": m.name,
         "human": m.human_name,

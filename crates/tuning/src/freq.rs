@@ -405,9 +405,15 @@ mod tests {
         };
         let m = margins(&fr, 0.3);
         let pm = m.phase_margin_deg.expect("应算出相位裕度");
-        assert!((pm - 87.1).abs() < 3.0, "相位裕度 {pm} 与解析值 87.1 差太多");
+        assert!(
+            (pm - 87.1).abs() < 3.0,
+            "相位裕度 {pm} 与解析值 87.1 差太多"
+        );
         let f = m.cross_hz.expect("应算出穿越频率");
-        assert!((f - 0.159).abs() < 0.03, "穿越频率 {f} Hz 与解析值 0.159 差太多");
+        assert!(
+            (f - 0.159).abs() < 0.03,
+            "穿越频率 {f} Hz 与解析值 0.159 差太多"
+        );
     }
 
     #[test]

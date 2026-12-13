@@ -215,7 +215,11 @@ pub fn brief(lf: &LogFile, budget: Budget) -> Brief {
     } else {
         0.0
     };
-    let rate = if dur > 0.0 { a.records as f64 / dur } else { 0.0 };
+    let rate = if dur > 0.0 {
+        a.records as f64 / dur
+    } else {
+        0.0
+    };
 
     // ---- 所有字段：按映射表取源，取第一个「消息存在且读得出」的 ----
     let mut series: Vec<Series> = Vec::new();
@@ -509,7 +513,12 @@ fn stat_of(s: &Series, t0: f64, t1: f64) -> Option<StatOut> {
     })
 }
 /// 把时间轴切成窗口：以模式切换为天然边界，每段再按长度细分。
-fn build_windows(series: &[&Series], phases: &[Phase], dur: f64, max_windows: usize) -> Vec<Window> {
+fn build_windows(
+    series: &[&Series],
+    phases: &[Phase],
+    dur: f64,
+    max_windows: usize,
+) -> Vec<Window> {
     if dur <= 0.0 || series.is_empty() {
         return Vec::new();
     }
@@ -695,14 +704,7 @@ impl Brief {
             Value::Array(
                 self.fields
                     .iter()
-                    .map(|f| {
-                        json!([
-                            f.key,
-                            fx(f.value, f.digits),
-                            f.unit,
-                            stat_tag(f.stat)
-                        ])
-                    })
+                    .map(|f| json!([f.key, fx(f.value, f.digits), f.unit, stat_tag(f.stat)]))
                     .collect(),
             ),
         );

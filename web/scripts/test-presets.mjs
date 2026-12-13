@@ -106,8 +106,18 @@ for (const preset of PRESETS) {
     for (const p of flatten(preset.build().root, VIEW_W, VIEW_H)) {
       assert.ok(
         p.w >= MIN_CELL_W && p.h >= MIN_CELL_H,
-        p.type + ' 在 ' + VIEW_W + '×' + VIEW_H + ' 的一屏里只有 ' +
-          Math.round(p.w) + '×' + Math.round(p.h) + '（路径 ' + p.path + '）'
+        p.type +
+          ' 在 ' +
+          VIEW_W +
+          '×' +
+          VIEW_H +
+          ' 的一屏里只有 ' +
+          Math.round(p.w) +
+          '×' +
+          Math.round(p.h) +
+          '（路径 ' +
+          p.path +
+          '）'
       );
     }
   });

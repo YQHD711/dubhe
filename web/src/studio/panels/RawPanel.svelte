@@ -246,7 +246,8 @@
          -1 = 不限流：地面站是本机回环，全量 68 msg/s 不到 40 KB/s，没理由替用户砍数据。 -->
       {#each [20, 50, 100, -1] as hz (hz)}
         <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>
-          {hz > 0 ? hz + ' Hz' : '不限'}</button>
+          {hz > 0 ? hz + ' Hz' : '不限'}
+        </button>
       {/each}
 
       <input

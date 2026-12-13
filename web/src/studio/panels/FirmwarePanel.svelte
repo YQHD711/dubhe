@@ -345,9 +345,11 @@
         </button>
       {:else}
         <span class="dname warn">{detectedBoard.text}</span>
-        <span class="did">{detectedBoard.kind === 'px4'
-          ? 'PX4 的 board_id 只在 bootloader 里，运行时看不到；按上面的 USB ID 在索引里挑板子'
-          : '当前索引里没有这一条：换车型或刷新索引'}</span>
+        <span class="did">
+          {detectedBoard.kind === 'px4'
+            ? 'PX4 的 board_id 只在 bootloader 里，运行时看不到；按上面的 USB ID 在索引里挑板子'
+            : '当前索引里没有这一条：换车型或刷新索引'}
+        </span>
       {/if}
     </div>
   {/if}
@@ -370,9 +372,8 @@
   {#if s.ports.some((p) => p.name.startsWith('tcp:'))}
     <div class="hint">
       <b>手机刷写通道已就绪（USB 直连）</b>
-      点「检测 bootloader」后飞控会重启进 bootloader，此时 Android 会**先弹一次 USB 设备选择/授权框**
-      （设备名会变成「PX4 FMU v6C」之类）—— 点<b>确定</b>，通道才会通。
-      在授权之前握手一定失败，那不是 bug；本页会在 45 秒窗口里一直等。
+      点「检测 bootloader」后飞控会重启进 bootloader，此时 Android 会**先弹一次 USB 设备选择/授权框** （设备名会变成「PX4
+      FMU v6C」之类）—— 点<b>确定</b>，通道才会通。 在授权之前握手一定失败，那不是 bug；本页会在 45 秒窗口里一直等。
     </div>
   {/if}
 
@@ -386,7 +387,9 @@
     >
       {identBusy ? '握手…' : '检测 bootloader'}
     </button>
-    {#if identMsg !== ''}<span class="iinfo" class:bad={identMsg.includes('失败') || identMsg.includes('没有')}>{identMsg}</span>{/if}
+    {#if identMsg !== ''}<span class="iinfo" class:bad={identMsg.includes('失败') || identMsg.includes('没有')}>
+        {identMsg}
+      </span>{/if}
   </div>
 
   <!-- ---- 刷写 ---- -->
@@ -434,8 +437,9 @@
       title={netLink && s.ports.length === 0
         ? '当前是网络链路（' + s.linkEndpoint + '），刷写需要 bootloader 串口，见下方说明'
         : '开始刷写'}
-      >开始刷写</button
     >
+      开始刷写
+    </button>
     <button class="big warn" onclick={() => void cancel()} disabled={!busy}>取消</button>
   </div>
 
@@ -453,9 +457,8 @@
       -->
       <div class="hint blocked">
         <b>这台设备刷不了固件：链路是 {s.linkEndpoint}</b>
-        刷写要走 bootloader 的串口协议（逐块写入 + 应答），网络链路只搬 MAVLink，搬不了固件字节。
-        Android 上也没有可以直接打开的 <code>/dev/ttyACM*</code>：USB 是经系统 API 读出来、
-        再转成本地 UDP 喂给后端的，所以后端看到的始终是 UDP。
+        刷写要走 bootloader 的串口协议（逐块写入 + 应答），网络链路只搬 MAVLink，搬不了固件字节。 Android 上也没有可以直接打开的
+        <code>/dev/ttyACM*</code>：USB 是经系统 API 读出来、 再转成本地 UDP 喂给后端的，所以后端看到的始终是 UDP。
         刷固件请把飞控接到电脑，用 Mission Planner / QGC 刷。
       </div>
     {:else}

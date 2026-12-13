@@ -812,14 +812,17 @@ async fn open_link(
         // （或者插了块新板子），自动连接就再也找不到飞控，看着像功能坏了。
         // 现在：指定候选优先，其余端口/网口继续自动枚举；同一个口只试一次（按端口去重）。
         // 每轮重连都读一次 settings.json：几 KB，比「改完要重启」划算得多。
-        let custom = server::settings::AppSettings::load(&data_dir.join("settings.json")).auto_connect;
+        let custom =
+            server::settings::AppSettings::load(&data_dir.join("settings.json")).auto_connect;
         if !custom.is_empty() {
             let mut mine: Vec<transport::Endpoint> = Vec::new();
             for s in &custom {
                 match s.parse::<transport::Endpoint>() {
                     Ok(transport::Endpoint::Auto) => {}
                     Ok(ep) => mine.push(ep),
-                    Err(e) => warn!(endpoint = %s, error = %e, "auto_connect 里的端点解析不了，跳过"),
+                    Err(e) => {
+                        warn!(endpoint = %s, error = %e, "auto_connect 里的端点解析不了，跳过")
+                    }
                 }
             }
             if mine.is_empty() {

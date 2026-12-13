@@ -47,9 +47,9 @@
 
 pub mod analysis;
 pub mod brief;
-pub mod mapping;
 mod error;
 mod format;
+pub mod mapping;
 mod parser;
 pub mod tlog;
 pub mod ulog;

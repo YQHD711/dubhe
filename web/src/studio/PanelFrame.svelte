@@ -119,90 +119,90 @@
 
 <section class="frame" class:short bind:this={frameEl}>
   {#if !bare}
-  <header class="head">
-    <span class="title">{title}</span>
-    {#if spec?.placeholder}
-      <span class="tag">未实现</span>
-    {/if}
-    {#if aliasedTo !== undefined}
-      <!--
+    <header class="head">
+      <span class="title">{title}</span>
+      {#if spec?.placeholder}
+        <span class="tag">未实现</span>
+      {/if}
+      {#if aliasedTo !== undefined}
+        <!--
         旧布局里存的是已废弃的类型名。**不能只静默接住**——
         用户会疑惑「我的调参面板怎么变成 PID 调参了」，
         而且下次保存布局时类型会被顺手改掉，得有解释。
       -->
-      <span class="tag merged" title="这个面板已并入「{spec?.title ?? aliasedTo}」，你的布局会自动换成新面板">
-        已合并
-      </span>
-    {/if}
-    {#if spec?.highFrequency}
-      <span class="fps">{fps === null ? '—' : fps} fps</span>
-    {/if}
+        <span class="tag merged" title="这个面板已并入「{spec?.title ?? aliasedTo}」，你的布局会自动换成新面板">
+          已合并
+        </span>
+      {/if}
+      {#if spec?.highFrequency}
+        <span class="fps">{fps === null ? '—' : fps} fps</span>
+      {/if}
 
-    <span class="grow"></span>
+      <span class="grow"></span>
 
-    <!--
+      <!--
       放大 / 还原：一屏概览下每块只有几行高，看细节必须先把它撑满。
       常驻（不藏在编辑模式里）—— 这是移动端最常用的操作，不是"配置"。
     -->
-    <button
-      class="ic exp"
-      title={expanded ? '还原（回到一屏）' : '放大这块面板'}
-      aria-label={expanded ? '还原面板' : '放大面板'}
-      onclick={() => actions.expand(node.id)}
-    >
-      {expanded ? '⤡' : '⤢'}
-    </button>
-
-    {#if node.type === 'map'}
-      <!-- 与地图面板自己的图源下拉重复；窄屏下这句会挤掉标题，直接藏起来 -->
-      <select
-        class="mini prov"
-        title="图源 / 坐标系"
-        value={typeof node.config.provider === 'string' ? node.config.provider : 'amap-road'}
-        onchange={(e) => actions.changeConfig(node.id, { provider: (e.currentTarget as HTMLSelectElement).value })}
+      <button
+        class="ic exp"
+        title={expanded ? '还原（回到一屏）' : '放大这块面板'}
+        aria-label={expanded ? '还原面板' : '放大面板'}
+        onclick={() => actions.expand(node.id)}
       >
-        {#each providerChoices as c (c.id)}
-          <option value={c.id}>{c.label}</option>
-        {/each}
-      </select>
-    {/if}
+        {expanded ? '⤡' : '⤢'}
+      </button>
 
-    {#if editing}
-      {#if node.type === 'hud'}
-        <!-- HUD 的显示开关：齿轮在编辑模式才出现，飞行时不该有东西能弹出来 -->
-        <button class="ic" title="HUD 显示设置" onclick={() => (hudMenuOpen = !hudMenuOpen)}>⚙</button>
+      {#if node.type === 'map'}
+        <!-- 与地图面板自己的图源下拉重复；窄屏下这句会挤掉标题，直接藏起来 -->
+        <select
+          class="mini prov"
+          title="图源 / 坐标系"
+          value={typeof node.config.provider === 'string' ? node.config.provider : 'amap-road'}
+          onchange={(e) => actions.changeConfig(node.id, { provider: (e.currentTarget as HTMLSelectElement).value })}
+        >
+          {#each providerChoices as c (c.id)}
+            <option value={c.id}>{c.label}</option>
+          {/each}
+        </select>
       {/if}
-      <select
-        class="mini"
-        title="换面板类型"
-        value={node.type}
-        onchange={(e) => actions.changeType(node.id, (e.currentTarget as HTMLSelectElement).value)}
-      >
-        <!-- 按功能区分组：24 个面板平铺在一个下拉里没人找得到 -->
-        {#each PANEL_GROUPS as g (g)}
-          {@const items = PANELS.filter((p) => p.group === g)}
-          {#if items.length > 0}
-            <optgroup label={g}>
-              {#each items as p (p.type)}
-                <option value={p.type}>{p.title}</option>
-              {/each}
-            </optgroup>
-          {/if}
-        {/each}
-      </select>
-      <button class="ic" title="左右拆分" onclick={() => actions.split(node.id, 'row')}>◫</button>
-      <button class="ic" title="上下拆分" onclick={() => actions.split(node.id, 'column')}>⊟</button>
-      <button class="ic danger" title="关闭面板" onclick={() => actions.close(node.id)}>×</button>
-    {/if}
 
-    {#if editing && node.type === 'hud' && hudMenuOpen}
-      <HudConfigMenu
-        config={node.config}
-        update={(patch) => actions.changeConfig(node.id, patch)}
-        close={() => (hudMenuOpen = false)}
-      />
-    {/if}
-  </header>
+      {#if editing}
+        {#if node.type === 'hud'}
+          <!-- HUD 的显示开关：齿轮在编辑模式才出现，飞行时不该有东西能弹出来 -->
+          <button class="ic" title="HUD 显示设置" onclick={() => (hudMenuOpen = !hudMenuOpen)}>⚙</button>
+        {/if}
+        <select
+          class="mini"
+          title="换面板类型"
+          value={node.type}
+          onchange={(e) => actions.changeType(node.id, (e.currentTarget as HTMLSelectElement).value)}
+        >
+          <!-- 按功能区分组：24 个面板平铺在一个下拉里没人找得到 -->
+          {#each PANEL_GROUPS as g (g)}
+            {@const items = PANELS.filter((p) => p.group === g)}
+            {#if items.length > 0}
+              <optgroup label={g}>
+                {#each items as p (p.type)}
+                  <option value={p.type}>{p.title}</option>
+                {/each}
+              </optgroup>
+            {/if}
+          {/each}
+        </select>
+        <button class="ic" title="左右拆分" onclick={() => actions.split(node.id, 'row')}>◫</button>
+        <button class="ic" title="上下拆分" onclick={() => actions.split(node.id, 'column')}>⊟</button>
+        <button class="ic danger" title="关闭面板" onclick={() => actions.close(node.id)}>×</button>
+      {/if}
+
+      {#if editing && node.type === 'hud' && hudMenuOpen}
+        <HudConfigMenu
+          config={node.config}
+          update={(patch) => actions.changeConfig(node.id, patch)}
+          close={() => (hudMenuOpen = false)}
+        />
+      {/if}
+    </header>
   {/if}
 
   <div class="body">

@@ -74,7 +74,11 @@ impl FileBackend {
         };
         *self.fw.lock().unwrap() = fw;
         *self.params.lock().unwrap() = lf.params.clone();
-        eprintln!("[agentd] 已载入 {path}：{} 参数，固件 {}", lf.params.len(), fw.name());
+        eprintln!(
+            "[agentd] 已载入 {path}：{} 参数，固件 {}",
+            lf.params.len(),
+            fw.name()
+        );
     }
 }
 
@@ -135,10 +139,7 @@ fn serve_http(addr: &str, ctx: Ctx, backend: Arc<FileBackend>) {
             };
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             // 请求行 + 空行 + body
-            let (head, body) = match req.split_once("\r\n\r\n") {
-                Some(x) => x,
-                None => ("", ""),
-            };
+            let (head, body) = req.split_once("\r\n\r\n").unwrap_or_default();
             let line = head.lines().next().unwrap_or_default();
             let mut it = line.split_whitespace();
             let method = it.next().unwrap_or_default();
@@ -150,7 +151,11 @@ fn serve_http(addr: &str, ctx: Ctx, backend: Arc<FileBackend>) {
                 .and_then(|l| l.split(':').nth(1))
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(body.len());
-            let body = if body.len() >= clen { &body[..clen] } else { body };
+            let body = if body.len() >= clen {
+                &body[..clen]
+            } else {
+                body
+            };
 
             let (code, ctype, out) = match (method, path) {
                 ("POST", "/mcp") => (
@@ -172,10 +177,17 @@ fn serve_http(addr: &str, ctx: Ctx, backend: Arc<FileBackend>) {
                 }
                 ("POST", "/ai/ask") => {
                     let v: Value = serde_json::from_str(body).unwrap_or(json!({}));
-                    let q = v.get("question").and_then(|x| x.as_str()).unwrap_or_default();
+                    let q = v
+                        .get("question")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or_default();
                     let log = v.get("log").and_then(|x| x.as_str());
                     if q.is_empty() {
-                        (400, "application/json", json!({"error":"缺少 question"}).to_string())
+                        (
+                            400,
+                            "application/json",
+                            json!({"error":"缺少 question"}).to_string(),
+                        )
                     } else {
                         match LlmCfg::from_env() {
                             None => (
@@ -203,7 +215,11 @@ fn serve_http(addr: &str, ctx: Ctx, backend: Arc<FileBackend>) {
                         }
                     }
                 }
-                _ => (404, "application/json", json!({"error":"not found"}).to_string()),
+                _ => (
+                    404,
+                    "application/json",
+                    json!({"error":"not found"}).to_string(),
+                ),
             };
             let resp = format!(
                 "HTTP/1.1 {code} OK\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\naccess-control-allow-origin: *\r\nconnection: close\r\n\r\n{out}",

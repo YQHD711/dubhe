@@ -78,7 +78,9 @@ mod tests {
         let mut im = vec![0.0; n];
         fft_in_place(&mut re, &mut im);
 
-        let mag: Vec<f64> = (0..n / 2).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt()).collect();
+        let mag: Vec<f64> = (0..n / 2)
+            .map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt())
+            .collect();
         let (peak_bin, peak_val) = mag
             .iter()
             .enumerate()
@@ -87,7 +89,10 @@ mod tests {
             .unwrap();
         assert_eq!(peak_bin, 32, "峰值应该落在 bin 32");
         // 单频余弦在 N 点 FFT 下峰值幅度 = N/2
-        assert!((peak_val - n as f64 / 2.0).abs() < 1.0, "峰值幅度 {peak_val}");
+        assert!(
+            (peak_val - n as f64 / 2.0).abs() < 1.0,
+            "峰值幅度 {peak_val}"
+        );
     }
 
     #[test]
@@ -98,7 +103,8 @@ mod tests {
         let mut re = x.clone();
         let mut im = vec![0.0; n];
         fft_in_place(&mut re, &mut im);
-        let freq_energy: f64 = (0..n).map(|k| re[k] * re[k] + im[k] * im[k]).sum::<f64>() / n as f64;
+        let freq_energy: f64 =
+            (0..n).map(|k| re[k] * re[k] + im[k] * im[k]).sum::<f64>() / n as f64;
         assert!(
             (time_energy - freq_energy).abs() / time_energy < 1e-9,
             "Parseval 不成立：{time_energy} vs {freq_energy}"

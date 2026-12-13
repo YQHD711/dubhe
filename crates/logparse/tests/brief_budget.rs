@@ -62,7 +62,10 @@ fn windows_tile_the_whole_timeline() {
         }
         let first = b.windows[0].t0;
         let last = b.windows[b.windows.len() - 1].t1;
-        assert!(first.abs() < 1.0, "{rel}: 第一个窗口不是从 0 开始（{first}）");
+        assert!(
+            first.abs() < 1.0,
+            "{rel}: 第一个窗口不是从 0 开始（{first}）"
+        );
         assert!(
             (last - b.file.dur_s).abs() < 1.0,
             "{rel}: 最后一个窗口结束于 {last}，日志时长 {}",
@@ -105,7 +108,9 @@ fn every_windowable_field_has_a_source_or_a_reason() {
         if !f.stat.windowable() {
             continue;
         }
-        let mapped = logparse::mapping::MAPPINGS.iter().any(|m| m.target == f.name);
+        let mapped = logparse::mapping::MAPPINGS
+            .iter()
+            .any(|m| m.target == f.name);
         let excused = logparse::mapping::NOT_IN_LOG.contains(&f.name);
         assert!(
             mapped || excused,

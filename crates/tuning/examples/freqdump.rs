@@ -28,6 +28,8 @@ fn main() {
         .find(|a| a.starts_with("--sig="))
         .map(|a| a.trim_start_matches("--sig=").to_string())
         .unwrap_or_else(|| "att".into());
+    // clippy::type_complexity：这个元组只是本文件里的临时形状，没必要为它起名字
+    #[allow(clippy::type_complexity)]
     let (sp, pv): (Vec<(u64, f64)>, Vec<(u64, f64)>) = if sig == "rate" {
         match fw {
             Firmware::ArduPilot => (lf.series("RATE", "RDes"), lf.series("RATE", "R")),
@@ -56,7 +58,10 @@ fn main() {
     };
     let (sp, pv) = (to_s(sp), to_s(pv));
     let fr = freq::estimate_auto(&sp, &pv, 1024).expect("频响估计失败");
-    println!("// {path}  fs={:.1} Hz  nperseg={}  segs={}", fr.fs, fr.nperseg, fr.segs);
+    println!(
+        "// {path}  fs={:.1} Hz  nperseg={}  segs={}",
+        fr.fs, fr.nperseg, fr.segs
+    );
     println!("{:>8} {:>8} {:>9} {:>6}", "f(Hz)", "|T|", "phase", "coh");
     for k in 1..fr.freqs.len() {
         if fr.freqs[k] > maxhz {

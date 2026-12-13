@@ -1189,7 +1189,7 @@ mod tests {
                     image::Rgb([204, 204, 204])
                 }
             }
-        };
+        }
         let mut out = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut out, image::ImageFormat::Png)
@@ -1220,7 +1220,10 @@ mod tests {
     fn blank_mark_path_matches_tile_dir() {
         let root = Path::new("data/tiles");
         let m = blank_path(root, "esri-world-imagery", 19, 200000, 200000, false);
-        assert!(m.ends_with("esri-world-imagery/19/200000/200000.empty"), "{m:?}");
+        assert!(
+            m.ends_with("esri-world-imagery/19/200000/200000.empty"),
+            "{m:?}"
+        );
         let o = blank_path(root, "esri-hybrid", 19, 1, 2, true);
         assert!(o.ends_with("esri-hybrid/19/1/2.ro.empty"), "{o:?}");
     }

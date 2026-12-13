@@ -356,19 +356,33 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
             }
         }
         if let Some((src, m)) = &best {
-            let loop_cn = if *src == "rate" { "角速度环" } else { "姿态环" };
+            let loop_cn = if *src == "rate" {
+                "角速度环"
+            } else {
+                "姿态环"
+            };
             if let Some(pm) = m.phase_margin_deg {
                 inv.push(Invariant {
-                    id: if *src == "rate" { "margin.phase.rate" } else { "margin.phase.att" },
+                    id: if *src == "rate" {
+                        "margin.phase.rate"
+                    } else {
+                        "margin.phase.att"
+                    },
                     ok: pm >= 30.0,
-                    detail: format!("{loop_cn}相位裕度 {pm:.0} 度（判据 >= 30，开环相位 {:.0} 度）",
-                        m.arg_l_deg.unwrap_or(f64::NAN)),
+                    detail: format!(
+                        "{loop_cn}相位裕度 {pm:.0} 度（判据 >= 30，开环相位 {:.0} 度）",
+                        m.arg_l_deg.unwrap_or(f64::NAN)
+                    ),
                     limit: Some(30.0),
                     actual: Some(pm),
                 });
             }
             inv.push(Invariant {
-                id: if *src == "rate" { "margin.ms.rate" } else { "margin.ms.att" },
+                id: if *src == "rate" {
+                    "margin.ms.rate"
+                } else {
+                    "margin.ms.att"
+                },
                 ok: m.ms_peak <= 2.0,
                 detail: format!("{loop_cn}灵敏度峰值 Ms {:.2}（判据 <= 2.0）", m.ms_peak),
                 limit: Some(2.0),
@@ -383,9 +397,7 @@ pub fn analyze(fw: Firmware, params: &[(String, f64)], logs: Option<&LogSlices>)
         }
         margins = best;
     } else {
-        warnings.push(
-            "没有提供日志：相位裕度与 Ms 无法计算，只能做参数层面的阶梯检查".into(),
-        );
+        warnings.push("没有提供日志：相位裕度与 Ms 无法计算，只能做参数层面的阶梯检查".into());
     }
 
     // ---- 6. 建议（只对外环下手；rate 增益一律不动）----

@@ -70,8 +70,7 @@ fn param_search(ctx: &Ctx, args: &Value) -> ToolResult {
 
     // 元数据优先（带单位与说明）；后端没有元数据时退化成「名字子串 + 当前值」
     let metas = ctx.backend.param_search_meta(q, limit);
-    let values: std::collections::HashMap<String, f64> =
-        ctx.backend.params().into_iter().collect();
+    let values: std::collections::HashMap<String, f64> = ctx.backend.params().into_iter().collect();
 
     if !metas.is_empty() {
         let items: Vec<Value> = metas
@@ -110,8 +109,7 @@ fn param_get(ctx: &Ctx, args: &Value) -> ToolResult {
     let Some(names) = args.get("names").and_then(|v| v.as_array()) else {
         return ToolResult::err("缺少参数 names（字符串数组）");
     };
-    let all: std::collections::HashMap<String, f64> =
-        ctx.backend.params().into_iter().collect();
+    let all: std::collections::HashMap<String, f64> = ctx.backend.params().into_iter().collect();
     let mut out = Vec::new();
     let mut missing = Vec::new();
     for n in names {
@@ -267,7 +265,9 @@ fn actuator_test(ctx: &Ctx, args: &Value) -> ToolResult {
         return ToolResult::err("需要 function / value / timeout_s");
     };
     if !(1000.0..=1200.0).contains(&func) {
-        return ToolResult::err(format!("function 必须在 1000..1200（1000 + 输出功能号），收到 {func}"));
+        return ToolResult::err(format!(
+            "function 必须在 1000..1200（1000 + 输出功能号），收到 {func}"
+        ));
     }
     if !tmo.is_finite() || tmo <= 0.0 || tmo > 10.0 {
         return ToolResult::err(format!("timeout_s 必须在 (0, 10] 秒，收到 {tmo}"));
@@ -316,8 +316,14 @@ fn log_list(ctx: &Ctx) -> ToolResult {
     let mut items: Vec<Value> = Vec::new();
     for e in rd.flatten() {
         let p = e.path();
-        let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let ext = p.extension().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let name = p
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let ext = p
+            .extension()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
         if !matches!(ext.as_str(), "bin" | "tlog" | "ulg" | "mcap") {
             continue;
         }
@@ -354,9 +360,7 @@ fn slices_from(lf: &logparse::LogFile, fw: Firmware) -> LogSlices {
         .iter()
         .find(|m| m.target == "roll");
     let att_pv = roll_src
-        .map(|m| {
-            logparse::mapping::series_of(lf, logparse::mapping::sources_for(lf, m)[0])
-        })
+        .map(|m| logparse::mapping::series_of(lf, logparse::mapping::sources_for(lf, m)[0]))
         .unwrap_or_default();
     let att_sp: Vec<(u64, f64)> = match fw {
         Firmware::ArduPilot => lf.series("ATT", "DesRoll"),
@@ -409,7 +413,11 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
              * （DataFlash 的 PARM / ULog 的 P 记录）。没有它，离线分析永远只能
              * 回一句「没有参数」—— 而那正是最需要调参建议的时候。
              */
-            let params = if live.is_empty() { lf.params.clone() } else { live };
+            let params = if live.is_empty() {
+                lf.params.clone()
+            } else {
+                live
+            };
             if params.is_empty() {
                 return ToolResult::err(
                     "参数为空：实时的没连上，这份日志里也没有参数快照（PARM / P 记录）",
@@ -418,8 +426,10 @@ fn tuning_analyze(ctx: &Ctx, args: &Value) -> ToolResult {
             let s = slices_from(&lf, fw);
             let mut rep = tuning::analyze(fw, &params, Some(&s));
             if lf.params.len() == params.len() && !params.is_empty() {
-                rep.warnings
-                    .push(format!("参数取自日志快照（{} 条），不是实时值", params.len()));
+                rep.warnings.push(format!(
+                    "参数取自日志快照（{} 条），不是实时值",
+                    params.len()
+                ));
             }
             ToolResult::ok(&rep.to_json())
         }

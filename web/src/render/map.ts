@@ -150,13 +150,7 @@ export interface MapHandle {
    * `pending=true` 表示本地刚投递、还没等到 ack —— 画的标用虚线和半透明，
    * 不能让它看起来跟"飞控已接受"一样。
    */
-  setGuidedTarget(
-    lat: number,
-    lon: number,
-    alt: number,
-    has: boolean,
-    pending?: boolean
-  ): void;
+  setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending?: boolean): void;
   /**
    * RTK 标记：基准站位置（RTCM 1005）与实际上报给 caster 的 GGA 位置。
    *
@@ -326,10 +320,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let hasAircraft = false;
   const aircraftWgs = { lat: startCenter.lat, lon: startCenter.lon };
 
-//
-// 高精度位置：遥测字段 7/8 是 f32（经度分辨率约 0.85 m，画轨迹会成锯齿），
-// 服务端每秒把 GLOBAL_POSITION_INT 的 int32 原值算成 f64 通过 stats 帧带下来。
-// 见 state/precisePos.ts。
+  //
+  // 高精度位置：遥测字段 7/8 是 f32（经度分辨率约 0.85 m，画轨迹会成锯齿），
+  // 服务端每秒把 GLOBAL_POSITION_INT 的 int32 原值算成 f64 通过 stats 帧带下来。
+  // 见 state/precisePos.ts。
   let aircraftYaw = 0;
   let lastTrackLat = Number.NaN;
   let lastTrackLon = Number.NaN;
@@ -1133,11 +1127,24 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.fillStyle = COLOR_DIM;
       ctx.fillText(
-        'css ' + cssW + '×' + cssH +
-          '  cv ' + canvas.width + '×' + canvas.height +
-          '  dpr ' + dpr +
-          '  z' + zoom + '+' + extraZ + '→' + dTz +
-          '  sc ' + dSc.toFixed(2),
+        'css ' +
+          cssW +
+          '×' +
+          cssH +
+          '  cv ' +
+          canvas.width +
+          '×' +
+          canvas.height +
+          '  dpr ' +
+          dpr +
+          '  z' +
+          zoom +
+          '+' +
+          extraZ +
+          '→' +
+          dTz +
+          '  sc ' +
+          dSc.toFixed(2),
         cssW - 10,
         cssH - 8
       );
@@ -1275,17 +1282,40 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
      */
     if (typeof location !== 'undefined' && location.search.includes('mapdiag')) {
       document.title =
-        'MAP css' + cssW + 'x' + cssH +
-        ' cv' + canvas.width + 'x' + canvas.height +
-        ' dpr' + dpr +
-        ' z' + zoom + '+' + extraZ + '>' + tileZ +
-        ' sc' + sc.toFixed(3) +
-        ' tx' + tx0 + '..' + tx1 +
-        ' ty' + ty0 + '..' + ty1 +
-        ' drawn' + drawn +
-        ' win' + window.innerWidth +
-        ' body' + document.body.scrollWidth +
-        ' cw' + (canvas.parentElement?.clientWidth ?? -1);
+        'MAP css' +
+        cssW +
+        'x' +
+        cssH +
+        ' cv' +
+        canvas.width +
+        'x' +
+        canvas.height +
+        ' dpr' +
+        dpr +
+        ' z' +
+        zoom +
+        '+' +
+        extraZ +
+        '>' +
+        tileZ +
+        ' sc' +
+        sc.toFixed(3) +
+        ' tx' +
+        tx0 +
+        '..' +
+        tx1 +
+        ' ty' +
+        ty0 +
+        '..' +
+        ty1 +
+        ' drawn' +
+        drawn +
+        ' win' +
+        window.innerWidth +
+        ' body' +
+        document.body.scrollWidth +
+        ' cw' +
+        (canvas.parentElement?.clientWidth ?? -1);
     }
     stats.visibleWaypoints = visibleWp;
     // 渲染层视角：标记有没有坐标。排查「面板显示有、地图没画」时看这个字段，
@@ -1564,8 +1594,6 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     centerWgs.lat = aircraftWgs.lat;
     centerWgs.lon = aircraftWgs.lon;
   }
-
-
 
   function start(): void {
     if (running) return;

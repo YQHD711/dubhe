@@ -139,7 +139,6 @@ pub struct LogTransfer {
 struct Resolve {
     /// true = 这次遍历是为了**生成列表**；false = 为了给某条日志找路径
     for_list: bool,
-    id: u16,
     want_size: u32,
     seq: u16,
     raw: Vec<u8>,
@@ -153,7 +152,6 @@ struct Resolve {
     /// 待遍历的日期目录（`@MAV_LOG` 下的子目录名）
     dirs: Vec<String>,
     idx: usize,
-    found: Option<String>,
     /// 0 = 刚列完根目录；1 = 正在逐个日期目录找文件
     stage: u8,
     /// 见过的文件大小（报错时带出来，省得再猜一轮）
@@ -749,14 +747,13 @@ impl LogTransfer {
     /// PX4：遍历 `@MAV_LOG` 生成列表（顺带把真实路径记下来）。
     async fn start_px4_list(&mut self) {
         info!("PX4：用 MAVFTP 遍历 @MAV_LOG 生成日志列表");
-        self.start_resolve(0, 0, true).await;
+        self.start_resolve(0, true).await;
     }
 
     /// PX4：列 `@MAV_LOG`，再逐个日期目录列。
-    async fn start_resolve(&mut self, id: u16, want_size: u32, for_list: bool) {
+    async fn start_resolve(&mut self, want_size: u32, for_list: bool) {
         self.resolve = Some(Resolve {
             for_list,
-            id,
             want_size,
             seq: 1,
             raw: Vec::new(),
@@ -765,7 +762,6 @@ impl LogTransfer {
             complete: false,
             dirs: Vec::new(),
             idx: 0,
-            found: None,
             stage: 0,
             seen: Vec::new(),
             files: Vec::new(),

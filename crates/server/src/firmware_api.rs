@@ -215,7 +215,6 @@ fn default_true() -> bool {
     true
 }
 
-
 #[derive(Debug, Deserialize)]
 pub(crate) struct IdentifyReq {
     pub port: String,
@@ -286,16 +285,16 @@ pub(crate) async fn identify_handler(
         // 用户点确定之前，本地刷写通道根本没在监听（connect 被拒），握手窗口一过就永远失败。
         // 所以这里不能只试一次：等到用户授权完，链自然就通了。
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-        let mut last_err = String::from("没有尝试");
+        // 初值不会被读到（循环里每条路径都先赋值），所以别写 "没有尝试" —— clippy 会指出这一点
+        let mut last_err: String;
         loop {
             match firmware::port::open(&p, baud) {
                 Ok(io) => {
                     let mut bl = firmware::Bootloader::new(io);
                     match bl.sync(4) {
                         Ok(()) => {
-                            let info = bl
-                                .identify()
-                                .map_err(|e| format!("GET_DEVICE 失败：{e}"))?;
+                            let info =
+                                bl.identify().map_err(|e| format!("GET_DEVICE 失败：{e}"))?;
                             return Ok(json!({
                                 "board_id": info.board_id,
                                 "board_rev": info.board_rev,
@@ -319,8 +318,12 @@ pub(crate) async fn identify_handler(
     })
     .await;
     match res {
-        Ok(Ok(v)) => Json(json!({"ok": true, "port": port, "info": v, "hint": hint})).into_response(),
-        Ok(Err(e)) => Json(json!({"ok": false, "port": port, "error": e, "hint": hint})).into_response(),
+        Ok(Ok(v)) => {
+            Json(json!({"ok": true, "port": port, "info": v, "hint": hint})).into_response()
+        }
+        Ok(Err(e)) => {
+            Json(json!({"ok": false, "port": port, "error": e, "hint": hint})).into_response()
+        }
         Err(e) => Json(json!({"ok": false, "error": format!("任务异常：{e}")})).into_response(),
     }
 }

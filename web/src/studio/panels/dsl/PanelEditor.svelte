@@ -101,10 +101,8 @@
   );
   const def = $derived(DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
 
-  // 这四个必须在选组的 derived 之前声明：`groups` 要看 values / statMirror 决定渲染哪一套。
+  // 这几个必须在选组的 derived 之前声明：`groups` 要看 values 决定渲染哪一套。
   // 声明在后会撞上 TDZ（$derived 初始化时就会求值一次）。
-  /** `paramsState` 不是 $state，模板里直接读它不会重渲染 —— 跟着 200 ms 的 refresh 一起镜像一份 */
-  let statMirror = $state({ stage: 'idle', received: 0, total: 0 });
   let values = $state<Record<string, number | null>>({});
   let metas = $state<Record<string, ReturnType<typeof getParamMeta>>>({});
   let writeStates = $state<Record<string, WriteState | undefined>>({});
@@ -149,7 +147,7 @@
     if (px4 && d.px4Groups !== undefined) return d.px4Groups;
     const main = d.groups ?? [];
     const alt = d.altGroups;
-    // 不看 statMirror：`paramsState` 不是响应式的，用它当门禁反而拿不到最新值。
+    // 不看 `paramsState.stage`：它不是响应式的，用它当门禁反而拿不到最新值。
     // 「alt 有值而主组没值」本身就是直接证据 —— 空值只会在参数还没到的时候出现，
     // 而那时 alt 也不可能已经有值。
     if (alt !== undefined && alt.length > 0 && anyValue(alt) && !anyValue(main)) return alt;
@@ -178,7 +176,11 @@
     // 收到过参数（received > 0）就足以说明链路和参数通道都在工作。
     if (paramsState.received === 0) return false;
     const gs = px4 && d.px4Groups !== undefined ? d.px4Groups : d.groups;
-    const items = gs.flatMap((g: GroupDef) => groupItems(g)).filter((it: ItemDef) => it.type === 'number' || it.type === 'bool' || it.type === 'enum' || it.type === 'bitmask');
+    const items = gs
+      .flatMap((g: GroupDef) => groupItems(g))
+      .filter(
+        (it: ItemDef) => it.type === 'number' || it.type === 'bool' || it.type === 'enum' || it.type === 'bitmask'
+      );
     if (items.length === 0) return false;
     return items.every((it: ItemDef) => values[it.param] === null || values[it.param] === undefined);
   });
@@ -310,11 +312,6 @@
       values = nextValues;
       metas = nextMetas;
       writeStates = nextWrites;
-      statMirror = {
-        stage: paramsState.stage,
-        received: paramsState.received,
-        total: paramsState.total
-      };
       // commandState 是普通对象，靠这两个镜像/tick 触发重渲染
       cmdTick = (cmdTick + 1) % 100000;
       cmdAvailable = commandState.available;
@@ -411,24 +408,18 @@
     return Number.isFinite(Number(t.trim()));
   }
 
-  function validateNumber(
-    it: ItemDef,
-    text: string
-  ): { ok: boolean; msg: string; value: number; outOfRange: boolean } {
+  function validateNumber(it: ItemDef, text: string): { ok: boolean; msg: string; value: number; outOfRange: boolean } {
     const t = text.trim();
     if (t === '') return { ok: false, msg: '不能为空', value: Number.NaN, outOfRange: false };
     const v = Number(t);
-    if (!Number.isFinite(v))
-      return { ok: false, msg: '不是合法数字', value: Number.NaN, outOfRange: false };
+    if (!Number.isFinite(v)) return { ok: false, msg: '不是合法数字', value: Number.NaN, outOfRange: false };
     const meta = metas[it.param];
     const lo = it.min ?? meta?.range?.[0];
     const hi = it.max ?? meta?.range?.[1];
     // 越界与「不是数字」必须分开：前者可以**强制写入**（飞控自己会夹紧或拒绝），
     // 后者是纯粹的输入错误。混成一个 bool 就没法给「强制写入」这个出口。
-    if (lo !== undefined && v < lo)
-      return { ok: false, msg: '小于下限 ' + lo, value: v, outOfRange: true };
-    if (hi !== undefined && v > hi)
-      return { ok: false, msg: '大于上限 ' + hi, value: v, outOfRange: true };
+    if (lo !== undefined && v < lo) return { ok: false, msg: '小于下限 ' + lo, value: v, outOfRange: true };
+    if (hi !== undefined && v > hi) return { ok: false, msg: '大于上限 ' + hi, value: v, outOfRange: true };
     return { ok: true, msg: '', value: v, outOfRange: false };
   }
 
@@ -697,9 +688,8 @@
       <!-- 参数拉取已经完成，这组参数一个都没出现：不是链路问题，是固件里没有它们 -->
       <div class="pnote warn">
         <strong>这个固件里没有这组参数</strong>（参数已拉完、共 {paramsState.received} 条，上面这些名字一条都不在其中）。
-        常见于固件升级后删掉了旧参数 —— 例如 ArduPilot 4.6 起不再有 <code>SRx_*</code>，
-        流速率改由 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> 按消息下发（建链时已经发过一轮）。
-        这一页是留给老固件的；要看当前实际频率请用「消息流速率」面板。
+        常见于固件升级后删掉了旧参数 —— 例如 ArduPilot 4.6 起不再有 <code>SRx_*</code>， 流速率改由
+        <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> 按消息下发（建链时已经发过一轮）。 这一页是留给老固件的；要看当前实际频率请用「消息流速率」面板。
       </div>
     {:else if valueMissing()}
       <div class="pnote warn">
@@ -827,7 +817,11 @@
                   <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
                   {#if rg !== null}
                     <!-- 量程一直显示：不给范围的话，用户只能靠撞墙才知道边界在哪 -->
-                    <span class="rng" class:over={outOfRange(it)} title="固件参数表（pdef）给出的范围；越界要再点一次「强制写入」">
+                    <span
+                      class="rng"
+                      class:over={outOfRange(it)}
+                      title="固件参数表（pdef）给出的范围；越界要再点一次「强制写入」"
+                    >
                       {rg[0]}–{rg[1]}
                     </span>
                   {/if}
@@ -881,7 +875,9 @@
                   <span class="cur">
                     = {bitDraft[it.param] ?? values[it.param] ?? 0}
                     {#if (bitDraft[it.param] ?? values[it.param] ?? 0) > 9}
-                      <span class="dim">· 0x{(bitDraft[it.param] ?? values[it.param] ?? 0).toString(16).toUpperCase()}</span>
+                      <span class="dim">
+                        · 0x{(bitDraft[it.param] ?? values[it.param] ?? 0).toString(16).toUpperCase()}
+                      </span>
                     {/if}
                   </span>
                   <button class="apply" disabled={off} onclick={() => applyBits(it)}>应用</button>

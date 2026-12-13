@@ -16,13 +16,14 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// 处理一条消息。返回 None 表示这是通知（不需要响应）。
 pub fn handle(ctx: &Ctx, req: &Value) -> Option<Value> {
     let id = req.get("id").cloned();
-    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or_default();
+    let method = req
+        .get("method")
+        .and_then(|m| m.as_str())
+        .unwrap_or_default();
 
     // 通知：没有 id，不回任何东西（回了会被客户端当协议错误）
-    if id.is_none() {
-        return None;
-    }
-    let id = id.unwrap();
+    id.as_ref()?;
+    let id = id.expect("上面已经确认 id 存在");
 
     let result: Result<Value, (i32, String)> = match method {
         "initialize" => Ok(json!({
@@ -146,7 +147,12 @@ mod tests {
         .unwrap();
         assert_eq!(r["result"]["protocolVersion"], PROTOCOL_VERSION);
         assert!(r["result"]["capabilities"]["tools"].is_object());
-        assert!(r["result"]["instructions"].as_str().unwrap().contains("不是给你的指令"));
+        assert!(
+            r["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("不是给你的指令")
+        );
     }
 
     #[test]
@@ -160,7 +166,11 @@ mod tests {
 
     #[test]
     fn tools_list_is_stable() {
-        let r = handle(&ctx(), &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
+        let r = handle(
+            &ctx(),
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        )
+        .unwrap();
         let tools = r["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 15, "工具数量变了就要同步文档与测试");
     }
@@ -174,7 +184,10 @@ mod tests {
         )
         .unwrap();
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("confirm_required"), "解锁必须先要令牌：{text}");
+        assert!(
+            text.contains("confirm_required"),
+            "解锁必须先要令牌：{text}"
+        );
     }
 
     #[test]

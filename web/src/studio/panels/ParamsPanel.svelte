@@ -1042,11 +1042,7 @@
         <div class="mask-grid">
           {#each masks as b (b.bit)}
             <label class="mask-item">
-              <input
-                type="checkbox"
-                checked={((cur >> b.bit) & 1) === 1}
-                onchange={() => toggleMaskBit(me, b.bit)}
-              />
+              <input type="checkbox" checked={((cur >> b.bit) & 1) === 1} onchange={() => toggleMaskBit(me, b.bit)} />
               <span class="mask-bit">bit{b.bit}</span>
               <span class="mask-text">{b.text}</span>
             </label>

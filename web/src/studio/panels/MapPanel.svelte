@@ -284,9 +284,7 @@
   }
 
   /** 模板直接读它：ctxMenu 换了、或者实测尺寸变了都会重算 */
-  const menuPos = $derived.by(() =>
-    ctxMenu === null ? { left: '0px', top: '0px' } : menuPosFor(ctxMenu)
-  );
+  const menuPos = $derived.by(() => (ctxMenu === null ? { left: '0px', top: '0px' } : menuPosFor(ctxMenu)));
   /** 飞到此处时用的相对高度，默认取当前高度 */
   let gotoAlt = $state(20);
   let gotoNote = $state('');
@@ -618,9 +616,7 @@
     const it = selectedItem;
     if (it === null || coordRole(it.command) !== 'after') return '';
     const prev = snap.items.filter((x) => x.seq < it.seq).pop();
-    return prev === undefined
-      ? '前面没有航点：它会在起飞后立即执行'
-      : '执行位置 = 上一航点 #' + prev.seq;
+    return prev === undefined ? '前面没有航点：它会在起飞后立即执行' : '执行位置 = 上一航点 #' + prev.seq;
   });
 
   /**
@@ -1507,12 +1503,7 @@
       <!-- 右键菜单。定位用屏幕坐标（地图可能还跟着飞机动），
            但发命令用地理坐标——两样都要。 -->
       {#if ctxMenu !== null}
-        <div
-          class="ctxmenu"
-          use:measureMenu
-          style:left={menuPos.left}
-          style:top={menuPos.top}
-        >
+        <div class="ctxmenu" use:measureMenu style:left={menuPos.left} style:top={menuPos.top}>
           <div class="ctxcoord">{ctxMenu.lat.toFixed(6)}, {ctxMenu.lon.toFixed(6)}</div>
           <div class="ctxalt">
             <span>高度</span>

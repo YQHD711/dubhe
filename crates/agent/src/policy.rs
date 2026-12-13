@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 /// 与 command_cmd::ALLOWED 不重复：那张表是「允许发什么」，
 /// 这张是「允许发的里面哪些还要再确认一次」。
 pub const NEEDS_CONFIRM: &[u16] = &[
-    21,   // NAV_LAND
-    22,   // NAV_TAKEOFF
-    246,  // PREFLIGHT_REBOOT_SHUTDOWN
-    400,  // COMPONENT_ARM_DISARM
-    300,  // MISSION_START
-    209,  // DO_MOTOR_TEST
-    241,  // PREFLIGHT_CALIBRATION
+    21,    // NAV_LAND
+    22,    // NAV_TAKEOFF
+    246,   // PREFLIGHT_REBOOT_SHUTDOWN
+    400,   // COMPONENT_ARM_DISARM
+    300,   // MISSION_START
+    209,   // DO_MOTOR_TEST
+    241,   // PREFLIGHT_CALIBRATION
     42424, // DO_START_MAG_CAL
 ];
 
@@ -71,12 +71,14 @@ fn hash_args(v: &Value) -> u64 {
 impl Policy {
     /// 当前是否允许无人值守执行危险动作。
     pub fn dangerous_allowed(&self) -> bool {
-        self.allow_dangerous.load(std::sync::atomic::Ordering::Relaxed)
+        self.allow_dangerous
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 设置面板切换自主级别时用。
     pub fn set_dangerous_allowed(&self, v: bool) {
-        self.allow_dangerous.store(v, std::sync::atomic::Ordering::Relaxed);
+        self.allow_dangerous
+            .store(v, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// 这个命令要不要两步确认。
@@ -88,7 +90,10 @@ impl Policy {
     pub fn issue(&self, tool: &str, args: &Value) -> String {
         // 令牌也绑定工具名：防止拿 command.send 的令牌去走别的高危路径
         let seed = hash_args(args) ^ hash_args(&Value::String(tool.to_string()));
-        let token = format!("{:016x}", seed ^ (Instant::now().elapsed().as_nanos() as u64));
+        let token = format!(
+            "{:016x}",
+            seed ^ (Instant::now().elapsed().as_nanos() as u64)
+        );
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         g.retain(|_, p| p.issued.elapsed() < TOKEN_TTL); // 顺手清理过期
         g.insert(
@@ -108,7 +113,10 @@ impl Policy {
             return Err("confirm_token 无效或已被使用".into());
         };
         if p.issued.elapsed() >= TOKEN_TTL {
-            return Err(format!("confirm_token 已过期（{} 秒）", TOKEN_TTL.as_secs()));
+            return Err(format!(
+                "confirm_token 已过期（{} 秒）",
+                TOKEN_TTL.as_secs()
+            ));
         }
         if p.args_hash != hash_args(args) {
             return Err("confirm_token 与本次参数不匹配（参数被改过，令牌作废）".into());

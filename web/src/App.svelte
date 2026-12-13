@@ -67,7 +67,7 @@
     setSnapshotRequester
   } from './studio/replay';
   import { stats } from './state/telemetry';
-import { setPrecisePos } from './state/precisePos';
+  import { setPrecisePos } from './state/precisePos';
   import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
   // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
   import { noteVehicleInfo } from './lib/vehicleInfo';
@@ -237,7 +237,9 @@ import { setPrecisePos } from './state/precisePos';
    */
   const activePanelId = $derived(
     singleView && panelList.length > 0
-      ? (activeId !== null && panelList.some((p) => p.id === activeId) ? activeId : panelList[0]!.id)
+      ? activeId !== null && panelList.some((p) => p.id === activeId)
+        ? activeId
+        : panelList[0]!.id
       : null
   );
   /** 顶栏「⋯」浮层 */
@@ -1043,8 +1045,8 @@ import { setPrecisePos } from './state/precisePos';
           {#if autoCandidates.length > 0}
             <!-- 用户填过候选表：这几条**先试**，其余端口后端仍会自动枚举（不会漏掉新插的板子） -->
             先试你设置的 {autoCandidates.length} 条：
-            <code class="cand">{autoCandidates.join(' → ')}</code>，
-            然后自动枚举本机其余串口（115200 / 57600）、TCP 5760 / 5763 / 5762、UDP 14550。
+            <code class="cand">{autoCandidates.join(' → ')}</code>， 然后自动枚举本机其余串口（115200 / 57600）、TCP
+            5760 / 5763 / 5762、UDP 14550。
           {:else}
             自动枚举：本机每个串口（115200 / 57600）→ TCP 5760 / 5763 / 5762 → UDP 14550。
           {/if}
@@ -1355,9 +1357,33 @@ import { setPrecisePos } from './state/precisePos';
           {editing ? '完成编辑（收起拆分/换类型按钮）' : '编辑布局（拆分 / 换类型 / 关闭）'}
         </button>
         <div class="mrow">
-          <button class="mini" onclick={() => { exportLayout(); moreOpen = false; }}>导出</button>
-          <button class="mini" onclick={() => { copyShareLink(); moreOpen = false; }}>分享链接</button>
-          <button class="mini" onclick={() => { resetLayout(); moreOpen = false; }}>重置这一页</button>
+          <button
+            class="mini"
+            onclick={() => {
+              exportLayout();
+              moreOpen = false;
+            }}
+          >
+            导出
+          </button>
+          <button
+            class="mini"
+            onclick={() => {
+              copyShareLink();
+              moreOpen = false;
+            }}
+          >
+            分享链接
+          </button>
+          <button
+            class="mini"
+            onclick={() => {
+              resetLayout();
+              moreOpen = false;
+            }}
+          >
+            重置这一页
+          </button>
           <label class="mini filebtn">
             导入
             <input
@@ -1380,7 +1406,9 @@ import { setPrecisePos } from './state/precisePos';
           <span><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
           <span class:danger={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
           <span><b>字段</b> {ui.seen}</span>
-          <span><b>任务</b> 本地 {ui.missionLocal} / 飞控 {ui.missionRemote}{ui.missionTouched ? ' · 未上传' : ''}</span>
+          <span>
+            <b>任务</b> 本地 {ui.missionLocal} / 飞控 {ui.missionRemote}{ui.missionTouched ? ' · 未上传' : ''}
+          </span>
           <span><b>数据源</b> {ui.datasource === 'replay' ? 'replay' : ui.endpoint || PHASE_LABEL[ls.phase]}</span>
         </div>
       </div>
@@ -1410,12 +1438,7 @@ import { setPrecisePos } from './state/precisePos';
       {/if}
       {#if singleView && panelList.length > 1}
         {#each panelList as p (p.id)}
-          <button
-            class="ptab"
-            class:on={p.id === activePanelId}
-            title={p.title}
-            onclick={() => (activeId = p.id)}
-          >
+          <button class="ptab" class:on={p.id === activePanelId} title={p.title} onclick={() => (activeId = p.id)}>
             {p.title.replace(/（.*?）|\s*\/.*$/, '').trim() || p.title}
           </button>
         {/each}
@@ -1434,19 +1457,22 @@ import { setPrecisePos } from './state/precisePos';
         </button>
       {:else}
         <span class="grow"></span>
-        <button class="ptab all" title="单格分页" onclick={() => { singleView = true; saveSingleView(); }}>▣</button>
+        <button
+          class="ptab all"
+          title="单格分页"
+          onclick={() => {
+            singleView = true;
+            saveSingleView();
+          }}
+        >
+          ▣
+        </button>
       {/if}
     </nav>
   {/if}
 
   <div class="workspace" class:fit={singleView || fitMode}>
-    <Layout
-      node={layout.root}
-      {editing}
-      {actions}
-      fit={singleView || fitMode}
-      expandedId={activePanelId}
-    />
+    <Layout node={layout.root} {editing} {actions} fit={singleView || fitMode} expandedId={activePanelId} />
   </div>
 
   <!-- 时间轴只在确认是回放源时出现；live 模式下隐藏（proto/replay.md 头）。 -->

@@ -705,9 +705,7 @@ function drawStatusLine(
   ctx.textBaseline = 'bottom';
 
   // ---- 模式（两行时放上行的最左；单行时并进链路那一段） ----
-  const modeTxt = hasSeen(F_CUSTOM_MODE)
-    ? modeName(readAutopilot(), Math.round(v[F_CUSTOM_MODE]!))
-    : '—';
+  const modeTxt = hasSeen(F_CUSTOM_MODE) ? modeName(readAutopilot(), Math.round(v[F_CUSTOM_MODE]!)) : '—';
   let modeRight = leftPad;
   if (twoRows) {
     ctx.textAlign = 'left';

@@ -15,7 +15,7 @@ use gcsd::{RunConfig, init_tracing, run};
 #[command(name = "gcsd", version, about = "rgcs 后端守护进程（只读监控器）")]
 struct Args {
     /// 链路端点：tcp:HOST:PORT / udpin:ADDR / udpout:ADDR / serial:PORT:BAUD / file:path.tlog
-        //
+    //
     // **默认必须是 auto，不能写死某个端口。**
     //
     // 踩过：这里原来是 `tcp:127.0.0.1:5760`。桌面壳启动 sidecar 时不传 --source，

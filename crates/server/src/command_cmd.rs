@@ -66,7 +66,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 511 {
         let msgid = params[0];
         if !(1.0..=65535.0).contains(&msgid) || msgid.fract() != 0.0 {
-            return Err(format!("SET_MESSAGE_INTERVAL 的 msgid 必须是 1..65535 的整数，收到 {msgid}"));
+            return Err(format!(
+                "SET_MESSAGE_INTERVAL 的 msgid 必须是 1..65535 的整数，收到 {msgid}"
+            ));
         }
         let interval_us = params[1];
         if interval_us != -1.0 && !(2_500.0..=10_000_000.0).contains(&interval_us) {
@@ -82,7 +84,9 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     if command == 512 {
         let msgid = params[0];
         if !(1.0..=65535.0).contains(&msgid) || msgid.fract() != 0.0 {
-            return Err(format!("REQUEST_MESSAGE 的 msgid 必须是 1..65535 的整数，收到 {msgid}"));
+            return Err(format!(
+                "REQUEST_MESSAGE 的 msgid 必须是 1..65535 的整数，收到 {msgid}"
+            ));
         }
     }
     // 重启/关机：只允许"啥也不做"（param1=0）、"重启飞控"（param1=1）、

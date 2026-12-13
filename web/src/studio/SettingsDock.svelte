@@ -26,6 +26,15 @@
     error?: string;
   };
 
+  /**
+   * 候选端点输入框的占位文本。
+   *
+   * 用常量而不是内联字面量：`placeholder={'...'}` 会被 eslint 的
+   * `svelte/no-useless-mustaches` 判为多余插值，而这串东西里有换行，
+   * 写成普通 HTML 属性又会把 \n 当字面字符显示出来。
+   */
+  const AUTO_CONNECT_PLACEHOLDER = 'tcp:127.0.0.1:5760\nserial:COM14:115200\nudpin:0.0.0.0:14550';
+
   const AUTONOMY: Record<string, { label: string; hint: string; tone: string }> = {
     'read-only': {
       label: 'read-only',
@@ -180,8 +189,7 @@
       </label>
       <p class="hint">
         开启后外部 agent（Claude Code / Codex CLI / 自建编排器）可以调用
-        {st.tool_count ?? 15} 个工具：读快照与日志、查改参数、切链路、发命令。
-        关闭后该端点直接返回 404，站内其它功能不受影响。
+        {st.tool_count ?? 15} 个工具：读快照与日志、查改参数、切链路、发命令。 关闭后该端点直接返回 404，站内其它功能不受影响。
       </p>
 
       <div class="endpoint">
@@ -189,8 +197,10 @@
         <button class="mini" onclick={copyEndpoint}>{copied ? '已复制' : '复制'}</button>
       </div>
       <p class="hint">
-        请求头需要 <code>x-gcs-token</code>{hasToken() ? '（本页地址里带了 token）' : '（当前未设 token，仅回环可用）'}。
-        token 放在请求头而不是 URL 参数：客户端会把 URL 写进它的配置文件并可能同步到云端。
+        请求头需要 <code>x-gcs-token</code>{hasToken()
+          ? '（本页地址里带了 token）'
+          : '（当前未设 token，仅回环可用）'}。 token 放在请求头而不是 URL 参数：客户端会把 URL
+        写进它的配置文件并可能同步到云端。
       </p>
       <p class="kv">agent 上下文：{st.agent_present ? '已挂载（能读实时遥测）' : '未挂载（只读离线数据）'}</p>
 
@@ -216,8 +226,8 @@
         密钥：{st.ai_key_present ? '已在环境变量里配置' : '未配置 —— 站内 AI 会返回 503，MCP 工具不受影响'}
       </p>
       <p class="hint">
-        密钥只能从环境变量读，本页不提供输入框：写进 data/settings.json 会让它跟着
-        data/ 一起被同步、备份、发出去。设置完重启 gcsd：
+        密钥只能从环境变量读，本页不提供输入框：写进 data/settings.json 会让它跟着 data/
+        一起被同步、备份、发出去。设置完重启 gcsd：
       </p>
       <pre class="env">RGCS_AI_KEY   必填
 RGCS_AI_BASE  可选，默认 https://api.openai.com/v1
@@ -248,12 +258,11 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
         {/each}
       </div>
       <p class="hint">
-        当前生效 <strong>{Math.round(zoomNow * 100)}%</strong>。整套 UI 是按 11–12px 排的密集仪表盘，
-        在 2560 宽这类大屏上（系统缩放 100%）11px 就是 11 个物理像素，看着像针尖。
-        「自动」以 1920 宽为 100%，屏越宽按比例放大、**封顶 125%**（2560 → 125%）。
-        原生窗口里走 WebView2 的 ZoomFactor，它会同时抬高 devicePixelRatio，
-        HUD/地图/曲线这些 canvas 会按新 DPR 重绘 —— 放大但不糊。
-        浏览器标签页里退化成 CSS zoom（会略糊）。选择只存本机，不影响别的设备。
+        当前生效 <strong>{Math.round(zoomNow * 100)}%</strong>。整套 UI 是按 11–12px 排的密集仪表盘， 在 2560
+        宽这类大屏上（系统缩放 100%）11px 就是 11 个物理像素，看着像针尖。 「自动」以 1920 宽为
+        100%，屏越宽按比例放大、**封顶 125%**（2560 → 125%）。 原生窗口里走 WebView2 的 ZoomFactor，它会同时抬高
+        devicePixelRatio， HUD/地图/曲线这些 canvas 会按新 DPR 重绘 —— 放大但不糊。 浏览器标签页里退化成 CSS
+        zoom（会略糊）。选择只存本机，不影响别的设备。
       </p>
     </section>
 
@@ -262,11 +271,7 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
       <h4>自动连接</h4>
       <label class="field">
         <span>候选端点</span>
-        <textarea
-          rows="4"
-          spellcheck="false"
-          bind:value={autoConnectText}
-          placeholder={'tcp:127.0.0.1:5760\nserial:COM14:115200\nudpin:0.0.0.0:14550'}
+        <textarea rows="4" spellcheck="false" bind:value={autoConnectText} placeholder={AUTO_CONNECT_PLACEHOLDER}
         ></textarea>
       </label>
       <p class="hint">
@@ -274,8 +279,7 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
         <code>serial:COM14:115200</code> / <code>btle:设备名</code>。
         <strong>留空 = 纯自动枚举</strong>：本机每个串口（115200/57600）+ TCP 5760/5763/5762 + UDP 14550
         全都试一遍。填了的话这些端点<strong>排在最前面先试</strong>，其余端口<strong>仍会自动枚举</strong>
-        —— 换口、插新板子都不用回来改这里（同一个串口只试一次）。
-        代价是插了十几个 COM 口的机器上每次重连要多探一轮；想秒连就把在用的那两三条写在最上面。
+        —— 换口、插新板子都不用回来改这里（同一个串口只试一次）。 代价是插了十几个 COM 口的机器上每次重连要多探一轮；想秒连就把在用的那两三条写在最上面。
         下一次建链（重连 / 换数据源 / 重启）生效；解析不了的项会被丢掉。
       </p>
     </section>
@@ -288,8 +292,7 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
         <input type="number" min="1" max="120" bind:value={draft.push_hz} />
       </label>
       <p class="hint">
-        影响遥测帧的推送频率（1–120 Hz，越界会归到 20）。**改完要重启 gcsd** ——
-        推送任务在启动时就按这个值建好了。
+        影响遥测帧的推送频率（1–120 Hz，越界会归到 20）。**改完要重启 gcsd** —— 推送任务在启动时就按这个值建好了。
       </p>
     </section>
 
@@ -323,7 +326,9 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     border: 1px solid #1d3a52;
     background: #0f2233;
     color: #9fc0d6;
-    font: 18px/1 system-ui, sans-serif;
+    font:
+      18px/1 system-ui,
+      sans-serif;
     cursor: pointer;
     box-shadow: 0 4px 14px #0008;
   }
@@ -364,7 +369,9 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     border: 1px solid #1d3a52;
     background: #0b1723;
     color: #cfe3f3;
-    font: 13px/1.55 system-ui, sans-serif;
+    font:
+      13px/1.55 system-ui,
+      sans-serif;
     box-shadow: 0 12px 40px #000a;
   }
   header {
@@ -395,7 +402,9 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     border-radius: 4px;
     background: #0a1620;
     color: #cfe3f3;
-    font: 12px/1.5 ui-monospace, monospace;
+    font:
+      12px/1.5 ui-monospace,
+      monospace;
   }
   /* 界面缩放的档位条：横排等宽，太窄时自动换行 */
   .chips {
@@ -480,7 +489,9 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     background: #14202c;
     padding: 0 3px;
     border-radius: 3px;
-    font: 11px/1.4 ui-monospace, monospace;
+    font:
+      11px/1.4 ui-monospace,
+      monospace;
     color: #9fc0d6;
   }
   .endpoint {
@@ -505,7 +516,9 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     color: #cfe3f3;
     border-radius: 5px;
     padding: 2px 8px;
-    font: 11px/1.4 system-ui, sans-serif;
+    font:
+      11px/1.4 system-ui,
+      sans-serif;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -515,7 +528,9 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
     background: #071019;
     border: 1px solid #17324a;
     border-radius: 6px;
-    font: 11px/1.5 ui-monospace, monospace;
+    font:
+      11px/1.5 ui-monospace,
+      monospace;
     color: #9fc0d6;
     overflow-x: auto;
   }

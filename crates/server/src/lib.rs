@@ -206,11 +206,7 @@ async fn mcp_handler(
         );
     }
     // 设置面板可以整体关掉 MCP（现场不需要外部 agent 时）
-    let enabled = state
-        .settings
-        .lock()
-        .map(|g| g.mcp_enabled)
-        .unwrap_or(true);
+    let enabled = state.settings.lock().map(|g| g.mcp_enabled).unwrap_or(true);
     if !enabled {
         return (
             axum::http::StatusCode::NOT_FOUND,
@@ -285,7 +281,10 @@ async fn ai_ask_handler(
             );
         }
     };
-    let question = v.get("question").and_then(|x| x.as_str()).unwrap_or_default();
+    let question = v
+        .get("question")
+        .and_then(|x| x.as_str())
+        .unwrap_or_default();
     if question.is_empty() {
         return (
             axum::http::StatusCode::BAD_REQUEST,
@@ -302,10 +301,8 @@ async fn ai_ask_handler(
 
     // 模型调用是阻塞的（ureq），必须离开 async worker 线程
     let q = question.to_string();
-    let out = tokio::task::spawn_blocking(move || {
-        agent::llm::ask(&ctx, &cfg, &q, log.as_deref())
-    })
-    .await;
+    let out =
+        tokio::task::spawn_blocking(move || agent::llm::ask(&ctx, &cfg, &q, log.as_deref())).await;
     match out {
         Ok(Ok(a)) => (
             axum::http::StatusCode::OK,
@@ -328,11 +325,7 @@ async fn ai_ask_handler(
 async fn settings_get(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> (axum::http::StatusCode, String) {
-    let st = state
-        .settings
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
+    let st = state.settings.lock().map(|g| g.clone()).unwrap_or_default();
     let mut v = serde_json::to_value(&st).unwrap_or_else(|_| json!({}));
     v["agent_present"] = json!(state.agent.is_some());
     v["tool_count"] = json!(agent::tool_defs().as_array().map(|a| a.len()).unwrap_or(0));
@@ -399,7 +392,10 @@ async fn settings_post(
         a.audit.record(
             "settings.change",
             &patch,
-            &agent::ToolResult { text: String::new(), is_error: saved.is_err() },
+            &agent::ToolResult {
+                text: String::new(),
+                is_error: saved.is_err(),
+            },
             std::time::Duration::ZERO,
         );
     }
@@ -613,7 +609,10 @@ pub async fn serve_on(
         .route("/ai/status", axum::routing::get(ai_status_handler))
         .route("/ai/ask", axum::routing::post(ai_ask_handler))
         // ---- 运行期设置 ----
-        .route("/settings", axum::routing::get(settings_get).post(settings_post))
+        .route(
+            "/settings",
+            axum::routing::get(settings_get).post(settings_post),
+        )
         .with_state(state);
 
     if let Some(dir) = &cfg.web_dir {

@@ -126,11 +126,10 @@
     改完看下面「实际」有没有跟上「请求」。
   </div>
   <div class="hint">
-    这里改的是 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+）：<b>逐条消息</b>指定间隔，
-    在「改」列输入 Hz 回车即可，<b>0 = 停发</b>。
-    ArduPilot 4.6/4.7 之后 <code>SRx_</code> 参数已经不是流控手段了（4.7 改名为 <code>MAVn_</code>，
-    只决定开机时按组预置多少），所以这一页不再走飞控参数。
-    重启飞控或重连链路之后，gcsd 会按内置流表重新下发一轮。
+    这里改的是 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+）：<b>逐条消息</b>指定间隔， 在「改」列输入 Hz
+    回车即可，<b>0 = 停发</b>。 ArduPilot 4.6/4.7 之后 <code>SRx_</code> 参数已经不是流控手段了（4.7 改名为
+    <code>MAVn_</code>， 只决定开机时按组预置多少），所以这一页不再走飞控参数。 重启飞控或重连链路之后，gcsd
+    会按内置流表重新下发一轮。
   </div>
 
   {#if rows.length === 0}
@@ -290,7 +289,9 @@
     border-radius: 3px;
     background: #0a1620;
     color: #cfe3f3;
-    font: 11px/1.4 ui-monospace, monospace;
+    font:
+      11px/1.4 ui-monospace,
+      monospace;
     text-align: right;
   }
   .hz:focus {

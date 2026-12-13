@@ -217,8 +217,7 @@
           "help": "遥控通道（SERVO_OUTPUT_RAW / RC_CHANNELS）"
         }
       ]
-    }
-,
+    },
     {
       "title": "USB（MAV1_，4.7+ 取代 SR0_）",
       "items": [

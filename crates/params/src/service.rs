@@ -169,9 +169,8 @@ impl IncomingParam {
     /// 两边都不吃亏，且不需要参数通道去猜飞控型号。
     pub fn decoded_value(&self) -> f32 {
         // 载荷本身就是规整整数 → ArduPilot 形态，直接用
-        let looks_like_plain_int = self.value.is_finite()
-            && self.value.fract() == 0.0
-            && self.value.abs() < 1.0e9;
+        let looks_like_plain_int =
+            self.value.is_finite() && self.value.fract() == 0.0 && self.value.abs() < 1.0e9;
         let bits = self.value.to_bits();
         match self.param_type {
             ParamType::U8 if looks_like_plain_int => self.value,
@@ -694,7 +693,11 @@ mod tests {
             index: 0,
             count: 1,
         };
-        assert_eq!(p.decoded_value(), 3300.0, "ArduPilot 的整数参数是真值，不是位模式");
+        assert_eq!(
+            p.decoded_value(),
+            3300.0,
+            "ArduPilot 的整数参数是真值，不是位模式"
+        );
     }
 
     /// 零值两条路都对（位模式 0 == 真值 0），别把它判成畸形数据。

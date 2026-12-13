@@ -47,8 +47,7 @@ function tauri(): TauriGlobal | null {
  * 仪表盘本来就并排的栏被挤掉，信息密度反而下降。字号要跟着屏走，不是越大越好。
  */
 export function autoUiZoom(): number {
-  const cssWidth =
-    typeof window !== 'undefined' && window.screen ? window.screen.width : 1920;
+  const cssWidth = typeof window !== 'undefined' && window.screen ? window.screen.width : 1920;
   return Math.min(1.25, Math.max(1, cssWidth / 1920));
 }
 

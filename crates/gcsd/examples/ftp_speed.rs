@@ -184,7 +184,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if known_size == 0 {
             known_size = dl.size;
-            println!("  文件大小 {} 字节（{:.0} KB）", dl.size, dl.size as f64 / 1024.0);
+            println!(
+                "  文件大小 {} 字节（{:.0} KB）",
+                dl.size,
+                dl.size as f64 / 1024.0
+            );
         }
         if dl.is_done() {
             break;
@@ -206,7 +210,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         dl.buf.len(),
         sec,
         kb / sec,
-        if dl.is_done() { "" } else { "（未完成，超时）" }
+        if dl.is_done() {
+            ""
+        } else {
+            "（未完成，超时）"
+        }
     );
     Ok(())
 }

@@ -178,9 +178,7 @@ function placePop(entry: Entry, pop: HTMLDivElement): void {
   const preferBelow = below >= above;
   const avail = Math.max(160, preferBelow ? below : above);
   const h = Math.min(contentH, avail);
-  const top = preferBelow
-    ? Math.min(bBottom + 4, vh - margin - h)
-    : Math.max(margin, bTop - 4 - h);
+  const top = preferBelow ? Math.min(bBottom + 4, vh - margin - h) : Math.max(margin, bTop - 4 - h);
   pop.style.top = Math.max(margin, top) + 'px';
   pop.style.maxHeight = h + 'px';
   // 宽度也别越过视口右边（按钮贴着右边缘时）

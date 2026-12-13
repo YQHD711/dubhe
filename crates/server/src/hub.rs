@@ -405,18 +405,18 @@ impl Hub {
     }
 
     /// 记录一次高精度位置（由链路任务在收到 `GLOBAL_POSITION_INT` 时调用）。
-pub fn set_last_pos(&self, lat: f64, lon: f64) {
-    if let Ok(mut g) = self.last_pos.lock() {
-        *g = Some((lat, lon));
+    pub fn set_last_pos(&self, lat: f64, lon: f64) {
+        if let Ok(mut g) = self.last_pos.lock() {
+            *g = Some((lat, lon));
+        }
     }
-}
 
-/// 最近一次的高精度位置；没收到过就是 None（界面上不该当 (0,0) 处理）。
-pub fn last_pos(&self) -> Option<(f64, f64)> {
-    self.last_pos.lock().ok().and_then(|g| *g)
-}
+    /// 最近一次的高精度位置；没收到过就是 None（界面上不该当 (0,0) 处理）。
+    pub fn last_pos(&self) -> Option<(f64, f64)> {
+        self.last_pos.lock().ok().and_then(|g| *g)
+    }
 
-pub fn uptime_s(&self) -> f64 {
+    pub fn uptime_s(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
 

@@ -17,7 +17,6 @@
 use std::io::{Read, Write};
 use std::time::Duration;
 
-
 /// 本机 TCP 通道 —— **Android 的 USB 刷写通道**走这条。
 ///
 /// Android 上普通应用拿不到 /dev/ttyACM*（没有节点、没有权限），USB 只能经

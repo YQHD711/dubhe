@@ -92,9 +92,8 @@
 
     {#if available === false}
       <p class="hint">
-        设置环境变量 <code>RGCS_AI_KEY</code> 后重启 gcsd：
-        可选 <code>RGCS_AI_BASE</code> / <code>RGCS_AI_MODEL</code>。
-        不配也能用 MCP 工具，只是没有话术生成。
+        设置环境变量 <code>RGCS_AI_KEY</code> 后重启 gcsd： 可选 <code>RGCS_AI_BASE</code> /
+        <code>RGCS_AI_MODEL</code>。 不配也能用 MCP 工具，只是没有话术生成。
       </p>
     {/if}
 
@@ -123,9 +122,7 @@
   </div>
 {/if}
 
-<button class="fab" class:on={open} onclick={() => (open = !open)} title="站内 AI">
-  AI
-</button>
+<button class="fab" class:on={open} onclick={() => (open = !open)} title="站内 AI"> AI </button>
 
 <style>
   .fab {
@@ -139,7 +136,9 @@
     border: 1px solid #1d3a52;
     background: #0f2233;
     color: #7fc9ff;
-    font: 600 14px/1 system-ui, sans-serif;
+    font:
+      600 14px/1 system-ui,
+      sans-serif;
     cursor: pointer;
     box-shadow: 0 4px 14px #0008;
   }
@@ -184,7 +183,9 @@
     border: 1px solid #1d3a52;
     background: #0b1723;
     color: #cfe3f3;
-    font: 13px/1.5 system-ui, sans-serif;
+    font:
+      13px/1.5 system-ui,
+      sans-serif;
     box-shadow: 0 12px 40px #000a;
   }
   header {
@@ -286,7 +287,9 @@
     border: 1px solid #17324a;
     border-radius: 6px;
     padding: 8px;
-    font: 11px/1.4 ui-monospace, monospace;
+    font:
+      11px/1.4 ui-monospace,
+      monospace;
     color: #9fc0d6;
   }
 </style>

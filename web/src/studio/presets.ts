@@ -402,7 +402,7 @@ const RAW_PRESETS: readonly Preset[] = [
         [row([0.7, 0.3], [panel('log'), panel('map', { provider: 'esri-hybrid' })]), panel('plot', plotSeries(120))]
       )
     })
-  },
+  }
 ];
 
 /**

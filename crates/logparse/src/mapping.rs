@@ -137,28 +137,43 @@ pub const MAPPINGS: &[FieldSource] = &[
     FieldSource {
         target: "rollspeed",
         ap: &[s("IMU", "GyrX")],
-        px4: &[s("vehicle_angular_velocity", "xyz[0]"), s("sensor_combined", "gyro_rad[0]")],
+        px4: &[
+            s("vehicle_angular_velocity", "xyz[0]"),
+            s("sensor_combined", "gyro_rad[0]"),
+        ],
     },
     FieldSource {
         target: "pitchspeed",
         ap: &[s("IMU", "GyrY")],
-        px4: &[s("vehicle_angular_velocity", "xyz[1]"), s("sensor_combined", "gyro_rad[1]")],
+        px4: &[
+            s("vehicle_angular_velocity", "xyz[1]"),
+            s("sensor_combined", "gyro_rad[1]"),
+        ],
     },
     FieldSource {
         target: "yawspeed",
         ap: &[s("IMU", "GyrZ")],
-        px4: &[s("vehicle_angular_velocity", "xyz[2]"), s("sensor_combined", "gyro_rad[2]")],
+        px4: &[
+            s("vehicle_angular_velocity", "xyz[2]"),
+            s("sensor_combined", "gyro_rad[2]"),
+        ],
     },
     // ---- 位置 ----
     FieldSource {
         target: "lat",
         ap: &[se7("GPS", "Lat")],
-        px4: &[s("vehicle_global_position", "lat"), s("vehicle_gps_position", "lat")],
+        px4: &[
+            s("vehicle_global_position", "lat"),
+            s("vehicle_gps_position", "lat"),
+        ],
     },
     FieldSource {
         target: "lon",
         ap: &[se7("GPS", "Lng")],
-        px4: &[s("vehicle_global_position", "lon"), s("vehicle_gps_position", "lon")],
+        px4: &[
+            s("vehicle_global_position", "lon"),
+            s("vehicle_gps_position", "lon"),
+        ],
     },
     FieldSource {
         target: "alt_msl",
@@ -217,12 +232,18 @@ pub const MAPPINGS: &[FieldSource] = &[
     FieldSource {
         target: "battery_voltage",
         ap: &[s("BAT", "Volt")],
-        px4: &[s("battery_status", "voltage_v"), s("battery_status", "voltage_filtered_v")],
+        px4: &[
+            s("battery_status", "voltage_v"),
+            s("battery_status", "voltage_filtered_v"),
+        ],
     },
     FieldSource {
         target: "battery_current",
         ap: &[s("BAT", "Curr")],
-        px4: &[s("battery_status", "current_a"), s("battery_status", "current_filtered_a")],
+        px4: &[
+            s("battery_status", "current_a"),
+            s("battery_status", "current_filtered_a"),
+        ],
     },
     FieldSource {
         target: "battery_remaining",
@@ -269,12 +290,18 @@ pub const MAPPINGS: &[FieldSource] = &[
     FieldSource {
         target: "gps_eph",
         ap: &[s("GPA", "HAcc"), s("GPS", "HDop")],
-        px4: &[s("vehicle_local_position", "eph"), s("vehicle_gps_position", "eph")],
+        px4: &[
+            s("vehicle_local_position", "eph"),
+            s("vehicle_gps_position", "eph"),
+        ],
     },
     FieldSource {
         target: "gps_epv",
         ap: &[s("GPA", "VAcc")],
-        px4: &[s("vehicle_local_position", "epv"), s("vehicle_gps_position", "epv")],
+        px4: &[
+            s("vehicle_local_position", "epv"),
+            s("vehicle_gps_position", "epv"),
+        ],
     },
     FieldSource {
         target: "gps_lat",
@@ -301,7 +328,10 @@ pub const MAPPINGS: &[FieldSource] = &[
     FieldSource {
         target: "ekf_vel_ratio",
         ap: &[s("XKF4", "SV"), s("XKF4", "SVT")],
-        px4: &[s("estimator_status_0", "vel_test_ratio"), s("estimator_status", "vel_test_ratio")],
+        px4: &[
+            s("estimator_status_0", "vel_test_ratio"),
+            s("estimator_status", "vel_test_ratio"),
+        ],
     },
     FieldSource {
         target: "ekf_pos_horiz",

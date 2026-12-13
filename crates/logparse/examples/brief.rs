@@ -27,7 +27,11 @@ fn main() {
             serde_json::to_string_pretty(&v).unwrap_or_default()
         };
         println!("=== {path} ===");
-        println!("JSON 字节 {} / 约 {} token（按 3.5 字节/token 估）", s.len(), s.len() / 4);
+        println!(
+            "JSON 字节 {} / 约 {} token（按 3.5 字节/token 估）",
+            s.len(),
+            s.len() / 4
+        );
         println!("{s}");
     }
 }
