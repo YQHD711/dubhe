@@ -100,14 +100,26 @@ fn ensure_data_files_desktop(data_dir: &std::path::Path) -> std::io::Result<()> 
 /// 为什么用 WebView2 的 ZoomFactor 而不是 CSS `zoom`：ZoomFactor 是布局缩放，
 /// 它会同时抬高 `devicePixelRatio`，所以 hud/map/plot 这些 canvas 会按新 DPR
 /// 重新分配 backing store —— **放大但不糊**。CSS zoom 只合成缩放位图，HUD 会糊。
-#[cfg(desktop)]
+///
+/// **两个平台都要有**：`set_ui_zoom` 在移动端也注册（前端同一份代码会调它），
+/// 把 `#[cfg(desktop)]` 放在函数体内而不是函数上——否则 Android 构建时
+/// `set_ui_zoom` 找不到这个函数，报 E0425（实测就是打包 APK 时才炸）。
 fn default_ui_zoom(win: &tauri::WebviewWindow) -> f64 {
-    let Some(mon) = win.current_monitor().ok().flatten() else {
-        return 1.0;
-    };
-    let sf = mon.scale_factor().max(0.5);
-    let logical_w = f64::from(mon.size().width) / sf;
-    (logical_w / 1920.0).clamp(1.0, 1.25)
+    #[cfg(desktop)]
+    {
+        let Some(mon) = win.current_monitor().ok().flatten() else {
+            return 1.0;
+        };
+        let sf = mon.scale_factor().max(0.5);
+        let logical_w = f64::from(mon.size().width) / sf;
+        (logical_w / 1920.0).clamp(1.0, 1.25)
+    }
+    #[cfg(mobile)]
+    {
+        // 手机/iPad 上没有"大屏字太小"的问题，保持 100%
+        let _ = win;
+        1.0
+    }
 }
 
 /// 前端设置里的「界面缩放」走这条命令（设置面板可调，存 localStorage）。
