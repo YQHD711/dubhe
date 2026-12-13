@@ -41,7 +41,33 @@ jobs:
           node scripts/check-frame-fields.mjs
           node scripts/check-i18n.mjs
 
-  # Linux aarch64（Jetson Orin）交叉编译：用 zigbuild，不需要 Docker
+  # DCO：PR 里每个提交都要有 Signed-off-by（见 CONTRIBUTING.md §1）。
+  # 只在 PR 上跑：main 上的提交由维护者自己在本地带 -s，重复检查没意义。
+  dco:
+    name: dco
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 检查 Signed-off-by
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          fail=0
+          for sha in $(git rev-list "$base..$head"); do
+            if ! git log -1 --format=%B "$sha" | grep -qiE '^Signed-off-by: .+ <.+@.+>'; then
+              echo "::error::提交 ${sha:0:8} 缺少 Signed-off-by（用 git commit -s）"
+              fail=1
+            fi
+          done
+          if [ "$fail" = "1" ]; then
+            echo "→ 见 CONTRIBUTING.md §1：DCO 说明"
+            exit 1
+          fi
+          echo "所有提交都有 Signed-off-by"
+
   linux-arm64:
     name: linux arm64
     runs-on: ubuntu-latest
