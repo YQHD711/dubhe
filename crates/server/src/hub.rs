@@ -162,6 +162,15 @@ pub struct Hub {
     last_hb: std::sync::Mutex<Option<Instant>>,
     /// 因队列满被丢掉的 RTCM 字节数
     rtcm_dropped: AtomicU64,
+    ///
+    /// 最近一次的**高精度**位置（度，f64），来自 `GLOBAL_POSITION_INT` 的 int32 原值。
+    ///
+    /// 为什么要单独存一份：遥测字段是 `[f32; 64]`，f32 表示 118.xxxx 的分辨率是
+    /// ~7.6e-6 度 ≈ **0.85 m** —— 每帧位置都被量化到接近 1 米的网格上，
+    /// 画成轨迹就是一格一格的锯齿，而 Mission Planner 是平滑的（它用 f64）。
+    /// 这里保留 f64 原值，由 1 Hz 的 `stats` 帧带给前端画轨迹。
+    /// 飞机图标仍可用 f32（1 米的抖动看不出来），轨迹不行。
+    last_pos: std::sync::Mutex<Option<(f64, f64)>>,
 }
 
 impl Hub {
@@ -191,6 +200,7 @@ impl Hub {
             identity: std::sync::Mutex::new(LinkIdentity::default()),
             last_hb: std::sync::Mutex::new(None),
             rtcm_dropped: AtomicU64::new(0),
+            last_pos: std::sync::Mutex::new(None),
         })
     }
 
@@ -394,7 +404,19 @@ impl Hub {
         serde_json::to_value(self.link_status_frame()).expect("帧序列化")
     }
 
-    pub fn uptime_s(&self) -> f64 {
+    /// 记录一次高精度位置（由链路任务在收到 `GLOBAL_POSITION_INT` 时调用）。
+pub fn set_last_pos(&self, lat: f64, lon: f64) {
+    if let Ok(mut g) = self.last_pos.lock() {
+        *g = Some((lat, lon));
+    }
+}
+
+/// 最近一次的高精度位置；没收到过就是 None（界面上不该当 (0,0) 处理）。
+pub fn last_pos(&self) -> Option<(f64, f64)> {
+    self.last_pos.lock().ok().and_then(|g| *g)
+}
+
+pub fn uptime_s(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
 

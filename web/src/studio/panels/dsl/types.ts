@@ -158,4 +158,15 @@ export interface PanelDef {
   px4Groups?: GroupDef[];
   /** PX4 下的面板说明（替代 note；用于讲清两边的差异，例如 GF_* 没有总开关） */
   px4Note?: string;
+  /**
+   * **同一个固件换了参数名**时的替代分组（结构同 groups）。
+   *
+   * 与 `px4Groups` 的区别：那个按「飞控家族」选，这个按「飞控上到底有没有这些参数」选。
+   * 典型例子：ArduPilot 4.7 把流控参数 `SR0_/SR1_` 改名成 `MAV1_/MAV2_` ——
+   * 同一个 ArduCopter，老固件只有前者、新固件只有后者。
+   *
+   * 选哪一套由渲染器判定（主 groups 一个值都读不到、而 altGroups 有值 → 用 altGroups），
+   * 定义里不需要写版本号：我们拿不到可靠的固件次版本，而「参数在不在」是直接证据。
+   */
+  altGroups?: GroupDef[];
 }

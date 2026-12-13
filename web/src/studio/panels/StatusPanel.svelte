@@ -7,7 +7,7 @@
    *
    * 阈值来源（写在这里，免得以后有人问"为什么 6 颗星"）：
    *   GPS 星数      < 6      ArduPilot 默认 GPS_HDOP_GOOD 与 EKF 的最低要求
-   *   电池单节      < 3.5 V  3S/4S 通用的低压告警线（按 4S 计，见 CELL_COUNT）
+   *   电池单节      < 3.5 V  3S/4S 通用的低压告警线（电芯数**按实测电压推断**，见 cellsSeen）
    *   EKF 速度比    > 0.8    接近 1.0 表示 EKF 不信任速度估计，会拒绝解锁
    *   振动          > 30 m/s² ArduPilot 官方"需要做减振"的阈值
    */
@@ -30,8 +30,26 @@
   import { FIELDS_BY_NAME } from '../../lib/fields';
 
   const REFRESH_MS = 200;
-  /** 电池节数。TODO(unknown-spec)：应该从 BATT_CELLS 参数读，先按 4S 估 */
-  const CELL_COUNT = 4;
+
+  /**
+   * 本次会话见过的**最高电池电压**，用来推断电芯数。
+   *
+   * 为什么不能写死 4S：接了 3S 飞机的人会看到「12.60 V 异常」—— 12.6/4 = 3.15 V/cell
+   * 低于 3.4 的告警线，而 12.6 V 其实是 3S 的满电。写死 4S 等于给 3S/6S 的机器
+   * 常驻一个红色告警。
+   *
+   * 为什么用「历史最高」而不是当前电压：电压会一路掉，按当前值推断会在深度放电时
+   * 把 3S 估成 2S（10.5/4.2 = 2.5 → round 2），单节电压于是虚高、该报的不报了。
+   * 满电那一刻最准，所以取最大值并**只增不减**。
+   * 锂电池满电 4.2 V/cell 是通用约定（ArduPilot 的 MOT_BAT_VOLT_MAX 默认也按这个设）。
+   */
+  let maxVoltSeen = 0;
+
+  function cellCount(volt: number | null): number {
+    if (volt !== null && volt > maxVoltSeen) maxVoltSeen = volt;
+    if (maxVoltSeen < 3) return 1;
+    return Math.max(1, Math.min(12, Math.round(maxVoltSeen / 4.2)));
+  }
 
   /**
    * 安全取字段 id。
@@ -150,7 +168,8 @@
     const volt = zeroIsMissing(read(v, F_BATT_VOLTAGE));
     const curr = zeroIsMissing(read(v, F_BATT_CURRENT));
     const rem = zeroIsMissing(read(v, F_BATT_REMAIN));
-    const perCell = volt === null ? null : volt / CELL_COUNT;
+    const cells = cellCount(volt);
+    const perCell = volt === null ? null : volt / cells;
     const battCells: Cell[] = [
       cell(
         '电压',
@@ -158,7 +177,7 @@
         perCell === null ? 'unknown' : perCell < 3.4 ? 'bad' : perCell < 3.6 ? 'warn' : 'ok',
         volt === null
           ? '没有收到电压（飞控可能没配电池监测）'
-          : '单节约 ' + perCell!.toFixed(2) + ' V（按 ' + CELL_COUNT + 'S 估）'
+          : '单节约 ' + perCell!.toFixed(2) + ' V（按 ' + cells + 'S 推断，满电 4.2 V/cell）'
       ),
       cell('电流', fmt(curr, 1, ' A'), 'ok', '实时放电电流'),
       cell('电池温度', fmt(zeroIsMissing(read(v, F_BATT_TEMP)), 1, ' °C'), 'ok', '来自 BATTERY_STATUS（不是飞控板温）'),

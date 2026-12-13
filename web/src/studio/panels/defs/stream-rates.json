@@ -2,8 +2,8 @@
   "id": "stream-rates",
   "title": "消息流速率",
   "vehicle": "ArduCopter",
-  "danger": "PX4 的流速率由**串口实例**决定，不是全局参数。出厂默认三个 MAVLink 串口都没启用（MAV_n_CONFIG = 0），所以这页可能一条参数都读不到——那不是 bug，是没配串口。配了串口之后 PX4 才会生成对应的 MODE/RATE 参数，且**改了要重启飞控**才生效。",
-  "note": "SRx_* 里的 x 是**串口编号**，不是通道号。SR0 对应 SERIAL0（USB），SR1 对应 SERIAL1（通常是数传）。单位是 Hz，0 = 不发。",
+  "danger": "流速率加起来超过链路能承载的带宽，就会开始丢包——丢的不只是这条消息，参数、任务、日志会一起断。改之前先看上面写出的链路带宽，别把总和顶到波特率的八成以上。",
+  "note": "**两代命名，按飞控实际有的那套自动显示**：\n\n- ArduPilot ≤ 4.6：`SRx_*`（x 是串口编号，SR0=USB、SR1=数传）\n- ArduPilot ≥ 4.7：`MAVn_*`，**n 比串口编号大 1** —— `SR0_` 就是 `MAV1_`（USB），`SR1_` 就是 `MAV2_`（Telem1，通常是数传电台）\n\n单位 Hz，0 = 不发。Copter 上每组默认都是 0，所以在设置速率之前**一条都不会流**——那时地面站看到的是「链路通了但没数据」，不是 bug。\n\n改这一页要**重启飞控**才生效（这些参数只在启动时读一次）。想立刻改动、又不想重启，用「消息流速率」面板逐条下发 `MAV_CMD_SET_MESSAGE_INTERVAL`。",
   "groups": [
     {
       "title": "数传（SR1）主通道",
@@ -120,6 +120,195 @@
           "unit": "Hz",
           "min": 0,
           "max": 50
+        }
+      ]
+    }
+  ],
+  "altGroups": [
+    {
+      "title": "数传 Telem1（MAV2_，4.7+ 取代 SR1_）",
+      "items": [
+        {
+          "param": "MAV2_ADSB",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "ADS-B 交通信息（ADSB_VEHICLE）"
+        },
+        {
+          "param": "MAV2_EXTRA1",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "姿态（ATTITUDE）—— 曲线面板最常用"
+        },
+        {
+          "param": "MAV2_EXTRA2",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "VFR_HUD（空速/地速/油门）"
+        },
+        {
+          "param": "MAV2_EXTRA3",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "电池、振动、PID_TUNING、AHRS 等杂项"
+        },
+        {
+          "param": "MAV2_EXT_STAT",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "SYS_STATUS / GPS_RAW_INT / MISSION_CURRENT"
+        },
+        {
+          "param": "MAV2_OPTIONS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "MAVLink 链路选项（应答、签名等）"
+        },
+        {
+          "param": "MAV2_PARAMS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "参数变化通知 —— 官方明确写着「不应更改」"
+        },
+        {
+          "param": "MAV2_POSITION",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "位置（GLOBAL_POSITION_INT / LOCAL_POSITION_NED）"
+        },
+        {
+          "param": "MAV2_RAW_CTRL",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "历史分组，现未使用"
+        },
+        {
+          "param": "MAV2_RAW_SENS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "原始传感器（RAW_IMU / SCALED_PRESSURE）"
+        },
+        {
+          "param": "MAV2_RC_CHAN",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "遥控通道（SERVO_OUTPUT_RAW / RC_CHANNELS）"
+        }
+      ]
+    }
+,
+    {
+      "title": "USB（MAV1_，4.7+ 取代 SR0_）",
+      "items": [
+        {
+          "param": "MAV1_ADSB",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "ADS-B 交通信息（ADSB_VEHICLE）"
+        },
+        {
+          "param": "MAV1_EXTRA1",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "姿态（ATTITUDE）—— 曲线面板最常用"
+        },
+        {
+          "param": "MAV1_EXTRA2",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "VFR_HUD（空速/地速/油门）"
+        },
+        {
+          "param": "MAV1_EXTRA3",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "电池、振动、PID_TUNING、AHRS 等杂项"
+        },
+        {
+          "param": "MAV1_EXT_STAT",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "SYS_STATUS / GPS_RAW_INT / MISSION_CURRENT"
+        },
+        {
+          "param": "MAV1_OPTIONS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "MAVLink 链路选项（应答、签名等）"
+        },
+        {
+          "param": "MAV1_PARAMS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "参数变化通知 —— 官方明确写着「不应更改」"
+        },
+        {
+          "param": "MAV1_POSITION",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "位置（GLOBAL_POSITION_INT / LOCAL_POSITION_NED）"
+        },
+        {
+          "param": "MAV1_RAW_CTRL",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "历史分组，现未使用"
+        },
+        {
+          "param": "MAV1_RAW_SENS",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "原始传感器（RAW_IMU / SCALED_PRESSURE）"
+        },
+        {
+          "param": "MAV1_RC_CHAN",
+          "type": "number",
+          "unit": "Hz",
+          "min": 0,
+          "max": 50,
+          "help": "遥控通道（SERVO_OUTPUT_RAW / RC_CHANNELS）"
         }
       ]
     }

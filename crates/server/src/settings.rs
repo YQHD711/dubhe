@@ -24,6 +24,19 @@ pub struct AppSettings {
     pub ai_base_url: String,
     /// 数据帧推送频率（Hz）
     pub push_hz: f32,
+    ///
+    /// 自动连接的候选端点。**空 = 用内置默认表**（TCP 5760/5763/5762、
+    /// 本机串口 115200/57600、UDP 14550 —— 见 `transport::auto_groups`）。
+    ///
+    /// 为什么要让用户改：默认表是「什么都试一遍」，在一台插了二十个 COM 口的
+    /// 机器上（USB 转串口、蓝牙 SPP、虚拟串口各占一个），自动连接会挨个探测，
+    /// 每次重连都要等一轮超时。把它们减到两三条，是现场唯一能让「自动连接」
+    /// 从十来秒变成秒连的办法。
+    ///
+    /// 每项是一个端点字符串，规则与 `transport::Endpoint` 的 FromStr 一致：
+    /// `tcp:127.0.0.1:5760`、`udpin:0.0.0.0:14550`、`serial:COM14:115200`、
+    /// `btle:设备名`。**不接受 `auto`**（那是过程，不是目的地）。
+    pub auto_connect: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -34,6 +47,7 @@ impl Default for AppSettings {
             ai_model: String::new(),
             ai_base_url: String::new(),
             push_hz: 20.0,
+            auto_connect: Vec::new(),
         }
     }
 }
@@ -56,6 +70,18 @@ impl AppSettings {
         if !self.ai_base_url.is_empty() && !self.ai_base_url.starts_with("http") {
             self.ai_base_url.clear();
         }
+        // 自动连接候选：解析不了的直接丢掉（留着只会在建链时刷一串 warn），
+        // 去掉重复、上限 16 条 —— 比默认表还长的列表等于没优化。
+        let mut seen = std::collections::HashSet::new();
+        self.auto_connect = self
+            .auto_connect
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+            .filter(|s| s.parse::<transport::Endpoint>().is_ok())
+            .filter(|s| seen.insert(s.clone()))
+            .take(16)
+            .collect();
     }
 
     pub fn load(path: &PathBuf) -> Self {

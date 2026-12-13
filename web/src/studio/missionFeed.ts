@@ -157,6 +157,48 @@ export const ACTION_GROUPS: { label: string; commands: number[] }[] = [
   { label: '速度', commands: [178] }
 ];
 
+/**
+ * 动作与「位置」的关系。UI 靠它决定说什么话。
+ *
+ * 原来只有 `coordsUsed` 一个布尔三件套，把 RTL / LAND / JUMP / 一票 DO_ 命令
+ * 统统写成「不参与导航」，太笼统 —— 用户的原话是「有些命令是要到坐标才触发的」。
+ * 实际上它们各不相同：
+ *
+ *   nav      NAV_WAYPOINT / LOITER_* / SPLINE：飞到这条的坐标
+ *   after    DO_ 系（延时/设舵机/设 Relay/改变速…）：**到达上一个航点后执行**
+ *            （ArduPilot 执行到这一条时，飞机就在上一航点；本条的 lat/lon 它不读）
+ *   flow     JUMP：纯流程，不涉及位置
+ *   home     RTL：用 home 点
+ *   here     LAND：在当前位置降落
+ *   takeoff  TAKEOFF：用当前位置起飞，只读高度
+ */
+export type CoordRole = 'nav' | 'after' | 'flow' | 'home' | 'here' | 'takeoff';
+
+export function coordRole(command: number): CoordRole {
+  switch (command) {
+    case 20:
+      return 'home';
+    case 21:
+      return 'here';
+    case 177:
+      return 'flow';
+    case 22:
+      return 'takeoff';
+    // DO_ 系：93 延时 / 112 延时(直到) / 178 改变速 / 181 设 Relay / 183 设舵机 /
+    // 200 拍照 / 206 相机模式
+    case 93:
+    case 112:
+    case 178:
+    case 181:
+    case 183:
+    case 200:
+    case 206:
+      return 'after';
+    default:
+      return 'nav';
+  }
+}
+
 export function coordsUsed(command: number): { lat: boolean; lon: boolean; alt: boolean } {
   switch (command) {
     // 这一组都不带坐标。DO_ 系动作（93/112/178/181/183/200/206）

@@ -209,7 +209,8 @@ const RAW_PRESETS: readonly Preset[] = [
         [0.44, 0.3, 0.26],
         [
           panel('params'),
-          col([0.55, 0.45], [panel('pid'), panel('def-attitude')]),
+          // 角度环已并入 PID 调参（def-attitude 已删除），这一列就是单个 PID 面板
+          panel('pid'),
           col([0.5, 0.5], [panel('def-ekf'), panel('def-stream-rates')])
         ]
       )

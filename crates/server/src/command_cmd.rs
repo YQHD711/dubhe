@@ -35,7 +35,8 @@ pub const ALLOWED: &[u16] = &[
     205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw）
     183,   // DO_SET_SERVO         临时设置某个舵机通道的 PWM（执行器测试）
     181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
-    511,   // SET_MESSAGE_INTERVAL 按条设置某条消息的频率（振动分析要拉高频 IMU）
+    511,   // SET_MESSAGE_INTERVAL 按条设置某条消息的频率（4.6+ 逐条流控的唯一手段）
+    512,   // REQUEST_MESSAGE        让飞控立刻发一条指定消息（按需取样，不改流）
     42429, // ACCELCAL_VEHICLE_POS 加速度计校准确认「这一面摆好了」
     42426, // DO_CANCEL_MAG_CAL   取消 ArduPilot 罗盘校准
 ];
@@ -49,30 +50,39 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
     //
     // `SET_MESSAGE_INTERVAL` (511)：param1 = msgid，param2 = interval_us。
     //
-    // **只放行振动分析真正需要的那几条**。这条命令能改任何消息的频率，
-    // 全放行等于给了「把链路打满」的能力——那不是地面站该随便做的事。
+    // **放开到任意消息**。这条命令的语义来自 ArduPilot 官方文档
+    // （dev/docs/mavlink-requesting-data）：4.6/4.7 之后 `SRx_` / `MAVn_` 那些
+    // 参数只是「开机时按组预置」，而**逐条消息控制频率只有这一条路**。
+    // 早先这里只放行 IMU 三条（振动分析要用），结果是「消息速率」面板只能看不能改。
     //
-    // 频率范围 1..400 Hz：不高于 400 是因为 ArduPilot 的 `cap_message_interval()`
-    // 自己也会夹到 400；不给 0 是因为 0 在部分固件里表示「恢复默认」而不是「停发」，
-    // 语义不一致的东西不该从界面发出去。
+    // 仍然限制：
+    //   * msgid 必须是 1..=65535 的整数（0 是 INVALID，没有意义）
+    //   * 间隔 2500..=10_000_000 微秒 = 0.1..400 Hz。上限 400 是 ArduPilot 的
+    //     `cap_message_interval()` 自己就夹到这里，再高只会让我们以为设置成功了；
+    //     下限给到 0.1 Hz 是为了允许「几乎不发的低频消息」。
+    //   * `-1` = **停发这条消息**（MAVLink 规范）。这是唯一允许的负值。
+    //   * `0` 仍然拒绝：部分固件里它表示「恢复默认」而不是「停发」，语义不一致的
+    //     东西不该从界面发出去。
     if command == 511 {
-        const ALLOWED_MSG: [f32; 3] = [
-            27.0,  // RAW_IMU   原始 IMU（振动分析的频谱源）
-            26.0,  // SCALED_IMU
-            105.0, // HIGHRES_IMU
-        ];
         let msgid = params[0];
-        if !ALLOWED_MSG.iter().any(|&m| (m - msgid).abs() < 0.5) {
+        if !(1.0..=65535.0).contains(&msgid) || msgid.fract() != 0.0 {
+            return Err(format!("SET_MESSAGE_INTERVAL 的 msgid 必须是 1..65535 的整数，收到 {msgid}"));
+        }
+        let interval_us = params[1];
+        if interval_us != -1.0 && !(2_500.0..=10_000_000.0).contains(&interval_us) {
             return Err(format!(
-                "SET_MESSAGE_INTERVAL 只允许调 IMU 类消息（27/26/105），收到 msgid={msgid}"
+                "SET_MESSAGE_INTERVAL 的间隔必须在 2500..10000000 微秒（0.1..400 Hz）之间，或用 -1 停发，收到 {interval_us}"
             ));
         }
-        // param2 是间隔微秒：1 Hz -> 1_000_000us，400 Hz -> 2500us
-        let interval_us = params[1];
-        if !(2_500.0..=1_000_000.0).contains(&interval_us) {
-            return Err(format!(
-                "SET_MESSAGE_INTERVAL 的间隔必须在 2500..1000000 微秒（1..400 Hz）之间，收到 {interval_us}"
-            ));
+    }
+    //
+    // `REQUEST_MESSAGE` (512)：param1 = msgid，让飞控**立刻发一条**指定消息，
+    // 不改变持续流。这是官方文档列的第四种取数方式（ArduPilot 4.0+），
+    // 用来「临时看一眼平时不发的消息」，比为了看一眼就把流速率调上去干净得多。
+    if command == 512 {
+        let msgid = params[0];
+        if !(1.0..=65535.0).contains(&msgid) || msgid.fract() != 0.0 {
+            return Err(format!("REQUEST_MESSAGE 的 msgid 必须是 1..65535 的整数，收到 {msgid}"));
         }
     }
     // 重启/关机：只允许"啥也不做"（param1=0）、"重启飞控"（param1=1）、

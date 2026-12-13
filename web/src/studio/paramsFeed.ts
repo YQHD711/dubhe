@@ -630,12 +630,28 @@ export function acquireParams(): () => void {
 // 展示辅助
 // ---------------------------------------------------------------------------
 
-/** increment 决定小数位（proto/params.md §2）；没有 increment 时按量级 */
-export function decimalsFor(inc: number | undefined): number {
-  if (inc === undefined || !Number.isFinite(inc) || inc <= 0) return -1;
-  const s = String(inc);
-  const dot = s.indexOf('.');
-  return dot < 0 ? 0 : s.length - dot - 1;
+
+/**
+ * f32 的**最短往返十进制表示**。
+ *
+ * 参数值在链路上是 float32：把 0.135 存进飞控，读回来是 0.13500000536441803。
+ * 直接 `String(v)` 塞进编辑框，用户看到的就是一串「魔法数字」—— 而 Mission Planner
+ * 和 QGC 都显示 0.135。
+ *
+ * JS 没有内置的 f32 最短表示，这里按「从 1 位到 9 位有效数字，取第一个能往返回
+ * 同一个 f32 的」来找。9 位是 f32 十进制往返的理论上限，一定能命中。
+ */
+export function shortestF32(v: number): string {
+  const target = Math.fround(v);
+  if (!Number.isFinite(target)) return String(target);
+  for (let p = 1; p <= 9; p++) {
+    const s = target.toPrecision(p);
+    if (Math.fround(Number(s)) === target) {
+      // toPrecision 可能给 "1.35e-1"；Number() 认它，再 String 就是最短的普通写法
+      return String(Number(s));
+    }
+  }
+  return String(target);
 }
 
 /** 值 → 显示文本。枚举类参数优先显示 text（pdef 的 values[]） */
@@ -648,10 +664,14 @@ export function formatValue(entry: ParamEntry): string {
       if (Math.abs(opt.value - v) < 1e-9) return opt.text;
     }
   }
-  const d = decimalsFor(meta?.increment);
-  if (d >= 0) return v.toFixed(d);
-  if (Math.abs(v) >= 1000) return v.toFixed(0);
-  if (Math.abs(v) >= 10) return v.toFixed(1);
-  if (Math.abs(v) >= 1) return v.toFixed(2);
-  return v.toFixed(4);
+  // **一律用 f32 的最短往返**，不再按 increment 做 toFixed。
+  //
+  // 踩过：ATC_RAT_PIT_D 的真实值是 0.0036，increment=0.001 → toFixed(3) 显示 0.004，
+  // 而点开编辑框又显示 0.0036 —— 同一行两个数，用户不知道该信哪个。
+  // increment 表达的是「这个参数的有效精度」，不是「要四舍五入到几位」：
+  // 真实值本来就只有 0.0036 那么多信息，四舍五入反而凭空造了 0.0004 的误差。
+  //
+  // shortestF32 给的正是「最短且能无损往返」的写法：0.0036 → "0.0036"、
+  // 20 → "20"、0.5 → "0.5"、0.100000001490116 → "0.1"。列表与编辑框从此一致。
+  return shortestF32(v);
 }

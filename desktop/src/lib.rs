@@ -40,6 +40,90 @@ type BackendChild = ();
 ///
 /// 所以把产物塞进二进制，首次启动摊到「数据目录/web」。
 /// 释放用版本戳判重：内容没变就不重写，避免每次冷启动写 1 MB 闪存。
+/// 桌面端要在 gcsd 起来之前，把 `<data_dir>` 里那几份**只读元数据**放到位上。
+///
+/// ## 为什么这是必须的
+///
+/// 桌面分支把 data_dir 解析到 `app_data_dir()/data`（打包后 cwd 下没有仓库的 data/），
+/// 而那个目录在首次安装时是空的。这三份文件缺任何一个，对应功能就**静默降级**：
+///
+/// | 文件 | 缺了会怎样 |
+/// |---|---|
+/// | `providers.yaml` | `TileStore::new` 失败 → `/tile/*` 全 404 → **地图整块空白** |
+/// | `apm.pdef.xml` | `load_pdef_file` 失败 → **参数通道整个关闭** |
+/// | `px4-parameters.xml` | PX4 上参数名/单位大面积对不上（ArduPilot 不受影响） |
+///
+/// 这三个坑是同一个原因：以前只有移动端调 `web_assets::ensure_*`（那个模块是
+/// `#[cfg(mobile)]`），**桌面端根本没有这条路**。而且它们的失败都只是一条 warn ——
+/// 用户看到的是「地图一片空白」「拉取不到参数」，跟配置缺失完全联想不到一起。
+///
+/// ## 判重
+///
+/// 按**长度**比。三份都是构建期产物，长度碰撞的概率可以忽略；
+/// 而每次冷启动读 3 MB 逐字节比对是白花钱（pdef 有 1.6 MB）。
+#[cfg(desktop)]
+fn ensure_data_files_desktop(data_dir: &std::path::Path) -> std::io::Result<()> {
+    const FILES: [(&str, &str); 3] = [
+        ("providers.yaml", include_str!("../../data/providers.yaml")),
+        ("apm.pdef.xml", include_str!("../../data/apm.pdef.xml")),
+        ("px4-parameters.xml", include_str!("../../data/px4-parameters.xml")),
+    ];
+    std::fs::create_dir_all(data_dir)?;
+    for (name, content) in FILES {
+        let p = data_dir.join(name);
+        let same = std::fs::metadata(&p).is_ok_and(|m| m.len() as usize == content.len());
+        if same {
+            continue;
+        }
+        std::fs::write(&p, content)?;
+        println!("[tauri] 释放 {name}（{} KB）", content.len() / 1024);
+    }
+    Ok(())
+}
+
+/// 按显示器的**逻辑宽度**算一个默认界面缩放。
+///
+/// 为什么需要：整套 UI 是按 11–12px 排的密集仪表盘，在 2560×1440 这种宽屏上
+/// （Windows 缩放 100%）11px 就是 11 个物理像素，看着像针尖。
+///
+/// 为什么是「按屏宽线性缩放 + 封顶 1.25」而不是之前那张分档表（2560 → 1.5）：
+/// 实测 1.5 倍在 2560 屏上**太大** —— 逻辑宽度只剩 1706，仪表盘本来并排的三栏
+/// 被挤成两栏，信息密度反而下降。字号要「跟着屏走」，不是「越大越舒服」。
+///
+/// 基准：1920 宽的屏 = 100%。再宽就按比例放大，**封顶 125%**：
+///   - 1920 → 1.00
+///   - 2240 → 1.17
+///   - 2560 → 1.25（封顶）
+///   - 3440 → 1.25（封顶）
+/// 用户仍可在设置面板里手调（80%–200%），这里只管「首次启动」的默认值。
+///
+/// 为什么用 WebView2 的 ZoomFactor 而不是 CSS `zoom`：ZoomFactor 是布局缩放，
+/// 它会同时抬高 `devicePixelRatio`，所以 hud/map/plot 这些 canvas 会按新 DPR
+/// 重新分配 backing store —— **放大但不糊**。CSS zoom 只合成缩放位图，HUD 会糊。
+#[cfg(desktop)]
+fn default_ui_zoom(win: &tauri::WebviewWindow) -> f64 {
+    let Some(mon) = win.current_monitor().ok().flatten() else {
+        return 1.0;
+    };
+    let sf = mon.scale_factor().max(0.5);
+    let logical_w = f64::from(mon.size().width) / sf;
+    (logical_w / 1920.0).clamp(1.0, 1.25)
+}
+
+/// 前端设置里的「界面缩放」走这条命令（设置面板可调，存 localStorage）。
+///
+/// 传 0 = 回到「按屏幕自动」。
+#[tauri::command]
+fn set_ui_zoom(window: tauri::WebviewWindow, zoom: f64) -> Result<f64, String> {
+    let z = if zoom <= 0.0 {
+        default_ui_zoom(&window)
+    } else {
+        zoom.clamp(0.5, 3.0)
+    };
+    window.set_zoom(z).map_err(|e| e.to_string())?;
+    Ok(z)
+}
+
 #[cfg(mobile)]
 mod web_assets {
     use include_dir::{include_dir, Dir};
@@ -181,6 +265,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_shell::init());
 
     let app = builder
+        // 前端（http://127.0.0.1 这个远程源）要能调用 set_ui_zoom：
+        // 权限由 tauri.conf.json 的 dangerousRemoteDomainIpcAccess 放行。
+        .invoke_handler(tauri::generate_handler![set_ui_zoom])
         .manage(Backend(Mutex::new(None), port))
         .setup(move |app| {
             #[cfg(desktop)]
@@ -234,11 +321,51 @@ pub fn run() {
                         .map(|p| p.join("data").to_string_lossy().to_string())
                 });
 
+                //
+                // **端口被占用时先请旧后端退场。**
+                //
+                // 升级安装（NSIS 用 taskkill 结束本体）之后，sidecar `gcsd.exe` 可能还活着：
+                // 新实例再 spawn 一个 gcsd 会 bind 失败直接退出，于是窗口永远停在
+                // `tauri.localhost` —— 一个纯空白页，用户完全看不出发生了什么。
+                //
+                // 这里先探一下端口：有人应就发 POST /shutdown（那是 gcsd 自己提供的收尾入口，
+                // 会正常落盘 mcap/tlog），再最多等 3 秒把端口让出来。
+                //
+                // 注意只在**端口已通**时才这么做：如果什么都没在跑，这次探测就是一次
+                // 立刻失败的 connect，不增加启动延迟。
+                if let Ok(addr) = format!("127.0.0.1:{port}").parse()
+                    && std::net::TcpStream::connect_timeout(
+                        &addr,
+                        std::time::Duration::from_millis(300),
+                    )
+                    .is_ok()
+                {
+                    println!("[tauri] 端口 {port} 已被旧后端占用，先请它收尾");
+                    let _ = request_shutdown(port);
+                    for _ in 0..30 {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        if std::net::TcpStream::connect_timeout(
+                            &addr,
+                            std::time::Duration::from_millis(80),
+                        )
+                        .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+
                 let mut cmd = app
                     .shell()
                     .sidecar("gcsd")?
                     .args(["--listen", &format!("127.0.0.1:{port}")]);
                 if let Some(dir) = &data_dir {
+                    // 顺序不能反：先保证 providers.yaml 在位，再让 gcsd 接手。
+                    // 反过来的话 gcsd 启动那一刻读不到配置，瓦片代理就永久关闭了
+                    // （TileStore 只在启动时建一次，没有热重载）。
+                    if let Err(e) = ensure_data_files_desktop(std::path::Path::new(dir)) {
+                        eprintln!("[tauri] 只读元数据释放失败：{e}（地图会空白 / 参数拉不到）");
+                    }
                     println!("[tauri] 数据目录 {dir}");
                     cmd = cmd.args(["--data-dir", dir]);
                 }
@@ -255,6 +382,9 @@ pub fn run() {
                     .replace(child);
 
                 tauri::async_runtime::spawn(async move {
+                    // 只设一次：页面每次重载都会再进这个分支，反复设会把用户在
+                    // 设置面板里调好的值冲掉。
+                    let mut zoom_done = false;
                     while let Some(ev) = rx.recv().await {
                         match ev {
                             CommandEvent::Stdout(bytes) => {
@@ -263,6 +393,16 @@ pub fn run() {
                                 if line.contains("HTTP/WS 已启动")
                                     && let Some(win) = handle.get_webview_window("main")
                                 {
+                                    if !zoom_done {
+                                        zoom_done = true;
+                                        let z = default_ui_zoom(&win);
+                                        if (z - 1.0).abs() > 0.01 {
+                                            match win.set_zoom(z) {
+                                                Ok(()) => println!("[tauri] 界面缩放 {z:.2}（按屏幕宽度自动）"),
+                                                Err(e) => eprintln!("[tauri] 界面缩放失败：{e}"),
+                                            }
+                                        }
+                                    }
                                     let _ = win.navigate(
                                         format!("http://127.0.0.1:{port}").parse().expect("url"),
                                     );

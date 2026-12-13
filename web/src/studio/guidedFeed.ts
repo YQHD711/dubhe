@@ -20,8 +20,16 @@ export interface GuidedTarget {
 }
 
 export const guidedState = {
-  /** 当前目标；null = 没有在飞 */
+  /** 当前目标（飞控已收到）；null = 没有在飞 */
   target: null as GuidedTarget | null,
+  /**
+   * 本地刚投递、还没等到 ack 的目标。
+   *
+   * 为什么要它：`guided.ack` 只说明帧进了出站队列，链路慢时要几百毫秒才回来。
+   * 这段时间如果地图上什么都不显示，用户会再点一次（连点两次就飞向两个目标）。
+   * 于是点击成功就先把标了「待确认」的标画在那个位置，ack 回来再换成实心。
+   */
+  pending: null as GuidedTarget | null,
   /** 最后一次错误（成功后清空） */
   error: '',
   /** 最后一条状态说明，给界面显示 */
@@ -39,14 +47,28 @@ export function onGuided(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+/**
+ * 本地已投递、等待 ack 的目标。
+ *
+ * **不判断模式/解锁**：那是调用方（飞前检查）的事；这里只负责"点了就有标"。
+ */
+export function setGuidedPending(lat: number, lon: number, alt: number): void {
+  guidedState.pending = { lat, lon, alt, setAt: performance.now() };
+  fire();
+}
+
 export function ingestGuidedAck(f: GuidedAckFrame): void {
   guidedState.target = { lat: f.lat, lon: f.lon, alt: f.alt, setAt: performance.now() };
+  // ack 到了：本地的「待确认」标换成实心标，别留两个重叠的标
+  guidedState.pending = null;
   guidedState.error = '';
   guidedState.note = '已发送：' + f.lat.toFixed(6) + ', ' + f.lon.toFixed(6) + ' @ ' + f.alt + ' m';
   fire();
 }
 
 export function ingestGuidedError(f: GuidedErrorFrame): void {
+  // 目标没被接受：把待确认的标撤掉，否则地图上会留一个永不兑现的点
+  guidedState.pending = null;
   guidedState.error = f.message !== '' ? f.message : f.code;
   guidedState.note = guidedState.error;
   fire();
@@ -54,6 +76,7 @@ export function ingestGuidedError(f: GuidedErrorFrame): void {
 
 export function ingestGuidedCancelled(f: GuidedCancelledFrame): void {
   guidedState.target = null;
+  guidedState.pending = null;
   guidedState.note =
     f.reason === 'timeout' ? '目标已超时（60 秒未更新），已停止发送' : '已离开 GUIDED 模式，目标已取消';
   fire();

@@ -29,6 +29,24 @@ pub const STREAM_RATES: &[(u32, f32)] = &[
     (1, 2.0),   // SYS_STATUS
     (33, 10.0), // GLOBAL_POSITION_INT
     (0, 1.0),   // HEARTBEAT（飞控自己的心跳，不需要高频）
+    //
+    // ---- 以下七条是「状态总览」要显示的、原来**从来没请求过**的 ----
+    //
+    // 症状：EKF 那列全 `—`、振动 X/Y/Z 全 `—`、电池电流/温度/单节全 `—`、
+    // 导航的离 home / 离航点 / 航点序号、环境的 RSSI / 温度 / 气压全 `—`。
+    // 而 `telemetry` crate 其实**早就写好了这些消息的解码**（VIBRATION /
+    // SCALED_PRESSURE / BATTERY_STATUS / EKF_STATUS_REPORT 都有），
+    // 只是流表里没请求 —— 飞控根本不知道我们要这些，一条都不发。
+    //
+    // 频率按「面板一眼看得出变化」给，不是按「能有多高频」：这些量都是秒级的。
+    (193, 2.0), // EKF_STATUS_REPORT  估计器收敛状态（EKF 那列）
+    (241, 2.0), // VIBRATION          三轴振动（振动那列）
+    (147, 1.0), // BATTERY_STATUS     电流/温度/单节电压/已耗容量
+    (29, 1.0),  // SCALED_PRESSURE    气压 + 温度（环境那列）
+    (65, 2.0),  // RC_CHANNELS        遥控 RSSI
+    (42, 1.0),  // MISSION_CURRENT    航点序号
+    (62, 2.0),  // NAV_CONTROLLER_OUTPUT 离下一个航点还有多远
+    (242, 1.0), // HOME_POSITION      home 坐标（离 home 距离要它）
 ];
 
 ///
@@ -47,6 +65,14 @@ pub fn msg_name(id: u32) -> &'static str {
         30 => "ATTITUDE",
         33 => "GLOBAL_POSITION_INT",
         74 => "VFR_HUD",
+        193 => "EKF_STATUS_REPORT",
+        241 => "VIBRATION",
+        147 => "BATTERY_STATUS",
+        29 => "SCALED_PRESSURE",
+        65 => "RC_CHANNELS",
+        42 => "MISSION_CURRENT",
+        62 => "NAV_CONTROLLER_OUTPUT",
+        242 => "HOME_POSITION",
         _ => "MSG",
     }
 }

@@ -195,12 +195,34 @@ pub fn values_frame(chunk: usize, chunks: usize, items: &[ParamValue]) -> Value 
         "chunks": chunks,
         "items": items.iter().map(|v| json!({
             "name": v.name,
-            "value": v.value,
+            "value": short_f32(v.value),
             "type": v.param_type.as_u8(),
             "index": v.index,
             "count": v.count,
         })).collect::<Vec<_>>(),
     })
+}
+
+/// f32 的**最短往返表示**，转成 f64 交给 serde_json 输出。
+///
+/// ## 为什么需要
+///
+/// 参数值是 MAVLink 的 f32。直接 `json!({ "value": 0.135f32 })` 会先升成 f64，
+/// 输出成 `0.13500000536441803` —— 界面上就是一串「魔法数字」，用户点开编辑框
+/// 看到的是 `0.13500000536`，而 Mission Planner / QGC 都显示 `0.135`。
+///
+/// ## 为什么不是简单的 round
+///
+/// 四舍五入到 7 位会把 `1e-7` 变成 `0`，也会把某些值移出 f32 的可表示范围。
+/// Rust 的 `f32` Display 走 Ryu，给的是**最短且能往返**的字符串（`0.135`、`1e-7`），
+/// 解析回 f64 之后 serde_json 再输出同一个最短形式 —— 无损，且和飞控里存的 f32 一致。
+///
+/// 极端值（inf / NaN）原样放过：那种值本来就该让用户看见。
+pub fn short_f32(v: f32) -> f64 {
+    if !v.is_finite() {
+        return f64::from(v);
+    }
+    format!("{v}").parse::<f64>().unwrap_or(f64::from(v))
 }
 
 /// `params.progress` 帧。

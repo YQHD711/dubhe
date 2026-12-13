@@ -61,8 +61,12 @@ function ensureStyle(): void {
     .fsel-pop {
       position: fixed; z-index: 9001;
       width: min(340px, calc(100vw - 40px));
-      max-height: 62vh;
+      /* 高度由 placePop 按「按钮上下可用空间」算，这里不要预设上限，
+         否则量到的 scrollHeight 是被截断的值，列表只会露出半截 */
+      max-height: none;
       overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #2b4a63 transparent;
       overscroll-behavior: contain;
       padding: 6px;
       border-radius: 10px;
@@ -88,6 +92,9 @@ function ensureStyle(): void {
     .fsel-opt.on { color: #05130b; background: #35d07f; font-weight: 600; }
     .fsel-opt:disabled { color: #4d6373; cursor: default; }
     .fsel-opt .fsel-tick { color: inherit; }
+    .fsel-pop::-webkit-scrollbar { width: 10px; }
+    .fsel-pop::-webkit-scrollbar-thumb { background: #2b4a63; border-radius: 5px; }
+    .fsel-pop::-webkit-scrollbar-track { background: transparent; }
   `;
   document.head.appendChild(style);
 }
@@ -125,28 +132,59 @@ function close(): void {
   current = null;
 }
 
+/**
+ * 视觉 px → 布局 px 的比例（= WebView2 页面缩放）。
+ *
+ * **所有定位计算都必须先换算。** 踩过一次：`getBoundingClientRect()` 给的是
+ * **视觉 px**（已乘页面缩放，这台机器是 1.25），而 `window.innerWidth/Height`
+ * 和 `style.left/top` 用的是**布局 px**。混着算的结果是列表被定位到
+ * 按钮右下方很远的地方、还伸出屏幕外 —— 现象就是「点下拉只看到屏幕变暗、
+ * 列表不出来」（遮罩出来了，列表在视口外）。
+ */
+function uiScale(): number {
+  // **不能拿 documentElement 的 rect/clientWidth 相比**：根元素挂 zoom 时两者相等（都是 1），
+  // 但子元素的 rect 已经被 zoom 放大。唯一可靠的来源是 computed zoom 本身。
+  // （Tauri 想用原生 ZoomFactor，但远程页面调应用命令被 ACL 拒了 —— 见
+  //  capabilities/default.json 的注释，所以界面缩放实际走的是 CSS zoom 这条路。）
+  const z = Number.parseFloat(getComputedStyle(document.documentElement).zoom);
+  return Number.isFinite(z) && z > 0.2 && z < 5 ? z : 1;
+}
+
 function placePop(entry: Entry, pop: HTMLDivElement): void {
+  const s = uiScale();
   const r = entry.btn.getBoundingClientRect();
   const margin = 8;
-  const width = Math.min(340, window.innerWidth - 40);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const width = Math.min(340, vw - margin * 2);
   pop.style.width = width + 'px';
+  // 按钮位置换算到布局 px（与 style / innerWidth 同一把尺子）
+  const bLeft = r.left / s;
+  const bTop = r.top / s;
+  const bBottom = r.bottom / s;
   // 左边与按钮对齐，但不出屏
-  const left = Math.min(Math.max(margin, r.left), window.innerWidth - width - margin);
+  const left = Math.min(Math.max(margin, bLeft), vw - width - margin);
   pop.style.left = left + 'px';
   // 优先弹在按钮下方；下面放不下就翻到上方
   pop.style.top = '0px';
   pop.style.visibility = 'hidden';
-  const h = Math.min(pop.scrollHeight || 260, window.innerHeight * 0.62);
-  const below = window.innerHeight - r.bottom - margin;
-  const above = r.top - margin;
-  let top: number;
-  if (below >= Math.min(h, 160) || below >= above) {
-    top = Math.min(r.bottom + 4, window.innerHeight - margin - h);
-  } else {
-    top = Math.max(margin, r.top - h - 4);
-  }
+  pop.style.maxHeight = '';
+  // 内容有多高量多高（CSS 里不再限高，否则这里量到的是被截断的值）
+  const contentH = pop.scrollHeight || 260;
+  // 按钮上下各有多少可用空间：**用满大的那一侧**，别按 62vh 一刀切，
+  // 「动作」列表二十多项还带分组，按 62vh 算只会露出半截。
+  const below = vh - bBottom - margin - 4;
+  const above = bTop - margin - 4;
+  const preferBelow = below >= above;
+  const avail = Math.max(160, preferBelow ? below : above);
+  const h = Math.min(contentH, avail);
+  const top = preferBelow
+    ? Math.min(bBottom + 4, vh - margin - h)
+    : Math.max(margin, bTop - 4 - h);
   pop.style.top = Math.max(margin, top) + 'px';
   pop.style.maxHeight = h + 'px';
+  // 宽度也别越过视口右边（按钮贴着右边缘时）
+  if (left + width > vw - margin) pop.style.width = Math.max(160, vw - left - margin) + 'px';
   pop.style.visibility = '';
 }
 

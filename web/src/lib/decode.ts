@@ -204,6 +204,15 @@ export interface StatsFrame {
   drop_frames: number;
   clients: number;
   uptime_s: number;
+  /**
+   * 高精度位置（度，f64），服务端从 `GLOBAL_POSITION_INT` 的 int32 原值算出来。
+   *
+   * 为什么不直接用遥测字段 7/8：那是 f32，表示经度时的分辨率约 7.6e-6 度 ≈ 0.85 m，
+   * 画成轨迹是一格一格的锯齿（Mission Planner 是平滑的，它用 f64）。
+   * 没收到过位置时这两个字段缺失。
+   */
+  lat?: number;
+  lon?: number;
 }
 
 /**
@@ -1164,8 +1173,8 @@ export function parseControlFrame(text: string): ControlFrame | null {
       if (typeof o.mode === 'string') frame.mode = o.mode;
       return frame;
     }
-    case 'stats':
-      return {
+    case 'stats': {
+      const f: StatsFrame = {
         type: 'stats',
         rx_msgs: num(o, 'rx_msgs', 0),
         rx_bytes: num(o, 'rx_bytes', 0),
@@ -1173,6 +1182,15 @@ export function parseControlFrame(text: string): ControlFrame | null {
         clients: num(o, 'clients', 0),
         uptime_s: num(o, 'uptime_s', 0)
       };
+      // 高精度位置可选：老服务端不发，收到 0/NaN 都当没有（(0,0) 是几内亚湾，不该画）
+      const lat = num(o, 'lat', Number.NaN);
+      const lon = num(o, 'lon', Number.NaN);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+        f.lat = lat;
+        f.lon = lon;
+      }
+      return f;
+    }
     case 'vehicle.info':
       return parseVehicleInfo(o);
     case 'guided.ack':
@@ -1787,8 +1805,8 @@ export function encodeAuth(token: string): string {
 
 /**
  * proto/raw.md §2：订阅原始消息。
- * names 为空数组 = 全部消息（调试常用），此时 max_hz 要配小一点。
- * max_hz 由服务端限流，超出的直接丢弃并计数，不排队。
+ * names 为空数组 = 全部消息（调试常用）。
+ * max_hz = 0 表示**不限流**（全量推送）；> 0 是每秒条数上限，超出的丢弃并计数。
  */
 export function encodeRawSubscribe(names: string[], maxHz: number): string {
   return JSON.stringify({ type: 'raw.subscribe', names, max_hz: maxHz });

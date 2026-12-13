@@ -35,7 +35,13 @@ const REPLACEMENTS: Record<string, string[]> = {
   // 通用「可选定义」面板删除：旧布局换成参数面板（能看能改所有参数）
   panel: ['params', 'def-ekf', 'table'],
   // 电机测试已并入执行器页面
-  motortest: ['actuators', 'def-motor', 'rc']
+  motortest: ['actuators', 'def-motor', 'rc'],
+  // 姿态控制（角度环增益）已并入「PID 调参」：外环与内环本来就要一起看，
+  // 分两个面板只会让飞手来回切。
+  //
+  // **空数组 = 直接把这个面板从布局里摘掉**，不是换成 pid ——
+  // 实测换成 pid 会让本来就开着 PID 面板的布局出现**两个一模一样的 PID 面板**。
+  'def-attitude': []
 };
 
 const VALID = new Set(PANELS.map((p) => p.type));
@@ -54,12 +60,34 @@ export function migrateLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolea
   collect(doc.root, used);
   let changed = false;
 
-  const walk = (node: LayoutNode): LayoutNode => {
+  /**
+   * 返回 `null` = 这个面板被**摘掉**（REPLACEMENTS 给空数组时）。
+   *
+   * 摘掉之后父 split 可能只剩一个孩子 —— 那就把这层 split 拆掉，
+   * 让剩下的孩子直接顶上来（否则界面上会出现一条空荡荡的分隔条）。
+   */
+  const walk = (node: LayoutNode): LayoutNode | null => {
     if (node.kind === 'split') {
-      return { ...node, children: node.children.map(walk) };
+      const kept: LayoutNode[] = [];
+      const keptSizes: number[] = [];
+      node.children.forEach((child, i) => {
+        const next = walk(child);
+        if (next === null) return;
+        kept.push(next);
+        keptSizes.push(node.sizes[i] ?? 1 / node.children.length);
+      });
+      if (kept.length === 0) return null;
+      if (kept.length === 1) return kept[0];
+      if (kept.length === node.children.length) return { ...node, children: kept };
+      // 比例重新归一化：少了一列之后剩下的要按原比例撑满
+      const sum = keptSizes.reduce((a, b) => a + b, 0) || 1;
+      return { ...node, children: kept, sizes: keptSizes.map((s) => s / sum) };
     }
     const candidates = REPLACEMENTS[node.type];
     if (candidates === undefined) return node;
+    used.add(node.type);
+    changed = true;
+    if (candidates.length === 0) return null;
     const pick =
       candidates.find((c) => VALID.has(c) && !used.has(c)) ??
       candidates.find((c) => VALID.has(c)) ??
@@ -67,11 +95,12 @@ export function migrateLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolea
       // 宁可显示别的东西，也不留一块「未知面板类型」。
       PANELS[0].type;
     used.add(pick);
-    changed = true;
     // config 也要清：旧面板的 config 是 { def: 'compass' }，对新面板没有意义
     return { ...node, type: pick, config: {} };
   };
 
   const root = walk(doc.root);
+  // 整份布局都被摘空（极端情况）：保持原样，让上层回退到预设
+  if (root === null) return { doc, changed: false };
   return { doc: changed ? { ...doc, root } : doc, changed };
 }

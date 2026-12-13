@@ -23,6 +23,7 @@
     submitWrite,
     writeStateOf,
     formatValue,
+    shortestF32,
     isSearchActive,
     paramsState,
     requestList,
@@ -507,7 +508,9 @@
     if (readOnlyHint !== '') readOnlyHint = '';
     editing = e.name;
     editOriginal = e.value;
-    editText = e.value === null ? '' : String(e.value);
+    // 用 f32 最短表示填框：`String(0.135f32)` 是 0.13500000536441803，
+    // 用户点开编辑框看到的就是一串魔法数字（Mission Planner / QGC 都是 0.135）。
+    editText = e.value === null ? '' : shortestF32(e.value);
   }
 
   /**
@@ -525,7 +528,64 @@
     return vs.some((v) => Math.abs(v.value - cur) < 1e-6) ? vs : null;
   }
 
+  /**
+   * 位掩码浮层：**当前在编辑哪个参数**（null = 没开）。
+   *
+   * 为什么要有它：位掩码参数（`LOG_BITMASK`、`EK3_GPS_CHECK`、`SERVO_FTW_MASK`…）
+   * 的真实含义是「第几位代表哪一项」，光看 `180222` 谁也判断不出来。
+   * Mission Planner 的「Set Bitmask」弹窗就是干这个的 —— 这里对齐它。
+   */
+  let maskFor = $state<string | null>(null);
+
+  /** 这一行是不是位掩码：pdef 给了位定义，或者名字本身就叫 MASK / BITMASK / OPTIONS */
+  function isMaskParam(e: ParamEntry): boolean {
+    if ((e.meta?.bitmask?.length ?? 0) > 0) return true;
+    return /(_MASK|BITMASK|_OPTIONS)$/.test(e.name);
+  }
+
+  /** 浮层里要画的位：优先用 pdef 的位说明，没有就给 32 个裸位（和 MP 一样的退路） */
+  function maskBits(e: ParamEntry): { bit: number; text: string }[] {
+    const fromMeta = e.meta?.bitmask;
+    if (fromMeta !== undefined && fromMeta.length > 0) return fromMeta;
+    return Array.from({ length: 32 }, (_, i) => ({ bit: i, text: 'bit' + i }));
+  }
+
+  /** 浮层操作的那个值：编辑态用草稿，否则用飞控值 */
+  function maskValue(e: ParamEntry): number {
+    const raw = editing === e.name ? editText : (e.value ?? 0);
+    const v = Number(raw);
+    return Number.isFinite(v) ? v >>> 0 : 0;
+  }
+
+  /** 勾/取消某一位：合成新值并回填到输入框（写不写由用户点「应用」决定） */
+  function toggleMaskBit(e: ParamEntry, bit: number): void {
+    const next = (maskValue(e) ^ (1 << bit)) >>> 0;
+    editText = String(next);
+  }
+
+  function openMask(e: ParamEntry): void {
+    if (editing !== e.name) beginEdit(e);
+    maskFor = e.name;
+  }
+
+  function closeMask(): void {
+    maskFor = null;
+  }
+
+  /** 浮层里点「应用」：把合成的值真正写进飞控 */
+  function applyMask(): void {
+    const name = maskFor;
+    if (name === null) return;
+    const v = Number(editText);
+    maskFor = null;
+    if (Number.isFinite(v) && v !== editOriginal) submitWrite(name, v);
+    editing = null;
+  }
+
   function commitEdit(): void {
+    // 位掩码浮层开着时**不要**提交：浮层里的复选框会夺走输入框的焦点，
+    // 而 onblur 会把「勾到一半」的值写进飞控。
+    if (maskFor !== null) return;
     const name = editing;
     if (name === null) return;
     const val = Number(editText);
@@ -897,6 +957,18 @@
                         if (ev.key === 'Escape') editing = null;
                       }}
                     />
+                    {#if isMaskParam(e)}
+                      <!-- 位掩码：给一个「按位勾选」的入口（对标 MP 的 Set Bitmask 弹窗）。
+                           mousedown 阻止默认行为，免得输入框先 blur 把半成品写出去 -->
+                      <button
+                        class="bits-btn"
+                        title="按位勾选：这一串数字每一位代表什么"
+                        onmousedown={(ev) => ev.preventDefault()}
+                        onclick={() => openMask(e)}
+                      >
+                        位…
+                      </button>
+                    {/if}
                   {/if}
                 {:else}
                   <button
@@ -952,9 +1024,135 @@
       </div>
     </div>
   {/if}
+
+  <!-- ===== 位掩码浮层（对标 Mission Planner 的 Set Bitmask） ===== -->
+  {#if maskFor !== null}
+    {@const me = rows.find((r) => r.name === maskFor)}
+    {#if me !== undefined}
+      {@const masks = maskBits(me)}
+      {@const cur = maskValue(me)}
+      <div class="mask-scrim" role="presentation"></div>
+      <div class="mask-pop" role="dialog" aria-label="位掩码 {me.name}">
+        <div class="mask-hd">
+          <b>{me.name}</b>
+          <span class="mask-sub">{paramText(me.meta)}</span>
+          <span class="mask-grow"></span>
+          <span class="mask-cur">= {cur} · 0x{cur.toString(16).toUpperCase()}</span>
+        </div>
+        <div class="mask-grid">
+          {#each masks as b (b.bit)}
+            <label class="mask-item">
+              <input
+                type="checkbox"
+                checked={((cur >> b.bit) & 1) === 1}
+                onchange={() => toggleMaskBit(me, b.bit)}
+              />
+              <span class="mask-bit">bit{b.bit}</span>
+              <span class="mask-text">{b.text}</span>
+            </label>
+          {/each}
+        </div>
+        <div class="mask-ft">
+          <button class="tb" onclick={closeMask}>取消</button>
+          <button class="tb go" onclick={applyMask}>应用</button>
+        </div>
+      </div>
+    {/if}
+  {/if}
 </div>
 
 <style>
+  /* ---- 位掩码浮层 ---- */
+  .mask-scrim {
+    position: fixed;
+    inset: 0;
+    background: #0006;
+    z-index: 400;
+  }
+  .mask-pop {
+    position: fixed;
+    z-index: 401;
+    left: 50%;
+    top: 12%;
+    transform: translateX(-50%);
+    width: min(680px, calc(100vw - 32px));
+    max-height: 72vh;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #0b1723;
+    border: 1px solid #1d3a52;
+    border-radius: 8px;
+    box-shadow: 0 12px 40px #000c;
+    font-size: 12px;
+  }
+  .mask-hd {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .mask-sub {
+    color: #7d97ab;
+    font-size: 11px;
+  }
+  .mask-grow {
+    flex: 1;
+  }
+  .mask-cur {
+    color: #8aa4bb;
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+  }
+  .mask-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 2px 10px;
+    overflow: auto;
+    padding: 2px 0;
+  }
+  .mask-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    line-height: 1.7;
+  }
+  .mask-bit {
+    color: #5d7486;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    min-width: 3.2em;
+  }
+  .mask-text {
+    color: #cfe3f3;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mask-ft {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .tb.go {
+    background: #35d07f;
+    color: #06090d;
+    border-color: #35d07f;
+  }
+  .bits-btn {
+    font: inherit;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #16222e;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    padding: 1px 5px;
+    cursor: pointer;
+    flex: 0 0 auto;
+  }
+
   .params {
     display: flex;
     flex-direction: column;

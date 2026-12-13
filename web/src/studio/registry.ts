@@ -477,15 +477,9 @@ export const PANELS: readonly PanelSpec[] = [
     group: '声明式面板',
     description: 'LED 与蜂鸣器提示：哪些事件发声/亮灯；多数机型没有这些硬件'
   },
-  {
-    type: 'def-attitude',
-    title: '姿态控制',
-    defaultConfig: { def: 'attitude' },
-    component: PanelEditor,
-    highFrequency: false,
-    group: '声明式面板',
-    description: '角度环增益（外环）；速率环请到「PID 调参」'
-  },
+  // 「姿态控制」（def-attitude / 角度环增益）**已删除**：它与「PID 调参」面板重复 ——
+  // 调角度环必然要连速率环一起看，分成两个面板只会让飞手来回切。
+  // 旧存档里的 def-attitude 由 studio/panelMigration.ts 换成 pid，不会留空白块。
   {
     type: 'def-rtl',
     title: '返航行为',

@@ -75,6 +75,13 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 # APJ 的 image 是 base64 文本（crates.io 已有 0.22，与现有锁文件一致）
 base64 = { version = "0.22" }
 
+# 瓦片「无数据占位图」识别（crates/server/src/tiles.rs）。
+# 上游对没有覆盖的区域**不返回 404**，而是回 200 + 一张灰底白字的
+# "Map data not yet available"（实测 Esri z19：256×256、主色占 94%、量化后只有 3 色）。
+# 不解码就没法和真实瓦片区分，所以必须有一层图片解码。
+# 只开 png/jpeg/webp —— 瓦片就这三种，其余格式不要。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
 # 内部 crate
 mav-core = { path = "crates/mav-core" }
 transport = { path = "crates/transport" }

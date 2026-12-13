@@ -91,8 +91,16 @@ struct Counters {
     misses: AtomicU64,
     fetched: AtomicU64,
     failed: AtomicU64,
+    /// 上游回了「此处无数据」占位图的次数（这些瓦片**不会**落盘）
+    blank: AtomicU64,
     prefetch_requests: AtomicU64,
     prefetched: AtomicU64,
+}
+
+/// 回源的产物：要么是一张可用的图，要么是上游承认「这地方没数据」。
+enum TilePayload {
+    Data(Vec<u8>, String),
+    Blank,
 }
 
 pub struct TileStore {
@@ -359,6 +367,64 @@ fn find_cached(
     None
 }
 
+/// 「此处无数据」标记文件的路径：与瓦片同目录，后缀 `.empty`。
+///
+/// 内容为 0 字节，只用来表示「这张瓦片上游明确回了占位图」。
+/// 没有它的话，每一屏都要重新回源问一遍那些永远不会有数据的格子。
+fn blank_path(root: &Path, provider: &str, z: u32, x: u32, y: u32, overlay: bool) -> PathBuf {
+    let name = if overlay {
+        format!("{y}.ro.empty")
+    } else {
+        format!("{y}.empty")
+    };
+    root.join(provider)
+        .join(z.to_string())
+        .join(x.to_string())
+        .join(name)
+}
+
+/// 判定「这是一张无数据占位图」。
+///
+/// ## 为什么需要
+///
+/// 上游对没有覆盖的区域**不返回 404**，而是回 200 + 一张灰底白字的
+/// `Map data not yet available`。把它当正常瓦片存下来有两个后果：
+///   1. 界面上是一片灰块（而不是「用上一级放大」）；
+///   2. **永久缓存** —— 命中磁盘就不再回源，那张灰块永远在那儿。
+///
+/// ## 判据（实测对照，见 docs/PITFALLS.md E11）
+///
+/// 缩到 32×32、按 4 bit/通道量化后统计：**主色占比 ≥ 90% 且 色数 ≤ 6**。
+///
+/// | 样本 | 主色占比 | 量化色数 | 命中 |
+/// |---|---|---|---|
+/// | Esri 占位图（z19 无数据） | 94.3% | 3 | ✔ |
+/// | Esri 纯色深蓝（z19 无数据） | 100% | 1 | ✔ |
+/// | 城区卫星图 | 16.3% | 96 | ✘ |
+/// | 海面卫星图 | 29.2% | 97 | ✘ |
+/// | 高德路网（白底为主） | 76.2% | 25 | ✘ |
+/// | OSM 标准样式 | 33.0% | 34 | ✘ |
+///
+/// 真实地图瓦片哪怕是大片海面也有近百种量化色，阈值留了很大余量。
+fn looks_blank(bytes: &[u8]) -> bool {
+    // 先按字节大小挡一道：占位图只有 2–3 KB，真实瓦片通常 8 KB 以上。
+    // **只是快速路径**，不能单独用它判定（低缩放的纯色海面瓦片也可以很小）。
+    let Ok(img) = image::load_from_memory(bytes) else {
+        // 解不开的图（格式不认识）不判为占位：宁可显示一张怪图，也不要
+        // 把正常瓦片误判掉之后无限回源。
+        return false;
+    };
+    let small = img.thumbnail_exact(32, 32).to_rgb8();
+    let mut hist: HashMap<u16, u32> = HashMap::with_capacity(64);
+    for p in small.pixels() {
+        let key = (u16::from(p[0] >> 4) << 8) | (u16::from(p[1] >> 4) << 4) | u16::from(p[2] >> 4);
+        *hist.entry(key).or_default() += 1;
+    }
+    let total = 32u32 * 32;
+    let top = hist.values().copied().max().unwrap_or(0);
+    top * 100 >= total * 90 && hist.len() <= 6
+}
+
 fn is_stale(path: &Path, epoch: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return true;
@@ -400,11 +466,19 @@ struct FetchReq<'a> {
     sub: u64,
 }
 
+/// 一次回源的结果。
+enum Fetched {
+    /// 正常瓦片，已落盘
+    Tile(PathBuf),
+    /// 上游有应答，但内容是「这地方没有数据」的占位图（已写 `.empty` 标记）
+    Blank,
+}
+
 /// 下载一张瓦片到磁盘。**同步**（ureq + 文件 IO），必须跑在 blocking 线程里。
 ///
-/// 返回落盘路径。失败返回错误字符串（调用方转成 502，并给一个很短的缓存时间，
-/// 避免前端对着一个坏 URL 疯狂重试）。
-fn fetch_to_disk(req: FetchReq<'_>) -> Result<PathBuf, String> {
+/// 失败返回错误字符串（调用方转成 502，并给一个很短的缓存时间，
+/// 避免前端对着一个坏 URL 疯狂重试）；占位图不算失败，返回 `Fetched::Blank`。
+fn fetch_to_disk(req: FetchReq<'_>) -> Result<Fetched, String> {
     let FetchReq {
         agent,
         root,
@@ -450,6 +524,40 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<PathBuf, String> {
         return Err(format!("瓦片超过 {MAX_TILE_BYTES} 字节上限，拒绝"));
     }
 
+    // ---- 占位图判定 ----
+    //
+    // 必须在落盘**之前**：一旦写进缓存，命中就不再回源，那张灰块会永远留着。
+    //
+    // **叠加层（overlay）跳过判定**：混合图的注记层本来就大面积透明，按底图那套
+    // 「主色占比 ≥ 90%」判会把它当空白挡掉 —— 而「这片没有注记」本来就是正常语义，
+    // 前端拿不到注记只是不画那一行字，不会出现灰块。实测 esri-hybrid 的 .ro.png
+    // 有 875 字节的纯色页，就是无注记区域。
+    if !overlay && looks_blank(&body) {
+        let mark = blank_path(root, provider_id, z, x, y, overlay);
+        if let Some(dir) = mark.parent()
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            debug!(path = %dir.display(), error = %e, "写占位标记前建目录失败（不影响本次返回）");
+        }
+        let _ = std::fs::write(&mark, b"");
+        // 同一位置如果之前存过一张真实的图（数据后来被上游撤了），一并删掉：
+        // 留着的话下一次命中磁盘就又把那张图端出去了。
+        for stale in ["png", "jpg", "webp"] {
+            let _ = std::fs::remove_file(
+                tile_path(root, provider_id, z, x, y, overlay).with_extension(stale),
+            );
+        }
+        info!(
+            provider = %provider_id,
+            z,
+            x,
+            y,
+            bytes = body.len(),
+            "上游返回「此处无数据」占位图，用上一级瓦片放大"
+        );
+        return Ok(Fetched::Blank);
+    }
+
     let ext = ext_of(&url);
     let target = tile_path(root, provider_id, z, x, y, overlay).with_extension(ext);
     if let Some(dir) = target.parent() {
@@ -461,7 +569,9 @@ fn fetch_to_disk(req: FetchReq<'_>) -> Result<PathBuf, String> {
     std::fs::write(&tmp, &body).map_err(|e| format!("写盘失败：{e}"))?;
     std::fs::rename(&tmp, &target).map_err(|e| format!("落盘失败：{e}"))?;
     let _ = std::fs::remove_file(&tmp);
-    Ok(target)
+    // 之前判过占位、现在真的有图了：把标记撤掉，否则下次还会走 404 分支。
+    let _ = std::fs::remove_file(blank_path(root, provider_id, z, x, y, overlay));
+    Ok(Fetched::Tile(target))
 }
 
 // ============================================================================
@@ -476,6 +586,27 @@ pub struct TileQuery {
 
 fn bad(msg: &str) -> Response {
     (StatusCode::BAD_REQUEST, msg.to_string()).into_response()
+}
+
+/// 上游承认「此处没有数据」时的应答。
+///
+/// 用 **404** 而不是 200 + 一张灰色占位图：前端的瓦片层把「这一格没图」
+/// 当作回退信号，会退回 z-1 / z-2 / z-3 找一张已经解码好的父瓦片放大铺上
+/// （`web/src/render/map.ts` 的父层兜底）。回 200 的话前端只会照原样把灰块画上去 ——
+/// 那正是要消掉的东西。
+///
+/// 缓存一天：这片区域不会因为我们多问几次就突然有数据。
+fn blank_response(provider: &str, z: u32, x: u32, y: u32) -> Response {
+    let mut r = (
+        StatusCode::NOT_FOUND,
+        format!("{provider} 在 z{z}/{x}/{y} 没有数据（前端用上一级瓦片放大）"),
+    )
+        .into_response();
+    r.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("public, max-age=86400"),
+    );
+    r
 }
 
 /// `GET /tile/{provider}/{z}/{x}/{y}`
@@ -513,6 +644,15 @@ pub(crate) async fn tile_handler(
             .into_response();
     }
 
+    // ---- 已知「此处无数据」----
+    //
+    // 标记与瓦片同 TTL：过期就再问一次上游（万一那块地方后来补了数据）。
+    let mark = blank_path(&store.root, &provider, z, x, y, overlay);
+    if mark.is_file() && !is_stale(&mark, &store.epoch) {
+        store.counters.hits.fetch_add(1, Ordering::Relaxed);
+        return blank_response(&provider, z, x, y);
+    }
+
     if let Some(path) = find_cached(&store.root, &provider, z, x, y, overlay) {
         store.counters.hits.fetch_add(1, Ordering::Relaxed);
         let stale = is_stale(&path, &store.epoch);
@@ -538,7 +678,9 @@ pub(crate) async fn tile_handler(
     store.counters.misses.fetch_add(1, Ordering::Relaxed);
     let sub = store.subdomain.fetch_add(1, Ordering::Relaxed);
     match download_blocking(store.clone(), provider.clone(), z, x, y, overlay, sub).await {
-        Ok((bytes, ext)) => image_response(bytes, &ext),
+        Ok(TilePayload::Data(bytes, ext)) => image_response(bytes, &ext),
+        // 上游说这里没数据：404 让前端退回上一级放大，而不是画一片灰。
+        Ok(TilePayload::Blank) => blank_response(&provider, z, x, y),
         Err(e) => {
             store.counters.failed.fetch_add(1, Ordering::Relaxed);
             warn!(provider = %provider, z, x, y, error = %e, "瓦片下载失败");
@@ -577,7 +719,7 @@ async fn download_blocking(
     y: u32,
     overlay: bool,
     sub: u64,
-) -> Result<(Vec<u8>, String), String> {
+) -> Result<TilePayload, String> {
     let Ok(_permit) = store.sem.clone().acquire_owned().await else {
         return Err("下载许可被关闭".into());
     };
@@ -589,7 +731,7 @@ async fn download_blocking(
         let Some(p) = providers.get(&provider) else {
             return Err("未知地图源".to_string());
         };
-        let path = fetch_to_disk(FetchReq {
+        let got = fetch_to_disk(FetchReq {
             agent: &agent,
             root: &root,
             provider_id: &provider,
@@ -600,21 +742,33 @@ async fn download_blocking(
             overlay,
             sub,
         })?;
+        let path = match got {
+            Fetched::Tile(p) => p,
+            Fetched::Blank => return Ok(TilePayload::Blank),
+        };
         let bytes = std::fs::read(&path).map_err(|e| format!("读回刚下载的瓦片失败：{e}"))?;
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("png")
             .to_string();
-        Ok((bytes, ext))
+        Ok(TilePayload::Data(bytes, ext))
     })
     .await
     .map_err(|e| format!("下载任务异常：{e}"))?;
 
     // fetched 与 hits/misses 分开计：misses 是「缓存里没有」（含失败），
     // fetched 是「真的从上游拿回了一张图」。两个数一起看才知道回源成本。
-    if out.is_ok() {
-        counters.fetched.fetch_add(1, Ordering::Relaxed);
+    // 占位图**不算** fetched：它没有产生任何可用数据，单独记 blank ——
+    // 「回源 N 次却一张图都没拿到」正是要一眼看见的那种异常。
+    match &out {
+        Ok(TilePayload::Data(..)) => {
+            counters.fetched.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(TilePayload::Blank) => {
+            counters.blank.fetch_add(1, Ordering::Relaxed);
+        }
+        Err(_) => {}
     }
     out
 }
@@ -773,6 +927,12 @@ pub(crate) async fn stats_handler(State(st): State<super::AppState>) -> Response
             "prefetched".into(),
             serde_json::json!(counters.prefetched.load(Ordering::Relaxed)),
         );
+        // 上游承认「此处无数据」的次数：这些格子界面上是用上一级瓦片放大的，
+        // 不是坏的 —— 但数字一直涨说明这个视图超出了数据源的覆盖范围。
+        o.insert(
+            "blank".into(),
+            serde_json::json!(counters.blank.load(Ordering::Relaxed)),
+        );
     }
     axum::Json(obj).into_response()
 }
@@ -837,6 +997,10 @@ fn count_files(dir: &Path) -> (u64, u64) {
             let path = e.path();
             if path.is_dir() {
                 stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "empty") {
+                // `.empty` 是「此处无数据」的标记文件，不是瓦片：算进去会让
+                // 界面上的瓦片数虚高，而用户看到的地图上并没有那张图。
+                continue;
             } else {
                 n += 1;
                 b += e.metadata().map(|m| m.len()).unwrap_or(0);
@@ -1006,6 +1170,59 @@ mod tests {
         assert!(p.ends_with("amap/16/53980/24832.png"), "{p:?}");
         let o = tile_path(root, "amap", 16, 53980, 24832, true);
         assert!(o.ends_with("24832.ro.png"), "{o:?}");
+    }
+
+    /// 造一张测试图：`noise = false` 时是纯灰底（模拟上游占位图），
+    /// `noise = true` 时是杂乱色块（模拟真实地图瓦片）。
+    fn make_png(noise: bool) -> Vec<u8> {
+        let mut img = image::RgbImage::new(64, 64);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = if noise {
+                // 两条对角条纹 + 变化的通道，量化后色数很多
+                let v = ((x * 37 + y * 91) % 256) as u8;
+                image::Rgb([v, v.wrapping_mul(3), v.wrapping_add(97)])
+            } else {
+                // 占位图的样子：204 灰底 + 少量白色文字像素
+                if (x % 16 < 3) && (y % 22 < 4) {
+                    image::Rgb([255, 255, 255])
+                } else {
+                    image::Rgb([204, 204, 204])
+                }
+            }
+        };
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .expect("encode png");
+        out.into_inner()
+    }
+
+    /// 占位图必须被认出来：它是 200 + 灰底白字，不是错误码。
+    #[test]
+    fn placeholder_tile_is_detected() {
+        assert!(looks_blank(&make_png(false)), "灰底占位图应判为无数据");
+    }
+
+    /// 真实瓦片不能被误判 —— 误判的后果是「明明有图却一直回源」。
+    #[test]
+    fn real_tile_is_not_placeholder() {
+        assert!(!looks_blank(&make_png(true)), "彩色瓦片不该被判成占位图");
+    }
+
+    /// 解码不了的字节（HTML 错误页之类）不当占位处理，交给上游错误路径。
+    #[test]
+    fn garbage_is_not_placeholder() {
+        assert!(!looks_blank(b"<html>404 Not Found</html>"));
+    }
+
+    /// 标记文件与瓦片同目录、同 `y`，只是后缀不同 —— 清缓存时会被一起移走。
+    #[test]
+    fn blank_mark_path_matches_tile_dir() {
+        let root = Path::new("data/tiles");
+        let m = blank_path(root, "esri-world-imagery", 19, 200000, 200000, false);
+        assert!(m.ends_with("esri-world-imagery/19/200000/200000.empty"), "{m:?}");
+        let o = blank_path(root, "esri-hybrid", 19, 1, 2, true);
+        assert!(o.ends_with("esri-hybrid/19/1/2.ro.empty"), "{o:?}");
     }
 
     #[test]

@@ -747,6 +747,39 @@ fn remember_link(data_dir: &std::path::Path, ep: &transport::Endpoint) {
     let _ = std::fs::write(data_dir.join(LAST_LINK_FILE), ep.to_string());
 }
 
+/// 把 `io error` 翻译成用户能照着做的话。
+///
+/// 原来直接把 `e.to_string()` 甩到界面上：
+/// `io 错误: 由于目标计算机积极拒绝，无法连接。 (os error 10061)` ——
+/// 这句话是对的，但对飞手没有任何可操作性：他不知道该去查 SITL、查端口号，
+/// 还是以为地面站坏了（实测现场确实第一反应是「软件坏了」）。
+///
+/// 三个最常见的失败各自给一句「下一步做什么」；其余原样返回，不做过度解释。
+fn friendly_link_error(raw: &str, endpoint: &str) -> String {
+    let low = raw.to_ascii_lowercase();
+    // 10061 / connection refused：端口开着但没人接，或对端只接受一个连接
+    if low.contains("10061") || low.contains("拒绝") || low.contains("refused") {
+        return format!(
+            "{endpoint} 上没有服务在监听（连接被拒绝）。\
+             如果是 SITL：先确认模拟器已启动（5760 只接受一个客户端，别处占着就连不进来）；\
+             如果是真机：检查数传/USB 是否上电、端口号对不对。\
+             不确定的话点「自动连接」，让它把常见端点都试一遍。"
+        );
+    }
+    // 超时：线没插 / 地址不可达
+    if low.contains("timed out") || low.contains("超时") {
+        return format!(
+            "连接 {endpoint} 超时：地址不可达。检查网线/USB、确认两端在同一网段，\
+             或者换一个端点试试。"
+        );
+    }
+    // 串口被占用：现场最常见（MP / QGC / 另一个地面站先开了口）
+    if low.contains("busy") || low.contains("占用") || low.contains("access is denied") {
+        return format!("{endpoint} 被占用：先关掉 Mission Planner / QGC 之类占着这个串口的程序。");
+    }
+    raw.to_string()
+}
+
 /// 建链的结果。
 ///
 /// **必须区分 `NotFound` 与 `Cancelled`**：前者要报「没找到飞控」并按退避重试，
@@ -773,6 +806,28 @@ async fn open_link(
         hub.set_link_phase("connecting", "auto");
         // 并发探测：所有候选组同时试，谁先回 MAVLink 字节就用谁
         let mut groups = transport::auto_groups();
+        // 用户在设置里填了候选表就用它（空 = 用上面那张内置默认表）。
+        // 每轮重连都读一次 settings.json：几 KB，比「改完要重启」划算得多。
+        let custom = server::settings::AppSettings::load(&data_dir.join("settings.json")).auto_connect;
+        if !custom.is_empty() {
+            let mine: Vec<Vec<transport::Endpoint>> = custom
+                .iter()
+                .filter_map(|s| match s.parse::<transport::Endpoint>() {
+                    Ok(transport::Endpoint::Auto) => None,
+                    Ok(ep) => Some(vec![ep]),
+                    Err(e) => {
+                        warn!(endpoint = %s, error = %e, "auto_connect 里的端点解析不了，跳过");
+                        None
+                    }
+                })
+                .collect();
+            if mine.is_empty() {
+                warn!("auto_connect 全是无效端点，退回内置默认表");
+            } else {
+                info!(count = mine.len(), "自动连接：使用设置里的候选表");
+                groups = mine;
+            }
+        }
         if let Some(last) = read_last_link(data_dir)
             && !groups.iter().any(|g| g.len() == 1 && g[0] == last)
         {
@@ -800,8 +855,9 @@ async fn open_link(
         match transport::open(ep).await {
             Ok(io) => OpenOutcome::Link(io),
             Err(e) => {
-                warn!(error = %e, endpoint = %ep, "连接失败");
-                hub.set_link_error(&e.to_string());
+                let raw = e.to_string();
+                warn!(error = %raw, endpoint = %ep, "连接失败");
+                hub.set_link_error(&friendly_link_error(&raw, &ep.to_string()));
                 OpenOutcome::NotFound
             }
         }
@@ -1080,6 +1136,14 @@ async fn pump(
                         // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
                         if matches!(f.msg, MavMessage::HEARTBEAT(_)) {
                             log_transfer.set_sysid(f.header.system_id as u8);
+                        }
+                        // 高精度位置：遥测字段是 f32（约 0.85 m 的量化台阶），画轨迹会成锯齿；
+                        // 这里用 int32 原值算 f64，交给 hub 存一份，1 Hz 的 stats 帧带给前端。
+                        if let MavMessage::GLOBAL_POSITION_INT(d) = &f.msg {
+                            hub.set_last_pos(
+                                f64::from(d.lat) * 1e-7,
+                                f64::from(d.lon) * 1e-7,
+                            );
                         }
                         if let (Some(w), MavMessage::HEARTBEAT(_)) = (writer.as_ref(), &f.msg) {
                             w.set_sysid(f.header.system_id as u8);
@@ -2220,6 +2284,9 @@ mod guided_ws_tests {
                 log_dir: None,
                 shutdown: None,
                 firmware: None,
+                // 测试只关心 WS/参数，这两项留空（agent 会让 serve 尝试启动 MCP）
+                agent: None,
+                settings_path: None,
             };
             let _ = server::serve_on(cfg, h2, http).await;
         });
@@ -2672,6 +2739,9 @@ mod vehicle_info_link_tests {
                 log_dir: None,
                 shutdown: None,
                 firmware: None,
+                // 测试只关心 WS/参数，这两项留空（agent 会让 serve 尝试启动 MCP）
+                agent: None,
+                settings_path: None,
             };
             let _ = server::serve_on(cfg, h2, http).await;
         });
@@ -2748,6 +2818,9 @@ mod params_coverage_ws_tests {
                 log_dir: None,
                 shutdown: None,
                 firmware: None,
+                // 测试只关心 WS/参数，这两项留空（agent 会让 serve 尝试启动 MCP）
+                agent: None,
+                settings_path: None,
             };
             let _ = server::serve_on(cfg, h2, http).await;
         });

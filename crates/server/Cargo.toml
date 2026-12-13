@@ -31,6 +31,8 @@ params = { workspace = true }
 firmware = { workspace = true }
 # 瓦片代理：同步 HTTP（跑在 spawn_blocking 里），与参数元数据下载同一套用法
 ureq = { workspace = true }
+# 瓦片内容判定：识别上游「此处无数据」的占位图（见 tiles.rs 的 looks_blank）
+image = { workspace = true }
 # MCP 工具层 + 站内 AI（/mcp、/ai/*）。它只认 Backend trait，不认识 axum。
 agent = { workspace = true }
 

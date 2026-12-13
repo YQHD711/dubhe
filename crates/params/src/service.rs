@@ -147,9 +147,39 @@ impl IncomingParam {
     /// 调用方（快照、JSON 帧）统一用 f32。整数值在 ±2^24 内 f32 能精确表示，
     /// 而参数值基本都在这个范围内（位掩码最大 32 位会有精度损失，但那种参数
     /// 本来就该按位显示——见 `is_integer_like` 的用途）。
+    ///
+    /// ## 两家的发法**不一样**（2026-12-13 实测踩到）
+    ///
+    /// | 飞控 | `param_type` = INT32 时，`param_value` 里放的是什么 |
+    /// |---|---|
+    /// | PX4 | **整数的位模式**（500 → `f32::from_bits(500)` = 5.6e-43）|
+    /// | ArduPilot | **真值**（`BATT_CAPACITY` 就是 3300.0，`STAT_RUNTIME` 就是 496098.0）|
+    ///
+    /// 只按位模式解（MAVLink 规范的字面意思），ArduPilot 的整数参数会全部变成天文数字：
+    /// 界面上 `BATT_CAPACITY = 1162756100 mAh`，而 Mission Planner 显示 3300。
+    /// 只按真值解，PX4 又回到 `5.6e-43` 那一片。
+    ///
+    /// 所以按「载荷本身是不是一个规整的整数」分流：
+    ///   * `3300.0` → 是 → 当**真值**用（ArduPilot 的形态）
+    ///   * `5.6e-43` → 不是 → 当**位模式**解（PX4 的形态）
+    ///
+    /// 这条规则不是猜的：位模式解出来的 f32 是 denormal 量级（1e-43），
+    /// 而任何真的整数参数都不会长成那样；反过来，一个「整数类型」的参数
+    /// 其载荷若已经是规整整数，再按位模式解只会得到 1e9 量级的垃圾。
+    /// 两边都不吃亏，且不需要参数通道去猜飞控型号。
     pub fn decoded_value(&self) -> f32 {
+        // 载荷本身就是规整整数 → ArduPilot 形态，直接用
+        let looks_like_plain_int = self.value.is_finite()
+            && self.value.fract() == 0.0
+            && self.value.abs() < 1.0e9;
         let bits = self.value.to_bits();
         match self.param_type {
+            ParamType::U8 if looks_like_plain_int => self.value,
+            ParamType::I8 if looks_like_plain_int => self.value,
+            ParamType::U16 if looks_like_plain_int => self.value,
+            ParamType::I16 if looks_like_plain_int => self.value,
+            ParamType::U32 if looks_like_plain_int => self.value,
+            ParamType::I32 if looks_like_plain_int => self.value,
             ParamType::U8 => (bits & 0xff) as f32,
             ParamType::I8 => ((bits & 0xff) as u8 as i8) as f32,
             ParamType::U16 => (bits & 0xffff) as f32,
@@ -649,6 +679,36 @@ impl std::fmt::Debug for ParamService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **ArduPilot 的形态**：param_type 报 INT32，但载荷是**真值**。
+    ///
+    /// 实测（ArduCopter 4.7.2）：`BATT_CAPACITY` 显示成 1162756100 mAh
+    /// （那是 3300.0f32 的位模式），而 Mission Planner 显示 3300。
+    /// `STAT_RUNTIME` 的原始载荷是 496098.0（秒），位模式解释会变成 1.2e9。
+    #[test]
+    fn decodes_ardupilot_int32_param_sent_as_plain_value() {
+        let p = IncomingParam {
+            name: "BATT_CAPACITY".into(),
+            value: 3300.0,
+            param_type: ParamType::I32,
+            index: 0,
+            count: 1,
+        };
+        assert_eq!(p.decoded_value(), 3300.0, "ArduPilot 的整数参数是真值，不是位模式");
+    }
+
+    /// 零值两条路都对（位模式 0 == 真值 0），别把它判成畸形数据。
+    #[test]
+    fn decodes_zero_of_integer_type() {
+        let p = IncomingParam {
+            name: "SERIAL1_BAUD".into(),
+            value: 0.0,
+            param_type: ParamType::I32,
+            index: 0,
+            count: 1,
+        };
+        assert_eq!(p.decoded_value(), 0.0);
+    }
 
     /// 真机实测：PX4 的 int32 参数把 500 的位模式塞进 f32 载荷，
     /// 直接读会得到 5.6e-43。解码后必须回到 500。

@@ -171,6 +171,10 @@ fn mav_cmd_of(v: u16) -> Option<MavCmd> {
         300 => MavCmd::MAV_CMD_MISSION_START,
         400 => MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
         511 => MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
+        // 512 = REQUEST_MESSAGE：让飞控立刻发一条指定消息（不改持续流）。
+        // 漏了这一行时，白名单放行、check_extra 通过，最后落到「没有 MAV_CMD 映射」
+        // 的 timeout 分支 —— 界面上是一次静默超时，正是上面那段注释里骂过的那类错误。
+        512 => MavCmd::MAV_CMD_REQUEST_MESSAGE,
         42424 => MavCmd::MAV_CMD_DO_START_MAG_CAL,
         42426 => MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL,
         42429 => MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS,

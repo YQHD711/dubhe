@@ -71,7 +71,7 @@
   }
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { sendRawFrame } from '../commandFeed';
-  import { guidedState, onGuided } from '../guidedFeed';
+  import { guidedState, onGuided, setGuidedPending } from '../guidedFeed';
   import { get, hasSeen } from '../../state/telemetry';
   import { AUTOPILOT_PX4, modeName, readAutopilot } from '../../lib/vehicleMode';
   import type { PanelProps } from '../registry';
@@ -86,6 +86,7 @@
     missionState,
     moveWaypoint,
     coordsUsed,
+    coordRole,
     paramLabels,
     patchWaypoint,
     removeWaypoint,
@@ -97,6 +98,8 @@
   // updateConfig 可能是 undefined（单独渲染面板做测试时），所以用可选调用
   const setConfig = (patch: Record<string, unknown>) => updateConfig?.(patch);
   let el: HTMLCanvasElement | undefined = $state();
+  /** `.cw` 容器（菜单的定位祖先）—— 菜单坐标要换算到它的坐标系 */
+  let cwEl: HTMLDivElement | undefined = $state();
   let map = $state<MapHandle | null>(null);
 
   /**
@@ -144,8 +147,16 @@
   let confirmOpen = $state(false);
   let altDraft = $state('50');
   let latDraft = $state('');
-  /** param1..4 的输入缓冲（4 个字符串，随选中项刷新） */
+  /** param1..4 的输入缓冲（4 个字符串，随选中项/动作切换刷新） */
   let paramDraft = $state(['', '', '', '']);
+  /**
+   * 草稿对应的「航点:动作」键。
+   *
+   * 只在键变化时回填输入框 —— 否则 200 ms 的轮询会在用户把焦点移出输入框
+   * （比如去点「应用参数」）的那一瞬间用存储值覆盖草稿，
+   * 看起来就是「明明填好了，一点应用还是提示越界」。
+   */
+  let draftKey = '';
   /** 地图内部状态（跟随/缩放）的只读镜像，供按钮高亮用 */
   let mapDebug = $state({ editEnabled: false, missionCount: 0, hasHome: false, follow: true });
 
@@ -156,6 +167,126 @@
    * 两样都要，因为菜单弹出时地图可能还在动（跟随模式）。
    */
   let ctxMenu = $state<{ lat: number; lon: number; x: number; y: number } | null>(null);
+
+  /**
+   * 菜单收边。坐标是**相对 canvas 的布局 CSS px**，收边也用同一把尺子。
+   *
+   * 尺寸**从 DOM 实测**（`offsetWidth/offsetHeight`，都是布局 px），不用常量：
+   * 原来写死 `MENU_W = 240 / MENU_H = 220` 再除以界面缩放，两头都错 ——
+   *   - 菜单 CSS 是 `min-width: 178px; max-width: 240px`，宽度随坐标文本变；
+   *     高度实测约 150 px，按 220 算会**提前 70 px 就翻到上方**，
+   *     于是「点地图下侧，菜单飞到点击点上头」；
+   *   - 再除 scale（界面缩放 125% → 240 / 1.25 = 192）把宽度算小，
+   *     右侧判断"放得下"，菜单却贴着画布右缘溢出。
+   * 下面两个兜底值只在「刚打开、还没量到尺寸」的那一帧用，
+   * 取实测尺寸（1280×860 下菜单 178×191，含坐标行/高度行/4 个按钮）。
+   */
+  const MENU_W_FALLBACK = 178;
+  const MENU_H_FALLBACK = 191;
+
+  /** 菜单实测尺寸（布局 px）；0 = 还没量到 */
+  let menuBox = $state({ w: 0, h: 0 });
+  /** 上次写进去的值（写 state 会触发渲染，值没变就不要重复写） */
+  let menuBoxSeen = { w: 0, h: 0 };
+
+  /**
+   * 量菜单尺寸。
+   *
+   * 用 action 而不是 `$effect`：菜单是 `{#if}` 里重建的节点，action 每次挂载都会重跑；
+   * 尺寸也不只由 ctxMenu 决定 —— 失败提示文本出现时菜单会变高，ResizeObserver 负责再量一次。
+   */
+  function measureMenu(node: HTMLDivElement): { destroy(): void } {
+    const read = (): void => {
+      const w = node.offsetWidth;
+      const h = node.offsetHeight;
+      if (w > 0 && h > 0 && (w !== menuBoxSeen.w || h !== menuBoxSeen.h)) {
+        menuBoxSeen = { w, h };
+        menuBox = { w, h };
+      }
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return { destroy() {} };
+    const ro = new ResizeObserver(read);
+    ro.observe(node);
+    return { destroy: () => ro.disconnect() };
+  }
+
+  /**
+   * canvas 相对 `.cw` 的偏移。
+   *
+   * map.ts 给的坐标是**相对 canvas** 的（那里才有 canvas 的 rect），而菜单的
+   * positioning 祖先是 `.cw`。两者差多少只能量出来 —— 实测这块布局里 canvas
+   * 并不是贴着 `.cw` 的左上角（差 83 px），硬按 0 算就是「点 A、菜单弹在 B」。
+   */
+  function canvasOffset(): { dx: number; dy: number } {
+    if (el === undefined || cwEl === undefined) return { dx: 0, dy: 0 };
+    const c = el.getBoundingClientRect();
+    const w = cwEl.getBoundingClientRect();
+    // rect 是视觉 px，菜单坐标是布局 px —— 差值也要换算（canvas 铺满时就是 0）
+    const s = visualScale();
+    return { dx: (c.left - w.left) / s, dy: (c.top - w.top) / s };
+  }
+
+  /**
+   * 布局 px → 视觉 px 的比例（= 界面缩放 × 系统 DPI 缩放）。**只用来换算偏移量**，
+   * 不再用它缩放菜单坐标 —— 坐标本身已经是布局 px（见 map.ts 的 `localXY`）。
+   *
+   * 整条链路：
+   *   clientX（视觉） → `localXY` 除以 scale → 布局 px
+   *   布局 px 写进 style.left → 浏览器再乘 scale 渲染 → 回到点击处 ✓
+   * 所以这里**不能**再除一次 scale，否则就是双重修正，菜单会比指针更靠左上。
+   */
+  function visualScale(): number {
+    const ow = el?.offsetWidth ?? 0;
+    if (ow <= 0) return 1;
+    const s = (el as HTMLCanvasElement).getBoundingClientRect().width / ow;
+    return s > 0.2 && s < 5 ? s : 1;
+  }
+
+  /**
+   * 菜单定位：**放得下就贴在指针右下，放不下就翻到另一侧**。
+   *
+   * 早先写的是 `min(坐标, 容器 - 菜单尺寸)` —— 那等于把菜单「压」进边界：
+   * 在地图右侧/下侧点任何位置，菜单都停在同一个坐标上（用户的原话是
+   * 「固定到某一片区域过不去了」），飞手会以为点没生效。
+   *
+   * 现在翻边 + 最后夹一次：面板本身比菜单还窄时（窄条布局）只能夹住。
+   *
+   * 三个坐标量的单位都必须是**布局 px**：点击点（map.ts 的 localXY 已换算）、
+   * 菜单实测尺寸（offsetWidth/Height）、容器（clientWidth/Height）。
+   * 任何一处混进视觉 px，在 125% 缩放下都会偏 —— 这正是之前"位置不对"的来源。
+   */
+  function menuPosFor(m: { x: number; y: number }): { left: string; top: string } {
+    const { dx, dy } = canvasOffset();
+    // 定位祖先是 `.cw`（absolute），边界取它的 padding box —— 与 left/top 同一参照
+    const cwW = cwEl?.clientWidth ?? el?.clientWidth ?? 0;
+    const cwH = cwEl?.clientHeight ?? el?.clientHeight ?? 0;
+    const mw = menuBox.w > 0 ? menuBox.w : MENU_W_FALLBACK;
+    const mh = menuBox.h > 0 ? menuBox.h : MENU_H_FALLBACK;
+    const gap = 2;
+
+    const x = m.x + dx;
+    const y = m.y + dy;
+
+    // 右侧放不下 → 翻到指针左侧（菜单右边贴住指针）
+    let left = x + gap;
+    if (left + mw + gap > cwW) left = x - mw - gap;
+    left = Math.min(left, cwW - mw - gap);
+    left = Math.max(gap, left);
+
+    // 下方放不下 → 翻到指针上方（菜单底边贴住指针）
+    let top = y + gap;
+    if (top + mh + gap > cwH) top = y - mh - gap;
+    top = Math.min(top, cwH - mh - gap);
+    top = Math.max(gap, top);
+
+    return { left: Math.round(left) + 'px', top: Math.round(top) + 'px' };
+  }
+
+  /** 模板直接读它：ctxMenu 换了、或者实测尺寸变了都会重算 */
+  const menuPos = $derived.by(() =>
+    ctxMenu === null ? { left: '0px', top: '0px' } : menuPosFor(ctxMenu)
+  );
   /** 飞到此处时用的相对高度，默认取当前高度 */
   let gotoAlt = $state(20);
   let gotoNote = $state('');
@@ -208,7 +339,12 @@
     gotoNote = ok
       ? '已投递：' + m.lat.toFixed(6) + ', ' + m.lon.toFixed(6) + ' @ ' + gotoAlt + ' m'
       : '发送失败：链路不可用';
-    if (ok) ctxMenu = null;
+    if (ok) {
+      // 先在地图上把标放上去（虚线「待确认」），否则 ack 回来前的几百毫秒里
+      // 用户看不到任何反馈，会以为没点上再点一次 —— 那就变成两个目标了。
+      setGuidedPending(m.lat, m.lon, gotoAlt);
+      ctxMenu = null;
+    }
   }
 
   function refreshDebug(): void {
@@ -383,9 +519,40 @@
   function changeCommand(command: number): void {
     const it = selectedItem;
     if (it === null || it.command === command) return;
-    patchWaypoint(it.seq, { command, param1: 0, param2: 0, param3: 0, param4: 0 });
-    paramDraft = ['0', '0', '0', '0'];
+    const d = defaultParams(command);
+    patchWaypoint(it.seq, { command, param1: d[0]!, param2: d[1]!, param3: d[2]!, param4: d[3]! });
+    paramDraft = d.map(String);
+    draftKey = it.seq + ':' + command;
     refresh();
+  }
+
+  /**
+   * 换动作时给这些位的**初值**。
+   *
+   * 为什么不是一律 0：0 对不少动作是越界值 —— 183 的通道号是 1 基（0 非法）、
+   * PWM 要 800..2200、延时必须 > 0。清成 0 会立刻两行描红、把「应用参数」灰掉，
+   * 用户以为「我参数都填了怎么还是不行」（现场报的就是这个）。
+   * 这里给**最小的合法且符合直觉**的值：1 号通道 + 中立 PWM、1 秒延时…
+   * 真没把握的位留 0（它本来允许 0）。
+   */
+  const PARAM_DEFAULTS: Record<number, number[]> = {
+    183: [1, 1500, 0, 0], // 设舵机：1 号通道、1500 µs 中立
+    181: [0, 1, 0, 0], // 设 Relay：第 1 路（0 基）、合
+    178: [5, -1, 0, 0], // 改变速：5 m/s、默认速度类型
+    93: [1, 0, 0, 0], // 延时：1 秒
+    112: [1, 1, 0, 0] // 延时（直到）：1 秒 / 1 秒超时
+  };
+
+  function defaultParams(command: number): number[] {
+    const preset = PARAM_DEFAULTS[command];
+    if (preset !== undefined) return [...preset];
+    // 没预设的动作：按校验规则给「最小合法值」，其余留 0
+    const out = [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) {
+      const rule = ruleOf(command, i);
+      if (rule?.min !== undefined && rule.min > 0) out[i] = rule.min;
+    }
+    return out;
   }
 
   let lonDraft = $state('');
@@ -446,13 +613,56 @@
   /** 当前动作是否读经纬度/高度（RTL/LAND/JUMP 不读，TAKEOFF 只读高度） */
   const coordUse = $derived(coordsUsed(selectedItem?.command ?? 16));
 
+  /** 这一条「执行在哪儿」。DO_ 系挂在上一个航点上，说清楚比笼统的「无坐标」有用。 */
+  const execAt = $derived.by(() => {
+    const it = selectedItem;
+    if (it === null || coordRole(it.command) !== 'after') return '';
+    const prev = snap.items.filter((x) => x.seq < it.seq).pop();
+    return prev === undefined
+      ? '前面没有航点：它会在起飞后立即执行'
+      : '执行位置 = 上一航点 #' + prev.seq;
+  });
+
   /**
-   * 给「无坐标」的行一个说明。光显示 `—` 用户会以为是数据没到，
-   * 得说清楚这类动作本来就不用坐标。
+   * 给列表里「无坐标」的行一个说明。
+   *
+   * 光显示 `—` 用户会以为是数据没到；而笼统一句「不使用经纬度」也不准确 ——
+   * DO_ 系是**到上一个航点才触发**，和 JUMP/返航/降落完全是两回事。
    */
+  /** 列表里那三格的短标签：比「无坐标」具体，又不至于占太宽 */
+  function coordTag(command: number): string {
+    switch (coordRole(command)) {
+      case 'after':
+        return '到点后';
+      case 'flow':
+        return '流程';
+      case 'home':
+        return '返航点';
+      case 'here':
+        return '原地';
+      case 'takeoff':
+        return '当前位置';
+      default:
+        return '无坐标';
+    }
+  }
+
   function coordTooltip(command: number): string {
     const name = CMD_NAMES[command] ?? String(command);
-    return name + ' 不使用经纬度——它在当前位置执行，或者只是流程控制';
+    switch (coordRole(command)) {
+      case 'after':
+        return name + '：到达上一个航点后执行，本行不读经纬度（这是任务里的「到点动作」）';
+      case 'flow':
+        return name + '：纯流程控制（跳转），不涉及位置';
+      case 'home':
+        return name + '：用 home 点返航，本行不读坐标';
+      case 'here':
+        return name + '：在当前位置降落，本行不读坐标';
+      case 'takeoff':
+        return name + '：用当前位置起飞，只读高度';
+      default:
+        return '';
+    }
   }
 
   /**
@@ -460,16 +670,29 @@
    *
    * 光把输入框灰掉不够：用户会以为是控件坏了、或者数据没下来，
    * 然后去别处找原因（改完坐标发现飞机没去，会怀疑地面站没写进去）。
-   * 所以按 coordsUsed 的三种情况各写一句话。
+   * 按 coordRole 分开说 —— 尤其 DO_ 系要说「到上一个航点才执行」，
+   * 一句「不参与导航」太宽泛。
    */
   function coordHint(command: number): string {
     const name = CMD_NAMES[command] ?? String(command);
-    const use = coordsUsed(command);
-    if (!use.lat && !use.alt) {
-      return name + ' 不参与导航：它在当前位置/当前航点执行，或者只是流程控制。经纬度和高度灰掉不是故障。';
+    switch (coordRole(command)) {
+      case 'after':
+        return (
+          name +
+          ' 是「到点后执行」的动作：飞控飞到上一个航点后才触发它，本行的经纬度不读。' +
+          (execAt === '' ? '' : '（' + execAt + '）')
+        );
+      case 'flow':
+        return name + ' 只是流程控制（跳转），不涉及位置，三格都灰掉是正常的。';
+      case 'home':
+        return name + ' 用 home 点返航，不读本行的经纬度和高度。';
+      case 'here':
+        return name + ' 在原地降落，不读本行的坐标。';
+      case 'takeoff':
+        return name + ' 用当前位置起飞，只读高度；经纬度这一条填了也不生效。';
+      default:
+        return '';
     }
-    if (!use.lat) return name + ' 用当前位置起飞，只读高度；经纬度这一条填了也不生效。';
-    return '';
   }
 
   /**
@@ -577,7 +800,10 @@
     };
     selected = missionState.selected;
     const it = selectedItem;
-    if (it !== null && document.activeElement?.tagName !== 'INPUT') {
+    // 只在「选了别的航点 / 动作变了」时回填草稿（见 draftKey 的注释）
+    const key = it === null ? '' : it.seq + ':' + it.command;
+    if (it !== null && key !== draftKey) {
+      draftKey = key;
       altDraft = String(it.alt);
       latDraft = it.lat.toFixed(7);
       lonDraft = it.lon.toFixed(7);
@@ -671,10 +897,12 @@
     };
     m.setEditEnabled(false);
 
-    // GUIDED 目标点：状态变化时同步给地图（目标可能由别处设置，比如状态栏按钮）
+    // GUIDED 目标点：状态变化时同步给地图（目标可能由别处设置，比如状态栏按钮）。
+    // **优先画 ack 过的目标**；还没 ack 就画本地刚投递的「待确认」标。
     const syncGuided = (): void => {
-      const t = guidedState.target;
-      m.setGuidedTarget(t?.lat ?? 0, t?.lon ?? 0, t !== null);
+      const confirmed = guidedState.target;
+      const t = confirmed ?? guidedState.pending;
+      m.setGuidedTarget(t?.lat ?? 0, t?.lon ?? 0, t?.alt ?? 0, t !== null, confirmed === null);
     };
     syncGuided();
     const offGuided = onGuided(syncGuided);
@@ -1246,7 +1474,8 @@
               <span class="wl-ll">{it.lat.toFixed(5)}<br />{it.lon.toFixed(5)}</span>
             {:else}
               <span class="wl-alt dimmed" title={coordTooltip(it.command)}>—</span>
-              <span class="wl-ll dimmed">无坐标</span>
+              <!-- 别只写「无坐标」：DO_ 系是到上一个航点才触发，返航/降落/跳转又各不相同 -->
+              <span class="wl-ll dimmed">{coordTag(it.command)}</span>
             {/if}
           </div>
         {/each}
@@ -1266,7 +1495,7 @@
       {/if}
     </div>
 
-    <div class="cw">
+    <div class="cw" bind:this={cwEl}>
       <canvas bind:this={el}></canvas>
 
       {#if hudOn}
@@ -1278,7 +1507,12 @@
       <!-- 右键菜单。定位用屏幕坐标（地图可能还跟着飞机动），
            但发命令用地理坐标——两样都要。 -->
       {#if ctxMenu !== null}
-        <div class="ctxmenu" style:left={ctxMenu.x + 'px'} style:top={ctxMenu.y + 'px'}>
+        <div
+          class="ctxmenu"
+          use:measureMenu
+          style:left={menuPos.left}
+          style:top={menuPos.top}
+        >
           <div class="ctxcoord">{ctxMenu.lat.toFixed(6)}, {ctxMenu.lon.toFixed(6)}</div>
           <div class="ctxalt">
             <span>高度</span>
@@ -1841,11 +2075,23 @@
     pointer-events: none;
     z-index: 3;
   }
-  /* 航点参数卡片：浮在地图右下角 */
+  /*
+   * 航点参数卡片：浮在地图右下角。
+   *
+   * 三处别动：
+   *   - `bottom: 84px`：右下角有 ⚙ / AI 两个 fixed 浮钮（right 10-74px、bottom 10-18px），
+   *     贴底放会把「应用参数 / 继续」压在浮钮底下点不到（用户报的就是这个）；
+   *   - `z-index: 4`：要盖过右上角的 HUD 画中画（z-index 3）。HUD 是只读的，
+   *     卡片是正在操作的东西，重叠时该卡片在上；
+   *   - `max-height + overflow`：面板矮的时候卡片不能长到天上去。
+   */
   .wpcard {
     position: absolute;
     right: 8px;
-    bottom: 8px;
+    bottom: 84px;
+    z-index: 4;
+    max-height: calc(100% - 96px);
+    overflow-y: auto;
     width: 15rem;
     padding: 6px 8px;
     background: rgba(10, 18, 26, 0.94);
@@ -1979,6 +2225,14 @@
   }
 
   .ctxmenu {
+    /*
+     * **absolute，相对 `.cw`**（canvas 的父容器，canvas 在它里面铺满）。
+     *
+     * 坐标由 map.ts 传来，是相对 canvas 的布局 CSS px —— 两边同一坐标系。
+     * 不要改 `fixed` + clientX：WebView2 的 ZoomFactor 会把 fixed 的 left/top 再缩放一次
+     * （125% 时菜单位置 = 点击点 × 1.25，实测偏了 294 px），
+     * 表现就是「右键点 A、菜单弹在 B」，而且点「飞到这里」飞的是 A —— 以为飞错了地方。
+     */
     position: absolute;
     z-index: 20;
     min-width: 178px;

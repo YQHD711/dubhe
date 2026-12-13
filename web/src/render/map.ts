@@ -21,6 +21,7 @@ import { get as telemetryView, commit, markClean, hasSeen } from '../state/telem
 import { TileCache, TILE_SIZE, type TileStats } from '../lib/tiles';
 import { lonLatToWorldPx, worldPxToLonLat, wgs84ToProvider, gcj02ToWgs84, outOfChina } from '../lib/geo';
 import type { Provider } from '../lib/providers';
+import { precisePos, precisePosFresh } from '../state/precisePos';
 
 /** 字段 id 用常量，不用显示名（PITFALLS C3） */
 const F_YAW = 3;
@@ -89,6 +90,7 @@ export interface MapHandle {
   setFollow(v: boolean): void;
   /** 把飞机移回中心但**不改变跟随状态**（用户只想回中，不想被锁定视角） */
   centerOnAircraft(): void;
+
   /**
    * 地理围栏：以 home 为圆心画一个半径圈。
    * enabled=false 或 radius<=0 时清除。
@@ -141,8 +143,20 @@ export interface MapHandle {
    *
    * 与航点分开画：航点是任务（固定航线），目标是**临时的**（飞到了就没意义）。
    * 混在一起会让用户以为目标点也是任务的一部分。
+   *
+   * 画成绿色水滴 + `Guided Mode : 高度` 标签（与 QGC 一致）：飞手要一眼看到
+   * 「我刚点的那个点、以及要求的高度」，光一个点看不出去的是哪个方向的目标。
+   *
+   * `pending=true` 表示本地刚投递、还没等到 ack —— 画的标用虚线和半透明，
+   * 不能让它看起来跟"飞控已接受"一样。
    */
-  setGuidedTarget(lat: number, lon: number, has: boolean): void;
+  setGuidedTarget(
+    lat: number,
+    lon: number,
+    alt: number,
+    has: boolean,
+    pending?: boolean
+  ): void;
   /**
    * RTK 标记：基准站位置（RTCM 1005）与实际上报给 caster 的 GGA 位置。
    *
@@ -246,6 +260,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       recenter() {},
       setFollow() {},
       centerOnAircraft() {},
+
       setGuidedTarget() {},
       setRtkMarks() {},
       centerOn() {},
@@ -288,6 +303,10 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let guidedHas = false;
   let guidedLat = 0;
   let guidedLon = 0;
+  /** 目标高度（相对，米）—— 画在标签里，飞手才知道飞多高 */
+  let guidedAlt = 0;
+  /** true = 本地已投递但还没收到 ack（画虚线标） */
+  let guidedPending = false;
   let fenceRadiusM = 0;
   let selectedSeq = 0;
   let editEnabled = false;
@@ -306,6 +325,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   const centerWgs = { lat: startCenter.lat, lon: startCenter.lon };
   let hasAircraft = false;
   const aircraftWgs = { lat: startCenter.lat, lon: startCenter.lon };
+
+//
+// 高精度位置：遥测字段 7/8 是 f32（经度分辨率约 0.85 m，画轨迹会成锯齿），
+// 服务端每秒把 GLOBAL_POSITION_INT 的 int32 原值算成 f64 通过 stats 帧带下来。
+// 见 state/precisePos.ts。
   let aircraftYaw = 0;
   let lastTrackLat = Number.NaN;
   let lastTrackLon = Number.NaN;
@@ -470,7 +494,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
    * 真实航点从 1 开始编号，与飞控 seq 一致。
    */
   function drawMission(tileZ: number, left: number, top: number, sc: number): void {
-    if (missionCount === 0 && !hasMissionHome) return;
+    // GUIDED 目标也在这一段画：空航点表时「飞到此处」同样得看得见标
+    if (missionCount === 0 && !hasMissionHome && !guidedHas) return;
 
     // 先投影一次（命中测试也用这份缓存）。
     // **必须减去视口左上角**：projectWorld 给的是 tileZ 级世界像素（z=16 时上千万），
@@ -572,21 +597,20 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       }
     }
 
-    // ---- GUIDED 目标点 ----
-    // 画成**紫色菱形 + 到飞机的虚线**：与圆形航点在形状和颜色上都区分开，
-    // 因为它是临时目标不是任务的一部分。
+    // ---- GUIDED 目标点（「飞到此处」）----
+    // 与圆形航点在形状/颜色上区分开：它是临时目标，不是任务的一部分。
     if (guidedHas) {
       projectWorld(guidedLat, guidedLon, tileZ, wpScr);
       const gx = (wpScr.x - left) * sc;
       const gy = (wpScr.y - top) * sc;
       if (hasAircraft) {
-        // 飞机 -> 目标：虚线
+        // 飞机 -> 目标：虚线（飞手一眼看出"它要我往哪边飞"）
         projectWorld(aircraftWgs.lat, aircraftWgs.lon, tileZ, wpScr);
         const ax = (wpScr.x - left) * sc;
         const ay = (wpScr.y - top) * sc;
         ctx.save();
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = 'rgba(180,140,255,0.75)';
+        ctx.strokeStyle = guidedPending ? 'rgba(46,204,113,0.45)' : 'rgba(46,204,113,0.8)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(ax, ay);
@@ -594,20 +618,99 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
         ctx.stroke();
         ctx.restore();
       }
-      // 菱形
-      const r = 7;
-      ctx.beginPath();
-      ctx.moveTo(gx, gy - r);
-      ctx.lineTo(gx + r, gy);
-      ctx.lineTo(gx, gy + r);
-      ctx.lineTo(gx - r, gy);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(180,140,255,0.85)';
-      ctx.fill();
-      ctx.strokeStyle = '#0a1219';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      drawGuidedPin(gx, gy, guidedAlt, guidedPending);
     }
+  }
+
+  /**
+   * 「飞到此处」的位置标识：绿色水滴 + `Guided Mode : 高度` 标签。
+   *
+   * 为什么不是原来的紫色菱形：菱形只说明"这儿有个目标"，看不出**高度**，
+   * 也不像地图上的目标标（QGC / Mission Planner 都是 pin）。现场飞手要在远处
+   * 一眼对上「我点的那块田 + 我要它飞 50 m」。
+   *
+   * 水滴的**尖端**才是目标坐标（`gy`），圆头在上方 —— 画反了就是"差一个图标的距离"。
+   */
+  function drawGuidedPin(gx: number, gy: number, alt: number, pending: boolean): void {
+    const headR = 6.5;
+    const headY = gy - 15;
+
+    ctx.beginPath();
+    // 上半圆（π → 2π 经过正上方），再从两侧收到尖端
+    ctx.arc(gx, headY, headR, Math.PI, 0);
+    ctx.quadraticCurveTo(gx + headR, headY + 8, gx, gy);
+    ctx.quadraticCurveTo(gx - headR, headY + 8, gx - headR, headY);
+    ctx.closePath();
+    ctx.fillStyle = pending ? 'rgba(46,204,113,0.35)' : 'rgba(46,204,113,0.95)';
+    ctx.fill();
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash(pending ? [3, 2] : []);
+    ctx.strokeStyle = pending ? 'rgba(190,255,215,0.9)' : '#0a1219';
+    ctx.stroke();
+    ctx.restore();
+
+    // 中心白点：远距离（缩得小）时也能看出这是个"点标"而不是一团绿色
+    ctx.beginPath();
+    ctx.arc(gx, headY, 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fill();
+
+    // ---- 标签 ----
+    const label = 'Guided Mode : ' + Math.round(alt) + ' m' + (pending ? ' 待确认' : '');
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const boxW = ctx.measureText(label).width + 14;
+    const boxH = 18;
+
+    // 默认贴 pin 右上；出画布右/上边界就翻到左侧/下方（与右键菜单同一套规则）
+    let bx = gx + 10;
+    if (bx + boxW > cssW - 2) bx = gx - 10 - boxW;
+    bx = Math.max(2, Math.min(bx, cssW - boxW - 2));
+    let by = headY - boxH - 5;
+    if (by < 2) by = gy + 5;
+    by = Math.max(2, Math.min(by, cssH - boxH - 2));
+
+    // 连接线：pin 头部 -> 标签靠 pin 的那条边
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(220,255,235,0.55)';
+    ctx.lineWidth = 1;
+    ctx.moveTo(gx, headY);
+    ctx.lineTo(bx < gx ? bx + boxW : bx, by + boxH / 2);
+    ctx.stroke();
+
+    // 白底圆角 + 深蓝字（QGC 同款配色：白牌蓝字）
+    ctx.beginPath();
+    roundRectPath(bx, by, boxW, boxH, 4);
+    ctx.fillStyle = pending ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.94)';
+    ctx.fill();
+    ctx.strokeStyle = pending ? 'rgba(46,204,113,0.5)' : 'rgba(11,48,96,0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0b3060';
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + boxW / 2, by + boxH / 2 + 0.5);
+
+    // 复位：这段之后还有叠加信息要画（比例尺/坐标系），别把自己的对齐方式留给它们
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  /** 圆角矩形路径。不用 `ctx.roundRect`：现场那台 WebView2 上不一定有。 */
+  function roundRectPath(x: number, y: number, w: number, h: number, r: number): void {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
   }
 
   /** 命中测试：返回 seq（1 起），0 = 没命中。读上一帧的屏幕缓存。 */
@@ -695,8 +798,14 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const havePos = hasSeen(F_LAT) && hasSeen(F_LON);
     if (havePos) {
       hasAircraft = true;
-      aircraftWgs.lat = v[F_LAT];
-      aircraftWgs.lon = v[F_LON];
+      // 高精度位置优先（1 Hz 的 stats 帧带下来的 f64）；没有就用 f32 字段兜底
+      if (precisePosFresh()) {
+        aircraftWgs.lat = precisePos.lat;
+        aircraftWgs.lon = precisePos.lon;
+      } else {
+        aircraftWgs.lat = v[F_LAT];
+        aircraftWgs.lon = v[F_LON];
+      }
       aircraftYaw = v[F_YAW] * (180 / Math.PI);
       // 轨迹：位移超过 ~2 m 才记点，静止时不会把环形缓冲塞满同一点
       if (
@@ -775,8 +884,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
           // 分辨率低一点，但视觉上是「暂时糊」，不是「还没加载」。
           //
           // 退几级都只是同一次 drawImage，成本可以忽略；找不到才画占位块。
+          //
+          // 退 4 级而不是 3 级：数据源在 z19 整片没覆盖时，z18 也可能没有，
+          // 用户要的是「能看就行」，不是「数据源上限一到就整片空白」。
           let painted = false;
-          for (let k = 1; k <= 3 && tileZ - k >= 0; k++) {
+          for (let k = 1; k <= 4 && tileZ - k >= 0; k++) {
             const img = cache.peek(provider, tileZ - k, tx >> k, ty >> k, 'base');
             if (img === null) continue;
             const sub = TILE_SIZE >> k;
@@ -796,7 +908,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
             break;
           }
           if (!painted) {
-            // 连父层都没有（冷启动第一屏）：只能画占位块。
+            // 父层也还没解码好。**主动去要一张** ——
+            // 这一格上游已经明确说了「此处没数据」（gcsd 回 404，proto/tiles.md §2.1），
+            // 父层是唯一能显示的东西；干等着它自己飘进缓存，冷启动第一屏就是满屏占位块。
+            //
+            // 走 get() 不会重复下载：条目已在队列或下载中时它直接返回 undefined
+            // （见 tiles.ts 的 get 头部）。优先级 +40 = 父层排在当前视野的正片后面。
+            for (let k = 1; k <= 4 && tileZ - k >= 0; k++) {
+              cache.get(provider, tileZ - k, tx >> k, ty >> k, 'base', Math.min(pri + 40, 127));
+            }
             ctx.fillStyle = COLOR_TILE_PENDING;
             ctx.fillRect(Math.floor(dx), Math.floor(dy), Math.ceil(tileCss), Math.ceil(tileCss));
           }
@@ -1191,6 +1311,37 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let pinchStartZoom = 0;
   let dragging = false;
 
+  /**
+   * 视觉 px → 布局 px 的比例（= WebView2 页面缩放，125% 时是 1.25）。
+   *
+   * **只用来把回传给 DOM 的坐标折回布局 px**（`style.left/top` 的单位），
+   * 不能再拿它换算地理坐标 —— 那是上一版的错：
+   *
+   *   绘制坐标系 = `cssW × cssH` = `getBoundingClientRect()` 的尺寸（含缩放），
+   *   而 `offsetWidth` 是未缩放的布局尺寸。125% 下 canvas 是
+   *   `offsetWidth=668 / rect.width=835.4`；把点击点除以 1.25 得到"布局 px"，
+   *   再和 `cssW=835` 相减，等于凭空往左上挪了 84 px ——
+   *   实测点画布正中算出的经纬度偏到西北 167 个世界像素（约 180 m），
+   *   表现就是「点 A，飞到 A 西北二百米」。
+   */
+  function layoutScale(): number {
+    const ow = canvas.offsetWidth || 0;
+    if (ow <= 0) return 1;
+    const s = canvas.getBoundingClientRect().width / ow;
+    return s > 0.2 && s < 5 ? s : 1;
+  }
+
+  /**
+   * 事件坐标 → **相对 canvas 的视觉 CSS px**，即 `cssW/cssH` 与投影用的同一空间。
+   *
+   * `drawFrame` 里是 `ctx.setTransform(dpr, …)`，绘制坐标就是 rect 尺寸；
+   * 所以这里**必须是 rect 差值，不能再除以 layoutScale**。
+   */
+  function localXY(ev: { clientX: number; clientY: number }): { x: number; y: number } {
+    const r = canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
   function screenToWorld(sx: number, sy: number, tileZ: number): { x: number; y: number } {
     const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
     const cw = lonLatToWorldPx(c.lat, c.lon, tileZ);
@@ -1229,9 +1380,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   function onPointerDown(ev: PointerEvent): void {
     canvas.setPointerCapture(ev.pointerId);
-    const rect = canvas.getBoundingClientRect();
-    const localX = ev.clientX - rect.left;
-    const localY = ev.clientY - rect.top;
+    const { x: localX, y: localY } = localXY(ev);
     pointers.set(ev.pointerId, { x: localX, y: localY });
 
     // 编辑开启时先做航点命中：命中就进"拖航点"，不能再让地图跟着平移
@@ -1262,9 +1411,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   function onPointerMove(ev: PointerEvent): void {
     const prev = pointers.get(ev.pointerId);
     if (prev === undefined) return;
-    const rect = canvas.getBoundingClientRect();
-    const nx = ev.clientX - rect.left;
-    const ny = ev.clientY - rect.top;
+    const { x: nx, y: ny } = localXY(ev);
 
     if (dragSeq > 0 && pointers.size === 1) {
       // 拖动航点：屏幕坐标反投影回经纬度，交给面板更新数据
@@ -1318,9 +1465,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   function onWheel(ev: WheelEvent): void {
     ev.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const mx = ev.clientX - rect.left;
-    const my = ev.clientY - rect.top;
+    const { x: mx, y: my } = localXY(ev);
     const before = screenToWorld(mx, my, zoom + extraZ);
 
     const step = ev.deltaY > 0 ? -1 : 1;
@@ -1343,9 +1488,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   function onDblClick(ev: MouseEvent): void {
     if (editEnabled) {
-      const rect = canvas.getBoundingClientRect();
-      const x = ev.clientX - rect.left;
-      const y = ev.clientY - rect.top;
+      const { x, y } = localXY(ev);
       // 双击已有航点不新增（避免"想选中结果多出一条"）
       if (hitMission(x, y) > 0) return;
       const w = screenToWgs(x, y);
@@ -1377,9 +1520,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
    */
   function onContextMenu(ev: MouseEvent): void {
     ev.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const x = ev.clientX - rect.left;
-    const y = ev.clientY - rect.top;
+    const { x, y } = localXY(ev);
     if (editEnabled) {
       const hit = hitMission(x, y);
       if (hit > 0) {
@@ -1388,8 +1529,21 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       }
     }
     const w = screenToWgs(x, y);
-    debugLog('contextmenu', { x, y, lat: w.lat, lon: w.lon, hasCb: typeof handle?.onContextMenu });
-    handle?.onContextMenu?.(w.lat, w.lon, x, y);
+    // 菜单的 left/top 是布局 px（style 属性单位），而 x/y 是视觉 px —— 折回去
+    const s = layoutScale();
+    debugLog('contextmenu', { x, y, s, lat: w.lat, lon: w.lon, hasCb: typeof handle?.onContextMenu });
+    //
+    // **传相对 canvas 的 x/y，不要传 clientX/clientY。**
+    //
+    // 踩过两轮：
+    //   1. 传 x/y + 菜单 `position: absolute` 但祖先不是 canvas 的父容器 → 偏一个容器偏移量；
+    //   2. 改传 clientX/Y + `position: fixed` → 在 WebView2 的 ZoomFactor（界面缩放 125%）
+    //      下，fixed 的 left/top 会被再乘一次缩放因子，菜单位置 = 点击点 × 1.25，
+    //      实测点 (1174,631)、菜单出现在 (1468,789)。
+    //
+    // 现在的约定：坐标一律相对 canvas，菜单用 absolute 放在 `.cw`（canvas 的父容器，
+    // 且 canvas 铺满它）。两边都在**布局 CSS px** 同一坐标系里，跟缩放因子无关。
+    handle?.onContextMenu?.(w.lat, w.lon, x / s, y / s);
   }
 
   function recenter(): void {
@@ -1411,6 +1565,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     centerWgs.lon = aircraftWgs.lon;
   }
 
+
+
   function start(): void {
     if (running) return;
     running = true;
@@ -1427,7 +1583,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     canvas.addEventListener('pointercancel', onPointerUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('dblclick', onDblClick);
-    canvas.addEventListener('contextmenu', onContextMenu);
+    // **只注册一次**：这里原来写了两行，右键会触发两遍 —— 编辑态下删航点被删两次，
+    // 非编辑态下弹出两个叠在一起的菜单（第二个看起来就像「位置漂了」）。
     canvas.addEventListener('contextmenu', onContextMenu);
     raf = requestAnimationFrame(drawFrame);
   }
@@ -1494,10 +1651,12 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       rtkBase = base;
       rtkGga = gga;
     },
-    setGuidedTarget(lat: number, lon: number, has: boolean) {
+    setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending = false) {
       guidedHas = has;
       guidedLat = lat;
       guidedLon = lon;
+      guidedAlt = alt;
+      guidedPending = pending;
     },
     setWaypoints(pts: Float32Array, count: number) {
       const n = Math.min(count, MAX_WAYPOINTS);

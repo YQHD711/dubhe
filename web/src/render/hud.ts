@@ -20,6 +20,7 @@
  */
 
 import { get, commit, markClean, hasSeen, stats } from '../state/telemetry';
+import { modeName, readAutopilot } from '../lib/vehicleMode';
 
 /** 字段 id 用常量，禁止用显示名做逻辑判断（PITFALLS C3） */
 const F_ROLL = 1;
@@ -27,7 +28,9 @@ const F_PITCH = 2;
 const F_YAW = 3;
 const F_ALT_REL = 10;
 const F_GROUNDSPEED = 15;
+const F_AIRSPEED = 16;
 const F_VZ = 18;
+const F_CUSTOM_MODE = 37;
 
 const RAD2DEG = 180 / Math.PI;
 const TAU = Math.PI * 2;
@@ -275,13 +278,18 @@ function render(
   const bodyTop = headH;
   const bodyH = h - headH;
   const attCy = bodyTop + bodyH / 2;
-  // 底部状态行要 16 px，圆再减 4 px 留白：两者叠在一起时数字会糊在天地线上
-  const attR = Math.max(10, Math.min((w - leftPad - rightPad) / 2 - 12, bodyH / 2 - 20));
+  // 底部状态行占的高度：两行（h ≥ 250）要 ~34 px，单行 16 px，另加 4 px 留白。
+  // 少留这一段，俯仰梯的数字会和状态行糊在天地线上。
+  const statusPad = h >= 250 ? 38 : 20;
+  const attR = Math.max(10, Math.min((w - leftPad - rightPad) / 2 - 12, bodyH / 2 - statusPad));
 
   if (showHead) drawHeadingTape(ctx, v, 0, 0, w, headH);
+  // 航向带太矮时（headH 被 clamp 到 28 px）带子上的数字只有 ~11 px，肉眼读不出来；
+  // 这种情况让姿态球里的 HDG 读数顶上，宁可两处都画，也别让方向彻底看不见。
+  const yawReadable = showHead && headH >= 30;
   if (showSpeed) drawSpeedTape(ctx, v, 0, bodyTop, tapeW, bodyH);
   if (showAlt) drawAltTape(ctx, v, w - tapeW, bodyTop, tapeW, bodyH);
-  drawAttitude(ctx, v, attCx, attCy, attR);
+  drawAttitude(ctx, v, attCx, attCy, attR, yawReadable);
   if (cfg.centerBadge) drawCenterBadge(ctx, v, attCx, attCy, attR);
   // 底部状态文字左移一个速度带的宽度：否则会和速度带底部的垂直速度读数叠字
   drawStatusLine(ctx, v, w, h, fps, leftPad + 8, cfg);
@@ -294,7 +302,17 @@ function render(
   ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
 }
 
-function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number, cy: number, r: number): void {
+/**
+ * @param yawInTape 顶部航向带是否已经能读出偏航数字（能读就不在球里重复画）。
+ */
+function drawAttitude(
+  ctx: CanvasRenderingContext2D,
+  v: Float32Array,
+  cx: number,
+  cy: number,
+  r: number,
+  yawInTape: boolean
+): void {
   const roll = hasSeen(F_ROLL) ? v[F_ROLL]! : 0;
   const pitch = hasSeen(F_PITCH) ? v[F_PITCH]! : 0;
   // 每度多少像素：把 ±30° 铺满半径
@@ -402,7 +420,12 @@ function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number
   ctx.fillStyle = COLOR_ACCENT;
   ctx.fill();
 
-  // 数字读数：地平仪正下方
+  // ---- 数字读数 ----
+  //
+  // **必须带前缀**：原来这里是两个裸数字并排（`-0.0°  -0.0°`），左边的其实是滚转、
+  // 右边的是俯仰，但屏幕上没有任何东西说明这一点 —— 飞手只能靠位置猜，而两者都为 0
+  // 时连猜的依据都没有。加 R / P 前缀，位置也按语义摆：滚转在左（对应滚转刻度），
+  // 俯仰在右。
   ctx.font = `${Math.round(clamp(r * 0.13, 10, 18))}px ui-monospace, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -410,8 +433,24 @@ function drawAttitude(ctx: CanvasRenderingContext2D, v: Float32Array, cx: number
   // 读数放在圆内底部：原来写的是 cy + r + r*0.22，HUD 面板矮的时候（手机横屏只有
   // ~240 px 高、r≈96）这行会落到画布外，数字直接看不见。圆内 0.92r 既可见又不撞飞机符号。
   const readY = cy + r * 0.92;
-  ctx.fillText(hasSeen(F_ROLL) ? format(roll * RAD2DEG, 1) + '°' : '—', cx - r * 0.62, readY);
-  ctx.fillText(hasSeen(F_PITCH) ? format(pitch * RAD2DEG, 1) + '°' : '—', cx + r * 0.62, readY);
+  ctx.fillText(hasSeen(F_ROLL) ? 'R ' + format(roll * RAD2DEG, 1) + '°' : 'R —', cx - r * 0.6, readY);
+  ctx.fillText(hasSeen(F_PITCH) ? 'P ' + format(pitch * RAD2DEG, 1) + '°' : 'P —', cx + r * 0.6, readY);
+
+  // ---- 偏航 ----
+  //
+  // 航向带被关掉（面板高度 < 200 px）时，屏幕上就**一个航向数字都没有**了：
+  // 滚转/俯仰还在，唯独方向丢了。这里补一个 HDG 读数，放在球内顶部
+  // （0.88r 处，避开中央的「已锁定」徽标）。带子开着时不重复显示。
+  if (!yawInTape) {
+    const fs = Math.round(clamp(r * 0.12, 9, 15));
+    ctx.font = `600 ${fs}px ui-monospace, monospace`;
+    const txt = hasSeen(F_YAW) ? 'HDG ' + pad3(Math.round(norm360(v[F_YAW]! * RAD2DEG))) + '°' : 'HDG —';
+    ctx.fillStyle = 'rgba(10,18,25,0.72)';
+    const tw = ctx.measureText(txt).width;
+    ctx.fillRect(cx - tw / 2 - 4, cy - r * 0.88 - fs * 0.7, tw + 8, fs * 1.4);
+    ctx.fillStyle = COLOR_TEXT;
+    ctx.fillText(txt, cx, cy - r * 0.88);
+  }
 }
 
 function drawHeadingTape(
@@ -539,6 +578,17 @@ function drawSpeedTape(
   // 单位标签（带底衬，否则会和滚动上来的刻度数字叠在一起）
   chip(ctx, 'GS m/s', x + w / 2, y + 14, w - 6);
 
+  // 空速：**地速带里只画地速一个数是不够的** —— 飞手判断失速看的是空速，
+  // 判断地速/风看的是地速。两个数并排放在同一条带上（上地速、下空速），
+  // 和 Mission Planner 的左下角一致。定翼机没有空速计时 hasSeen 为假，不画。
+  if (hasSeen(F_AIRSPEED) && h >= 140) {
+    const as = v[F_AIRSPEED]!;
+    ctx.font = `${Math.round(clamp(w * 0.2, 9, 12))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = COLOR_DIM;
+    ctx.fillText('AS ' + format(as, 1), x + w / 2, cy + 22);
+  }
+
   // 垂直速度（VFR_HUD.climb 语义，单位 m/s）
   if (hasSeen(F_VZ)) {
     const vz = v[F_VZ]!;
@@ -642,9 +692,29 @@ function drawStatusLine(
   cfg: HudConfig
 ): void {
   const fs = Math.round(clamp(h * 0.028, 9, 12));
+  //
+  // **一行塞不下**：链路统计、自定义字段、模式、VIBE、EKF、GPS、电池 —— 七段字
+  // 挤在同一个底边上，小面板里必然互相压。高度够就分两行：
+  //   上行 = 模式 + 健康指标（VIBE / EKF / GPS / 电池）
+  //   下行 = 链路统计 + 自定义字段
+  // 高度不够（<250 px，地图画中画那种）退回单行，靠宽度分级砍字。
+  const twoRows = h >= 250;
   const y = h - 6;
+  const yTop = twoRows ? y - fs - 3 : y;
   ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   ctx.textBaseline = 'bottom';
+
+  // ---- 模式（两行时放上行的最左；单行时并进链路那一段） ----
+  const modeTxt = hasSeen(F_CUSTOM_MODE)
+    ? modeName(readAutopilot(), Math.round(v[F_CUSTOM_MODE]!))
+    : '—';
+  let modeRight = leftPad;
+  if (twoRows) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLOR_ACCENT;
+    ctx.fillText(modeTxt, leftPad, yTop);
+    modeRight = leftPad + ctx.measureText(modeTxt).width + 10;
+  }
 
   // ---- 左：链路统计 ----
   //
@@ -660,7 +730,11 @@ function drawStatusLine(
     const mid = `seq ${seq}  rx ${stats.fps.toFixed(0)}Hz`;
     // 丢帧非 0 时它比刷新率更值得占这几十个像素
     const mini = stats.dropFrames > 0 ? `drop ${stats.dropFrames}` : `rx ${stats.fps.toFixed(0)}Hz`;
-    ctx.fillText(w >= 380 ? full : w >= 260 ? mid : mini, leftPad, y);
+    let txt = w >= 380 ? full : w >= 260 ? mid : mini;
+    // 单行模式下模式名并进来（两行时它在上行最左）。
+    // 窄面板（<300 px，地图画中画那种）不加：加上就一定和右边那串数字撞。
+    if (!twoRows && w >= 300) txt = modeTxt + '  ' + txt;
+    ctx.fillText(txt, leftPad, y);
   }
 
   // ---- 中：自定义字段（最多 4 个） ----
@@ -674,6 +748,19 @@ function drawStatusLine(
       ctx.textAlign = 'center';
       ctx.fillStyle = COLOR_TEXT;
       ctx.fillText(parts.join('   '), w / 2, y);
+    }
+  }
+  // 两行时自定义字段放上行（下行已被链路统计占用），避免与它重叠
+  if (twoRows && cfg.customFields.length > 0) {
+    const parts: string[] = [];
+    for (const id of cfg.customFields.slice(0, 4)) {
+      if (!hasSeen(id)) continue;
+      parts.push(fieldLabel(id) + ' ' + format(v[id]!, fieldDecimals(id)));
+    }
+    if (parts.length > 0) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = COLOR_TEXT;
+      ctx.fillText(parts.join('   '), w / 2, yTop);
     }
   }
 
@@ -724,12 +811,16 @@ function drawStatusLine(
 
   ctx.textAlign = 'right';
   let x = w - 8;
-  // 窄的时候只留最靠右的两段（电池 + GPS）：再多就压到左边那行上了
-  const shown = w < 260 ? segs.slice(-2) : segs;
+  // 两行时健康指标走上行（不会被链路统计压到）；单行时窄面板只留最靠右两段
+  const shown = !twoRows && w < 260 ? segs.slice(-2) : segs;
+  const yRow = twoRows ? yTop : y;
   for (const s of shown) {
     ctx.fillStyle = s.color;
-    ctx.fillText(s.text, x, y);
-    x -= ctx.measureText(s.text).width + 12;
+    const tw = ctx.measureText(s.text).width;
+    // 与上行最左的模式名撞上就停（窄但高度够时会出现）
+    if (twoRows && x - tw < modeRight) break;
+    ctx.fillText(s.text, x, yRow);
+    x -= tw + 12;
   }
 }
 

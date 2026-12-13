@@ -1,6 +1,7 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { startFancySelect } from './studio/fancySelect';
+import { applyUiZoom, loadUiZoom } from './lib/uiZoom';
 
 const target = document.getElementById('app');
 if (target === null) {
@@ -16,6 +17,10 @@ if (target === null) {
 // 全局接管原生 <select>：Android WebView 弹的系统列表不受 CSS 控制，
 // 深色地面站里会突然冒出一张白卡。挂载前先启动，避免首帧闪一下原生控件。
 startFancySelect();
+
+// 界面缩放：挂载**之前**应用，避免首帧按 100% 画一遍再跳大（大屏上那一下很扎眼）。
+// 原生壳里走 WebView2 ZoomFactor（清晰），浏览器里退化成 CSS zoom。
+void applyUiZoom(loadUiZoom());
 
 const app = mount(App, { target });
 

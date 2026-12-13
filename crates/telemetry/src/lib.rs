@@ -15,12 +15,32 @@ use mav_core::mavlink::dialects::ardupilotmega::*;
 
 pub const SLOTS: usize = MAX_FIELD_ID + 1;
 
+/// 两点间的水平距离（米）。
+///
+/// 用 haversine 而不是等距圆柱投影：参数范围就是几百米到几公里，
+/// 但真机上偶尔会有「飞出去 20 km」的场面，投影误差在那里会变成几百米的偏差。
+fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    const R: f64 = 6_371_000.0;
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = (lat2 - lat1).to_radians();
+    let dl = (lon2 - lon1).to_radians();
+    let a = (dp * 0.5).sin().powi(2) + p1.cos() * p2.cos() * (dl * 0.5).sin().powi(2);
+    2.0 * R * a.sqrt().asin()
+}
+
 #[derive(Debug, Clone)]
 pub struct Aggregator {
     values: [f32; SLOTS],
     // **必须是 u128**：字段编号已经到 71，u64 只到 63，`1u64 << 71` 会直接 panic。
     valid: u128,
     dirty: u128,
+    ///
+    /// `HOME_POSITION` 给的家坐标（度）。
+    ///
+    /// **不在 64 个字段里**：它是「算离 home 多远」的中间量，界面要的是距离（字段 53/54）
+    /// 而不是家的经纬度。存下来是因为 GLOBAL_POSITION_INT 与 HOME_POSITION 是两条
+    /// 不同频率的消息，算术只能在两者都到过之后做。
+    home: Option<(f64, f64, f32)>,
 }
 
 impl Default for Aggregator {
@@ -35,6 +55,7 @@ impl Aggregator {
             values: [0.0; SLOTS],
             valid: 0,
             dirty: 0,
+            home: None,
         }
     }
 
@@ -111,6 +132,14 @@ impl Aggregator {
                 // hdg = UINT16_MAX 表示未知，别当成 655.35°
                 if d.hdg != u16::MAX {
                     self.set(14, f32::from(d.hdg) * 0.01);
+                }
+                // 离 home 的水平距离与高度差：两条消息频率不同（GLOBAL_POSITION_INT 10 Hz、
+                // HOME_POSITION 1 Hz），家坐标没到之前不写 —— 写 0 会让人以为「就在 home 上」。
+                if let Some((hlat, hlon, halt)) = self.home {
+                    let lat = f64::from(d.lat) * 1e-7;
+                    let lon = f64::from(d.lon) * 1e-7;
+                    self.set(53, haversine_m(lat, lon, hlat, hlon) as f32);
+                    self.set(54, d.alt as f32 * 1e-3 - halt);
                 }
             }
             // VFR_HUD：airspeed/groundspeed/alt/climb 是 m/s 与 m；heading 是度；throttle 是 0..100
@@ -251,6 +280,33 @@ impl Aggregator {
                 self.set(58, f32::from(d.flags.bits()));
                 self.set(47, d.velocity_variance);
                 self.set(48, d.pos_horiz_variance);
+            }
+            // RC_CHANNELS(65)：rssi 是 0..=100 的百分比；**255 = 飞控不知道**。
+            // 当成 255% 显示过——那比不显示更糟。
+            MavMessage::RC_CHANNELS(d) => {
+                if d.rssi != u8::MAX {
+                    self.set(52, f32::from(d.rssi));
+                }
+            }
+            // NAV_CONTROLLER_OUTPUT(62)：wp_dist 是「到下一个航点的距离」（米）
+            MavMessage::NAV_CONTROLLER_OUTPUT(d) => {
+                self.set(55, f32::from(d.wp_dist));
+            }
+            // MISSION_CURRENT(42)：当前航点序号（1 基，0 = 没有任务）
+            MavMessage::MISSION_CURRENT(d) => {
+                self.set(56, f32::from(d.seq));
+            }
+            // HOME_POSITION(242)：家坐标。lat/lon 是 deg×1e7，alt 是毫米（MSL）。
+            // 自己算「离 home 多远」：ArduPilot 没有直接给这个量的消息，
+            // Mission Planner 也是拿两次坐标算的（见下面的 haversine）。
+            MavMessage::HOME_POSITION(d) => {
+                if d.latitude != 0 || d.longitude != 0 {
+                    self.home = Some((
+                        f64::from(d.latitude) * 1e-7,
+                        f64::from(d.longitude) * 1e-7,
+                        d.altitude as f32 * 1e-3,
+                    ));
+                }
             }
             // SYS_STATUS 的其余部分：传感器健康、通信丢包、错误计数
             // （on_message 里已经处理了电压/电流/剩余/load，这里补内部状态）

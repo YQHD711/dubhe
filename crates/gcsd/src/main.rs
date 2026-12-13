@@ -15,7 +15,17 @@ use gcsd::{RunConfig, init_tracing, run};
 #[command(name = "gcsd", version, about = "rgcs 后端守护进程（只读监控器）")]
 struct Args {
     /// 链路端点：tcp:HOST:PORT / udpin:ADDR / udpout:ADDR / serial:PORT:BAUD / file:path.tlog
-    #[arg(long, default_value = "tcp:127.0.0.1:5760")]
+        //
+    // **默认必须是 auto，不能写死某个端口。**
+    //
+    // 踩过：这里原来是 `tcp:127.0.0.1:5760`。桌面壳启动 sidecar 时不传 --source，
+    // 于是全新安装第一次打开就直奔 5760 —— 而 SITL 的 5760 只接受一个客户端，「目标
+    // 计算机积极拒绝 (os error 10061)」就常驻在连接面板上，看起来像地面站坏了。
+    // 同一台机器上 5762 明明是通的。
+    //
+    // auto 会走「用户的候选表 → 内置默认表」并发探测（见 open_link），
+    // 并且优先试 last-link.txt 里上次成功的端点 —— 换端口、换飞机都不用手工改。
+    #[arg(long, default_value = "auto")]
     source: String,
 
     /// 用合成源（测试夹具，不连飞控）
@@ -34,9 +44,13 @@ struct Args {
     #[arg(long)]
     token: Option<String>,
 
-    /// 数据帧推送频率 Hz
-    #[arg(long, default_value_t = 20.0)]
-    push_hz: f32,
+    /// 数据帧推送频率 Hz。
+    ///
+    /// **不给就用设置面板里存的值**（`<data-dir>/settings.json` 的 `push_hz`，缺省 20）。
+    /// 设置页写着「改完要重启 gcsd 生效」，那启动时就必须真读一次这个文件 ——
+    /// 之前只写不读，那个输入框改了没用（推送任务只认命令行默认值 20）。
+    #[arg(long)]
+    push_hz: Option<f32>,
 
     /// 断线重连间隔（秒）
     #[arg(long, default_value_t = 3.0)]
@@ -100,13 +114,18 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(2);
     }
 
+    // 推送频率：命令行显式给了就以它为准（现场临时调），否则读设置面板存的值。
+    let push_hz = args.push_hz.unwrap_or_else(|| {
+        server::settings::AppSettings::load(&args.data_dir.join("settings.json")).push_hz
+    });
+
     run(RunConfig {
         source: args.source,
         synth: args.synth,
         listen: args.listen,
         web: args.web,
         token: args.token,
-        push_hz: args.push_hz,
+        push_hz,
         reconnect_delay: args.reconnect_delay,
         log_dir: args.log_dir,
         record_tlog: args.record_tlog,

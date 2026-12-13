@@ -22,6 +22,46 @@
   import { msgStats } from '../rawFeed';
   import { streamState } from '../streamFeed';
   import { stats } from '../../state/telemetry';
+  import { commandState, isBusy, sendCommand } from '../commandFeed';
+
+  /** MAV_CMD_SET_MESSAGE_INTERVAL（ArduPilot 4.0+，逐条消息控制频率的唯一手段） */
+  const CMD_SET_MESSAGE_INTERVAL = 511;
+
+  /** 每行的编辑草稿（msgid → 输入的 Hz 文本）；没有草稿时显示当前请求值 */
+  let editHz = $state<Record<number, string>>({});
+
+  /**
+   * 下发一条消息的新频率。
+   *
+   * Hz → 间隔微秒：ArduPilot 的 `cap_message_interval()` 会把超过 400 Hz 的请求夹回 400，
+   * 所以在 UI 上就按 0.1–400 Hz 收口，越界的值不往下发（用户能立刻看到原因）。
+   * 0 = 停发，对应 MAVLink 的 interval = -1。
+   */
+  function applyHz(row: Row, text: string): void {
+    const hz = Number(text.trim());
+    if (!Number.isFinite(hz) || hz < 0) {
+      err = row.name + '：频率必须是 ≥ 0 的数字（0 = 停发）';
+      return;
+    }
+    if (hz > 400) {
+      err = row.name + '：最高 400 Hz（ArduPilot 自己也会夹到 400）';
+      return;
+    }
+    err = '';
+    const interval = hz === 0 ? -1 : Math.round(1e6 / hz);
+    const ok = sendCommand(
+      CMD_SET_MESSAGE_INTERVAL,
+      { param1: row.id, param2: interval },
+      row.name + ' → ' + (hz === 0 ? '停发' : hz + ' Hz')
+    );
+    if (ok) {
+      const next = { ...editHz };
+      delete next[row.id];
+      editHz = next;
+    }
+  }
+
+  let err = $state('');
 
   const REFRESH_MS = 500;
 
@@ -85,6 +125,13 @@
     <strong>调太高会打满数传带宽</strong>，表现是姿态数据延迟——看起来像飞控卡顿，实际是链路堵了。
     改完看下面「实际」有没有跟上「请求」。
   </div>
+  <div class="hint">
+    这里改的是 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+）：<b>逐条消息</b>指定间隔，
+    在「改」列输入 Hz 回车即可，<b>0 = 停发</b>。
+    ArduPilot 4.6/4.7 之后 <code>SRx_</code> 参数已经不是流控手段了（4.7 改名为 <code>MAVn_</code>，
+    只决定开机时按组预置多少），所以这一页不再走飞控参数。
+    重启飞控或重连链路之后，gcsd 会按内置流表重新下发一轮。
+  </div>
 
   {#if rows.length === 0}
     <div class="empty">{streamState.loaded ? '后端没有请求任何数据流' : '还没收到 hello（未连接）'}</div>
@@ -99,6 +146,7 @@
     <div class="thead">
       <span>消息</span>
       <span class="r">请求</span>
+      <span class="r">改</span>
       <span class="r">实际</span>
       <span class="r">达成</span>
     </div>
@@ -106,6 +154,21 @@
       <div class="row" class:bad={short(r)}>
         <span class="nm" title={'msgid ' + r.id}>{r.name}</span>
         <span class="r want">{r.want.toFixed(0)} Hz</span>
+        <!-- 改这一条：MAV_CMD_SET_MESSAGE_INTERVAL（4.6+ 之后逐条控制频率只有这条路） -->
+        <span class="r edit">
+          <input
+            class="hz"
+            type="text"
+            inputmode="decimal"
+            placeholder={String(r.want)}
+            value={editHz[r.id] ?? ''}
+            title="输入 Hz 后回车；0 = 停发这条消息。范围 0–400 Hz"
+            oninput={(e) => (editHz = { ...editHz, [r.id]: (e.currentTarget as HTMLInputElement).value })}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') applyHz(r, (e.currentTarget as HTMLInputElement).value);
+            }}
+          />
+        </span>
         <span class="r got">{r.got === null ? '—' : r.got.toFixed(0) + ' Hz'}</span>
         <span class="r pct">
           {#if r.got === null}
@@ -116,6 +179,14 @@
         </span>
       </div>
     {/each}
+    {#if err !== ''}<div class="err">{err}</div>{/if}
+    {#if commandState.last !== null}
+      <div class="dim">
+        最近命令：{commandState.last.label}
+        {#if commandState.last.error !== ''}· 失败：{commandState.last.error}{/if}
+        {#if isBusy()}· 下一条等待回执…{/if}
+      </div>
+    {/if}
 
     <div class="sum">
       请求合计 <b>{wantSum.toFixed(0)} Hz</b> · 实际整体 <b>{totalHz.toFixed(0)} Hz</b>
@@ -180,9 +251,9 @@
   .thead,
   .row {
     display: grid;
-    /* 5/5/4rem（=224px）收到 4/4/3.2rem（=179px）：三列都是数字（Hz、间隔、计数），
-       64/64/51px 仍然够放，把省下的 45px 还给流名字那一列 */
-    grid-template-columns: 1fr 4rem 4rem 3.2rem;
+    /* 名字列弹性，剩下四列固定：请求 / 改 / 实际 / 达成。
+       「改」那列给 4.2rem —— 要放得下三位数 + 输入框内边距 */
+    grid-template-columns: 1fr 3.6rem 4.4rem 3.6rem 3rem;
     gap: 6px;
     align-items: baseline;
     padding: 2px 4px;
@@ -209,6 +280,27 @@
   }
   .want {
     color: #8aa4bb;
+  }
+  /* 频率编辑框：紧跟「请求」列，宽度够写三位数 */
+  .hz {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 1px 4px;
+    border: 1px solid #1d3a52;
+    border-radius: 3px;
+    background: #0a1620;
+    color: #cfe3f3;
+    font: 11px/1.4 ui-monospace, monospace;
+    text-align: right;
+  }
+  .hz:focus {
+    outline: none;
+    border-color: #35a0e0;
+  }
+  .err {
+    color: #ff8c8c;
+    font-size: 11px;
+    padding: 3px 4px;
   }
   .got {
     color: #35d07f;

@@ -101,17 +101,87 @@
   );
   const def = $derived(DEF_BY_ID.get(defId) ?? ALL_DEFS[0] ?? null);
 
+  // 这四个必须在选组的 derived 之前声明：`groups` 要看 values / statMirror 决定渲染哪一套。
+  // 声明在后会撞上 TDZ（$derived 初始化时就会求值一次）。
+  /** `paramsState` 不是 $state，模板里直接读它不会重渲染 —— 跟着 200 ms 的 refresh 一起镜像一份 */
+  let statMirror = $state({ stage: 'idle', received: 0, total: 0 });
+  let values = $state<Record<string, number | null>>({});
+  let metas = $state<Record<string, ReturnType<typeof getParamMeta>>>({});
+  let writeStates = $state<Record<string, WriteState | undefined>>({});
+
+  /**
+   * 这份定义的全部候选组（不含 px4Groups，那套按飞控类型单独选）。
+   *
+   * 为什么要「全部」：`altGroups` 是**同一个固件换了参数名**时的替代版
+   * （典型例子：ArduPilot 4.7 把 `SR0_/SR1_` 改名成 `MAV1_/MAV2_`）。
+   * 到底该显示哪一套，只有拿到飞控上报的值才知道 —— 所以先把所有候选都取一遍值，
+   * 再由 `groups` 决定渲染哪一套。反过来（先定组、再取值）会形成循环依赖。
+   */
+  function allCandidateGroups(d: PanelDef): GroupDef[] {
+    return [...(d.groups ?? []), ...(d.altGroups ?? []), ...(d.px4Groups ?? [])];
+  }
+
+  /** 一组参数里有没有**任何**一个收到了值（0 也算有值） */
+  function anyValue(gs: GroupDef[]): boolean {
+    for (const g of gs) {
+      for (const it of groupItems(g)) {
+        const v = values[it.param];
+        if (v !== null && v !== undefined) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * 当前该渲染哪一组参数。
    *
-   * 规则只有一句：**PX4 且定义了 px4Groups 就用 px4Groups，否则用 groups**。
-   * 之所以在渲染器里写成一行，而不是在 19 个 JSON 里各写一遍可用性判断：
-   * 「有没有 PX4 版本」是定义自己的属性，渲染器只需要尊重它。
+   * 优先级：
+   *   1. **PX4 且有 px4Groups** → 用 PX4 那套（两边的参数名体系完全不同）
+   *   2. 主 groups 里**一个值都读不到**、而 altGroups 有值 → 用 altGroups
+   *      （固件换了参数名的情形：ArduPilot 4.7 的 `SRx_*` → `MAVn_*`）
+   *   3. 否则用主 groups
+   *
+   * 第 2 条只在「参数已经拉过一轮」时生效：拉取途中的空值不能当成「这套不存在」。
    */
-  const groups = $derived(px4 && def?.px4Groups !== undefined ? def.px4Groups : (def?.groups ?? []));
+  const groups = $derived.by(() => {
+    const d = def;
+    if (d === null) return [];
+    if (px4 && d.px4Groups !== undefined) return d.px4Groups;
+    const main = d.groups ?? [];
+    const alt = d.altGroups;
+    // 不看 statMirror：`paramsState` 不是响应式的，用它当门禁反而拿不到最新值。
+    // 「alt 有值而主组没值」本身就是直接证据 —— 空值只会在参数还没到的时候出现，
+    // 而那时 alt 也不可能已经有值。
+    if (alt !== undefined && alt.length > 0 && anyValue(alt) && !anyValue(main)) return alt;
+    return main;
+  });
 
   /** 面板说明：PX4 且有 px4Note 时用它替代 note（两边的差异只有这里讲得清） */
   const noteText = $derived(px4 ? (def?.px4Note ?? def?.note) : def?.note);
+
+  /**
+   * 这份定义里**所有**可写参数，在当前固件上一个都读不到。
+   *
+   * 判定要卡在「拉取已完成（stage === 'done'）」上，否则拉取途中每一行都是 null，
+   * 会误报成「固件没有这些参数」。
+   *
+   * 为什么需要这条：`SRx_*` 这类参数是**被固件版本移除**的（ArduPilot 4.6 起没有了），
+   * 但 pdef 里还在。原来的提示只说「检查链路是否连通，或等参数推完再改」——
+   * 链路明明是通的、参数也推完了，用户照着这句去查只会白费功夫。
+   */
+  const paramsGone = $derived.by(() => {
+    const d = def;
+    if (d === null) return false;
+    // 判据用「已经收到过参数」而不是「stage === 'done'」：
+    // paramsState 是**普通对象**（不是 $state），它的 stage 在 derived 里读到的
+    // 只是某一刻的快照，靠它当门禁会得到莫名其妙的 false。
+    // 收到过参数（received > 0）就足以说明链路和参数通道都在工作。
+    if (paramsState.received === 0) return false;
+    const gs = px4 && d.px4Groups !== undefined ? d.px4Groups : d.groups;
+    const items = gs.flatMap((g: GroupDef) => groupItems(g)).filter((it: ItemDef) => it.type === 'number' || it.type === 'bool' || it.type === 'enum' || it.type === 'bitmask');
+    if (items.length === 0) return false;
+    return items.every((it: ItemDef) => values[it.param] === null || values[it.param] === undefined);
+  });
 
   /** number 输入框的草稿（param → 文本）；有草稿时显示草稿，否则显示服务器的值 */
   let draft = $state<Record<string, string>>({});
@@ -184,9 +254,6 @@
   }
 
   /** 当前值/状态的镜像（200 ms 刷新一次） */
-  let values = $state<Record<string, number | null>>({});
-  let metas = $state<Record<string, ReturnType<typeof getParamMeta>>>({});
-  let writeStates = $state<Record<string, WriteState | undefined>>({});
 
   /**
    * 把一组展开成 item 列表。
@@ -226,8 +293,10 @@
     const refresh = () => {
       const d = def;
       if (d === null) return;
-      // PX4 且这个定义有 px4Groups 时，值必须从 **PX4 的参数名**上取
-      const gs = px4 && d.px4Groups !== undefined ? d.px4Groups : d.groups;
+      // 值必须**把全部候选组都取一遍**：主 groups、PX4 版、以及版本替代版（altGroups）。
+      // 只取当前要显示的那一套会形成「选哪套 → 依赖 values → 又决定选哪套」的循环，
+      // 循环里的 derived 永远停在初始答案上（踩过一次）。
+      const gs = allCandidateGroups(d);
       const nextValues: Record<string, number | null> = {};
       const nextMetas: Record<string, ReturnType<typeof getParamMeta>> = {};
       const nextWrites: Record<string, WriteState | undefined> = {};
@@ -241,6 +310,11 @@
       values = nextValues;
       metas = nextMetas;
       writeStates = nextWrites;
+      statMirror = {
+        stage: paramsState.stage,
+        received: paramsState.received,
+        total: paramsState.total
+      };
       // commandState 是普通对象，靠这两个镜像/tick 触发重渲染
       cmdTick = (cmdTick + 1) % 100000;
       cmdAvailable = commandState.available;
@@ -307,17 +381,55 @@
   }
 
   // ---- 校验（前端双重校验的另一半；服务端还会再校验一次）----
-  function validateNumber(it: ItemDef, text: string): { ok: boolean; msg: string; value: number } {
-    const t = text.trim();
-    if (t === '') return { ok: false, msg: '不能为空', value: Number.NaN };
-    const v = Number(t);
-    if (!Number.isFinite(v)) return { ok: false, msg: '不是合法数字', value: Number.NaN };
+  /**
+   * pdef（或定义里写死的 min/max）给出的量程。
+   *
+   * 面板上**必须把它显示出来**：滑块和输入框不给范围，用户只能靠猜 ——
+   * 改 PID 时把 P 从 0.135 拖到 3 才失败，比一开始就看到「范围 0–2」糟得多。
+   */
+  function rangeOf(it: ItemDef): [number, number] | null {
     const meta = metas[it.param];
     const lo = it.min ?? meta?.range?.[0];
     const hi = it.max ?? meta?.range?.[1];
-    if (lo !== undefined && v < lo) return { ok: false, msg: '小于下限 ' + lo, value: v };
-    if (hi !== undefined && v > hi) return { ok: false, msg: '大于上限 ' + hi, value: v };
-    return { ok: true, msg: '', value: v };
+    return lo !== undefined && hi !== undefined ? [lo, hi] : null;
+  }
+
+  /** 当前草稿值是否越界（只影响提示，不影响能不能写） */
+  function outOfRange(it: ItemDef): boolean {
+    const t = draft[it.param];
+    if (t === undefined) return false;
+    const v = Number(t.trim());
+    const rg = rangeOf(it);
+    if (!Number.isFinite(v) || rg === null) return false;
+    return v < rg[0] || v > rg[1];
+  }
+
+  /** 草稿是个合法数字（越界也算）→ 可以走「强制写入」 */
+  function canForce(it: ItemDef): boolean {
+    const t = draft[it.param];
+    if (t === undefined) return false;
+    return Number.isFinite(Number(t.trim()));
+  }
+
+  function validateNumber(
+    it: ItemDef,
+    text: string
+  ): { ok: boolean; msg: string; value: number; outOfRange: boolean } {
+    const t = text.trim();
+    if (t === '') return { ok: false, msg: '不能为空', value: Number.NaN, outOfRange: false };
+    const v = Number(t);
+    if (!Number.isFinite(v))
+      return { ok: false, msg: '不是合法数字', value: Number.NaN, outOfRange: false };
+    const meta = metas[it.param];
+    const lo = it.min ?? meta?.range?.[0];
+    const hi = it.max ?? meta?.range?.[1];
+    // 越界与「不是数字」必须分开：前者可以**强制写入**（飞控自己会夹紧或拒绝），
+    // 后者是纯粹的输入错误。混成一个 bool 就没法给「强制写入」这个出口。
+    if (lo !== undefined && v < lo)
+      return { ok: false, msg: '小于下限 ' + lo, value: v, outOfRange: true };
+    if (hi !== undefined && v > hi)
+      return { ok: false, msg: '大于上限 ' + hi, value: v, outOfRange: true };
+    return { ok: true, msg: '', value: v, outOfRange: false };
   }
 
   function onNumberInput(it: ItemDef, text: string): void {
@@ -340,13 +452,26 @@
     return true;
   }
 
-  function applyNumber(it: ItemDef): void {
+  /**
+   * @param force true = **强制写入**：跳过范围检查，把值原样发给飞控。
+   *
+   * 为什么要有这个出口：pdef 里的 Range 是固件的「标称范围」，不是硬约束 ——
+   * ArduPilot 对多数参数只做 `constrain`，也有参数会接受超范围值（例如把某增益
+   * 调到 0 以外做实验、或某些自定义固件放宽了范围）。一刀切禁止写入，等于把
+   * 「固件允许但文档没写」的那部分操作从地面站里抹掉了。
+   * 但**默认路径仍然拦**：越界是明确的异常，要用户自己再点一次。
+   */
+  function applyNumber(it: ItemDef, force = false): void {
     const text = draft[it.param];
     if (text === undefined) return;
     const r = validateNumber(it, text);
-    if (!r.ok) {
+    if (!r.ok && !force) {
       invalid = { ...invalid, [it.param]: r.msg };
       return; // 就地报错，**不发请求**
+    }
+    if (!r.ok && force && !Number.isFinite(r.value)) {
+      invalid = { ...invalid, [it.param]: '不是合法数字，强制写入也不接受' };
+      return;
     }
     invalid = { ...invalid, [it.param]: '' };
     if (!guard(it)) return;
@@ -372,10 +497,41 @@
     submitWrite(it.param, on ? 1 : 0);
   }
 
+  /**
+   * 位掩码的**十进制快捷输入**草稿（param → 用户敲的文本）。
+   *
+   * 为什么需要：`EK3_IMU_MASK` 这种参数现场常见的写法是「31 = 全开」「3 = 前两个」，
+   * 让人一个个点复选框既慢又容易点错；而 pdef 里的说明、别人的配置文件、
+   * 网上抄来的调参建议，**给的都是十进制数**。
+   */
+  let maskText = $state<Record<string, string>>({});
+
+  function onMaskInput(it: ItemDef, text: string): void {
+    maskText = { ...maskText, [it.param]: text };
+    const t = text.trim();
+    if (t === '') {
+      invalid = { ...invalid, [it.param]: '' };
+      return;
+    }
+    const v = Number(t);
+    // MAVLink 的位掩码参数是 32 位：0..2^32-1。负数/小数/超大值一律就地拒绝。
+    if (!Number.isInteger(v) || v < 0 || v > 4294967295) {
+      invalid = { ...invalid, [it.param]: '位掩码必须是 0..4294967295 的整数' };
+      return;
+    }
+    invalid = { ...invalid, [it.param]: '' };
+    // 输入的同时就把复选框点亮：用户是在**看**这一组位，不是盲敲一个数
+    bitDraft = { ...bitDraft, [it.param]: v >>> 0 };
+  }
+
   function toggleBit(it: ItemDef, bit: number): void {
     const current = bitDraft[it.param] ?? values[it.param] ?? 0;
     const next = (current ^ (1 << bit)) >>> 0;
     bitDraft = { ...bitDraft, [it.param]: next };
+    // 手点之后让输入框跟随合成值：留着旧草稿会显示一个和复选框不一致的数
+    const m = { ...maskText };
+    delete m[it.param];
+    maskText = m;
   }
 
   function applyBits(it: ItemDef): void {
@@ -537,7 +693,15 @@
 
     <!-- §6：每个面板都必须有危险提示 -->
     <div class="danger">⚠ <InlineMd text={def.danger} /></div>
-    {#if valueMissing()}
+    {#if paramsGone}
+      <!-- 参数拉取已经完成，这组参数一个都没出现：不是链路问题，是固件里没有它们 -->
+      <div class="pnote warn">
+        <strong>这个固件里没有这组参数</strong>（参数已拉完、共 {paramsState.received} 条，上面这些名字一条都不在其中）。
+        常见于固件升级后删掉了旧参数 —— 例如 ArduPilot 4.6 起不再有 <code>SRx_*</code>，
+        流速率改由 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> 按消息下发（建链时已经发过一轮）。
+        这一页是留给老固件的；要看当前实际频率请用「消息流速率」面板。
+      </div>
+    {:else if valueMissing()}
       <div class="pnote warn">
         参数定义已就绪，但<strong>还没从飞控读到值</strong>（下面每项都显示 —）。 检查链路是否连通，或等参数推完再改。
       </div>
@@ -646,6 +810,7 @@
                     </select>
                   {/if}
                 {:else if it.type === 'number'}
+                  {@const rg = rangeOf(it)}
                   <input
                     class="inp num"
                     class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
@@ -660,7 +825,23 @@
                     }}
                   />
                   <span class="unit">{it.unit ?? metas[it.param]?.units ?? ''}</span>
+                  {#if rg !== null}
+                    <!-- 量程一直显示：不给范围的话，用户只能靠撞墙才知道边界在哪 -->
+                    <span class="rng" class:over={outOfRange(it)} title="固件参数表（pdef）给出的范围；越界要再点一次「强制写入」">
+                      {rg[0]}–{rg[1]}
+                    </span>
+                  {/if}
                   <button class="apply" disabled={off} onclick={() => applyNumber(it)}>应用</button>
+                  {#if invalid[it.param] && canForce(it)}
+                    <button
+                      class="apply force"
+                      disabled={off}
+                      title="越过 pdef 的范围直接发给飞控：固件可能夹紧到边界，也可能拒绝（会回写失败原因）"
+                      onclick={() => applyNumber(it, true)}
+                    >
+                      强制写入
+                    </button>
+                  {/if}
                 {:else if it.type === 'bitmask'}
                   {@const bl = bitLabels(it)}
                   <div class="bits">
@@ -683,7 +864,26 @@
                       </span>
                     {/if}
                   </div>
-                  <span class="cur">= {bitDraft[it.param] ?? values[it.param] ?? 0}</span>
+                  <!-- 十进制快捷输入：pdef 说明、别人的配置、网上的建议给的都是这种数 -->
+                  <input
+                    class="inp num mask"
+                    class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                    type="text"
+                    inputmode="numeric"
+                    disabled={off}
+                    title="直接输入十进制位掩码（0..4294967295），回车即写入；点上面的复选框也会同步这个数"
+                    value={maskText[it.param] ?? String(bitDraft[it.param] ?? values[it.param] ?? 0)}
+                    oninput={(e) => onMaskInput(it, (e.currentTarget as HTMLInputElement).value)}
+                    onkeydown={(e) => {
+                      if (e.key === 'Enter') applyBits(it);
+                    }}
+                  />
+                  <span class="cur">
+                    = {bitDraft[it.param] ?? values[it.param] ?? 0}
+                    {#if (bitDraft[it.param] ?? values[it.param] ?? 0) > 9}
+                      <span class="dim">· 0x{(bitDraft[it.param] ?? values[it.param] ?? 0).toString(16).toUpperCase()}</span>
+                    {/if}
+                  </span>
                   <button class="apply" disabled={off} onclick={() => applyBits(it)}>应用</button>
                 {:else if it.type === 'bool'}
                   <label class="sw">
@@ -943,6 +1143,32 @@
     background: #1b3a2a;
     color: #4d6373;
     cursor: not-allowed;
+  }
+  /* 位掩码输入框：放得下 10 位数（4294967295）就行，别抢复选框的宽度 */
+  .inp.num.mask {
+    width: 9.5em;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  /* 量程提示：常驻、不抢眼，越界时变黄 */
+  .rng {
+    color: #4a6070;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .rng.over {
+    color: #ffb020;
+    font-weight: 600;
+  }
+  /* 强制写入：橙色而不是绿色 —— 它是一个「明确越过文档」的动作 */
+  .apply.force {
+    background: #a86a12;
+    color: #1a1206;
+  }
+  .apply.force:disabled {
+    background: #3a2a14;
+    color: #6b5a3d;
   }
   .bits {
     display: flex;

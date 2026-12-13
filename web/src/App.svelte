@@ -67,6 +67,7 @@
     setSnapshotRequester
   } from './studio/replay';
   import { stats } from './state/telemetry';
+import { setPrecisePos } from './state/precisePos';
   import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
   // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
   import { noteVehicleInfo } from './lib/vehicleInfo';
@@ -184,7 +185,17 @@
     }
     const id = defaultPresetId();
     const saved = loadPresetLayout(id);
-    const doc = saved !== null ? dedupeHud(saved) : (presetById(id) ?? presetById('flight')!).build();
+    // 预设的存档**也要迁移**：那是用户以前改过的那份布局，里面可能还留着
+    // 已删除的面板类型（例如 def-attitude）。只迁移 localStorage 那份的话，
+    // 用户看到的就是一块「这个面板不可用（可能是旧版本留下的）」。
+    const doc =
+      saved !== null
+        ? (() => {
+            const m = migrateLayout(saved);
+            if (m.changed) savePresetLayout(id, m.doc);
+            return dedupeHud(m.doc);
+          })()
+        : (presetById(id) ?? presetById('flight')!).build();
     return { doc, source: 'preset', presetId: id };
   }
 
@@ -329,6 +340,27 @@
     saveCustomLinks([s, ...linkCustom].slice(0, 20));
   }
   let linkOpen = $state(false);
+
+  /**
+   * 用户在设置里填的**自动连接候选表**（`settings.auto_connect`）。
+   *
+   * 为什么连接面板要显示它：后端的自动探测读的就是这张表（`open_link` 每轮重连
+   * 读一次 settings.json），但面板原来把「TCP 5760/5763/5762 → 本机串口…」
+   * 写死在说明里 —— 用户改过候选表之后，界面还在讲默认表，等于骗人。
+   * 空数组 = 后端用内置默认表。
+   */
+  let autoCandidates = $state<string[]>([]);
+
+  async function loadAutoCandidates(): Promise<void> {
+    try {
+      const r = await fetch('/settings');
+      const j = (await r.json()) as { auto_connect?: string[] };
+      autoCandidates = Array.isArray(j.auto_connect) ? j.auto_connect : [];
+    } catch {
+      // 设置服务不可用（老后端 / 权限）时不影响连接面板，按默认表显示
+      autoCandidates = [];
+    }
+  }
 
   // ---- 结构化连接表单 ----
   //
@@ -574,8 +606,16 @@
   function applyPreset(id: string): void {
     const preset = presetById(id);
     if (preset === undefined) return;
-    // 这套预设改过就用改过的，没改过才用默认布局
-    layout = loadPresetLayout(id) ?? preset.build();
+    // 这套预设改过就用改过的，没改过才用默认布局。
+    // 存档同样要迁移（旧 type 会被摘掉/换掉），否则切过去就是一块「面板不可用」。
+    const saved = loadPresetLayout(id);
+    if (saved !== null) {
+      const m = migrateLayout(saved);
+      if (m.changed) savePresetLayout(id, m.doc);
+      layout = dedupeHud(m.doc);
+    } else {
+      layout = preset.build();
+    }
     currentPresetId = id;
     // 换页回到第一块：上一页的面板 id 在新布局里不存在
     activeId = null;
@@ -742,6 +782,12 @@
             if (frame.endpoint !== '') ui.endpoint = frame.endpoint;
           } else if (frame.type === 'link.disconnected') {
             linkNote = '已断开';
+          } else if (frame.type === 'stats') {
+            // 高精度位置搭在 1 Hz 的 stats 帧上（f64）。地图画轨迹用它 ——
+            // 用 f32 的遥测字段会是一格一格的锯齿（经度分辨率约 0.85 m）。
+            if (frame.lat !== undefined && frame.lon !== undefined) {
+              setPrecisePos(frame.lat, frame.lon);
+            }
           } else if (frame.type === 'rtk.status') {
             ingestRtkStatus(frame);
           } else if (frame.type === 'rtk.gps') {
@@ -801,8 +847,9 @@
       link.start();
       rawSource = {
         configure(rawNames: string[], rawMaxHz: number) {
-          if (rawMaxHz <= 0) link?.rawUnsubscribe();
-          else link?.rawSubscribe(rawNames, rawMaxHz);
+          // 0 = 退订；负数 = 不限流（协议里是 max_hz: 0，见 proto/raw.md §2）
+          if (rawMaxHz === 0) link?.rawUnsubscribe();
+          else link?.rawSubscribe(rawNames, rawMaxHz < 0 ? 0 : rawMaxHz);
         },
         stop() {
           link?.rawUnsubscribe();
@@ -936,7 +983,11 @@
           class="mini"
           class:on={linkOpen}
           title="连接 / 断开 / 切换数据源"
-          onclick={() => (linkOpen = !linkOpen)}
+          onclick={() => {
+            linkOpen = !linkOpen;
+            // 每次打开都重读一次：设置面板里刚改完候选表就能看到
+            if (linkOpen) void loadAutoCandidates();
+          }}
         >
           连接
         </button>
@@ -973,8 +1024,18 @@
         <div class="lpsep">自动连接</div>
         <button class="mini wide" onclick={autoConnect}>自动连接</button>
         <div class="fnote">
-          按 Mission Planner 的顺序探测：TCP 5760 / 5763 / 5762 → 本机串口 115200 / 57600 → UDP
-          14550。哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
+          {#if autoCandidates.length > 0}
+            <!-- 用户在设置里填过候选表：如实列出那几条，别再讲默认表 -->
+            按你设置的候选表探测（{autoCandidates.length} 条）：
+            <code class="cand">{autoCandidates.join(' → ')}</code>。
+          {:else}
+            按 Mission Planner 的顺序探测：TCP 5760 / 5763 / 5762 → 本机串口 115200 / 57600 →
+            UDP 14550。
+          {/if}
+          哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
+          <button class="lnk" onclick={() => window.dispatchEvent(new CustomEvent('rgcs:openSettings'))}>
+            {autoCandidates.length > 0 ? '改候选表' : '自定义候选表'}
+          </button>
         </div>
 
         {#if linkCustom.length > 0}
@@ -1387,6 +1448,21 @@
 </main>
 
 <style>
+  /*
+   * 高度用 100% **链**（html → body → #app → .app），不用 100dvh。
+   *
+   * 踩过：`.app { height: 100dvh }` 在 WebView2 的 ZoomFactor 下不自洽 ——
+   * dvh 取的是**未随缩放变化**的视口高度，于是 125% 缩放时 .app 比可见区域高出
+   * 约 25%，整页冒出滚动条，底部那排东西要滚才能看见。
+   * 百分比链只认「父容器多高」，跟缩放因子无关；再配合 overflow: hidden，
+   * 页面永远铺满一屏，需要滚的地方由面板自己滚。
+   */
+  :global(html),
+  :global(body),
+  :global(#app) {
+    height: 100%;
+    overflow: hidden;
+  }
   :global(html) {
     -webkit-text-size-adjust: 100%;
   }
@@ -1405,7 +1481,8 @@
   .app {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: 100%;
+    min-height: 0;
     overflow: hidden;
   }
 
@@ -1472,6 +1549,24 @@
     padding: 2px 5px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* 候选表：等宽 + 可换行，几条端点排成一行读得出来 */
+  .cand {
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    color: #cfe3f5;
+    word-break: break-all;
+  }
+  .lnk {
+    background: none;
+    border: none;
+    padding: 0;
+    margin-left: 4px;
+    color: #5aa9e6;
+    font: inherit;
+    font-size: 10px;
+    cursor: pointer;
+    text-decoration: underline dotted;
   }
   .fnote {
     font-size: 9px;

@@ -1,9 +1,13 @@
 /**
  * Raw Messages 通道的客户端缓冲（proto/raw.md）。
  *
- * 和遥测/曲线不一样，这条通道是**低频调试用**（服务端限流 ≤50 Hz，默认 10，
- * 本面板默认 20），所以这里允许用普通对象 + Svelte 响应式（PITFALLS F2 只约束 20–50 Hz 的
+ * 和遥测/曲线不一样，这条通道是**调试用**，默认**不限流**（面板上次选了限流才限）。
+ * 所以这里允许用普通对象 + Svelte 响应式（PITFALLS F2 只约束 20–50 Hz 的
  * 定长二进制数据通路，不约束这条 JSON 通道）。
+ *
+ * 为什么默认不限：全量 MAVLink 约 68 msg/s、每条几百字节，本机回环上不到 40 KB/s。
+ * 「为了省带宽替用户砍一半消息」在调协议的时候是有害的 —— 你要看的那条恰好被丢了，
+ * 现象就是「飞控明明发了，地面站没收到」。真要省带宽，用户自己点 20 Hz。
  *
  * 三条纪律：
  *   1. **环形缓冲 + 上限**：只留最近 RAW_CAPACITY 条，DOM 只渲染可见行，
@@ -15,8 +19,14 @@
 
 import type { RawFrame } from '../lib/decode';
 
-/** 保留的条数上限。2000 条 × 平均 ~200 B ≈ 400 KB，够翻很久，也不会失控 */
-export const RAW_CAPACITY = 2000;
+/**
+ * 保留的条数上限。
+ *
+ * 20000 条 × 平均 ~200 B ≈ 4 MB：不限流时 68 msg/s 能回翻 **约 5 分钟**，
+ * 这个长度刚好够「出问题 → 回头看刚才那几十秒」。原来的 2000 条在 50 Hz 下只有 40 秒，
+ * 遇到突发故障回头一看已经滚掉了。
+ */
+export const RAW_CAPACITY = 20000;
 
 export interface RawEntry {
   /** 本地单调序号，用来排序与判断新旧 */
@@ -76,7 +86,12 @@ interface MsgStatRaw {
   count: number;
   firstT: number;
   lastT: number;
-  /** 最近窗口内的时间戳环形缓冲（只留 64 个足够算频率） */
+  /**
+   * 最近窗口内的时间戳环形缓冲。
+   *
+   * 512 而不是 64：不限流后 ATTITUDE 是 50 Hz，5 秒窗口里有 250 条，
+   * 只留 64 条会让窗口实际缩短到 1.3 秒，统计表的频率就变成「瞬时抖动」而不是平均。
+   */
   recent: number[];
 }
 
@@ -91,7 +106,7 @@ function bumpStat(msg: string, tMs: number): void {
   s.count++;
   s.lastT = tMs;
   s.recent.push(tMs);
-  if (s.recent.length > 64) s.recent.shift();
+  if (s.recent.length > 512) s.recent.shift();
 }
 
 /** 当前各消息的统计，按频率降序 */
@@ -192,7 +207,13 @@ let source: RawSource | null = null;
  * 用户点"全部"才切到空数组语义（proto/raw.md §2：names 空 = 全部）。
  */
 let names: string[] = ['ATTITUDE'];
-let maxHz = 20;
+/**
+ * 限流偏好：**-1 = 不限流**（映射到服务端的 max_hz: 0），0 = 退订。
+ *
+ * 这三个值的分工必须记牢，0 不能既当「不限」又当「退订」——
+ * acquireRaw 的释放路径就是靠 0 退订的（见文件末尾）。
+ */
+let maxHz = -1;
 let acquireCount = 0;
 
 export function setRawSource(src: RawSource | null): void {

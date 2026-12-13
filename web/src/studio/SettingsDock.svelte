@@ -10,6 +10,7 @@
    * 少传一个字段不该把自主级别重置成 read-only。
    */
   import { onMount } from 'svelte';
+  import { applyUiZoom, autoUiZoom, loadUiZoom, saveUiZoom, UI_ZOOM_CHOICES } from '../lib/uiZoom';
 
   type Settings = {
     mcp_enabled?: boolean;
@@ -17,6 +18,7 @@
     ai_model?: string;
     ai_base_url?: string;
     push_hz?: number;
+    auto_connect?: string[];
     agent_present?: boolean;
     tool_count?: number;
     ai_key_present?: boolean;
@@ -53,6 +55,25 @@
   // 编辑副本：只有真的点「保存」才写回，避免边输入边落盘
   let draft = $state<Settings>({});
 
+  /**
+   * 自动连接的候选端点，编辑态用**多行文本**（一行一个）。
+   *
+   * 存进 settings.json 是数组；这里用文本是因为现场改法是「从别的地方粘一串过来」，
+   * 一行一个比一排小输入框好用得多。空 = 用内置默认表。
+   */
+  let autoConnectText = $state('');
+
+  // 界面缩放：**不走后端 settings**，只存本机 localStorage（见 lib/uiZoom.ts）。
+  // 它跟飞控无关，跟着 data/ 被同步到 iPad 上反而是错的。
+  let zoomPref = $state(loadUiZoom());
+  let zoomNow = $state(1);
+
+  async function setZoom(v: number): Promise<void> {
+    zoomPref = v;
+    saveUiZoom(v);
+    zoomNow = await applyUiZoom(v);
+  }
+
   function token(): string {
     const u = new URLSearchParams(location.search).get('token');
     if (u !== null && u !== '') return u;
@@ -78,6 +99,7 @@
       const j = (await r.json()) as Settings;
       st = j;
       draft = { ...j };
+      autoConnectText = (j.auto_connect ?? []).join('\n');
       err = '';
     } catch (e) {
       err = '读取设置失败：' + String(e);
@@ -86,6 +108,17 @@
 
   onMount(() => {
     void load();
+    // 实际值由 main.ts 已经应用过一次，这里只把显示值取回来
+    zoomNow = zoomPref > 0 ? zoomPref : autoUiZoom();
+
+    // 别处（连接面板的「改候选表」）要打开设置抽屉时派发这个事件：
+    // 两边各持一份 open 状态，跨组件直接改 prop 会绕开 Svelte 的状态归属。
+    const onOpen = (): void => {
+      open = true;
+      void load();
+    };
+    window.addEventListener('rgcs:openSettings', onOpen);
+    return () => window.removeEventListener('rgcs:openSettings', onOpen);
   });
 
   async function save(): Promise<void> {
@@ -98,6 +131,13 @@
     if (draft.ai_model !== st.ai_model) patch.ai_model = draft.ai_model;
     if (draft.ai_base_url !== st.ai_base_url) patch.ai_base_url = draft.ai_base_url;
     if (draft.push_hz !== st.push_hz) patch.push_hz = draft.push_hz;
+    // 自动连接：文本 → 数组，只有真的改了才提交（后端是整表替换语义）
+    const autoList = autoConnectText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((s) => s !== '');
+    const autoPrev = st.auto_connect ?? [];
+    if (JSON.stringify(autoList) !== JSON.stringify(autoPrev)) patch.auto_connect = autoList;
     if (Object.keys(patch).length === 0) {
       msg = '没有改动';
       busy = false;
@@ -113,7 +153,7 @@
       if (j.ok !== true) {
         err = j.error ?? '保存失败';
       } else {
-        msg = '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd。';
+        msg = '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效。';
         await load();
       }
     } catch (e) {
@@ -194,6 +234,48 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
       <p class="hint">
         回答问题前后端会先跑 tuning.analyze 与 log.brief，把结果整块交给模型；
         模型只做叙述，数字都由工具算。回答下面能展开「模型看到的依据」。
+      </p>
+    </section>
+
+    <!-- ------------------------------------------------ 界面 -->
+    <section>
+      <h4>界面缩放</h4>
+      <div class="chips">
+        {#each UI_ZOOM_CHOICES as c (c.value)}
+          <button class="chip" class:on={zoomPref === c.value} onclick={() => void setZoom(c.value)}>
+            {c.label}
+          </button>
+        {/each}
+      </div>
+      <p class="hint">
+        当前生效 <strong>{Math.round(zoomNow * 100)}%</strong>。整套 UI 是按 11–12px 排的密集仪表盘，
+        在 2560 宽这类大屏上（系统缩放 100%）11px 就是 11 个物理像素，看着像针尖。
+        「自动」以 1920 宽为 100%，屏越宽按比例放大、**封顶 125%**（2560 → 125%）。
+        原生窗口里走 WebView2 的 ZoomFactor，它会同时抬高 devicePixelRatio，
+        HUD/地图/曲线这些 canvas 会按新 DPR 重绘 —— 放大但不糊。
+        浏览器标签页里退化成 CSS zoom（会略糊）。选择只存本机，不影响别的设备。
+      </p>
+    </section>
+
+    <!-- ------------------------------------------------ 自动连接 -->
+    <section>
+      <h4>自动连接</h4>
+      <label class="field">
+        <span>候选端点</span>
+        <textarea
+          rows="4"
+          spellcheck="false"
+          bind:value={autoConnectText}
+          placeholder={'tcp:127.0.0.1:5760\nserial:COM14:115200\nudpin:0.0.0.0:14550'}
+        ></textarea>
+      </label>
+      <p class="hint">
+        每行一个端点：<code>tcp:主机:端口</code> / <code>udpin:0.0.0.0:14550</code> /
+        <code>serial:COM14:115200</code> / <code>btle:设备名</code>。
+        <strong>留空 = 内置默认表</strong>（TCP 5760/5763/5762、本机串口 115200/57600、UDP 14550），
+        那是「什么都试一遍」：插了十几个 COM 口的机器上，每次重连都要挨个探测一轮。
+        只留你真正在用的那两三条，自动连接就是秒连。
+        下一次建链（重连 / 换数据源 / 重启）生效；解析不了的项会被丢掉。
       </p>
     </section>
 
@@ -302,6 +384,38 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
   section {
     border-top: 1px solid #142533;
     padding-top: 8px;
+  }
+  /* 自动连接的候选表：等宽字体 + 可纵向拉，几行端点一眼能对齐 */
+  .field textarea {
+    width: 100%;
+    resize: vertical;
+    padding: 5px 7px;
+    border: 1px solid #1d3a52;
+    border-radius: 4px;
+    background: #0a1620;
+    color: #cfe3f3;
+    font: 12px/1.5 ui-monospace, monospace;
+  }
+  /* 界面缩放的档位条：横排等宽，太窄时自动换行 */
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 4px;
+  }
+  .chip {
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid #1d3a52;
+    background: #0e1e2c;
+    color: #9fc0d6;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip.on {
+    background: #16405e;
+    border-color: #2f6f9e;
+    color: #dff1ff;
   }
   h4 {
     margin: 0 0 6px;

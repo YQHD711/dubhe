@@ -2,14 +2,15 @@
   /**
    * Raw Messages 面板（S3，契约 proto/raw.md）。
    *
-   * 与 hud/map/plot 的区别：**这是低频面板**（服务端限流 ≤50 Hz，默认这里用 20），
+   * 与 hud/map/plot 的区别：**这是调试面板**，默认**不限流**（服务端 max_hz: 0），
    * 所以允许走 Svelte 响应式（PITFALLS F2 约束的是 20–50 Hz 定长二进制通路）。
+   * 限流是给用户自己省带宽的旋钮，不是默认行为。
    * 但两条护栏必须有：
-   *   1. 缓冲上限 2000 条（studio/rawFeed.ts）；
+   *   1. 缓冲上限 20000 条（studio/rawFeed.ts）；
    *   2. 列表虚拟化 —— 只渲染可见的那十几行，DOM 节点数不随数据增长。
    *
-   * 刷新策略：数据 20 Hz 进来，UI **10 Hz** 刷新一次。每来一条就 setState 会让
-   * 20 Hz × 整表重建把主线程占满，掉到 40 fps 以下。
+   * 刷新策略：数据最多 68 msg/s 进来，UI **10 Hz** 刷新一次。每来一条就 setState 会让
+   * 整表重建把主线程占满，掉到 40 fps 以下。
    */
   import { onMount } from 'svelte';
   import {
@@ -25,6 +26,7 @@
     type RawEntry
   } from '../rawFeed';
   import { mockRawNames } from '../mockRaw';
+  import { commandState, sendCommand } from '../commandFeed';
   import JsonTree from './JsonTree.svelte';
 
   /** 行高（px）。虚拟化靠它算,必须与 CSS 里的 .row 高度一致 */
@@ -46,13 +48,14 @@
   /**
    * 切换视图时**同时改订阅**：
    *   - 帧流：按用户选的消息名 + 用户选的限流（默认只订 ATTITUDE，省带宽）
-   *   - 统计：订阅**全部**消息 + 拉满 50 Hz —— 统计的目的就是"看谁在发"，
-   *           只订一种消息的话这张表永远只有一行。
+   *   - 统计：订阅**全部**消息 + **不限流** —— 统计的目的就是"看谁在发"，
+   *           只订一种消息的话这张表永远只有一行；限流会把高频消息的频率削到上限值，
+   *           量出来的就不是飞控的真实发送率了。
    */
   function switchView(next: 'stream' | 'stats'): void {
     view = next;
     if (next === 'stats') {
-      requestSubscription([], 50);
+      requestSubscription([], -1);
       stats = msgStats(performance.now());
     } else {
       requestSubscription(names, maxHz);
@@ -162,6 +165,27 @@
     applySubscription();
   }
 
+  /**
+   * 「按 msgid 请求一条」—— MAV_CMD_REQUEST_MESSAGE (512)。
+   *
+   * ArduPilot 4.0+ 支持；官方文档把它列为四种取数方式之一：
+   * 让飞控**立刻发一条**指定消息、不改持续流。
+   * 用来临时看一条平时根本不发的消息（比如 MESSAGE_INTERVAL），
+   * 比为了一眼把它的频率顶上去干净得多。
+   */
+  let reqId = $state('');
+  let reqMsg = $state('');
+
+  function requestOne(): void {
+    const id = Number(reqId.trim());
+    if (!Number.isInteger(id) || id < 1 || id > 65535) {
+      reqMsg = 'msgid 必须是 1..65535 的整数';
+      return;
+    }
+    const ok = sendCommand(512, { param1: id }, '请求消息 ' + id);
+    reqMsg = ok ? '已请求 ' + id + '（等一条回来）' : '没有可用链路';
+  }
+
   function setPaused(v: boolean): void {
     paused = v;
     if (v) {
@@ -218,9 +242,11 @@
       <!-- 限流用按钮组而不是 <select>：
          实测在 Svelte 5 里 select 的选中态（value 属性 / option.selected / bind:value）
          都没能正确反映，select.value 读回空串、界面永远显示第一项，用户会以为限流是 5 Hz。
-         四个按钮既没有这个问题，iPad 上也更好点。 -->
-      {#each [5, 10, 20, 50] as hz (hz)}
-        <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>{hz} Hz</button>
+         按钮组既没有这个问题，iPad 上也更好点。
+         -1 = 不限流：地面站是本机回环，全量 68 msg/s 不到 40 KB/s，没理由替用户砍数据。 -->
+      {#each [20, 50, 100, -1] as hz (hz)}
+        <button class="chip" class:on={maxHz === hz} onclick={() => setMaxHz(hz)}>
+          {hz > 0 ? hz + ' Hz' : '不限'}</button>
       {/each}
 
       <input
@@ -232,6 +258,25 @@
       />
 
       <button class="tb" class:on={paused} onclick={() => setPaused(!paused)}>{paused ? '继续' : '暂停'}</button>
+      <!-- REQUEST_MESSAGE：临时要一条平时不发的消息，不改流 -->
+      <input
+        class="kw id"
+        type="text"
+        inputmode="numeric"
+        placeholder="msgid"
+        value={reqId}
+        oninput={(e) => (reqId = (e.currentTarget as HTMLInputElement).value)}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') requestOne();
+        }}
+      />
+      <button class="tb" onclick={requestOne} title="MAV_CMD_REQUEST_MESSAGE：让飞控立刻发一条这条消息，不改变持续流">
+        请求一条
+      </button>
+      {#if reqMsg !== ''}<span class="reqmsg">{reqMsg}</span>{/if}
+      {#if commandState.last !== null && commandState.last.command === 512}
+        <span class="reqmsg">{commandState.last.error === '' ? '飞控已回执' : '失败：' + commandState.last.error}</span>
+      {/if}
     {/if}
     <button
       class="tb"
@@ -263,8 +308,8 @@
   {#if view === 'stats'}
     <!-- 频率统计：MP 的 MAVLink 检查器核心视图 —— 看谁在狂发、谁没发 -->
     <div class="shint">
-      统计视图订阅全部消息、限流拉满 50 Hz。频率是<strong>采样后</strong>的频率，不是飞控的真实发送率——
-      要看真实值请用「帧流」并放宽限流。
+      统计视图订阅全部消息、<strong>不限流</strong>，所以下面这些频率就是飞控真实的发送率
+      （受链路带宽和丢包影响时会低于目标值 —— 这正好是你要看的东西）。
     </div>
     <div class="slist">
       <div class="shead">
@@ -377,6 +422,15 @@
     border-radius: 3px;
     padding: 1px 5px;
     width: 130px;
+  }
+  /* msgid 输入框只放 5 位数，别占工具栏的宽度 */
+  .kw.id {
+    width: 62px;
+  }
+  .reqmsg {
+    font-size: 11px;
+    color: #8aa4bb;
+    white-space: nowrap;
   }
   .tb {
     font: inherit;

@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "远程页面（gcsd 的 http://127.0.0.1:<port>）只给 core:default。注意：Tauri 2 不接受把应用自定义命令（set_ui_zoom）写进 permissions —— 构建会报 Permission allow-set-ui-zoom not found，而且远程源本来就没有应用命令的 ACL 条目，所以界面缩放走的是前端 CSS zoom（lib/uiZoom.ts），别再试原生 ZoomFactor。",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "permissions": ["core:default"]
+}

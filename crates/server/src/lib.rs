@@ -381,6 +381,14 @@ async fn settings_post(
     if let Some(v) = patch.get("push_hz").and_then(|x| x.as_f64()) {
         g.push_hz = v as f32;
     }
+    // 自动连接的候选端点：给数组就整表替换（空数组 = 回到内置默认表）。
+    // 只接受字符串数组；解析与去重在 AppSettings::normalize 里做。
+    if let Some(arr) = patch.get("auto_connect").and_then(|x| x.as_array()) {
+        g.auto_connect = arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect();
+    }
     g.normalize();
     let snapshot = g.clone();
     drop(g);
@@ -904,11 +912,21 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                             .collect()
                                     })
                                     .filter(|s: &std::collections::HashSet<String>| !s.is_empty());
-                                let max_hz = v
-                                    .get("max_hz")
-                                    .and_then(|x| x.as_u64())
-                                    .unwrap_or(10)
-                                    .clamp(1, 50) as u32;
+                                //
+                                // `max_hz: 0` = **不限流**（全量推送，proto/raw.md §2）。
+                                //
+                                // 原先硬夹在 1..=50，理由是「68 msg/s 全量的 JSON 会把 WS 打满」——
+                                // 在浏览器里跑前端的那套假设成立，但这台地面站是本机回环 + 原生客户端，
+                                // 全量 68 msg/s 约 40 KB/s，连 1% 的千兆链路都不到。默认全量，
+                                // 谁嫌吵谁自己往下调，而不是替用户砍掉数据。
+                                //
+                                // 上限给 2000 而不是干脆不夹：留一个上界防呆（手误传 999999），
+                                // 2000 Hz 已经远高于任何 MAVLink 链路的物理上限。
+                                let max_hz = match v.get("max_hz").and_then(|x| x.as_u64()) {
+                                    Some(0) => 0,
+                                    Some(n) => n.clamp(1, 2000) as u32,
+                                    None => 10,
+                                };
                                 raw_gate = Some(RawGate::new(names, max_hz));
                                 let ack = json!({"type":"raw.subscribed","max_hz":max_hz});
                                 if send_text(&mut socket, &ack.to_string()).await.is_err() { break }
@@ -1449,7 +1467,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                     });
                     if send_text(&mut socket, &prog.to_string()).await.is_err() { break }
                 }
-                let stats = json!({
+                let mut stats = json!({
                     "type": "stats",
                     "rx_msgs": st.hub.rx_frames.load(Ordering::Relaxed),
                     "pushed": st.hub.push_count.load(Ordering::Relaxed),
@@ -1457,6 +1475,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                     "clients": st.hub.clients.load(Ordering::Relaxed),
                     "uptime_s": st.hub.uptime_s(),
                 });
+                // 高精度位置搭这班车（1 Hz）：画轨迹用 f32 字段会是一格一格的锯齿，
+                // 而 1 Hz + f64 就是 Mission Planner 那种平滑线。
+                if let Some((lat, lon)) = st.hub.last_pos()
+                    && let Some(o) = stats.as_object_mut()
+                {
+                    o.insert("lat".into(), json!(lat));
+                    o.insert("lon".into(), json!(lon));
+                }
                 if send_text(&mut socket, &stats.to_string()).await.is_err() { break }
                 // 拉取期间按 1 Hz 推参数进度（proto/params.md §2：1 Hz 或每 100 条）
                 if params_subscribed && let Some(handle) = st.params.as_ref() {
@@ -1508,6 +1534,11 @@ impl RawGate {
             if !names.contains(&m.name) {
                 return false;
             }
+        }
+        // `max_hz == 0` = 不限流：连 Instant::now() 都不取，全量放行。
+        // 这就是「地面站性能够，别替用户砍数据」的那一档。
+        if self.max_hz == 0 {
+            return true;
         }
         let now = std::time::Instant::now();
         if now.duration_since(self.window_start) >= Duration::from_secs(1) {
