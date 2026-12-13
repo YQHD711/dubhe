@@ -36,6 +36,131 @@ use tracing::{info, warn};
 
 use crate::{AppState, Hub};
 
+/// PX4 版本查询的查询参数。
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct Px4Q {
+    pub token: Option<String>,
+    /// 不给就用当前链路上飞控报的 board_id（与 ArduPilot 的 board_id 同一套）
+    pub board_id: Option<u32>,
+}
+
+/// PX4 releases 的本地缓存有效期：GitHub 未认证只有 60 次/时，6 小时足够。
+const PX4_CACHE_SECS: u64 = 6 * 3600;
+
+/// 拉 GitHub releases（优先本地缓存）。
+fn px4_releases(cache: &std::path::Path) -> Result<Value, String> {
+    use std::time::{Duration, SystemTime};
+    if let Ok(md) = std::fs::metadata(cache)
+        && let Ok(t) = md.modified()
+        && SystemTime::now()
+            .duration_since(t)
+            .is_ok_and(|d| d < Duration::from_secs(PX4_CACHE_SECS))
+        && let Ok(txt) = std::fs::read_to_string(cache)
+        && let Ok(v) = serde_json::from_str::<Value>(&txt)
+    {
+        return Ok(v);
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(12)))
+        .timeout_recv_response(Some(Duration::from_secs(20)))
+        .timeout_recv_body(Some(Duration::from_secs(60)))
+        .build()
+        .into();
+    let txt = agent
+        .get(firmware::px4_index::RELEASES_URL)
+        .header("User-Agent", "rgcs")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("拉取 PX4 releases 失败：{e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("读 PX4 releases 响应失败：{e}"))?;
+    let v: Value = serde_json::from_str(&txt)
+        .map_err(|e| format!("PX4 releases 不是合法 JSON（可能被限流）：{e}"))?;
+    let _ = std::fs::write(cache, &txt);
+    Ok(v)
+}
+
+/// 从当前飞控身份里取 board_id（board_version 高 16 位，ArduPilot 与 PX4 同一套编号）。
+fn board_id_of(hub: &std::sync::Arc<Hub>) -> Option<u32> {
+    let v = hub.vehicle_info()?;
+    let bv = v.get("board_version")?.as_u64()? as u32;
+    let id = (bv >> 16) & 0xffff;
+    (id != 0).then_some(id)
+}
+
+/// GET /firmware/px4?board_id=56 —— PX4 官方可刷版本（GitHub Releases）。
+///
+/// 与 ArduPilot 的 /firmware/manifest 是同一层：只给「有哪些可下」，
+/// 真正的下载与刷写仍走 /firmware/download 与 /firmware/flash。
+/// 板名映射查不到时不猜，返回 ok:false 与明确原因。
+pub(crate) async fn px4_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<Px4Q>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    let Some(fw) = st.fw.clone() else {
+        return no_service();
+    };
+    let board_id = q.board_id.or_else(|| board_id_of(&st.hub));
+    let Some(board_id) = board_id else {
+        return Json(json!({
+            "ok": false,
+            "error": "还不知道 board_id：先连上飞控，或在查询里给 board_id"
+        }))
+        .into_response();
+    };
+    let Some(prefix) = firmware::px4_index::board_prefix(board_id) else {
+        return Json(json!({
+            "ok": false,
+            "board_id": board_id,
+            "error": format!("board_id {board_id} 在 PX4 的板型表里没有对应资产（可能是只支持 ArduPilot 的板）")
+        }))
+        .into_response();
+    };
+    let cache = fw
+        .service
+        .downloader()
+        .cache_dir()
+        .join("px4-releases.json");
+    let prefix_owned = prefix.to_string();
+    let out = tokio::task::spawn_blocking(move || {
+        let v = px4_releases(&cache)?;
+        Ok::<_, String>(firmware::px4_index::candidates(&v, &prefix_owned, 12))
+    })
+    .await;
+    match out {
+        Ok(Ok(list)) => {
+            let versions: Vec<Value> = list
+                .iter()
+                .map(|c| {
+                    json!({
+                        "tag": c.tag,
+                        "channel": c.channel,
+                        "asset": c.asset,
+                        "url": c.url,
+                        "size": c.size,
+                        "published": c.published,
+                    })
+                })
+                .collect();
+            Json(json!({
+                "ok": true,
+                "board_id": board_id,
+                "board_name": prefix,
+                "versions": versions,
+            }))
+            .into_response()
+        }
+        Ok(Err(e)) => Json(json!({"ok": false, "board_id": board_id, "error": e})).into_response(),
+        Err(e) => {
+            Json(json!({"ok": false, "error": format!("PX4 索引任务失败：{e}")})).into_response()
+        }
+    }
+}
 #[derive(Debug, Deserialize, Default)]
 pub(crate) struct TokenQ {
     pub token: Option<String>,

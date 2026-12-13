@@ -38,6 +38,7 @@ pub mod crc;
 pub mod manifest;
 pub mod mock;
 pub mod port;
+pub mod px4_index;
 pub mod service;
 pub mod source;
 

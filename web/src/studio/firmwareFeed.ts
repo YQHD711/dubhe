@@ -419,3 +419,72 @@ export const STAGE_TEXT: Record<string, string> = {
 export function stageText(stage: string): string {
   return STAGE_TEXT[stage] ?? stage;
 }
+
+/** PX4 官方版本（GitHub Releases）：一条 = 一个 tag 下这块板的一个 .px4 资产 */
+export interface Px4Version {
+  tag: string;
+  channel: string;
+  asset: string;
+  url: string;
+  size: number;
+  published: string;
+}
+
+/** PX4 版本缓存（按 board_id 拉一次） */
+export const px4Cache = {
+  boardId: 0,
+  boardName: '',
+  versions: [] as Px4Version[],
+  loaded: false,
+  /** 非空 = 这次没拉到，界面直接显示原因（不编造列表） */
+  error: ''
+};
+
+/**
+ * 拉 PX4 官方版本列表。
+ *
+ * 板名映射在后端（board_id → px4_fmu-v6c 这类），前端只负责渲染。
+ * 查不到映射时后端返回 ok:false + error，这里原样透出 —— 「这块板没有 PX4 固件」
+ * 与「网络失败」必须能分清。
+ */
+export async function loadPx4(boardId?: number): Promise<void> {
+  const extra: Record<string, string> = {};
+  if (boardId !== undefined && boardId > 0) extra.board_id = String(boardId);
+  try {
+    const res = await fetch(url('/firmware/px4', extra));
+    if (!res.ok) {
+      px4Cache.error = 'HTTP ' + res.status;
+      return;
+    }
+    const v: unknown = await res.json();
+    const o = (v ?? {}) as Record<string, unknown>;
+    if (o.ok !== true) {
+      px4Cache.error = typeof o.error === 'string' ? o.error : 'PX4 索引不可用';
+      px4Cache.versions = [];
+      px4Cache.loaded = false;
+      return;
+    }
+    px4Cache.boardId = typeof o.board_id === 'number' ? o.board_id : 0;
+    px4Cache.boardName = typeof o.board_name === 'string' ? o.board_name : '';
+    const list: Px4Version[] = [];
+    if (Array.isArray(o.versions)) {
+      for (const e of o.versions) {
+        if (e === null || typeof e !== 'object') continue;
+        const r = e as Record<string, unknown>;
+        list.push({
+          tag: typeof r.tag === 'string' ? r.tag : '',
+          channel: typeof r.channel === 'string' ? r.channel : '',
+          asset: typeof r.asset === 'string' ? r.asset : '',
+          url: typeof r.url === 'string' ? r.url : '',
+          size: typeof r.size === 'number' ? r.size : 0,
+          published: typeof r.published === 'string' ? r.published : ''
+        });
+      }
+    }
+    px4Cache.versions = list.filter((x) => x.url !== '');
+    px4Cache.loaded = true;
+    px4Cache.error = '';
+  } catch (e) {
+    px4Cache.error = e instanceof Error ? e.message : '请求失败';
+  }
+}

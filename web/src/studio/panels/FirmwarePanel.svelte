@@ -22,7 +22,9 @@
     identifyBoard,
     fwState,
     loadManifest,
+    loadPx4,
     manifestCache,
+    px4Cache,
     refresh,
     refreshManifest,
     stageText,
@@ -31,7 +33,7 @@
     upload
   } from '../firmwareFeed';
 
-  type Source = 'index' | 'url' | 'file';
+  type Source = 'index' | 'px4' | 'url' | 'file';
 
   let src = $state<Source>('index');
   let vehicle = $state('Copter');
@@ -67,9 +69,15 @@
   let vehicles = $state<string[]>([]);
   let platforms = $state<string[]>([]);
   let entries = $state([...manifestCache.entries]);
+  /** PX4 官方版本（与 ArduPilot 索引并列的第二个官方源） */
+  let px4Versions = $state([...px4Cache.versions]);
+  let px4Board = $state(px4Cache.boardName);
+  let px4Err = $state(px4Cache.error);
+  let px4Sel = $state('');
 
   onMount(() => {
     void refresh();
+    void loadPx4();
     void loadManifest(vehicle);
     const timer = window.setInterval(() => {
       s = { ...fwState };
@@ -77,6 +85,9 @@
       vehicles = [...manifestCache.vehicles];
       platforms = [...manifestCache.platforms];
       entries = [...manifestCache.entries];
+      px4Versions = [...px4Cache.versions];
+      px4Board = px4Cache.boardName;
+      px4Err = px4Cache.error;
       // 端口默认选第一个（多半就是飞控的 USB CDC）
       if (port === '' && s.ports.length > 0) {
         const usb = s.ports.find((p) => p.kind === 'usb');
@@ -275,9 +286,10 @@
 
   <!-- ---- 来源 ---- -->
   <div class="tabs">
-    <button class:cur={src === 'index'} onclick={() => (src = 'index')}>官方索引</button>
-    <button class:cur={src === 'url'} onclick={() => (src = 'url')}>URL</button>
-    <button class:cur={src === 'file'} onclick={() => (src = 'file')}>本机文件</button>
+    <button class="tb" class:on={src === 'index'} onclick={() => (src = 'index')}>官方索引</button>
+    <button class="tb" class:on={src === 'px4'} onclick={() => (src = 'px4')}>PX4 官方</button>
+    <button class="tb" class:on={src === 'url'} onclick={() => (src = 'url')}>URL</button>
+    <button class="tb" class:on={src === 'file'} onclick={() => (src = 'file')}>本机文件</button>
   </div>
 
   {#if src === 'index'}
@@ -315,6 +327,34 @@
         还没有索引：点「刷新索引」（约 2 MB，国内首次可能要 1–2 分钟）
       {/if}
     </div>
+  {:else if src === 'px4'}
+    <div class="row">
+      <select bind:value={px4Sel} disabled={busy}>
+        <option value="">（选 PX4 版本）</option>
+        {#each px4Versions as v (v.url)}
+          <option value={v.url}>
+            {v.channel} · {v.tag} · {v.published} · {(v.size / 1048576).toFixed(2)} MB
+          </option>
+        {/each}
+      </select>
+      <button onclick={() => void downloadUrl(px4Sel)} disabled={px4Sel === '' || busy}>下载</button>
+    </div>
+    <div class="hint">
+      {#if px4Err !== ''}
+        <span class="bad">{px4Err}</span>
+      {:else if px4Versions.length === 0}
+        还没拿到 PX4 版本列表（首次拉 GitHub Releases，约 2–10 秒）
+      {:else}
+        板型 <b>{px4Board}</b>（按 board_id 自动匹配）· {px4Versions.length} 个版本，stable 在最上面
+      {/if}
+    </div>
+    {#if boardInfo !== null && boardInfo.autopilot === 3}
+      <div class="warn">
+        <b>跨固件生态刷写</b>
+        当前飞控是 ArduPilot，即将刷入 PX4：两者用同一个 bootloader，可以互刷； 但参数与校准会全部清空，刷完必须重新校准加速度计
+        / 罗盘 / 遥控，并重新配机架与飞行模式。
+      </div>
+    {/if}
   {:else if src === 'url'}
     <div class="row">
       <input placeholder="https://…/Copter.apj" bind:value={urlText} />
@@ -336,7 +376,7 @@
         <span class="dname">{detectedEntry.label || detectedEntry.platform} · {detectedEntry.version}</span>
         <span class="did">{detectedBoard.text}</span>
         <button
-          class="mini"
+          class="tb"
           disabled={busy}
           title="把这一条固件设为要刷的镜像"
           onclick={() => void downloadUrl(detectedEntry.url)}
@@ -344,7 +384,7 @@
           用这条
         </button>
       {:else}
-        <span class="dname warn">{detectedBoard.text}</span>
+        <span class="dname bad">{detectedBoard.text}</span>
         <span class="did">
           {detectedBoard.kind === 'px4'
             ? 'PX4 的 board_id 只在 bootloader 里，运行时看不到；按上面的 USB ID 在索引里挑板子'
@@ -380,7 +420,7 @@
   <!-- ---- 刷写通道自检（只读） ---- -->
   <div class="row">
     <button
-      class="mini"
+      class="tb"
       disabled={busy || identBusy || port === ''}
       title="先发 MAV_CMD 246 让飞控重启进 bootloader，再只读握手（GET_SYNC + GET_DEVICE），不写 flash。飞控会重启，链路会断约 20 秒"
       onclick={() => void identify()}
@@ -421,7 +461,7 @@
     <label><input type="checkbox" bind:checked={restoreLink} disabled={busy} /> 刷完自动重连</label>
   </div>
 
-  <div class="warnbox">
+  <div class="warn">
     刷写会<b>整片擦除</b>飞控 flash。开始前确认：电池已拆 / 不关机 / USB 不拔。
   </div>
   <label class="confirm">
@@ -455,7 +495,7 @@
         所以 gcsd 眼里永远是一条网络链路 —— 串口列表永远是空的，
         bootloader 的块协议根本没地方跑。写清楚，别让人反复插拔试。
       -->
-      <div class="hint blocked">
+      <div class="warn">
         <b>这台设备刷不了固件：链路是 {s.linkEndpoint}</b>
         刷写要走 bootloader 的串口协议（逐块写入 + 应答），网络链路只搬 MAVLink，搬不了固件字节。 Android 上也没有可以直接打开的
         <code>/dev/ttyACM*</code>：USB 是经系统 API 读出来、 再转成本地 UDP 喂给后端的，所以后端看到的始终是 UDP。
@@ -479,11 +519,11 @@
   }
   .iinfo {
     font-size: 11px;
-    color: #8ee9b0;
+    color: #35d07f;
     line-height: 1.4;
   }
   .iinfo.bad {
-    color: #f0b429;
+    color: #d9a441;
   }
 
   /* 板子检测条：一行说清「你以为要手填的 board_id，其实已经知道了」 */
@@ -494,41 +534,42 @@
     flex-wrap: wrap;
     padding: 5px 8px;
     border-radius: 6px;
-    background: #0d1c26;
-    border: 1px solid #1f3b4d;
+    background: #16222d;
+    border: 1px solid #24303d;
     font-size: 12px;
   }
   .detected b {
-    color: #6fa8c8;
+    color: #8aa4bb;
     font-weight: 600;
   }
   .detected .dname {
-    color: #8ee9b0;
+    color: #35d07f;
   }
-  .detected .dname.warn {
-    color: #f0b429;
+  .detected .dname.bad {
+    color: #d9a441;
   }
   .detected .did {
-    color: #6c8399;
+    color: #5d7486;
     font-variant-numeric: tabular-nums;
   }
 
-  /* 「刷不了」的原因块：比普通 hint 更显眼，因为它要替代用户反复试错 */
-  .hint.blocked {
-    color: #f0b429;
-    background: #1d1708;
-    border: 1px solid #4a3a12;
-    border-radius: 6px;
-    padding: 8px 10px;
-    line-height: 1.55;
+  /* 警示块：与 AirframePanel / CalibPanel 的 .warn 同一套色。
+     全站只有这一种「黄底 + 左不加边」的写法，不再自造第二套警示色。 */
+  .warn {
+    font-size: 11px;
+    color: #d9a441;
+    background: #2a2113;
+    border: 1px solid #4a3a1d;
+    border-radius: 4px;
+    padding: 6px 8px;
+    line-height: 1.65;
   }
-  .hint.blocked b {
-    display: block;
+  .warn b {
     color: #ffd479;
-    margin-bottom: 4px;
+    font-weight: 600;
   }
-  .hint.blocked code {
-    color: #9ab8d4;
+  .warn code {
+    color: #c9d7e2;
   }
   .hdr {
     display: flex;
@@ -540,7 +581,7 @@
     font-weight: 600;
   }
   .spin {
-    color: #4ea3ff;
+    color: #4aa3ff;
     animation: pulse 1s infinite alternate;
   }
   @keyframes pulse {
@@ -565,13 +606,13 @@
   }
   .bar {
     height: 8px;
-    background: #16202a;
+    background: #16222d;
     border-radius: 4px;
     overflow: hidden;
   }
   .fill {
     height: 100%;
-    background: linear-gradient(90deg, #2b7fd4, #4ea3ff);
+    background: #4aa3ff;
     transition: width 120ms linear;
   }
   .detail {
@@ -586,9 +627,23 @@
   .tabs button {
     flex: 1;
   }
-  .tabs button.cur {
-    background: #24425c;
-    color: #e6f0f8;
+  /* 工具栏/页签按钮：与其余 11 个面板的 .tb 同值（FencePanel.tb、LogPanel.tb）。
+     选中态用 .on（绿字），与 LogPanel .tab.on 一致，不再用整块填充色。 */
+  .tb {
+    padding: 2px 8px;
+    background: #16222e;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .tb:hover:not(:disabled) {
+    background: #1d2c3a;
+  }
+  .tb.on {
+    color: #35d07f;
+    border-color: #1b2a36;
   }
   .row {
     display: flex;
@@ -610,11 +665,14 @@
     color: #5d7486;
     font-size: 11px;
   }
+  .hint .bad {
+    color: #ff6b6b;
+  }
   .file {
     display: flex;
     gap: 6px;
     align-items: baseline;
-    background: #16202a;
+    background: #16222d;
     border-radius: 4px;
     padding: 4px 6px;
   }
@@ -628,7 +686,7 @@
     flex: 1;
   }
   .ok {
-    color: #43c08a;
+    color: #35d07f;
   }
   .dim {
     color: #5d7486;
@@ -648,25 +706,31 @@
     gap: 4px;
   }
   .confirm {
-    color: #e0c060;
+    color: #ffd479;
   }
-  .warnbox {
-    border-left: 2px solid #d4823c;
-    background: #2a2118;
-    padding: 4px 6px;
-    color: #e8c9a0;
-    font-size: 11px;
-  }
+  /* 主操作按钮：与 ActionsPanel / CameraPanel 的 .big 同值（含 hover 与三态配色） */
   .big {
     flex: 1;
-    padding: 7px 0;
-    font-weight: 600;
+    padding: 8px 6px;
+    background: #12202c;
+    color: #cfe3f5;
+    border: 1px solid #24303d;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .big:hover:not(:disabled) {
+    background: #182838;
   }
   .big.ok {
-    background: #1f5b3a;
+    background: #12301f;
+    border-color: #1f5a35;
+    color: #8ee9b0;
   }
   .big.warn {
-    background: #5b2a2a;
+    background: #3a1d1d;
+    border-color: #5a2a2a;
+    color: #ffb0b0;
   }
   .note {
     font-size: 11px;
@@ -674,9 +738,11 @@
     word-break: break-all;
   }
   .note.bad {
-    color: #ff9a9a;
+    color: #ff6b6b;
   }
-  button:disabled {
-    opacity: 0.45;
+  .big:disabled,
+  .tb:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 </style>

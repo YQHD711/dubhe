@@ -598,6 +598,8 @@ pub async fn serve_on(
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route("/firmware/manifest", get(firmware_api::manifest_handler))
+        // PX4 官方版本（GitHub Releases）：与 ArduPilot 的 manifest 同一层，只列版本
+        .route("/firmware/px4", get(firmware_api::px4_handler))
         .route(
             "/firmware/manifest/refresh",
             axum::routing::post(firmware_api::manifest_refresh_handler),

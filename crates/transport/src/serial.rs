@@ -59,7 +59,18 @@ pub async fn open(port: &str, baud: u32) -> Result<Box<dyn Duplex>, TransportErr
             // 100 ms 是折中：短到不会拖慢「没有数据」的判定，长到足够把一帧收全。
             let builder =
                 tokio_serial::new(&normalized, baud).timeout(std::time::Duration::from_millis(100));
-            tokio_serial::SerialStream::open(&builder)
+            let mut s = tokio_serial::SerialStream::open(&builder)?;
+            // **DTR / RTS 必须显式置位**（2026-12-13，PX4 真机踩出来的）。
+            //
+            // ArduPilot 的 USB CDC 上电就按固定频率吐 MAVLink，DTR 状态无所谓；
+            // **PX4 不一样**：它的 USB 串口要看到 DTR 才认为"有地面站"，否则一句
+            // 都不发 —— 打开成功、能写、读永远是 0 字节，看起来像"设备死了"。
+            // QGC 的 QSerialPort 默认就会置 DTR，所以 QGC 连得上而这里连不上。
+            // 置位对 ArduPilot 无副作用（只是不会复位板子，因为我们紧接着就置高）。
+            use tokio_serial::SerialPort as _;
+            let _ = s.write_data_terminal_ready(true);
+            let _ = s.write_request_to_send(true);
+            Ok::<_, tokio_serial::Error>(s)
         })
     };
 
