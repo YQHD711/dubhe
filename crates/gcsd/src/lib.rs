@@ -806,26 +806,47 @@ async fn open_link(
         hub.set_link_phase("connecting", "auto");
         // 并发探测：所有候选组同时试，谁先回 MAVLink 字节就用谁
         let mut groups = transport::auto_groups();
-        // 用户在设置里填了候选表就用它（空 = 用上面那张内置默认表）。
+        // 用户在设置里填的候选表：**排在自动枚举之前**（先试它），但不再替换它。
+        //
+        // 原来的语义是「填了就用这张表」——用户填了 serial:COM14:115200 之后换了个口
+        // （或者插了块新板子），自动连接就再也找不到飞控，看着像功能坏了。
+        // 现在：指定候选优先，其余端口/网口继续自动枚举；同一个口只试一次（按端口去重）。
         // 每轮重连都读一次 settings.json：几 KB，比「改完要重启」划算得多。
         let custom = server::settings::AppSettings::load(&data_dir.join("settings.json")).auto_connect;
         if !custom.is_empty() {
-            let mine: Vec<Vec<transport::Endpoint>> = custom
-                .iter()
-                .filter_map(|s| match s.parse::<transport::Endpoint>() {
-                    Ok(transport::Endpoint::Auto) => None,
-                    Ok(ep) => Some(vec![ep]),
-                    Err(e) => {
-                        warn!(endpoint = %s, error = %e, "auto_connect 里的端点解析不了，跳过");
-                        None
-                    }
-                })
-                .collect();
+            let mut mine: Vec<transport::Endpoint> = Vec::new();
+            for s in &custom {
+                match s.parse::<transport::Endpoint>() {
+                    Ok(transport::Endpoint::Auto) => {}
+                    Ok(ep) => mine.push(ep),
+                    Err(e) => warn!(endpoint = %s, error = %e, "auto_connect 里的端点解析不了，跳过"),
+                }
+            }
             if mine.is_empty() {
-                warn!("auto_connect 全是无效端点，退回内置默认表");
+                warn!("auto_connect 全是无效端点，退回纯自动枚举");
             } else {
-                info!(count = mine.len(), "自动连接：使用设置里的候选表");
-                groups = mine;
+                // 「同一个口」：串口按端口名算（不看波特率），网络按地址算
+                let key = |ep: &transport::Endpoint| -> String {
+                    match ep {
+                        transport::Endpoint::Serial { port, .. } => format!("serial:{port}"),
+                        transport::Endpoint::Tcp(a) => format!("tcp:{a}"),
+                        transport::Endpoint::UdpIn(a) => format!("udpin:{a}"),
+                        transport::Endpoint::UdpOut(a) => format!("udpout:{a}"),
+                        other => other.to_string(),
+                    }
+                };
+                let taken: Vec<String> = mine.iter().map(key).collect();
+                // 自动枚举里被用户点名的端口整组去掉（不然 COM14 会被试两遍）
+                groups.retain(|g| !g.iter().any(|e| taken.contains(&key(e))));
+                let n_custom = mine.len();
+                for ep in mine.into_iter().rev() {
+                    groups.insert(0, vec![ep]);
+                }
+                info!(
+                    custom = n_custom,
+                    total = groups.len(),
+                    "自动连接：指定候选优先 + 其余端口自动枚举"
+                );
             }
         }
         if let Some(last) = read_last_link(data_dir)
@@ -845,8 +866,9 @@ async fn open_link(
             None => {
                 warn!("自动连接：所有候选端点都没有 MAVLink 响应");
                 hub.set_link_error(
-                    "自动连接没找到飞控：已并发试过 TCP 5760/5763/5762、本机串口 115200/57600、UDP 14550。\
-                     请确认飞控已上电；蓝牙模块需要先在系统里配对（SPP 会生成 COM 口，BLE 用下拉里的设备名）。",
+                    "自动连接没找到飞控：已并发试过设置里的候选端点、本机枚举到的每个串口（115200/57600）、\
+                     TCP 5760/5763/5762 与 UDP 14550。请确认飞控已上电；蓝牙模块需要先在系统里配对\
+                     （SPP 会生成 COM 口，BLE 用下拉里的设备名）。",
                 );
                 OpenOutcome::NotFound
             }

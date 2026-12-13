@@ -408,6 +408,21 @@ import { setPrecisePos } from './state/precisePos';
   function refreshSerialPorts(): void {
     controlSink?.(JSON.stringify({ type: 'serial.list' }));
   }
+
+  /**
+   * 连接面板打开期间**定时重读串口列表**（2 秒一次）。
+   *
+   * 为什么不能只靠下拉的 onfocus/onclick：原生 `<select>` 已经被 fancySelect
+   * 换成自绘按钮，点那个按钮不会触发原 select 的 focus/click ——
+   * 于是列表永远停在"打开面板那一刻"的快照，插了新板子也看不到
+   * （用户报的就是「串口号居然不自动更新」）。
+   */
+  $effect(() => {
+    if (!linkOpen) return;
+    refreshSerialPorts();
+    const t = window.setInterval(refreshSerialPorts, 2000);
+    return () => window.clearInterval(t);
+  });
   /** 切换请求提交后的短暂反馈 */
   let linkNote = $state('');
   /**
@@ -1025,12 +1040,12 @@ import { setPrecisePos } from './state/precisePos';
         <button class="mini wide" onclick={autoConnect}>自动连接</button>
         <div class="fnote">
           {#if autoCandidates.length > 0}
-            <!-- 用户在设置里填过候选表：如实列出那几条，别再讲默认表 -->
-            按你设置的候选表探测（{autoCandidates.length} 条）：
-            <code class="cand">{autoCandidates.join(' → ')}</code>。
+            <!-- 用户填过候选表：这几条**先试**，其余端口后端仍会自动枚举（不会漏掉新插的板子） -->
+            先试你设置的 {autoCandidates.length} 条：
+            <code class="cand">{autoCandidates.join(' → ')}</code>，
+            然后自动枚举本机其余串口（115200 / 57600）、TCP 5760 / 5763 / 5762、UDP 14550。
           {:else}
-            按 Mission Planner 的顺序探测：TCP 5760 / 5763 / 5762 → 本机串口 115200 / 57600 →
-            UDP 14550。
+            自动枚举：本机每个串口（115200 / 57600）→ TCP 5760 / 5763 / 5762 → UDP 14550。
           {/if}
           哪个先回心跳就连哪个，连上后停在那个端点上，不会来回跳。
           <button class="lnk" onclick={() => window.dispatchEvent(new CustomEvent('rgcs:openSettings'))}>
