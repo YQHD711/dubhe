@@ -22,8 +22,9 @@
 import { readFileSync } from 'node:fs';
 
 import { ENUM, enumZh, isKept } from '../web/src/lib/i18n/enums.ts';
-import { ZH_ENUMS, ZH_FIX_ENUMS, ZH_FIX_NAMES, ZH_NAMES } from '../web/src/lib/i18n/zh.generated.ts';
+import { ZH_DOCS, ZH_ENUMS, ZH_FIX_DOCS, ZH_FIX_ENUMS, ZH_FIX_NAMES, ZH_NAMES } from '../web/src/lib/i18n/zh.generated.ts';
 import { nameZh } from '../web/src/lib/i18n/glossary.ts';
+import { docZh } from '../web/src/lib/i18n/docs.ts';
 import { isNoTranslateEnum, isNoTranslateName } from './lib/i18n-skip.mjs';
 
 const APM = 'data/apm.pdef.xml';
@@ -54,6 +55,12 @@ const BANNED = [
  */
 const MIN_ENUM = 0.96;
 const MIN_NAME = 0.92;
+/**
+ * 参数说明的基线。分母是 pdef 的 documentation 与 PX4 long_desc（唯一 3241 条）。
+ * 2026-12 已全量译完（3238 条，其余 3 条命中「不译」白名单），所以基线直接给 0.95，
+ * 目的只有一个：谁把说明译回英文，这里立刻红。
+ */
+const MIN_DOC = 0.95;
 
 const topN = process.argv.includes('--top')
   ? Number(process.argv[process.argv.indexOf('--top') + 1] ?? 20)
@@ -80,7 +87,31 @@ for (const [k, v] of countAll(px4, /<value code="[^"]*">([^<]*)<\/value>/g)) {
   enumTexts.set(k, (enumTexts.get(k) ?? 0) + v);
 }
 
+/**
+ * 参数名分母 = ArduPilot 的 humanName + PX4 的 short_desc。
+ *
+ * 只统计 APM 时，"参数名 100%" 只覆盖一半事实：PX4 的 2724 条 short_desc
+ * 在后端被塞进 human_name（见 crates/params/src/px4.rs），前端走同一条 nameZh，
+ * 漏掉它们等于让 PX4 用户看到英文名字却没人报警。
+ */
 const names = countAll(apm, /humanName="([^"]*)"/g);
+for (const [k, v] of countAll(px4, /<short_desc>([^<]*)<\/short_desc>/g)) {
+  names.set(k, (names.get(k) ?? 0) + v);
+}
+
+/** XML 实体反转义（pdef 的 documentation 属性里有 &quot; 一类） */
+const unesc = (s) =>
+  s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+   .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+const docTexts = new Map();
+const addDoc = (raw) => {
+  const k = unesc(raw).trim();
+  if (k === '') return;
+  docTexts.set(k, (docTexts.get(k) ?? 0) + 1);
+};
+for (const m of apm.matchAll(/documentation="([^"]*)"/g)) addDoc(m[1]);
+for (const m of px4.matchAll(/<long_desc>([\s\S]*?)<\/long_desc>/g)) addDoc(m[1].replace(/\r/g, ''));
 
 function coverage(map, translate, kept = () => false) {
   let total = 0;
@@ -103,6 +134,7 @@ function coverage(map, translate, kept = () => false) {
 // 两者都算"已处理"，否则覆盖率会被这些条目拖成噪声。
 const e = coverage(enumTexts, enumZh, (t) => isKept(t) || isNoTranslateEnum(t));
 const n = coverage(names, nameZh, isNoTranslateName);
+const d = coverage(docTexts, docZh);
 
 const pct = (x) => (x * 100).toFixed(1) + '%';
 
@@ -111,6 +143,9 @@ console.log(
   '  枚举值 / 位掩码 : ' + pct(e.ratio) + '（' + e.done + '/' + e.total + ' 次，唯一 ' + e.unique + ' 条；有意保留原文 ' + e.keptCount + ' 次）'
 );
 console.log('  参数名 human_name: ' + pct(n.ratio) + '（' + n.done + '/' + n.total + ' 次，唯一 ' + n.unique + ' 条）');
+console.log(
+  '  参数说明 documentation: ' + pct(d.ratio) + '（' + d.done + '/' + d.total + ' 次，唯一 ' + d.unique + ' 条）'
+);
 console.log('');
 console.log('未覆盖的枚举值 Top ' + topN + '：');
 for (const [t, c] of e.missing.slice(0, topN)) console.log('  ' + String(c).padStart(5) + '  ' + t);
@@ -130,6 +165,8 @@ const allDicts = {
   'fixes.enums': ZH_FIX_ENUMS,
   'fixes.names': ZH_FIX_NAMES,
   'params.zh.names': ZH_NAMES,
+  'docs.zh': ZH_DOCS,
+  'fixes.docs': ZH_FIX_DOCS,
 };
 const banned = [];
 for (const [src, dict] of Object.entries(allDicts)) {
@@ -151,6 +188,10 @@ if (e.ratio < MIN_ENUM) {
 }
 if (n.ratio < MIN_NAME) {
   console.log('参数名覆盖率低于阈值 ' + pct(MIN_NAME));
+  bad++;
+}
+if (d.ratio < MIN_DOC) {
+  console.log('参数说明覆盖率低于阈值 ' + pct(MIN_DOC) + '（说明译回英文了？）');
   bad++;
 }
 

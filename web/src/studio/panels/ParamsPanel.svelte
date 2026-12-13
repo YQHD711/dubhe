@@ -14,7 +14,7 @@
    * 可能和我们写的不同；界面上要显示那个值，不能拿我们的输入当结果。
    */
   import { onMount } from 'svelte';
-  import { enumText, paramText } from '../../lib/i18n/lang.svelte';
+  import { docText, enumText, paramText } from '../../lib/i18n/lang.svelte';
   import Note from '../Note.svelte';
   import {
     acquireParams,
@@ -408,6 +408,10 @@
     if (!hasMeta || stat.stage !== 'done' || cov.fw <= 0) return false;
     if (cov.ratio < LOW_COVERAGE) return true;
     // 陈旧比例：pdef 有、飞控没有的那批占 pdef 的比例
+    // **PX4 不适用**：它的 parameters.xml 是「全部板型」的总表（3092 条），
+    // 而一块板只上报其中一千多个 —— 61% 的 stale 是设计如此，不是固件与文档脱节。
+    // ArduPilot 的 pdef 才是「该机型全量」，stale 高确实意味着 pdef 是旧版。
+    if (px4) return false;
     const staleRatio = cov.pdefTotal > 0 ? cov.stale / cov.pdefTotal : 0;
     return staleRatio > STALE_HIGH;
   }
@@ -644,7 +648,9 @@
 
   /** 详情面板的说明文字，同 [`humanNameOf`] 的理由 */
   function docOf(e: ParamEntry): string {
-    if (e.meta?.documentation !== undefined) return e.meta.documentation;
+    if (e.meta?.documentation !== undefined) {
+      return docText(e.meta, e.meta.documentation);
+    }
     if (px4) return '（没有这份飞控的参数元数据，暂时没有官方说明可显示）';
     return '（元数据里没有说明）';
   }

@@ -19,7 +19,7 @@
  * 纯逻辑在 display.ts（可单测），本文件只持状态。
  */
 
-import { pickEnum, pickEnumPair, pickName, type Lang } from './display.ts';
+import { pickDoc, pickEnum, pickEnumPair, pickName, type Lang } from './display.ts';
 
 export type { Lang };
 
@@ -61,4 +61,17 @@ export function enumText(v: { text: string; text_en?: string }): string {
 /** 「中文（原文）」形式 */
 export function enumTextPair(v: { text: string; text_en?: string }): string {
   return pickEnumPair(v, lang);
+}
+
+/**
+ * 参数完整说明。
+ *
+ * 未译的条目按 pickDoc 的约定回退原文 —— 现场排查时英文说明仍然可用，
+ * 比显示空白强。译文与原文都由 localizeMeta 在收帧时准备好。
+ */
+export function docText(
+  m: { documentation?: string; documentation_en?: string } | null | undefined,
+  fallback = ''
+): string {
+  return pickDoc(m, lang, fallback);
 }

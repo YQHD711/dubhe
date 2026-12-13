@@ -23,17 +23,23 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const SRC = 'data/i18n/zh/params.zh.json';
 const FIX = 'data/i18n/zh/fixes.json';
+// 参数「完整说明」单独一个文件：它比 enums+names 加起来还大（约 250 KB），
+// 混在 params.zh.json 里会让那个文件的 diff 再也看不清。
+const DOCS = 'data/i18n/zh/docs.zh.json';
 const OUT = 'web/src/lib/i18n/zh.generated.ts';
 
 const read = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {});
 
 const main = read(SRC);
 const fix = read(FIX);
+const docsSrc = read(DOCS);
 
 const enums = main.enums ?? {};
 const names = main.names ?? {};
 const fixEnums = fix.enums ?? {};
 const fixNames = fix.names ?? {};
+const docs = docsSrc.docs ?? {};
+const fixDocs = fix.docs ?? {};
 
 const banner =
   '// 由 scripts/build-i18n.mjs 生成，**不要手改**。\n' +
@@ -47,6 +53,10 @@ const banner =
   Object.keys(fixEnums).length +
   ' / names ' +
   Object.keys(fixNames).length +
+  '；说明 docs ' +
+  Object.keys(docs).length +
+  ' / 修正 ' +
+  Object.keys(fixDocs).length +
   '\n';
 
 function emit(obj) {
@@ -67,6 +77,12 @@ const ts =
   emit(enums) +
   '\n};\n\nexport const ZH_NAMES: Readonly<Record<string, string>> = {\n' +
   emit(names) +
+  '\n};\n\n/** 审校确认的说明修正：优先级最高 */\n' +
+  'export const ZH_FIX_DOCS: Readonly<Record<string, string>> = {\n' +
+  emit(fixDocs) +
+  '\n};\n\n/** 参数完整说明（整句译文） */\n' +
+  'export const ZH_DOCS: Readonly<Record<string, string>> = {\n' +
+  emit(docs) +
   '\n};\n';
 
 writeFileSync(OUT, ts);
@@ -80,5 +96,9 @@ console.log(
     '，审校修正 enums ' +
     Object.keys(fixEnums).length +
     ' / names ' +
-    Object.keys(fixNames).length
+    Object.keys(fixNames).length +
+    '；说明 docs ' +
+    Object.keys(docs).length +
+    ' / 修正 ' +
+    Object.keys(fixDocs).length
 );

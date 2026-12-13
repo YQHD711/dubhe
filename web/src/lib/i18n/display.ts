@@ -30,3 +30,19 @@ export function pickEnumPair(v: { text: string; text_en?: string }, lang: Lang):
   const en = v.text_en;
   return en === undefined ? v.text : v.text + '（' + en + '）';
 }
+
+/**
+ * 参数「完整说明」（documentation）。
+ *
+ * 与 pickName 的区别：说明可能很长且带换行，取不到中文时**回退原文**而不是空串 ——
+ * 现场排查时英文说明仍然有用，空白没用。
+ */
+export function pickDoc(
+  m: { documentation?: string; documentation_en?: string } | null | undefined,
+  lang: Lang,
+  fallback = ''
+): string {
+  if (m === null || m === undefined) return fallback;
+  if (lang === 'en') return m.documentation_en ?? m.documentation ?? fallback;
+  return m.documentation ?? m.documentation_en ?? fallback;
+}

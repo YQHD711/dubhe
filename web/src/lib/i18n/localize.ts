@@ -12,6 +12,7 @@
 import type { ParamMetaItem } from '../decode';
 import { enumZh } from './enums';
 import { nameZh } from './glossary';
+import { docZh } from './docs';
 
 /** 单条元数据的本地化（无副作用，返回新对象） */
 export function localizeMeta(m: ParamMetaItem): ParamMetaItem {
@@ -37,6 +38,16 @@ export function localizeMeta(m: ParamMetaItem): ParamMetaItem {
       const zh = enumZh(b.text);
       return zh === b.text ? b : { bit: b.bit, text: zh, text_en: b.text };
     });
+  }
+
+  // 完整说明（pdef documentation / PX4 long_desc）：只做整句查表，
+  // 查不到就保持原文 —— 原文永远留在 documentation_en，供 EN 模式与对照。
+  if (typeof m.documentation === 'string' && m.documentation !== '') {
+    const zh = docZh(m.documentation);
+    if (zh !== m.documentation) {
+      out.documentation = zh;
+      out.documentation_en = m.documentation;
+    }
   }
 
   return out;

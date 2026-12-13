@@ -383,6 +383,8 @@ export interface ParamMetaItem {
   human_name_en?: string;
   /** 最长的字段，2.42 MB 里大头是它 —— 只在行展开时渲染 */
   documentation?: string;
+  /** 说明的英文原文（本地化前）。只在 documentation 被译过时存在 */
+  documentation_en?: string;
   user?: string;
   units?: string;
   range?: [number, number];
@@ -1278,6 +1280,7 @@ export function parseControlFrame(text: string): ControlFrame | null {
         const item: ParamMetaItem = { name };
         if (typeof r.human_name === 'string') item.human_name = r.human_name;
         if (typeof r.documentation === 'string') item.documentation = r.documentation;
+        if (typeof r.documentation_en === 'string') item.documentation_en = r.documentation_en;
         if (typeof r.units === 'string') item.units = r.units;
         if (typeof r.user === 'string') item.user = r.user;
         if (typeof r.vehicle === 'string') item.vehicle = r.vehicle;
