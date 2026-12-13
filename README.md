@@ -1,4 +1,14 @@
-# rgcs
+# RGCS（RGCS）地面站
+
+> **RGCS** 是北斗七星的第一颗星，中文名 **RGCS**。英文名用于包名 / 仓库 / 分发（`RGCS`、
+> `RGCS.exe`、`RGCS_<版本>_x64-setup.exe`），**中文界面一律显示"RGCS"**（顶栏、窗口标题），
+> 不做中英混排。古人夜里靠它找北极星，也就是靠它定方向；
+> "枢"本身是枢纽、中枢——一个地面站做的正是这件事：给飞行器定方向、当指挥中枢。
+> 短、好念、搜索引擎上不撞车（不像 Tower / Waypoint / Hangar 那样满地都是）。
+>
+> 原名 `rgcs`。对外产品名统一为 **RGCS**；仓库里的内部标识（crate 名、二进制 `gcsd`、
+> 数据目录 `com.rgcs.gcs`、localStorage 前缀 `rgcs.*`）**故意保留**——
+> 改了它们会让老用户的参数缓存、瓦片缓存和布局全部失效。见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#改名与兼容)。
 
 跨平台、前后端分离的 ArduPilot 地面站。**能力对标 Mission Planner 的日常高频部分**，不追求对标它的全部代码。
 
@@ -29,7 +39,7 @@
 |---|---|
 | 网页（开发） | `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
 | 网页（部署） | `gcsd --source tcp:127.0.0.1:5760 --web web/dist` |
-| **原生 App** | `powershell -File scripts/build-desktop.ps1` → 4.56 MB 安装包（含后端） |
+| **原生 App** | `powershell -File scripts/build-desktop.ps1` → `RGCS_<版本>_x64-setup.exe`（约 8.7 MB，含后端） |
 
 ## 快速开始
 
@@ -68,7 +78,7 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 | `crates/logparse` | DataFlash `.bin`（2 份真实日志 93k/119k 记录）与 `.tlog` |
 | `crates/recorder` | MCAP 录制（foxglove SDK）+ Foxglove 实时端点 |
 | `crates/gcsd` | 主程序。**同时是 lib**（`gcsd::run`），供原生壳内嵌 |
-| `desktop/` | Tauri 2 原生外壳（Win 安装包 4.56 MB） |
+| `desktop/` | Tauri 2 原生外壳（Win 安装包约 8.7 MB） |
 | `web` | Vite + Svelte 5 + TS 前端，Canvas2D 自绘 |
 | `proto/` | **前后端契约**：frames / params / raw / replay / mission / command / log |
 
@@ -110,7 +120,8 @@ node scripts/soak.mjs 60 3
 
 ## 文档
 
-* **[docs/HANDOFF.md](docs/HANDOFF.md) —— 交接说明：10 分钟跑起来 / 代码地图 / 已知边界（新接手先看这个）**
+* **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 开发说明：环境 / 架构 / 构建 / 调试 / 约定 / 发布（新上手先看这个）**
+* **[docs/HANDOFF.md](docs/HANDOFF.md) —— 交接说明：10 分钟跑起来 / 代码地图 / 已知边界**
 * [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) —— 验收清单：结论 + 数字 + 复现命令
 * [docs/PROGRESS.md](docs/PROGRESS.md) —— 进度与实测记录（含失败的尝试）
 * [docs/PITFALLS.md](docs/PITFALLS.md) —— 踩过的坑，每条都有现象与根因
@@ -142,3 +153,23 @@ node scripts/soak.mjs 60 3
 
 冷门配置面板、SITL 启动管理、视频流、多机编队。
 遇到这些需求，用 Mission Planner 兜底。
+
+## 许可证
+
+本项目以 **GNU General Public License v3.0 or later** 发布，全文见 [LICENSE](LICENSE)。
+
+为什么是 GPL-3.0-or-later 而不是 MIT / Apache-2.0：
+
+* **生态一致**——ArduPilot 固件、QGroundControl、Mission Planner 都是 GPLv3。保持一致意味着
+  将来参考、复用它们的具体实现（协议细节、刷写流程）没有法律摩擦，也不必在"能不能看那份源码"上纠结。
+* **对等开源**——你完全可以拿 RGCS 做商业服务、卖硬件、给客户部署；但只要**分发修改版**，
+  就得一并提供源码。这一条正好挡住"改一改闭源打包卖"。
+* **不是 AGPL**——地面站是本地工具，没有"通过网络提供服务也要开源"的诉求。
+
+第三方依赖以 MIT / Apache-2.0 为主；唯一的 copyleft 是 `serialport`（MPL-2.0，文件级，
+与 GPL 兼容）。复核方式：`cargo metadata --format-version 1 | jq '.packages[].license'`。
+
+不想用 copyleft？换许可证只改三处（不涉及任何代码）：
+`Cargo.toml` 的 `[workspace.package] license`、`desktop/Cargo.toml` 的 `license`、
+以及 `web/package.json` / `desktop/package.json` 的 `license` 字段。Apache-2.0 是最省事的替代
+（带专利授权，且与 Rust 生态一致）。

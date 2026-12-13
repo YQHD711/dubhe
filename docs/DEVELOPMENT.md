@@ -1,0 +1,212 @@
+# 开发说明（RGCS / RGCS）
+
+> 面向要改这个仓库的人：10 分钟跑起来 → 知道东西在哪 → 不踩已知的坑。
+> 想先看"它现在能干什么"，读 [README](../README.md) 与 [SUMMARY](SUMMARY.md)；
+> 想先看"哪些是量的、哪些没验证"，读 [ACCEPTANCE](ACCEPTANCE.md)。
+
+## 0. 环境
+
+| 需要 | 版本 / 说明 |
+|---|---|
+| Rust | 1.85+（edition 2024，`rust-version` 写在 `Cargo.toml`） |
+| Node | 20+；前端用 **pnpm**（`web/pnpm-lock.yaml`），`npm run <script>` 同样可用 |
+| 串口（Linux） | `libudev-dev` + `pkg-config` |
+| 原生打包（Windows） | Tauri 2 CLI（`npx @tauri-apps/cli@^2`）；NSIS 由 Tauri 自动下载；**MSI 另需 WiX 3.14**（见 §7） |
+| 可选 | ArduPilot SITL、iPad（局域网访问）、Mission Planner（对照行为） |
+
+## 1. 一分钟跑起来
+
+```powershell
+# 前端产物（后端只认目录，不跑 dev server）
+pnpm -C web install
+pnpm -C web build
+
+# 合成数据后端：不需要飞控，界面照样全活（HUD/地图/参数/任务都是假数据）
+cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist
+# 浏览器打开 http://127.0.0.1:8080
+```
+
+连真实飞控 / SITL：
+
+```powershell
+cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --web web/dist
+cargo run -p gcsd -- --source serial:COM7:57600 --web web/dist
+cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有串口/网口
+```
+
+## 2. 架构与数据流
+
+```
+ 飞控 ──MAVLink──► transport（TCP/UDP/串口/tlog）
+                        │
+                        ▼
+                   mav-core（v1/v2 解析、心跳、广播）
+                        │
+        ┌───────────────┼────────────────┐
+        ▼               ▼                ▼
+   telemetry       params/mission        raw
+  （60 字段聚合）   （状态机+队列）      （任意消息）
+        └───────────────┴────────────────┘
+                        ▼
+                server（axum + WS）
+        定长二进制帧（遥测）/ JSON（控制）
+                        ▼
+                  web（Svelte 5 + Canvas2D）
+```
+
+三个要点：
+
+1. **遥测帧是定长二进制**（`proto/frames.md`）：60 个字段、固定 id、`dirty` 掩码只发变化的字段。
+   频率由 `--push-hz`（默认 20）决定，不是渲染帧率。
+2. **控制/参数/任务/日志走 JSON**，一条一条消息，前端按 `type` 分发（`web/src/lib/decode.ts`）。
+3. **前端不自己算物理量**：单位换算、EK 融合、任务 diff 都在 Rust 侧完成，前端只画。
+
+## 3. 目录地图
+
+| 路径 | 职责 |
+|---|---|
+| `crates/mav-core` | MAVLink 双栈、心跳、消息广播、`COMMAND_ACK` 等待 |
+| `crates/transport` | `Duplex` 抽象、串口枚举、自动连接并发探测 |
+| `crates/telemetry` | 60 字段聚合器（SI 单位 + 脏标记） |
+| `crates/server` | axum/WS、帧编码、参数通道、瓦片代理、设置持久化 |
+| `crates/params` | pdef/px4 元数据索引、拉取状态机、写入队列 |
+| `crates/mission` | 任务模型、diff、上下传状态机 |
+| `crates/logparse` | DataFlash `.bin` / `.tlog` 解析 |
+| `crates/recorder` | MCAP 录制 + Foxglove 端点 |
+| `crates/firmware` | bootloader 刷写（AP/PX4 共用协议） |
+| `crates/tuning` | 日志参数快照、频域分析 |
+| `crates/agent` | 站内 AI / MCP 工具桥 |
+| `crates/gcsd` | 主程序（同时是 lib，`gcsd::run` 给原生壳内嵌） |
+| `desktop/` | Tauri 2 外壳（sidecar + 原生窗口） |
+| `web/src/render` | 地图 / HUD / 曲线 / 3D，全部 Canvas2D 自绘 |
+| `web/src/studio` | 面板工作台：布局、预设、注册表、各类 Feed |
+| `web/src/studio/panels` | 39 个面板（含 `defs/*.json` 声明式面板） |
+| `proto/` | **前后端契约**（frames/params/raw/mission/command/log/firmware） |
+| `scripts/` | 门禁、探针、回归、打包 |
+| `docs/` | 本文件 + 验收/坑/决策/进度 |
+
+## 4. 前端结构（改 UI 必读）
+
+| 文件 | 作用 |
+|---|---|
+| `main.ts` | 入口：挂 `startFancySelect()`、应用界面缩放、挂载 App |
+| `state/telemetry.ts` | 遥测双缓冲：`commit()` 写、`telemetryView()` 读（渲染循环里零分配） |
+| `studio/paramsFeed.ts` | 参数表状态 + 写入队列 |
+| `studio/missionFeed.ts` | 任务模型 + 上/下载状态机 |
+| `studio/rawFeed.ts` | 任意消息订阅（有缓冲上限） |
+| `studio/guidedFeed.ts` | GUIDED 位置目标（ack / error / cancelled） |
+| `studio/registry.ts` | 面板注册表（`type` → 组件/配置） |
+| `studio/presets.ts` | 8 套预设布局 |
+| `studio/layout.ts` / `storage.ts` | 布局树校验、localStorage 存取 |
+| `studio/panelMigration.ts` | 旧面板类型迁移（别名替换或直接摘掉） |
+| `studio/fancySelect.ts` | 把原生 `<select>` 换成自绘下拉（全局增强器） |
+| `studio/SettingsDock.svelte` | 设置浮层（推送频率、缩放、自动连接候选表…） |
+
+**渲染循环都是 rAF + 双缓冲 + 零分配**：不要在 `drawFrame` 里 `new` 对象或读 Svelte 状态。
+
+## 5. 关键约定
+
+1. **契约先行**：新增/修改字段或帧，先改 `proto/*.md`，再改 Rust 编码、`decode.ts`、文档三处。
+2. **单位**：内部一律 SI（米/秒/弧度），显示时才换算；不要在中间层混单位。
+3. **新面板**：在 `registry.ts` 注册（`type/title/component/defaultConfig/highFrequency`），
+   再到 `presets.ts` 决定它进哪套预设；旧枚举删除时要在 `panelMigration.ts` 写迁移。
+4. **localStorage 前缀是 `rgcs.*`**：产品名已改 RGCS，但**前缀不动**（见 §10）。
+5. **i18n**：英文原文对照用 `lib/i18n/zh.generated.ts` + `glossary.ts`，术语保持一致。
+6. **错误日志**：Rust 用 `tracing`（带结构字段），前端用 `logFeed` 写进「消息」面板。
+
+## 6. 测试与门禁
+
+```powershell
+cargo test --workspace                     # Rust 单测（含 mavlink 编解码、参数解析、任务 diff）
+pnpm -C web check                          # svelte-check（类型）
+pnpm -C web test                           # 前端逻辑单测（node --test）
+pnpm -C web lint
+
+powershell -File scripts/pre-commit.ps1    # 与 CI 对齐的门禁（9 项）
+node scripts/probe-check.mjs               # 探针自检（不需要 SITL）
+node scripts/regression.mjs                # 端到端 12 项（需要 SITL + gcsd）
+node scripts/transport-e2e.mjs             # 传输层（自己起临时实例）
+```
+
+> 门禁里的每一项都对应一个真实故障。新增检查请同时更新 `docs/ACCEPTANCE.md`。
+
+## 7. 打包与发布
+
+### 版本号（**五处**，少一处安装包就会不一致）
+
+```
+Cargo.toml            [workspace.package] version
+desktop/Cargo.toml    version
+desktop/tauri.conf.json  version（决定安装包文件名）
+web/package.json      version
+desktop/package.json  version
+```
+
+### 打安装包
+
+```powershell
+pnpm -C web build                          # 前端产物（build-desktop 不会替你构建前端）
+powershell -File scripts/build-desktop.ps1             # NSIS（默认，够用）
+powershell -File scripts/build-desktop.ps1 -Targets nsis,msi   # 连 MSI 一起
+```
+
+产物：`desktop/target/release/bundle/{nsis,msi}/`。
+脚本干三件事：`cargo build -p gcsd --release` → 复制成 `desktop/binaries/gcsd-<triple>.exe`（sidecar）→ `tauri build`。
+
+**MSI 需要 WiX 3.14**，Tauri 会去 `%LOCALAPPDATA%\tauri\WixTools-3.14.1` 找 `candle.exe`/`light.exe`；
+目录不对它就会联网下 41 MB 的 `wix314-binaries.zip`（国内经常"卡住"）。离线准备：
+下载 <https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip>
+完整解压到 `%LOCALAPPDATA%\tauri\WixTools-3.14.1\`。
+
+### 发版
+
+```powershell
+git add -A; git commit -m 'chore(release): vX.Y.Z'; git push origin main
+gh release create vX.Y.Z --title '...' --notes-file notes.md `
+  desktop/target/release/bundle/nsis/RGCS_X.Y.Z_x64-setup.exe `
+  desktop/target/release/bundle/msi/RGCS_X.Y.Z_x64_en-US.msi
+```
+
+## 8. 调试手段
+
+| 手段 | 用法 |
+|---|---|
+| 合成数据 | `gcsd --synth`：姿态/位置/电池全是生成值，专门用来在没有飞控时看界面 |
+| 地图诊断 | 页面加 `?mapdiag=1`，右下角显示 css 尺寸 / 位图尺寸 / dpr / tileZ |
+| 地图句柄 | `window.__rgcsMap`：`readStats()`、`centerOn(lat,lon,z)`、`setGuidedTarget()` |
+| 地图日志 | `window.__gcsMapDebug = true`，控制台打印右键/双击的换算结果 |
+| CDP | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223` 启动原生壳，即可用 Chrome DevTools 协议驱动真实窗口（`scripts/*-probe.mjs` 有现成模板） |
+| 回放 | `gcsd --source mcap:data/run.mcap` 或界面里打开日志 |
+
+## 9. 常见任务
+
+| 想做的事 | 改哪里 |
+|---|---|
+| 加一个遥测字段 | `proto/frames.md` → `crates/telemetry`（FIELDS + 聚合）→ `crates/server` 编码 → `web/src/lib/decode.ts` → 面板 |
+| 加一个控制命令 | `crates/server/src/command_cmd.rs`（白名单）→ `proto/command.md` → `web` 的按钮 |
+| 加一个面板 | `web/src/studio/panels/` + `registry.ts`（+ `presets.ts`） |
+| 加一个声明式面板 | 只写 `web/src/studio/panels/defs/<id>.json`（7 种字段类型见 `docs/PANEL_DSL.md`） |
+| 换地图源 | `data/providers.yaml` + `docs/PROVIDERS.md`（坐标系必须实测，GCJ-02 与 WGS84 差约 500 m） |
+| 改自动连接顺序 | `crates/transport/src/lib.rs::auto_groups` |
+
+## 10. 改名与兼容
+
+产品名从 `rgcs` 改为 **RGCS（RGCS）**：英文名只用于包名/仓库/文件名，
+**中文界面显示"RGCS"**（`App.svelte` 的 brand 跟着 `currentLang()` 切，窗口标题固定中文）。
+内部标识**故意没动**：
+
+| 标识 | 现状 | 为什么不改 |
+|---|---|---|
+| crate 名 / 二进制 `gcsd` | 不变 | 脚本、文档、sidecar 命名全依赖它 |
+| 数据目录 `com.rgcs.gcs` | 不变 | 改了等于把用户的参数缓存、瓦片缓存、日志目录清空 |
+| localStorage 前缀 `rgcs.*` | 不变 | 改了用户布局/偏好全丢 |
+| Tauri `productName` / 窗口标题 / 前端 brand | **已改为 RGCS** | 这是用户看得见的部分 |
+
+真要彻底改名（含数据迁移）时的清单：`tauri.conf.json` 的 `identifier` + `productName`、
+`SHELL_PORT` 附近的注释、`App.svelte` 的 `localStorage` key、`web/index.html` 标题，
+并在启动时加一段"旧目录 → 新目录"的搬运逻辑（照 `panelMigration.ts` 的思路做一次性迁移）。
+
+## 11. 许可与贡献
+
+以 **GPL-3.0-or-later** 发布（见 [LICENSE](../LICENSE)）。提交前请跑 `scripts/pre-commit.ps1`；
+提交信息用 `type(scope): 中文描述`（`feat`/`fix`/`docs`/`test`/`chore`），与现有历史保持一致。

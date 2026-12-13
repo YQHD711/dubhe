@@ -1,9 +1,10 @@
 [package]
 name = "rgcs-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "rgcs 原生外壳（Tauri 2）：复用同一份 Rust 后端与 Svelte 前端"
 publish = false
+license = "GPL-3.0-or-later"
 
 # 刻意**不加入**主 workspace：
 #   1. Tauri 的依赖树很大，混进来会让 cargo test --workspace 变慢

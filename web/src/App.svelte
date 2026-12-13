@@ -951,7 +951,8 @@ import { setPrecisePos } from './state/precisePos';
 
 <main class="app">
   <header class="bar" class:collapsed={barHidden}>
-    <span class="brand">rgcs</span>
+    <!-- 中文界面显示中文名，切到英文原文时显示 RGCS（品牌英文名） -->
+    <span class="brand" title="RGCS（RGCS）">{currentLang() === 'zh' ? 'RGCS' : 'RGCS'}</span>
     <!-- 中文 / 英文原文切换：英文是"对照官方文档"用的，不是给外国人用的界面翻译 -->
     <button
       class="mini lang"
