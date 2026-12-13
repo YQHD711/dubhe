@@ -37,6 +37,15 @@ jobs:
         run: cargo test --workspace
       - name: build
         run: cargo build --workspace --release
+      # 发版要三端产物，而 Windows 上**交叉编译不出 Linux 二进制**：
+      # serialport → libudev-sys 的 build.rs 要目标平台的 sysroot（PKG_CONFIG_SYSROOT_DIR），
+      # 本地 zigbuild/cargo 都会在这里失败。所以 Linux x64 由 CI 原生出。
+      - name: 上传 Linux x64 后端（发版用）
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gcsd-x86_64-unknown-linux-gnu
+          path: target/release/gcsd
       # 契约检查：文档/前端/后端三方一致性。以前只在 pre-commit 里跑，
       # 所以「本地门禁与 CI 完全对齐」这句话本身不成立（CI 少这三项）。
       - name: contract checks
