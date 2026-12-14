@@ -9,6 +9,8 @@
    * 所以"我的 HUD 布局"是可以导出/分享的。
    */
   import { FIELDS } from '../../lib/fields';
+  import { fieldLabel } from '../../lib/i18n/fieldLabels';
+  import { currentLang } from '../../lib/i18n/lang.svelte';
   import { HUD_CONFIG_DEFAULT, type HudConfig } from '../../render/hud';
   import { OP_NAMES, fieldUnit, newAlarm, readAlarms, type Alarm } from '../alarms';
 
@@ -121,7 +123,7 @@
         onclick={() => toggleField(f.id)}
       >
         {f.id}
-        {f.name}
+        {fieldLabel(f.name, currentLang())}
       </button>
     {/each}
   </div>
@@ -147,7 +149,7 @@
             onchange={(e) => patchAlarm(a.id, { fieldId: Number(e.currentTarget.value) })}
           >
             {#each FIELDS as f (f.id)}
-              <option value={String(f.id)}>{f.id} {f.name}</option>
+              <option value={String(f.id)}>{f.id} {fieldLabel(f.name, currentLang())}</option>
             {/each}
           </select>
           <select

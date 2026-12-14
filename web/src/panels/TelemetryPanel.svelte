@@ -9,11 +9,15 @@
    */
   import { onMount } from 'svelte';
   import { FIELDS, UNKNOWN_SPEC_IDS } from '../lib/fields';
+  import { fieldLabel } from '../lib/i18n/fieldLabels';
+  import { currentLang } from '../lib/i18n/lang.svelte';
   import { commit, get, hasSeen } from '../state/telemetry';
 
   interface Row {
     id: number;
     name: string;
+    /** 英文原名，作 tooltip */
+    raw: string;
     unit: string;
     text: string;
     unknownSpec: boolean;
@@ -50,7 +54,9 @@
       commit();
       rows = FIELDS.map((f) => ({
         id: f.id,
-        name: f.name,
+        // 显示名跟着顶栏语言走；英文原名留在 title 里（拿去搜文档要用）
+        name: fieldLabel(f.name, currentLang()),
+        raw: f.name,
         unit: f.unit,
         // hasSeen 区分「值就是 0」和「还没收到过」——不加这个判断，
         // 断线时整张表会显示一片 0，看起来像遥测正常
@@ -71,7 +77,7 @@
     {#each rows as r (r.id)}
       <div class="row">
         <span class="id">{r.id}</span>
-        <span class="name" title={r.unknownSpec ? 'TODO(unknown-spec)：语义未定，恒为 0 属正常' : r.name}>
+        <span class="name" title={r.unknownSpec ? 'TODO(unknown-spec)：语义未定，恒为 0 属正常' : r.raw}>
           {r.name}{#if r.unknownSpec}<em>*</em>{/if}
         </span>
         <span class="val">{r.text}</span>

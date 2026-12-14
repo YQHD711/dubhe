@@ -9,6 +9,8 @@
   import { onMount } from 'svelte';
   import { createHud, HUD_CONFIG_DEFAULT, type HudConfig } from '../../render/hud';
   import { evalAlarms, fieldName, readAlarms } from '../alarms';
+  import { fieldLabel } from '../../lib/i18n/fieldLabels';
+  import { currentLang } from '../../lib/i18n/lang.svelte';
   import { get, hasSeen } from '../../state/telemetry';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
@@ -56,7 +58,10 @@
         hits
           .filter((h) => h.fired)
           .map((h) => ({
-            text: h.alarm.text.trim() !== '' ? h.alarm.text : fieldName(h.alarm.fieldId) + ' ' + (h.current ?? '?'),
+            text:
+              h.alarm.text.trim() !== ''
+                ? h.alarm.text
+                : fieldLabel(fieldName(h.alarm.fieldId), currentLang()) + ' ' + (h.current ?? '?'),
             level: h.alarm.level
           }))
       );
