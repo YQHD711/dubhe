@@ -14,15 +14,15 @@
    */
   import { onMount } from 'svelte';
   import {
-    acquireRaw,
     clearRaw,
-    getSubscription,
+    dropWant,
+    getWant,
     rawAt,
     msgStats,
     rawStats,
     relativeSeconds,
+    setWant,
     type MsgStat,
-    requestSubscription,
     type RawEntry
   } from '../rawFeed';
   import { seenNames } from '../rawFeed';
@@ -39,8 +39,10 @@
   let listEl: HTMLDivElement | undefined = $state();
 
   // ---- 筛选条件（低频，用户操作才变）----
-  let names = $state<string[]>(getSubscription().names);
-  let maxHz = $state(getSubscription().maxHz);
+  const WANT_ID = 'raw-panel';
+  const saved = getWant(WANT_ID);
+  let names = $state<string[]>(saved?.names ?? ['ATTITUDE']);
+  let maxHz = $state(saved?.maxHz ?? -1);
   /** 'stream' = 原始帧流；'stats' = 按消息名的频率表（MP 的 MAVLink 检查器） */
   let view = $state<'stream' | 'stats'>('stream');
   let stats = $state<MsgStat[]>([]);
@@ -55,10 +57,10 @@
   function switchView(next: 'stream' | 'stats'): void {
     view = next;
     if (next === 'stats') {
-      requestSubscription([], -1);
+      setWant(WANT_ID, [], -1);
       stats = msgStats(performance.now());
     } else {
-      requestSubscription(names, maxHz);
+      setWant(WANT_ID, names, maxHz);
     }
   }
   let filterText = $state('');
@@ -125,8 +127,7 @@
   });
 
   onMount(() => {
-    const release = acquireRaw();
-    requestSubscription(names, maxHz);
+    setWant(WANT_ID, names, maxHz);
 
     const timer = window.setInterval(refresh, 100);
     refresh();
@@ -143,12 +144,12 @@
     return () => {
       window.clearInterval(timer);
       ro?.disconnect();
-      release();
+      dropWant(WANT_ID);
     };
   });
 
   function applySubscription(): void {
-    requestSubscription(names, maxHz);
+    setWant(WANT_ID, names, maxHz);
     rows = snapshot();
   }
 

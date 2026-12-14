@@ -8,7 +8,7 @@
    * 而且 raw 的限流（≤50 Hz）对看摇杆绰绰有余。
    */
   import { onMount } from 'svelte';
-  import { acquireRaw, rawAt, requestSubscription, rawStats, type RawEntry } from '../rawFeed';
+  import { dropWant, rawAt, rawStats, setWant, type RawEntry } from '../rawFeed';
   import { acquireParams, getParamValue } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import Note from '../Note.svelte';
@@ -103,12 +103,15 @@
     axes = axisMap();
   }
 
+  const WANT_ID = 'rc-panel';
+
   onMount(() => {
-    const release = acquireRaw();
     // 参数也要拉：PWM 范围与轴映射都在参数里（RC1_* / RCMAP_* / RC_MAP_*）
     const releaseParams = acquireParams();
-    // 只要这一种消息：订阅列表越窄，同样的带宽下刷新越快
-    requestSubscription(['RC_CHANNELS'], 20);
+    // 只要这一种消息：订阅列表越窄，同样的带宽下刷新越快。
+    // 注意这是**并集**订阅（rawFeed.setWant）——别的面板要更多消息时我们一起收，
+    // 面板自己只挑 RC_CHANNELS 用。
+    setWant(WANT_ID, ['RC_CHANNELS'], 20);
     const timer = window.setInterval(() => {
       now = performance.now();
       const e = findLatest();
@@ -116,7 +119,7 @@
     }, REFRESH_MS);
     return () => {
       window.clearInterval(timer);
-      release();
+      dropWant(WANT_ID);
       releaseParams();
     };
   });

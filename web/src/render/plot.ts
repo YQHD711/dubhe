@@ -11,11 +11,18 @@
  */
 
 import { getSeries, indexAt, latestTime, type SeriesBuffer } from '../studio/plotBuffer';
-import { fieldUnit } from '../lib/fields';
 
 export interface PlotSeriesConfig {
-  /** frames.md §3 的 field_id */
-  id: number;
+  /** 序列键：`s:<field_id>` 或 `r:<MSG>:<field>`，见 studio/series.ts */
+  key: string;
+  /** 显示名（已按当前语言解析好）。渲染器只管画，不做翻译 */
+  label: string;
+  /**
+   * 单位，仅用于判断**角度回绕要不要断线**。
+   * raw 字段一律空串：raw 通道是原始单位（同一个 `alt` 在毫米/厘米/米之间），
+   * 猜一个单位会导致"该断线的地方不断线"，画出贯穿全屏的锯齿。
+   */
+  unit: string;
   /** 左轴还是右轴 */
   axis: 'left' | 'right';
   color: string;
@@ -177,7 +184,7 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
   }
 
   function computeRange(cfg: PlotSeriesConfig, t0: number, t1: number, out: [number, number]): boolean {
-    const s: SeriesBuffer | undefined = getSeries(cfg.id);
+    const s: SeriesBuffer | undefined = getSeries(cfg.key);
     if (s === undefined || s.count === 0) return false;
     let lo = Infinity;
     let hi = -Infinity;
@@ -215,7 +222,7 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
    * 折线走"每列最后一个点"，另加每列的 min/max 竖线段——两者叠加既不丢尖峰也不锯齿。
    */
   function drawSeries(cfg: PlotSeriesConfig, t0: number, t1: number, lo: number, hi: number): number {
-    const s = getSeries(cfg.id);
+    const s = getSeries(cfg.key);
     if (s === undefined || s.count < 2) return 0;
     const plotW = cssW - PAD_L - PAD_R;
     const plotH = cssH - PAD_T - PAD_B;
@@ -228,7 +235,7 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
     // 为什么不 unwrap：unwrap 会把轴范围拉大到"累积转角"（yaw 能到 12 rad），
     // 同轴的 roll/pitch（±0.3）会被压成一条直线。断线的代价只是缺口，
     // 但轴标签、光标读数全部保持原始物理量，不骗人。
-    const unit = fieldUnit(cfg.id);
+    const unit = cfg.unit;
     const wrap = isAngle(unit) ? (unit === 'deg' ? 180 : Math.PI) : 0;
     let prevRaw = Number.NaN;
     let breakBefore = false;
@@ -480,13 +487,13 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
       let ty = PAD_T + 10;
       for (const cfg of series) {
         if (!cfg.visible) continue;
-        const s = getSeries(cfg.id);
+        const s = getSeries(cfg.key);
         if (s === undefined || s.count === 0) continue;
         const idx = indexAt(s, s.count - 1);
         ctx.fillStyle = cfg.color;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        const txt = 'f' + cfg.id + ' ' + fmtTick(s.v[idx]!, Math.abs(s.v[idx]!) + 1);
+        const txt = cfg.label + ' ' + fmtTick(s.v[idx]!, Math.abs(s.v[idx]!) + 1);
         ctx.fillText(txt, PAD_L + plotW + 4, ty);
         ty += 11;
         if (ty > PAD_T + plotH - 6) break;
@@ -506,7 +513,7 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
       let ty = PAD_T + 10;
       for (const cfg of series) {
         if (!cfg.visible) continue;
-        const s = getSeries(cfg.id);
+        const s = getSeries(cfg.key);
         if (s === undefined || s.count === 0) continue;
         // 找最接近 tc 的样点（线性扫描：每帧一次，3000 点上限，够快）
         let bestIdx = -1;
@@ -529,7 +536,7 @@ export function createPlot(canvas: HTMLCanvasElement, initialSeries: PlotSeriesC
         ctx.fill();
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText('f' + cfg.id + ' ' + fmtTick(v, Math.abs(v) + 1), cursorX + 6, ty);
+        ctx.fillText(cfg.label + ' ' + fmtTick(v, Math.abs(v) + 1), cursorX + 6, ty);
         ty += 11;
         if (ty > PAD_T + plotH - 6) break;
       }

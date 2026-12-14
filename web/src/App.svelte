@@ -33,7 +33,7 @@
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
   import { ingestStatustext } from './studio/messagesFeed';
   import { currentLang, toggleLang } from './lib/i18n/lang.svelte';
-  import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
+  import { ingestDropped, ingestRaw, repushRaw, setRawSource, type RawSource } from './studio/rawFeed';
   import {
     ingestParamsFrame,
     setParamsSource,
@@ -716,11 +716,9 @@
       link = createLink({
         onState(state) {
           ui.link = state;
-          // 断线重连后要重新订阅 raw：服务端不保留连接状态（proto/frames.md §4）
-          if (state === 'connected' && rawSource !== null) {
-            const sub = getSubscription();
-            rawSource.configure(sub.names, sub.maxHz);
-          }
+          // 断线重连后要重新订阅 raw：服务端不保留连接状态（proto/frames.md §4）。
+          // 重订的是**当前所有面板意图的并集**，不是某一块面板上次的选择。
+          if (state === 'connected') repushRaw();
           // rate 与 position 是服务端全局状态、跨连接保持（proto/replay.md §3 规则 5），
           // 所以每次连上都要重新问一次真实状态，不能假设从头开始。
           if (state === 'connected') requestInfo();

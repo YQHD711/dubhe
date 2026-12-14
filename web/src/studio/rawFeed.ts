@@ -14,7 +14,8 @@
  *      面板开一整天也不会把内存和 DOM 撑爆；
  *   2. **限流统计要显示出来**：丢帧是服务端的预期行为（§4 规则 2），
  *      不告诉用户"你看到的不全"，调试时会被误导；
- *   3. 订阅状态是全局单例，面板开/关用引用计数，避免两个面板互相把订阅关掉。
+ *   3. 订阅是**多个消费者的并集**（`setWant` / `dropWant`），不是"最后写的那份说了算"：
+ *      曲线要 ATTITUDE、频谱要 RAW_IMU、rc 面板要 RC_CHANNELS，三块面板同时开都必须有数据。
  */
 
 import type { RawFrame } from '../lib/decode';
@@ -67,8 +68,7 @@ export const rawStats = {
 /**
  * 按消息名的累计统计。**基于全部收到的帧**，不是缓冲里的——
  * 否则环形缓冲一滚动，老消息的频率就会掉下来，看起来像飞控少发了。
- */
-export interface MsgStat {
+ */ export interface MsgStat {
   msg: string;
   /** 累计条数 */
   count: number;
@@ -87,6 +87,11 @@ interface MsgStatRaw {
   firstT: number;
   lastT: number;
   /**
+   * 最近一条该消息的 fields。曲线面板的「这条消息有哪些字段可画」直接用它：
+   * 从环形缓冲里扫一遍是 O(20000)，而这里是一步。
+   */
+  lastFields: Record<string, unknown> | null;
+  /**
    * 最近窗口内的时间戳环形缓冲。
    *
    * 512 而不是 64：不限流后 ATTITUDE 是 50 Hz，5 秒窗口里有 250 条，
@@ -97,14 +102,15 @@ interface MsgStatRaw {
 
 const perMsg = new Map<string, MsgStatRaw>();
 
-function bumpStat(msg: string, tMs: number): void {
+function bumpStat(msg: string, tMs: number, fields: Record<string, unknown>): void {
   let s = perMsg.get(msg);
   if (s === undefined) {
-    s = { count: 0, firstT: tMs, lastT: tMs, recent: [] };
+    s = { count: 0, firstT: tMs, lastT: tMs, recent: [], lastFields: null };
     perMsg.set(msg, s);
   }
   s.count++;
   s.lastT = tMs;
+  s.lastFields = fields;
   s.recent.push(tMs);
   if (s.recent.length > 512) s.recent.shift();
 }
@@ -151,6 +157,17 @@ export function seenNames(): string[] {
   return [...perMsg.keys()].sort();
 }
 
+/**
+ * 某条消息**最近一帧**的字段表（曲线面板据此列出可画字段）。
+ *
+ * 返回的是收到过的真实字段，不是方言定义里的全集：不同固件版本的同一条消息
+ * 字段可以不一样（PX4 与 ArduPilot 的 BATTERY_STATUS 就差着几个），
+ * 按真实数据列出来的才不会出现"选了却永远没值"的选项。
+ */
+export function lastFieldsOf(msg: string): Record<string, unknown> | null {
+  return perMsg.get(msg)?.lastFields ?? null;
+}
+
 /** 喂一条 raw 帧（WebSocket 唯一入口） */
 export function ingestRaw(frame: RawFrame): void {
   const entry: RawEntry = {
@@ -165,13 +182,15 @@ export function ingestRaw(frame: RawFrame): void {
   };
   if (Number.isNaN(firstT)) firstT = frame.t;
   // 统计用本地时钟：服务器时间戳在回放时会跳，用它会算出负频率
-  bumpStat(frame.msg, performance.now());
+  bumpStat(frame.msg, performance.now(), frame.fields);
   ring[head] = entry;
   head = (head + 1) % RAW_CAPACITY;
   if (count < RAW_CAPACITY) count++;
   rawStats.received++;
   rawStats.buffered = count;
   rawStats.lastT = frame.t;
+  // 观察者放在最后：曲线采样器读的是 entry，必须等缓冲与统计都更新完
+  if (observers.size > 0) for (const fn of observers) fn(entry, frame);
 }
 
 /** 服务端限流统计（proto/raw.md §3 raw.dropped） */
@@ -203,59 +222,111 @@ export function clearRaw(): void {
 }
 
 // ---------------------------------------------------------------------------
-// 订阅：面板只表达"我要看什么"，怎么送出去由 source 决定
+// 订阅：多块面板共用一条 raw 通道，取**并集**
 // ---------------------------------------------------------------------------
 
 export interface RawSource {
-  /** 订阅变化时调用。names 为空 = 全部消息（§2） */
+  /** 订阅变化时调用。names 为空 = 全部消息（§2）；maxHz 见 RawWant */
   configure(names: string[], maxHz: number): void;
   stop(): void;
 }
 
-let source: RawSource | null = null;
 /**
- * 默认只订阅 ATTITUDE：raw 通道是调试用，默认"全部消息"会把带宽和列表都灌满。
- * 用户点"全部"才切到空数组语义（proto/raw.md §2：names 空 = 全部）。
- */
-let names: string[] = ['ATTITUDE'];
-/**
- * 限流偏好：**-1 = 不限流**（映射到服务端的 max_hz: 0），0 = 退订。
+ * 一个消费者的订阅意图。
  *
- * 这三个值的分工必须记牢，0 不能既当「不限」又当「退订」——
- * acquireRaw 的释放路径就是靠 0 退订的（见文件末尾）。
+ * `maxHz`：**-1 = 不限流**（映射到协议里的 `max_hz: 0`），`0` = 退订，
+ * `>0` = 每秒条数上限。这三个值的分工见 proto/raw.md §2 的表格。
  */
-let maxHz = -1;
-let acquireCount = 0;
+export interface RawWant {
+  /** 消息名清单；**空数组 = 全部消息**（协议里 names 空即全部） */
+  names: string[];
+  maxHz: number;
+}
+
+const wants = new Map<string, RawWant>();
+let source: RawSource | null = null;
+
+/**
+ * 所有消费者意图的**并集**。
+ *
+ * 以前这里是三个全局变量（names/maxHz/source），后写的覆盖先写的，
+ * 于是「曲线想看 ATTITUDE、频谱想看 RAW_IMU、raw 面板想看 SERVO_OUTPUT_RAW」时
+ * 只有最后挂载的那个能收到数据——另外两块面板一片空白，还查不出原因。
+ *
+ * 并集规则：
+ *   * 只要有**一个人**要「全部」，结果就是全部（不能把它裁成别人要的那几条）；
+ *   * 否则取名字的并集，排序保证同一组意图永远算出同一个结果（便于比对与去重）；
+ *   * 频率取**最大**：要 200 Hz 的消费者决定了服务端推送速率，要 20 Hz 的那位
+ *     自己会在面板里降采样显示。取最小值会让高采样率的那块面板永远拿不到数据。
+ *   * 有任何一个人要「不限流」（-1），结果就是不限流。
+ */
+export function effectiveWant(): RawWant {
+  if (wants.size === 0) return { names: [], maxHz: 0 };
+  let all = false;
+  let unlimited = false;
+  let hz = 0;
+  const set = new Set<string>();
+  for (const w of wants.values()) {
+    if (w.names.length === 0) all = true;
+    else for (const n of w.names) set.add(n);
+    if (w.maxHz < 0) unlimited = true;
+    else if (w.maxHz > hz) hz = w.maxHz;
+  }
+  return { names: all ? [] : [...set].sort(), maxHz: unlimited ? -1 : hz };
+}
+
+function push(): void {
+  if (source === null) return;
+  const e = effectiveWant();
+  // 没有人要 = 退订。不能发一个空 names 的订阅，那在协议里意味着「全部消息」
+  if (wants.size === 0) source.configure([], 0);
+  else source.configure(e.names, e.maxHz);
+}
 
 export function setRawSource(src: RawSource | null): void {
   source = src;
-  if (src !== null && acquireCount > 0) src.configure(names, maxHz);
+  push();
 }
 
-/** 当前订阅（面板挂载时用来恢复 UI） */
-export function getSubscription(): { names: string[]; maxHz: number } {
-  return { names: names.slice(), maxHz };
+/** 断线重连后要重新订阅：服务端不保留连接状态（proto/frames.md §4） */
+export function repushRaw(): void {
+  push();
 }
 
-/** 面板改订阅 */
-export function requestSubscription(nextNames: string[], nextMaxHz: number): void {
-  names = nextNames.slice();
-  maxHz = nextMaxHz;
-  source?.configure(names, maxHz);
+/** 声明/更新一个消费者的订阅意图。id 取固定的面板族名，不要用随机值 */
+export function setWant(id: string, names: string[], maxHz: number): void {
+  wants.set(id, { names: names.slice(), maxHz });
+  push();
 }
+
+export function dropWant(id: string): void {
+  if (wants.delete(id)) push();
+}
+
+/** 读某个消费者当前的意图（面板挂载时恢复 UI 用） */
+export function getWant(id: string): RawWant | null {
+  const w = wants.get(id);
+  return w === undefined ? null : { names: w.names.slice(), maxHz: w.maxHz };
+}
+
+// ---------------------------------------------------------------------------
+// 帧观察者：曲线缓冲要用"每条消息的每个字段"，但不想自己再开一条通道
+// ---------------------------------------------------------------------------
+
+type RawObserver = (entry: RawEntry, frame: RawFrame) => void;
+
+const observers = new Set<RawObserver>();
 
 /**
- * 引用计数：第一块 raw 面板挂载时按当前配置订阅，最后一块卸载时退订。
- * 两块面板同时开着不会互相把对方的数据掐掉。
+ * 挂一个逐帧回调（曲线采样器用）。
+ *
+ * 为什么观察者挂在**入口**而不是让曲线自己轮询环形缓冲：
+ * 轮询会按 rAF 频率重复扫同一批帧（10 Hz 面板扫 68 msg/s 的缓冲），
+ * 而且会把"两条消息之间"的时间关系压平 —— 时间戳必须来自收到的那一刻。
  */
-export function acquireRaw(): () => void {
-  acquireCount++;
-  if (acquireCount === 1) source?.configure(names, maxHz);
-  let released = false;
+export function addRawObserver(fn: RawObserver): () => void {
+  observers.add(fn);
   return () => {
-    if (released) return;
-    released = true;
-    acquireCount--;
-    if (acquireCount === 0) source?.configure([], 0);
+    observers.delete(fn);
   };
 }

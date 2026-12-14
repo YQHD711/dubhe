@@ -21,7 +21,7 @@
    * 1024 点 FFT 实测 0.056 ms，比一帧的渲染开销还小。
    */
   import { onMount } from 'svelte';
-  import { acquireRaw, rawAt, rawStats, requestSubscription } from '../rawFeed';
+  import { dropWant, rawAt, rawStats, setWant } from '../rawFeed';
   import { sendCommand } from '../commandFeed';
   import { hann, magnitudeSpectrum } from '../../render/fft';
 
@@ -136,11 +136,13 @@
     else note = hz > 0 ? '已请求 RAW_IMU @ ' + hz + ' Hz' : '已把 RAW_IMU 恢复到 1 Hz';
   }
 
-  let releaseRaw: (() => void) | null = null;
+  const WANT_ID = 'spectrum';
 
   function start(): void {
-    releaseRaw = acquireRaw();
-    requestSubscription(['RAW_IMU'], 0); // 0 = 不额外限流
+    // -1 = 不限流。**这里以前写的是 0，而 0 在订阅层的含义是「退订」**——
+    // 表现是频谱面板一条数据都收不到（面板上只有空坐标轴），
+    // 因为 acquireRaw 建立的那次订阅紧接着就被这次调用关掉了。
+    setWant(WANT_ID, ['RAW_IMU'], -1);
     setImuRate(FS);
     running = true;
     note = '';
@@ -148,8 +150,7 @@
 
   function stop(): void {
     setImuRate(1); // 恢复，别让高频流一直占带宽
-    releaseRaw?.();
-    releaseRaw = null;
+    dropWant(WANT_ID);
     running = false;
   }
 

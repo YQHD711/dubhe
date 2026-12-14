@@ -1,40 +1,51 @@
 /**
  * 曲线环形缓冲（S2）。
  *
- * 三条设计约束：
+ * 四条设计约束：
  *
- * 1) **按字段打点**。数据帧是脏字段增量（proto/frames.md §1 规则 1），
- *    同一帧里只有变了的字段才有值。所以每个字段一条独立缓冲，
- *    记录时刻 = 该字段**被观察到变化**的那一帧的服务器时间戳 t。
- *    不能用一个统一采样定时器把所有字段同时记一遍——那样 app 画出来的全是平台段。
+ * 1) **按序列打点**。数据帧是脏字段增量（proto/frames.md §1 规则 1），
+ *    同一帧里只有变了的字段才有值。所以每条曲线一条独立缓冲，
+ *    记录时刻 = 该序列**被观察到变化**的那一帧。
+ *    不能用一个统一采样定时器把所有字段同时记一遍——那样画出来的全是平台段。
  *
  * 2) **容量按时间而不是按点数**。目标是"至少 60 秒"：
- *    CAP 取 3000 点，50 Hz 字段正好 60 秒，10 Hz 字段能存 5 分钟。
- *    每个字段 3000×4×2 = 24 KB，10 条曲线 240 KB，可控。
- *    读取时再按时间窗裁，所以"存得比需要多"不会影响显示。
+ *    CAP 取 6000 点，50 Hz 正好 120 秒，10 Hz 能存 10 分钟。
+ *    每个序列 6000×4×2 = 48 KB，10 条曲线 480 KB，可控。
  *
  * 3) **零配合**。缓冲区不进 Svelte 响应式，面板在 rAF 里直接读 Float32Array。
  *
- * 值是 f32（与 telemetry 一致），时间是 f32（服务器单调时钟，60 秒窗口内精度足够：
- * 1000 s 处 f32 的 ulp 约 6e-5 s）。
+ * 4) **两种数据源共用一个时钟**。序列键有两类（见 studio/series.ts）：
+ *    `s:<field_id>` 走二进制遥测帧，`r:<MSG>:<field>` 走 raw JSON 通道。
+ *
+ *    raw 帧的 `t` 是**服务器 Unix 秒**（proto/raw.md §3），遥测帧的 `t` 是
+ *    **服务器单调时钟秒**（proto/frames.md §1）——两者差约 1.8×10⁹ 秒。
+ *    直接混在一张图上，raw 曲线会被画到 20 亿秒以外，看上去像"没有数据"。
+ *    所以这里统一改用**本地到达时钟**（performance.now）：
+ *    两条通道的时间戳都取自"浏览器收到的那一刻"，天然同基准；
+ *    代价是服务器到本地的那几十毫秒延迟进了时间轴(串口 115200 下约 20–60 ms)。
+ *    在 10–120 秒的窗口上这看不出来，而"两条曲线整体错位 57 年"是没法用的。
+ *    如果哪天要严格对齐，正确做法是协议里同时下发两种时基（见 proto/raw.md §3 的 todo）。
+ *
+ * 值是 f32（与 telemetry 一致），时间也是 f32：本地时钟从页面加载起算，
+ * 跑一天是 86400 s，f32 在 1e5 处的 ulp 约 0.008 s —— 对 30 秒窗口仍然足够。
  */
 
 import { addFrameObserver } from '../state/telemetry';
+import { addRawObserver, dropWant, setWant, type RawEntry } from './rawFeed';
+import { parseKey, rawFieldValue, type SeriesKey } from './series';
 
-/**
- * 每字段容量（点数）。
+/** 每序列容量（点数）。
  *
  * 为什么是 6000 而不是 3000：3000 @ 50 Hz 正好 60 秒 —— 与默认窗口一样长，
  * 意味着**一点余量都没有**：暂停 4 秒，环形缓冲就会覆盖掉窗口左端 4 秒的数据，
  * 用户会看到"暂停后曲线慢慢消失"。6000 点 = 120 秒 @ 50 Hz，
  * 给 60 秒窗口留了 60 秒余量（暂停/往回拖都不会立刻丢数据）。
- * 内存 6000×4×2 = 48 KB/字段，10 条曲线 480 KB，仍然可控。
  */
 export const PLOT_CAPACITY = 6000;
 
 export interface SeriesBuffer {
-  readonly id: number;
-  /** 时间戳（服务器单调时钟秒），环形 */
+  readonly key: SeriesKey;
+  /** 时间戳（本地到达时钟秒），环形 */
   readonly t: Float32Array;
   /** 值，环形 */
   readonly v: Float32Array;
@@ -44,24 +55,34 @@ export interface SeriesBuffer {
   lastT: number;
 }
 
-/** 已分配的字段缓冲。只为"被订阅"的字段分配，60 个字段全开也不会爆内存，但没必要 */
-const buffers = new Map<number, SeriesBuffer>();
+/** 已分配的序列缓冲。只为"被订阅"的序列分配 */
+const buffers = new Map<SeriesKey, SeriesBuffer>();
 /**
- * 当前订阅的字段集合（面板一帧读它，别用 Map.keys() 每次都建迭代器）。
+ * 当前订阅的序列集合（面板一帧读它，别用 Map.keys() 每次都建迭代器）。
  *
  * 这里刻意用原生 Set 而不是 SvelteSet：这是**纯数据层**，
  * 订阅变化只需要让渲染循环看到（它每帧轮询），完全不需要触发 Svelte 重渲染。
  * 换成 SvelteSet 反而会给 20–50 Hz 的路径引入响应式通知成本。
  */
-const subscribed = new Set<number>();
+const subscribed = new Set<SeriesKey>();
+
+/** 快照字段 id 集合：帧回调的快路径，不必每帧解析字符串键 */
+const snapSubs = new Set<number>();
+/** raw：消息名 → 要采的字段规格（`name` 或 `name[i]`） */
+const rawSubs = new Map<string, Set<string>>();
 
 let unsubscribeFrame: (() => void) | null = null;
 
-function ensureBuffer(id: number): SeriesBuffer {
-  let s = buffers.get(id);
+/** 本地到达时钟（秒）。两种数据源共用，见文件头第 4 条 */
+function nowS(): number {
+  return performance.now() / 1000;
+}
+
+function ensureBuffer(key: SeriesKey): SeriesBuffer {
+  let s = buffers.get(key);
   if (s === undefined) {
     s = {
-      id,
+      key,
       t: new Float32Array(PLOT_CAPACITY),
       v: new Float32Array(PLOT_CAPACITY),
       head: 0,
@@ -69,35 +90,57 @@ function ensureBuffer(id: number): SeriesBuffer {
       lastVal: Number.NaN,
       lastT: Number.NaN
     };
-    buffers.set(id, s);
+    buffers.set(key, s);
   }
   return s;
 }
 
+/** 记一个点。值没变就不记（保持"只记变化"的语义，长平台段不会把缓冲吃光） */
+function record(key: SeriesKey, val: number, t: number): void {
+  if (!Number.isFinite(val)) return;
+  const s = buffers.get(key);
+  if (s === undefined) return;
+  if (s.count > 0 && val === s.lastVal) return;
+  s.t[s.head] = t;
+  s.v[s.head] = val;
+  s.head = (s.head + 1) % PLOT_CAPACITY;
+  if (s.count < PLOT_CAPACITY) s.count++;
+  s.lastVal = val;
+  s.lastT = t;
+}
+
 /**
- * 帧回调：只处理订阅字段，只读 values/dirty。
+ * 遥测帧回调：只处理订阅的快照字段。
  * 这里**不用 dirty 判断**而是比较数值：dirty 会在 rAF 里被 markClean 清掉，
  * 若某个 rAF 没跑（标签页隐藏）dirty 会跨帧累积，用它会记错时刻；
  * 比较数值则永远只看"这一帧的值和上一帧不同"，语义与"只推脏字段"一致。
  */
 function onFrame(values: Float32Array, dirty: Uint8Array, t: number, seq: number): void {
-  // 只用 values 与 t。dirty/seq 保留在签名里是为了和 FrameObserver 对齐；
-  // 引用一下，免得 lint 把参数报成未使用（关掉规则反而会漏掉真问题）。
+  // 时间戳不用帧里的 t（服务器单调时钟），用本地到达时钟 —— 见文件头第 4 条。
+  // dirty/seq 保留在签名里是为了和 FrameObserver 对齐。
   void dirty;
   void seq;
-  if (subscribed.size === 0) return;
-  for (const id of subscribed) {
-    const s = buffers.get(id);
-    if (s === undefined) continue;
-    const val = values[id];
-    if (!Number.isFinite(val)) continue;
-    if (s.count > 0 && val === s.lastVal) continue;
-    s.t[s.head] = t;
-    s.v[s.head] = val;
-    s.head = (s.head + 1) % PLOT_CAPACITY;
-    if (s.count < PLOT_CAPACITY) s.count++;
-    s.lastVal = val;
-    s.lastT = t;
+  void t;
+  if (snapSubs.size === 0) return;
+  const now = nowS();
+  for (const id of snapSubs) {
+    record('s:' + id, values[id]!, now);
+  }
+}
+
+/**
+ * raw 帧回调：只采订阅到的（消息, 字段）。
+ *
+ * 一条 raw 帧里可能有十几个字段，只有用户真选中的那几个会被写进缓冲 ——
+ * 这是"字段多到可以画任意消息"之后唯一的性能护栏：
+ * 订阅 5 个字段就只做 5 次取值，不随消息字段数增长。
+ */
+function onRaw(entry: RawEntry): void {
+  const fields = rawSubs.get(entry.msg);
+  if (fields === undefined || fields.size === 0) return;
+  const now = nowS();
+  for (const spec of fields) {
+    record('r:' + entry.msg + ':' + spec, rawFieldValue(entry.fields, spec), now);
   }
 }
 
@@ -105,35 +148,71 @@ function onFrame(values: Float32Array, dirty: Uint8Array, t: number, seq: number
 export function installPlotSampler(): void {
   if (unsubscribeFrame !== null) return;
   unsubscribeFrame = addFrameObserver(onFrame);
+  addRawObserver(onRaw);
 }
 
-export function subscribeField(id: number): void {
-  if (subscribed.has(id)) return;
-  subscribed.add(id);
-  ensureBuffer(id);
-}
-
-export function unsubscribeField(id: number): void {
-  subscribed.delete(id);
-}
-
-export function isSubscribed(id: number): boolean {
-  return subscribed.has(id);
-}
-
-export function getSeries(id: number): SeriesBuffer | undefined {
-  return buffers.get(id);
-}
-
-/** 环形缓冲第 i 个元素（0 = 最旧）在数组里的下标 */
 /**
- * 把一个字段的环形缓冲导成 CSV。
+ * 把「要哪些 raw 消息」推给 raw 通道（并集订阅，别的面板要的不会被挤掉）。
+ *
+ * 不限流（-1）：曲线要的是"每一条" —— 限流丢掉的恰好是高频消息的中间点，
+ * 而那正是曲线要画的东西。raw 通道全量约 40 KB/s，本机回环完全吃得下。
+ */
+function syncRawWant(): void {
+  if (rawSubs.size === 0) dropWant('plot');
+  else setWant('plot', [...rawSubs.keys()], -1);
+}
+
+export function subscribeSeries(key: SeriesKey): void {
+  if (subscribed.has(key)) return;
+  const src = parseKey(key);
+  if (src === null) return;
+  subscribed.add(key);
+  ensureBuffer(key);
+  if (src.kind === 'snap') {
+    snapSubs.add(src.id);
+  } else {
+    let set = rawSubs.get(src.msg);
+    if (set === undefined) {
+      set = new Set<string>();
+      rawSubs.set(src.msg, set);
+    }
+    set.add(src.field);
+    syncRawWant();
+  }
+}
+
+export function unsubscribeSeries(key: SeriesKey): void {
+  if (!subscribed.delete(key)) return;
+  const src = parseKey(key);
+  if (src === null) return;
+  if (src.kind === 'snap') {
+    snapSubs.delete(src.id);
+  } else {
+    const set = rawSubs.get(src.msg);
+    if (set !== undefined) {
+      set.delete(src.field);
+      if (set.size === 0) rawSubs.delete(src.msg);
+    }
+    syncRawWant();
+  }
+}
+
+export function isSubscribed(key: SeriesKey): boolean {
+  return subscribed.has(key);
+}
+
+export function getSeries(key: SeriesKey): SeriesBuffer | undefined {
+  return buffers.get(key);
+}
+
+/**
+ * 把一个序列的环形缓冲导成 CSV。
  *
  * 环形缓冲的物理顺序不等于时间顺序（头在中间），所以要按 count 从最旧读到最新。
- * 列名用 `t`（相对秒）与字段名，方便直接丢进表格软件画图。
+ * 列名用 `t`（相对秒）与序列名，方便直接丢进表格软件画图。
  */
-export function seriesToCsv(id: number, name: string, t0: number): { t: number[]; v: number[] } | null {
-  const b = buffers.get(id);
+export function seriesToCsv(key: SeriesKey, t0: number): { t: number[]; v: number[] } | null {
+  const b = buffers.get(key);
   if (b === undefined || b.count === 0) return null;
   const ts: number[] = [];
   const vs: number[] = [];
@@ -142,23 +221,23 @@ export function seriesToCsv(id: number, name: string, t0: number): { t: number[]
     ts.push(b.t[k]! - t0);
     vs.push(b.v[k]!);
   }
-  void name;
   return { t: ts, v: vs };
 }
 
 /** 缓冲里最旧一条的时间戳（用来算相对秒）；空缓冲返回 NaN */
-export function oldestTime(id: number): number {
-  const b = buffers.get(id);
+export function oldestTime(key: SeriesKey): number {
+  const b = buffers.get(key);
   if (b === undefined || b.count === 0) return Number.NaN;
   const k = (b.head - b.count + PLOT_CAPACITY) % PLOT_CAPACITY;
   return b.t[k]!;
 }
 
+/** 环形缓冲第 i 个元素（0 = 最旧）在数组里的下标 */
 export function indexAt(s: SeriesBuffer, i: number): number {
   return (s.head - s.count + i + PLOT_CAPACITY) % PLOT_CAPACITY;
 }
 
-/** 全局最新时间戳（所有字段里最大的 lastT）。没有数据时返回 NaN */
+/** 全局最新时间戳（所有序列里最大的 lastT）。没有数据时返回 NaN */
 export function latestTime(): number {
   let best = Number.NaN;
   for (const s of buffers.values()) {
