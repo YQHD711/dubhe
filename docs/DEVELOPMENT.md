@@ -161,10 +161,28 @@ powershell -File scripts/build-desktop.ps1 -Targets nsis,msi   # 连 MSI 一起
 ### 发版
 
 ```powershell
-git add -A; git commit -m 'chore(release): vX.Y.Z'; git push origin main
+git add -A; git commit -s -m 'chore(release): vX.Y.Z'; git push origin main
 gh release create vX.Y.Z --title '...' --notes-file notes.md `
   desktop/target/release/bundle/nsis/RGCS_X.Y.Z_x64-setup.exe `
-  desktop/target/release/bundle/msi/RGCS_X.Y.Z_x64_en-US.msi
+  dist/RGCS_X.Y.Z_arm64-v8a.apk
+```
+
+### 三端产物：各自在哪台机器上编
+
+| 端 | 谁编 | 说明 |
+|---|---|---|
+| Windows | 本机 `scripts/build-desktop.ps1` | NSIS（默认）或加 `-Targets nsis,msi` |
+| Android | 本机 `scripts/build-android.ps1 -Release` | 产物在 `desktop/gen/android/app/build/outputs/apk/universal/release/`，脚本会 zipalign + 签名，复制到 `dist/` 再发 |
+| Linux x64 / arm64 | **CI**（`ci.yml`） | `rust` 矩阵的 ubuntu job 与 `linux arm64` job 各上传一份 gcsd artifact，`gh run download <run-id> -n <name>` 取出来再 `gh release upload` |
+
+**Windows 上交叉编译不出 Linux 二进制**：`serialport → libudev-sys` 的 `build.rs` 要求目标平台 sysroot（`PKG_CONFIG_SYSROOT_DIR`），cargo 与 cargo-zigbuild 都会在这里失败。别在本机折腾，交给 CI。
+
+补传 Linux 产物（artifact 下载在国内可能只有 10 KB/s，留足时间）：
+
+```powershell
+gh run list --limit 1
+gh run download <run-id> -n gcsd-x86_64-unknown-linux-gnu -D dist/ci
+gh release upload vX.Y.Z dist/gcsd-x86_64-unknown-linux-gnu --clobber
 ```
 
 ## 8. 调试手段

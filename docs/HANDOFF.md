@@ -13,7 +13,7 @@
 
 # 1) 一条命令确认验证工具都活着（不需要 SITL，约 90 秒）
 node scripts/probe-check.mjs
-#    期望：5/5 通过
+#    期望：6/6 通过
 
 # 2) 提交前门禁（不需要 SITL，约 60 秒）
 powershell -File scripts/pre-commit.ps1
@@ -137,7 +137,7 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 > **已经做完的**（都有可复现证据，见 ACCEPTANCE）：真实 CPU 14.9%（§15）、
 > PID 写入往返 + eeprom 持久化（§16）、Ctrl+F 高级参数（§17）、按位 requires（§18）、
 > pdef 换源到 4691 个参数（§19）、完整飞行闭环（§14）、装机六项判断（§21）、
-> 600 秒浸泡九次采样恒定（§24）、8 套预设全量走查（§21）、三层验证全绿（§28）。
+> 600 秒浸泡九次采样恒定（§24）、8 套预设全量走查（§21，当时 8 套，现 17 套）、三层验证全绿（§28）。
 
 ---
 
@@ -149,6 +149,7 @@ gcsd --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 ### 7.1 曾经的硬边界「固件刷写」现在做了（D-014）
 
 现场没有第二台电脑时，只能靠这台地面站刷固件。契约见 [proto/firmware.md](../proto/firmware.md)，
+现支持 ArduPilot（官方索引 / URL / 本机文件）与 **PX4（GitHub Releases 的版本列表，按 board_id 自动匹配板型）**，两者可互刷 —— 同一套 bootloader，board_id 也同一套。2026-12 在 ArduCopter 4.7.3 与 PX4 1.18.0 上各真机刷写一次。
 实现在 [crates/firmware](../crates/firmware)（协议 / APJ / 下载器）+ 
 [crates/server/src/firmware_api.rs](../crates/server/src/firmware_api.rs)（REST + 链路编排）。
 

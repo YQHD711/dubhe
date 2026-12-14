@@ -1,6 +1,6 @@
 # RGCS（RGCS）地面站
 
-跨平台、前后端分离的 ArduPilot 地面站。**能力对标 Mission Planner 的日常高频部分**，不追求对标它的全部代码。
+跨平台、前后端分离的 **ArduPilot / PX4** 地面站。**能力对标 Mission Planner 的日常高频部分**，不追求对标它的全部代码。
 
 > 名字：**RGCS** 是北斗七星的第一颗星，中文名"RGCS"——古人靠它找北极星定方向，"枢"即中枢，
 > 正是地面站做的事。英文名用于包名 / 仓库 / 分发文件，**中文界面一律显示"RGCS"**（顶栏、窗口标题）。
@@ -11,16 +11,18 @@
 
 ## 现状
 
+**当前版本 v0.2.0**（[Releases](https://github.com/YQHD711/rgcs/releases/tag/v0.2.0)，四端产物齐全）。
+
 **五个阶段全部实现**，并各有一批实测证据（见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)）：
 
 | 阶段 | 能力 |
 |---|---|
 | 0 | 只读监控器：HUD / 地图（GCJ-02）/ 3D 场景 / 曲线 / 原始消息 / 数值表 |
-| 1 | 参数只读：pdef 索引 5855 条、全量拉取、服务端搜索、虚拟滚动 |
-| 2 | 参数写入 + **10 个声明式面板**（一份 JSON 驱动，7 种字段类型） |
+| 1 | 参数只读：pdef 索引 4691 条（ArduPilot）/ PX4 `parameters.xml` 3092 条（1.18）；参数说明与短名全量中文 |
+| 2 | 参数写入 + **12 个声明式面板**（一份 JSON 驱动，7 种字段类型） |
 | 3 | 任务规划（上下传、地图编辑）+ 控制动作（命令白名单 + ACK） |
 | 4 | 日志分析：DataFlash `.bin` / `.tlog` / MCAP 回放 + 曲线 |
-| 5 | **固件刷写**：官方索引 / URL / 本机文件 → bootloader 擦写 + CRC 校验（见下） |
+| 5 | **固件刷写**：ArduPilot 索引 / **PX4 官方版本（可选 stable/beta）** / URL / 本机文件 → bootloader 擦写 + CRC 校验；AP ↔ PX4 可互刷（见下） |
 
 **40 个面板**（含 12 个声明式项；新增「机架」页；罗盘 / 空速计 / 电池监控已并入「传感器校准」，电机测试已并入「执行器」，通用「可选定义」面板已删除），17 套预设布局：
 飞行 / 调试分析 / 传感器调校 / 规划 / 日志分析 / 参数调校 / 安全设置 / 装机检查。
@@ -32,10 +34,10 @@
 
 | 端 | 产物 / 用法 |
 |---|---|
-| **网页** | `rgcs-web-<版本>.zip`（解压后任意静态服务器托管）；开发用 `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
-| **Windows** | `RGCS_<版本>_x64-setup.exe`（NSIS，8.7 MB，支持 `/S /D=<目录>`）或 `.msi`（12 MB） |
-| **Android** | `rgcs-<版本>-android-universal.apk`（minSdk 24；自带 gcsd，USB-OTG / 网络都能连飞控） |
-| **Linux** | `cargo build -p gcsd --release`（x64 / aarch64，含 Jetson Orin） |
+| **网页** | 由 `gcsd --web web/dist` 直接托管；开发用 `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
+| **Windows** | `RGCS_0.2.0_x64-setup.exe`（NSIS，约 9.5 MB，支持 `/S /D=<目录>` 静默安装） |
+| **Android** | `RGCS_0.2.0_arm64-v8a.apk`（约 48 MB，minSdk 24；内嵌 gcsd，USB-OTG / 网络都能连飞控） |
+| **Linux** | `gcsd-x86_64-unknown-linux-gnu` / `gcsd-aarch64-unknown-linux-gnu`（x64 与 Jetson Orin；由 CI 原生构建 —— Windows 上交叉编译会被 `libudev-sys` 的 sysroot 检查挡住） |
 
 ## 快速开始
 
@@ -72,11 +74,14 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 | `crates/params` | pdef 索引 + 拉取状态机 + 写入队列 |
 | `crates/mission` | 任务模型、diff、上下传状态机 |
 | `crates/logparse` | DataFlash `.bin`（2 份真实日志 93k/119k 记录）与 `.tlog` |
+| `crates/firmware` | 固件容器（`.apj` / `.px4`）、bootloader 协议、ArduPilot 索引 + PX4 版本索引 |
 | `crates/recorder` | MCAP 录制（foxglove SDK）+ Foxglove 实时端点 |
+| `crates/tuning` | PID / 带宽分析（按固件家族读参数） |
+| `crates/agent` | MCP 工具层 + 站内 AI 的数据与策略外壳 |
 | `crates/gcsd` | 主程序。**同时是 lib**（`gcsd::run`），供原生壳内嵌 |
 | `desktop/` | Tauri 2 原生外壳（Win 安装包约 8.7 MB） |
 | `web` | Vite + Svelte 5 + TS 前端，Canvas2D 自绘 |
-| `proto/` | **前后端契约**：frames / params / raw / replay / mission / command / log |
+| `proto/` | **前后端契约**：frames / params / raw / replay / mission / command / log / firmware / rtk / tiles / foxglove |
 
 ## 验证
 
@@ -121,7 +126,7 @@ node scripts/soak.mjs 60 3
 * [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) —— 验收清单：结论 + 数字 + 复现命令
 * [docs/PROGRESS.md](docs/PROGRESS.md) —— 进度与实测记录（含失败的尝试）
 * [docs/PITFALLS.md](docs/PITFALLS.md) —— 踩过的坑，每条都有现象与根因
-* [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录（D-001..D-013）
+* [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录（D-001..D-014，其中 D-014 是固件刷写）
 * [docs/STUDIO.md](docs/STUDIO.md) —— 面板工作台设计
 * [docs/PANEL_DSL.md](docs/PANEL_DSL.md) —— 声明式面板的 7 种字段类型
 * [docs/PROVIDERS.md](docs/PROVIDERS.md) —— 地图 provider 坐标系实测表
@@ -141,6 +146,7 @@ node scripts/soak.mjs 60 3
 | 直连串口；官方索引 / URL / 本机文件三种来源 | libusb 的 STM32 DFU |
 | 先校验型号 → 擦 → 写 → CRC → 重启，可取消 | 「恢复出厂」这类无回滚路径的操作 |
 
+* **PX4 版本选择**：`GET /firmware/px4?board_id=<n>` 从 GitHub Releases 列出这块板能用哪些版本（stable / beta / 历史），板号到资产的映射表在 `crates/firmware/src/px4_index.rs`；查不到映射就明确拒绝，不猜板名。
 * 契约（REST + WS 帧）：[proto/firmware.md](proto/firmware.md)
 * 协议实现与实测：[crates/firmware/src/bl.rs](crates/firmware/src/bl.rs)、[source.rs](crates/firmware/src/source.rs)
 * 决策记录：[D-014](docs/DECISIONS.md)

@@ -55,7 +55,7 @@ MP 这个插件允许用户定义「某个字段超过阈值就弹警告」。
 
 | MP 插件 | 为什么不做 |
 |---|---|
-| **Bootloader Upgrade / DFU Mode** | **目标里明确排除固件刷写**。半做不如不做，用 MP 兜底。 |
+| **Bootloader Upgrade / DFU Mode** | **已实现**（D-014）：`.apj`/`.px4` 的 bootloader 擦写 + CRC 校验；厂家的私有 DFU 工具链仍不做 |
 | **Follow Me / Swarm / Sequence Swarm / Follow the Leader** | 需要多机或手机 GPS。我们是单机地面站，做一半的编队功能比没做更危险。 |
 | NMEA / MicroUblox / Moving Base | 基站/RTK 专用，需要 NTRIP 客户端与串口透传。受众极窄。 |
 | OSDVideo / VLC / rip all tv | 视频叠加与播放，属于另一个产品方向。 |
