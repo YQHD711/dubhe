@@ -16,9 +16,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const tlog = process.argv[2] || join(root, 'data/logs/live.tlog');
-const GCSD = process.platform === 'win32'
-  ? join(root, 'target/debug/gcsd.exe')
-  : join(root, 'target/debug/gcsd');
+const GCSD = process.platform === 'win32' ? join(root, 'target/debug/gcsd.exe') : join(root, 'target/debug/gcsd');
 
 if (!existsSync(tlog)) {
   console.error(`没有 tlog：${tlog}（先 gcsd --record-tlog 录一份）`);
@@ -36,7 +34,10 @@ function frames(path) {
     let total;
     if (stx === 0xfe) total = 1 + 5 + data[pos + 1] + 2;
     else if (stx === 0xfd) total = 1 + 9 + data[pos + 1] + 2 + (data[pos + 2] & 0x01 ? 13 : 0);
-    else { pos -= 7; continue; }
+    else {
+      pos -= 7;
+      continue;
+    }
     if (pos + total > data.length) break;
     out.push(data.subarray(pos, pos + total));
     pos += total;
@@ -50,17 +51,37 @@ if (FR.length === 0) {
   process.exit(1);
 }
 
-/** 起一个临时 gcsd，返回 { proc, output(), kill() } */
-function startGcsd(source, port) {
-  const p = spawn(GCSD, [
-    '--source', source,
-    '--listen', `127.0.0.1:${port}`,
-    '--web', join(root, 'web/dist'),
-    '--no-params',
-  ], { env: { ...process.env, RUST_LOG: 'debug' } });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 起一个临时 gcsd，等它真正就绪后再连 WS；返回 { rxCount(), statsFrames(), kill() } */
+async function startGcsd(source, port) {
+  const p = spawn(
+    GCSD,
+    ['--source', source, '--listen', `127.0.0.1:${port}`, '--web', join(root, 'web/dist'), '--no-params'],
+    { env: { ...process.env, RUST_LOG: 'debug' } }
+  );
   let buf = '';
   p.stdout.on('data', (d) => (buf += d.toString()));
   p.stderr.on('data', (d) => (buf += d.toString()));
+
+  // spawn() 返回 != 服务已 listen。若此刻就 new WebSocket，WS 会连早：
+  // 服务端还没起来 → 连接失败/没有 stats 帧 → rxCount 回落到失效的日志兜底（恒 0）。
+  // 这曾造成 udpin 时好时坏、udpout 恒 0 的假阴性。先轮询 /healthz 等到真正就绪。
+  let ready = false;
+  for (let i = 0; i < 80; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/healthz`);
+      if (r.ok) {
+        ready = true;
+        break;
+      }
+    } catch {}
+    if (p.exitCode !== null) break; // 进程已退出，别空等
+    await wait(100);
+  }
+  if (!ready) {
+    console.error(`  [startGcsd] gcsd(${source}) 未就绪；日志尾部：${buf.trim().split('\n').slice(-4).join(' | ')}`);
+  }
 
   // **接收计数从 WS 的 stats 帧拿，不再从日志正则里数。**
   // 2026-12-14 核对发现：这里原本数的是日志里的 `rx sysid=`，而 gcsd 早就
@@ -75,9 +96,14 @@ function startGcsd(source, port) {
       if (typeof ev.data !== 'string') return;
       try {
         const v = JSON.parse(ev.data);
-        if (v.type === 'stats') { stat.last = v; stat.frames++; }
+        if (v.type === 'stats') {
+          stat.last = v;
+          stat.frames++;
+        }
       } catch {}
     });
+    // 就绪后连接理论上不会失败；真失败也不能让它变成未捕获异常而崩掉整个脚本。
+    ws.addEventListener('error', () => {});
   } catch {
     // 没有全局 WebSocket（Node < 22）时退回日志计数
     ws = null;
@@ -92,19 +118,21 @@ function startGcsd(source, port) {
     },
     statsFrames: () => stat.frames,
     kill: () => {
-      try { ws?.close(); } catch {}
-      try { p.kill(); } catch {}
-    },
+      try {
+        ws?.close();
+      } catch {}
+      try {
+        p.kill();
+      } catch {}
+    }
   };
 }
-
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 
 // ---- udpin：gcsd bind，我们投喂 ----
 async function testUdpIn() {
-  const g = startGcsd('udpin:127.0.0.1:14570', 18110);
-  await wait(2500);
+  const g = await startGcsd('udpin:127.0.0.1:14570', 18110);
+  await wait(500);
   const sock = dgram.createSocket('udp4');
   for (const f of FR.slice(0, 400)) sock.send(f, 14570, '127.0.0.1');
   await wait(1500);
@@ -129,14 +157,17 @@ async function testUdpOut() {
       // 收到首包后开始回放，模拟飞控
       let i = 0;
       feeder = setInterval(() => {
-        if (i >= FR.length) { clearInterval(feeder); return; }
+        if (i >= FR.length) {
+          clearInterval(feeder);
+          return;
+        }
         sock.send(FR[i++], rinfo.port, rinfo.address);
       }, 5);
     }
   });
   await new Promise((res) => sock.bind(14571, '127.0.0.1', res));
 
-  const g = startGcsd('udpout:127.0.0.1:14571', 18111);
+  const g = await startGcsd('udpout:127.0.0.1:14571', 18111);
   await wait(4000);
   const sentByGcsd = got;
   const rx = g.rxCount();
@@ -149,7 +180,7 @@ async function testUdpOut() {
   results.push({
     name: 'udpout',
     ok,
-    detail: `我们收到 ${sentByGcsd} 包 / gcsd rx ${rx} 条`,
+    detail: `我们收到 ${sentByGcsd} 包 / gcsd rx ${rx} 条`
   });
 }
 
