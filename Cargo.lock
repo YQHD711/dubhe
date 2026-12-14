@@ -1082,6 +1082,7 @@ dependencies = [
  "anyhow",
  "clap",
  "firmware",
+ "futures",
  "mav-core",
  "mcap",
  "mission",

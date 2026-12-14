@@ -443,13 +443,23 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                     last_ep = Some(ep_now);
                 }
 
-                match pump(
-                    io,
-                    hub.clone(),
-                    params.clone(),
-                    tlog.clone(),
-                    log_dir_sup.clone(),
-                    &mut link_rx,
+                // 必须是 `guard_pump` 而不是直接 `.await` —— 见 PITFALLS F26：
+                // pump 内部一次 panic 会把整个 supervisor 任务带走，串口句柄随之释放，
+                // 而 1 Hz 的链路状态广播是**另一个任务**，会继续按最后一次的
+                // `connected` 刷新。用户看到的就是「已连接 · 无心跳」永远不动，
+                // 点重连、刷新页面都没有用（`hb_age_s` 还在涨，说明不是没数据，是没人读了）。
+                // 卡死同理：pump 自己的心跳看门狗就在那个循环里，循环一旦停在某个
+                // await 上，它自己也跑不到。
+                match guard_pump(
+                    pump(
+                        io,
+                        hub.clone(),
+                        params.clone(),
+                        tlog.clone(),
+                        log_dir_sup.clone(),
+                        &mut link_rx,
+                    ),
+                    &hub,
                 )
                 .await
                 {
@@ -1022,6 +1032,7 @@ async fn open_link(
 //
 // 用枚举而不是要 `Option<String>`：`None` 到底表示「链路断了」还是
 // 「用户要求断开」，只能靠注释说明，而这两者的行为正好相反。
+#[derive(Debug)]
 enum PumpExit {
     /// 用户要求切到新端点
     Switch(String),
@@ -1029,6 +1040,106 @@ enum PumpExit {
     Disconnect,
     /// 链路自己结束了（对端关闭 / 心跳超时）
     Closed,
+}
+
+/// 链路假死的判定阈值（秒）：这么久**一条报文都没有**就认为 pump 已经不工作了。
+///
+/// 与 pump 内部那条「5 秒没心跳」的看门狗同值，但两者管的不是一件事：
+/// 那条是**链路真的断了**（还会有呼吸，循环仍在跑），这条是**进程还在、循环停了**。
+const PUMP_STALL_S: u32 = 5;
+
+/// pump 的护栏：卡死与 panic 都收敛成一次「链路失效」，交回给 supervisor 重连。
+///
+/// ## 为什么需要它（PITFALLS F26，2026-12-14 真机卡死）
+///
+/// 实测一次卡死：界面显示「已连接 · 无心跳」，`hb_age_s` 从 5 涨到 157，
+/// `rx_msgs` 一动不动，而进程 CPU 只有 1.6%（不是空转，是阻塞）。
+/// 排查结论：**串口句柄已经释放**（`serialport` 的 `share_mode = 0` 是独占，
+/// 那一刻另一个进程能直接打开 COM14 并读出 12 KB 积压），说明 supervisor
+/// 任务在 `pump(...).await` 期间就结束了 —— pump 里一次 panic 会顺着 await
+/// 一路上抛，把任务连同 `io` 一起 drop。而 1 Hz 的状态广播是另一个独立任务，
+/// 它照旧按最后一次 `set_link_phase("connected")` 刷新，于是界面永远「已连接」。
+///
+/// 三个死法里只有第一个原本有出口：
+///   1. 正常返回（Closed / Disconnect / Switch）—— 原有路径；
+///   2. **panic** —— 连带杀死重连循环，链路再也回不来；
+///   3. **卡在某个 await 上** —— pump 自己的心跳看门狗就在那个循环里，跑不到。
+///
+/// ## 判据为什么用「收帧计数」而不是心跳年龄
+///
+/// `rx_frames` 在 pump 收到每一帧的第一件事里自增，是「这个循环还在动」最直接的证据；
+/// 心跳会受「从未收到过心跳」（`None`）和上一条链路的残留值干扰，而收帧计数
+/// 单调、无单位、不需要任何语义假设。5 秒 0 帧在任何一条真链路上都不正常。
+async fn guard_pump<F>(fut: F, hub: &std::sync::Arc<server::hub::Hub>) -> anyhow::Result<PumpExit>
+where
+    F: std::future::Future<Output = anyhow::Result<PumpExit>>,
+{
+    guard_pump_for(fut, hub, Duration::from_secs(u64::from(PUMP_STALL_S))).await
+}
+
+/// [`guard_pump`] 的可调版本：阈值是参数，测试用小值跑真时钟
+/// （`tokio::test(start_paused)` 要开 `test-util` feature，为两条测试改依赖不值当）。
+async fn guard_pump_for<F>(
+    fut: F,
+    hub: &std::sync::Arc<server::hub::Hub>,
+    stall: Duration,
+) -> anyhow::Result<PumpExit>
+where
+    F: std::future::Future<Output = anyhow::Result<PumpExit>>,
+{
+    use futures::FutureExt as _;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    // 查得比阈值密 5 倍：判定误差最多 1/5 个阈值，而这是 1 Hz 量级的检查，代价可忽略
+    let period = (stall / 5).max(Duration::from_millis(20));
+    let mut tick = tokio::time::interval(period);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // 第一拍立即就绪，吃掉它 —— 否则建链瞬间就会先算一次「这段时间没帧」
+    tick.tick().await;
+
+    tokio::pin!(fut);
+
+    let body = std::panic::AssertUnwindSafe(async {
+        let mut last_count = hub.rx_frames.load(Relaxed);
+        let mut last_progress = std::time::Instant::now();
+        loop {
+            tokio::select! {
+                r = &mut fut => return r,
+                _ = tick.tick() => {
+                    let now_count = hub.rx_frames.load(Relaxed);
+                    if now_count != last_count {
+                        last_count = now_count;
+                        last_progress = std::time::Instant::now();
+                    } else if last_progress.elapsed() >= stall {
+                        anyhow::bail!(
+                            "链路 {} 秒没有任何报文：pump 已停摆（循环卡在某个 await 上），强制断开重连",
+                            last_progress.elapsed().as_secs()
+                        );
+                    }
+                }
+            }
+        }
+    });
+
+    match body.catch_unwind().await {
+        Ok(r) => r,
+        Err(p) => {
+            // 把 panic 的信息带进日志：默认 panic hook 打的是 stderr，
+            // 而 gcsd 常常被重定向到文件或管道，那行很容易丢。
+            Err(anyhow::anyhow!("链路任务 panic：{}", panic_message(&p)))
+        }
+    }
+}
+
+/// 从 `catch_unwind` 的载荷里取一句人话（`&str` / `String` 是 `panic!` 的常见形态）。
+fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = p.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = p.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "未知 panic 载荷".to_string()
+    }
 }
 
 #[allow(deprecated)]
@@ -3019,5 +3130,68 @@ mod params_coverage_ws_tests {
             periodic,
             "连续几条覆盖率帧都是瞬时连发：1 Hz 周期推送没接上"
         );
+    }
+
+    // ---- 链路护栏（PITFALLS F26）：三种死法里只有「正常返回」原本有出口 ----
+
+    #[tokio::test]
+    async fn stalled_link_is_broken_by_guard() {
+        let hub = std::sync::Arc::new(Hub::new(64));
+        // 一个永不返回、也从不收帧的 pump：模拟「循环卡在某个 await 上」
+        let never = std::future::pending::<anyhow::Result<PumpExit>>();
+        let r = guard_pump_for(never, &hub, Duration::from_millis(300)).await;
+        let e = r.expect_err("零帧必须被判停摆");
+        assert!(
+            format!("{e:#}").contains("停摆"),
+            "错误信息应说明停摆，实际：{e:#}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pump_panic_does_not_kill_supervisor() {
+        let hub = std::sync::Arc::new(Hub::new(64));
+        // 以前这个 panic 会顺着 await 上抛，杀掉整个 supervisor 任务：
+        // 串口被 drop、界面永远停在 connected，重连循环也没了。
+        let boom = async { panic!("模拟 pump 内部 panic") };
+        let r = guard_pump_for(boom, &hub, Duration::from_millis(300)).await;
+        let e = r.expect_err("panic 必须变成一次普通的链路失效");
+        assert!(
+            format!("{e:#}").contains("panic"),
+            "错误信息应带上 panic 原因"
+        );
+    }
+
+    #[tokio::test]
+    async fn normal_pump_exit_passes_through() {
+        let hub = std::sync::Arc::new(Hub::new(64));
+        let r = guard_pump_for(
+            async { Ok(PumpExit::Disconnect) },
+            &hub,
+            Duration::from_millis(300),
+        )
+        .await;
+        assert!(matches!(r, Ok(PumpExit::Disconnect)), "正常退出应原样透传");
+    }
+
+    #[tokio::test]
+    async fn active_link_is_not_treated_as_stalled() {
+        let hub = std::sync::Arc::new(Hub::new(64));
+        // 每 50 ms 进一帧的链路不该被误判成停摆
+        let h = hub.clone();
+        let counter = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                h.rx_frames
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let never = std::future::pending::<anyhow::Result<PumpExit>>();
+        let r = tokio::time::timeout(
+            Duration::from_millis(1200),
+            guard_pump_for(never, &hub, Duration::from_millis(300)),
+        )
+        .await;
+        counter.abort();
+        assert!(r.is_err(), "计数一直在涨，护栏不该判停摆");
     }
 }

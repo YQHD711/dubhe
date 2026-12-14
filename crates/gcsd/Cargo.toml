@@ -26,6 +26,8 @@ agent = { workspace = true }
 tuning = { workspace = true }
 recorder = { workspace = true }
 tokio = { workspace = true }
+# 只为一件事：`FutureExt::catch_unwind` —— 链路任务 panic 不能连带杀死重连循环
+futures = { workspace = true }
 clap = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
