@@ -1,28 +1,32 @@
 <script lang="ts">
   /**
-   * 六面校准的姿态示意图：画一架四轴，按「飞控要求的这一面」摆好。
+   * 六面校准的姿态示意图：把机体当成**三维长方体**转过去画，不再是"俯视图转 90°"。
    *
-   * ## 为什么不用图标
+   * ## 为什么改
    *
-   * 之前每个面只给一个抽象符号（`◧` / `◨` / `⬓`），用户得先读懂符号才知道是哪个方向。
-   * **QGC 画的是飞机本身**——一眼就能对上自己手里那台机器。这里做同样的事。
+   * 用户看了上一版直接说「图标提示容易让人误解」。原因很实在：2D 俯视轮廓没有
+   * 第三个维度，于是
+   *   · 「水平」和「机尾朝下」画出来一模一样（都是机头朝上）；
+   *   · 「左侧朝下」转完只是"机头朝右"，读不出哪一侧贴地；
+   *   · 「倒扣」只能靠镜像表达，而对称的四轴镜像看不出来。
    *
-   * ## 怎么表达「哪个面朝上」
+   * 校准只问一件事：**现在哪个面朝地**。所以画三维：金色前脸 = 机头，尾撑 + 垂尾 = 机尾，
+   * 机顶亮绿带圆环、机腹暗绿带圆点。按飞控要的姿态转好，再等距投影，
+   * 哪个面贴着底面线一眼可见，六个面互不相同。
    *
-   * 六面校准的目标姿态都能用「机体的哪个轴指向哪里」描述，落到 2D 就是：
-   * ```
-   * pos 1  水平        俯视，正常                     无变换
-   * pos 2  左侧朝下    绕机头轴滚转 90°               rotate(90deg)
-   * pos 3  右侧朝下    绕机头轴滚转 -90°              rotate(-90deg)
-   * pos 4  机头朝下    机头指向观察者（俯视转 180°）  rotate(180deg)
-   * pos 5  机头朝上    机头远离观察者，看到机腹        scaleY(-1)
-   * pos 6  倒扣        翻过来看到机顶                 scale(1,-1) 再转 180°
-   * ```
-   * 这些是**示意**不是几何投影：校准要的是方向感，不是真实透视。
-   * 画真透视会让六个面差别更小而更难认。
+   * 几何与投影在 `src/lib/poseIcon.ts`（纯函数，有单测）。
+   * 姿态角度直接取自 `calibProtocol.SIDE_TARGET` —— **不在这个文件里另写一份**，
+   * 否则哪天协议表改了，图标会和"还差多少度"的提示互相矛盾。
+   *
+   * ## 上一版踩过的两个坑（别再踩回去）
+   *
+   * 1. `<g style="transform: rotate(90deg); transform-origin: 50% 50%">` 在 SVG 里
+   *    的百分比原点按**视口**解析，不是按图形包围盒 —— 旋转中心跑到画布外，
+   *    五个图标全被甩出 viewBox，界面上只剩"水平"那一格有图。
+   * 2. 2D 旋转/镜像表达不了六个面，「左侧朝下」还画成了一只左翼朝上的镜像图。
    */
   interface Props {
-    /** 1..6，与 `ACCELCAL_VEHICLE_POS` 一致；0 = 画中性姿态 */
+    /** 1..6，与 `ACCELCAL_VEHICLE_POS` 一致；0 = 画水平姿态 */
     pos: number;
     /** 边长（px） */
     size?: number;
@@ -31,17 +35,18 @@
   }
   let { pos, size = 56, active = false }: Props = $props();
 
-  /** 每个面的 CSS 变换 */
-  const TRANSFORM: Record<number, string> = {
-    1: 'none',
-    2: 'rotate(90deg)',
-    3: 'rotate(-90deg)',
-    4: 'rotate(180deg)',
-    5: 'scaleY(-1)',
-    6: 'rotate(180deg) scaleY(-1)'
-  };
+  import { ACCELCAL_POS, SIDE_TARGET, type CalSide } from '../../lib/calibProtocol';
+  import { poseGeometry } from '../../lib/poseIcon';
 
-  const tf = $derived(TRANSFORM[pos] ?? 'none');
+  /** pos → 目标姿态。由协议表反查生成，不手抄角度 */
+  const TARGET_OF_POS: Record<number, { roll: number; pitch: number }> = {};
+  for (const [side, p] of Object.entries(ACCELCAL_POS) as [CalSide, number][]) {
+    TARGET_OF_POS[p] = SIDE_TARGET[side];
+  }
+
+  const target = $derived(TARGET_OF_POS[pos] ?? { roll: 0, pitch: 0 });
+  // 当前该摆的那一面：机头面换成高亮橙，其余保持本来的颜色
+  const geo = $derived(poseGeometry(target.roll, target.pitch, active ? '#ffb020' : '#c59a2b'));
 </script>
 
 <svg
@@ -53,27 +58,26 @@
   role="img"
   aria-label={'姿态 ' + pos}
 >
-  <g style="transform: {tf}; transform-origin: 50% 50%">
-    <!-- 机臂（X 形） -->
-    <line x1="-34" y1="-34" x2="34" y2="34" stroke="#4d6373" stroke-width="7" stroke-linecap="round" />
-    <line x1="34" y1="-34" x2="-34" y2="34" stroke="#3d4f5e" stroke-width="7" stroke-linecap="round" />
-    <!-- 四个电机（顺时针从机头右开始：1 右前 2 右后 3 左后 4 左前） -->
-    <circle cx="34" cy="-34" r="11" fill="#1b3550" stroke="#8aa4bb" stroke-width="2" />
-    <circle cx="34" cy="34" r="11" fill="#12202c" stroke="#5d7486" stroke-width="2" />
-    <circle cx="-34" cy="34" r="11" fill="#12202c" stroke="#5d7486" stroke-width="2" />
-    <circle cx="-34" cy="-34" r="11" fill="#12202c" stroke="#5d7486" stroke-width="2" />
-    <!-- 桨盘（细环，表示这是多旋翼不是固定翼） -->
-    <circle cx="34" cy="-34" r="17" fill="none" stroke="#3d4f5e" stroke-width="1.5" />
-    <circle cx="34" cy="34" r="17" fill="none" stroke="#24303d" stroke-width="1.5" />
-    <circle cx="-34" cy="34" r="17" fill="none" stroke="#24303d" stroke-width="1.5" />
-    <circle cx="-34" cy="-34" r="17" fill="none" stroke="#24303d" stroke-width="1.5" />
-    <!-- 机身 -->
-    <rect x="-15" y="-20" width="30" height="40" rx="8" fill="#2f557f" stroke="#6aa0d8" stroke-width="2" />
-    <!-- 机头标记（三角形指向 -Y） -->
-    <path d="M 0 -34 L -9 -22 L 9 -22 Z" fill={active ? '#ffb020' : '#8ec7ff'} />
-  </g>
-  <!-- 地面线：让「朝下」有参照物，否则转 90° 后看不出上下 -->
-  <line x1="-46" y1="46" x2="46" y2="46" stroke="#24303d" stroke-width="2" stroke-dasharray="4 3" />
+  <!-- 由远及近，poseGeometry 已经排好序 -->
+  {#each geo.items as it, i (i)}
+    {#if it.kind === 'poly'}
+      <polygon points={it.points} fill={it.fill} stroke={it.stroke} stroke-width={it.width} stroke-linejoin="round" />
+    {:else if it.kind === 'line'}
+      <line
+        x1={it.x1}
+        y1={it.y1}
+        x2={it.x2}
+        y2={it.y2}
+        stroke={it.stroke}
+        stroke-width={it.width}
+        stroke-linecap="round"
+      />
+    {:else}
+      <circle cx={it.cx} cy={it.cy} r={it.r} fill={it.fill} stroke={it.stroke ?? 'none'} stroke-width={it.width ?? 0} />
+    {/if}
+  {/each}
+  <!-- 底面线：所有姿态都以它为准，"哪一面贴地"才有参照 -->
+  <line x1="-47" y1={geo.groundY} x2="47" y2={geo.groundY} stroke="#24303d" stroke-width="2" stroke-dasharray="4 3" />
 </svg>
 
 <style>
@@ -81,6 +85,6 @@
     display: block;
   }
   .plane.active {
-    filter: drop-shadow(0 0 4px #ffb02066);
+    filter: drop-shadow(0 0 5px #ffb02066);
   }
 </style>

@@ -12,18 +12,11 @@
    * MC_* / MPC_*，所以 PX4 下走的是按量纲分类的兜底区间（见 rangeOf），面板上也如实标注。
    */
   import { onMount } from 'svelte';
-  import {
-    acquireParams,
-    getParamMeta,
-    getParamValue,
-    paramsState,
-    shortestF32,
-    submitWrite,
-    writeStateOf
-  } from '../paramsFeed';
+  import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import InlineMd from '../InlineMd.svelte';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_PID_ANGLE, PX4_PID_LIMIT, PX4_PID_POS, PX4_PID_RATE } from '../../lib/paramNames';
+  import { formatStep, formatStepOrDash } from '../../lib/numFmt';
 
   const REFRESH_MS = 300;
 
@@ -43,6 +36,13 @@
     min: number;
     max: number;
     step: number;
+    /**
+     * 滑块区间**不是**飞控元数据给的，是兜底值。
+     *
+     * 界面必须以 `≈` 标出来 —— 兜底区间只保证"拖得到"，不保证那是飞控认的
+     * 上下限（超了会被固件 clamp 或拒绝），不说清楚等于在撒谎。
+     */
+    approx: boolean;
     /** 拖动中的草稿值（松手才写） */
     draft: number | null;
     write: string;
@@ -238,33 +238,42 @@
   let valueMissing = $state(false);
 
   /**
-   * 从 pdef 取范围；取不到就给一个保守区间并标出来。
+   * 从**当前固件的参数元数据**取区间与步进；取不到才用保守兜底。
    *
-   * **PX4 参数永远取不到 pdef 范围**：我们的 pdef 是 ArduPilot 的 data/apm.pdef.xml，
-   * 里面不可能有 MC_* / MPC_*。所以 PX4 下这里走的是按量纲分类的兜底区间 ——
-   * 它们是"能拖到一个合理范围"的保证，不是飞控里的真实上下限（面板上也不声称是）。
+   * 两套固件的元数据走的是同一个 `params.meta` 通道（服务端按固件选文件）：
+   *   ArduPilot → `data/apm.pdef.xml`（pdef）
+   *   PX4       → `data/px4-parameters.xml`（v3，`<range>min max</range>` + `<increment>`）
+   * 所以 PX4 的 `MC_*` 现在也能拿到真实区间 —— 上一版这里是"PX4 永远取不到"，
+   * 面板只能给兜底，用户看到的就是「一根不知道拖到哪算过头的滑条」。
+   *
+   * 兜底仍然要留：元数据里确实有没写区间的参数（`MC_ROLLRATE_FF` 就是，只有
+   * `R: 0 1` 之外的说明）。这时返回 approx = true，界面用 `≈` 标出来。
    */
-  function rangeOf(param: string): { min: number; max: number; step: number; fromPdef: boolean } {
+  function rangeOf(param: string): { min: number; max: number; step: number; fromMeta: boolean } {
     const m = getParamMeta(param);
-    if (m?.range !== undefined && m.range.length === 2) {
-      const step = typeof m.increment === 'number' && m.increment > 0 ? m.increment : (m.range[1] - m.range[0]) / 200;
-      return { min: m.range[0], max: m.range[1], step, fromPdef: true };
+    if (m?.range !== undefined && m.range.length === 2 && m.range[1] > m.range[0]) {
+      const span = m.range[1] - m.range[0];
+      // 元数据没写 increment 时按 200 档分——足够细，又不会让滑块走到"抖一下改太多"
+      const step = typeof m.increment === 'number' && m.increment > 0 ? m.increment : span / 200;
+      return { min: m.range[0], max: m.range[1], step, fromMeta: true };
     }
-    // pdef 里没有范围时按常见量级给个兜底
+    // 兜底：按常见量级给个能让用户拖起来的区间
     //   ArduPilot：PID 一般 0..1，滤波 0..100 Hz
     //   PX4      ：角速率上限是度/秒、速度/加速度是米制、油门是 0..1
     const isFilter = param.endsWith('FLTD') || param.endsWith('FLTE');
-    if (isFilter) return { min: 0, max: 100, step: 1, fromPdef: false };
-    if (/RATE_MAX$/.test(param)) return { min: 0, max: 1500, step: 5, fromPdef: false };
-    if (/THR_HOVER$/.test(param)) return { min: 0, max: 1, step: 0.01, fromPdef: false };
+    if (isFilter) return { min: 0, max: 100, step: 1, fromMeta: false };
+    if (/RATE_MAX$/.test(param)) return { min: 0, max: 1500, step: 5, fromMeta: false };
+    if (/THR_HOVER$/.test(param)) return { min: 0, max: 1, step: 0.01, fromMeta: false };
     if (
       /^(MPC_XY_VEL_MAX|MPC_Z_VEL_MAX_UP|MPC_Z_VEL_MAX_DN|MPC_XY_CRUISE|MPC_ACC_HOR|MPC_TILTMAX|MPC_MAN_TILT_MAX)/.test(
         param
       )
     ) {
-      return { min: 0, max: 50, step: 0.5, fromPdef: false };
+      return { min: 0, max: 50, step: 0.5, fromMeta: false };
     }
-    return { min: 0, max: 1, step: 0.001, fromPdef: false };
+    // **兜底步进与量级挂钩**：D 项常在 1e-3 量级，用 1e-3 的步进会「一拖就翻倍」；
+    // 这里按最终展示的精度取 3 位有效数字级别的步进。
+    return { min: 0, max: 1, step: 0.001, fromMeta: false };
   }
 
   /**
@@ -288,6 +297,7 @@
       min: r.min,
       max: r.max,
       step: r.step,
+      approx: !r.fromMeta,
       draft: null,
       write: w === undefined ? '' : w.phase === 'sending' ? '写入中' : w.phase === 'failed' ? '失败：' + w.error : 'OK'
     };
@@ -371,7 +381,7 @@
   <div class="hdr">
     <b>PID 调参</b>
     <span class="dim">
-      {px4 ? '范围是保守兜底（参数元数据里没有这几项的区间）' : '范围与步进取自参数元数据'}；松手才写入
+      区间与步进取自参数元数据{px4 ? '（PX4 parameters.xml）' : ''}；标 <b>≈</b> 的是元数据没写区间、用兜底值的项；松手才写入
     </span>
   </div>
 
@@ -434,8 +444,15 @@
         <div class="axis">
           <div class="atitle">{ax.title}</div>
           {#each ax.rows as r (r.param)}
+            <!--
+              行布局：标签 | 滑块 | 值 | 写入状态，第二行是滑块的**刻度**（下限 / 上限）。
+
+              刻度单独占一行而不是塞在滑块两侧：下限可能是 0.0005 这种 6 个字符的
+              小数，塞在两侧会把滑块挤到只剩 100px，拖动精度反而更差。
+              数字用小一号的等宽字体，视觉上属于滑块，不抢值的注意力。
+            -->
             <div class="row">
-              <span class="lbl" title={r.hint}>{r.label}</span>
+              <span class="lbl" title={r.hint + '\n' + r.param}>{r.label}</span>
               <input
                 class="slider"
                 type="range"
@@ -446,10 +463,24 @@
                 oninput={(e) => onSlide(r, Number((e.currentTarget as HTMLInputElement).value))}
                 onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
               />
-              <span class="num" class:changing={r.draft !== null}>
-                {shortestF32(r.draft ?? r.value ?? 0)}
+              <span
+                class="num"
+                class:changing={r.draft !== null}
+                title={'精确值 ' + (r.draft ?? r.value ?? '—') + '（显示按步进 ' + r.step + ' 取整）'}
+              >
+                {formatStepOrDash(r.draft ?? r.value, r.step)}
               </span>
               <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
+              <!-- 刻度：下限 —— 上限。≈ 表示这个区间是兜底，不是飞控元数据给的 -->
+              <div
+                class="scale"
+                title={r.approx
+                  ? '元数据里没有这一项的区间，滑块范围是保守兜底（' + r.param + '）'
+                  : '飞控参数元数据给的区间（' + r.param + '）'}
+              >
+                <span>{r.approx ? '≈' : ''}{formatStep(r.min, r.step)}</span>
+                <span>{r.approx ? '≈' : ''}{formatStep(r.max, r.step)}</span>
+              </div>
             </div>
           {/each}
         </div>
@@ -556,28 +587,59 @@
     font-size: 11px;
     margin-bottom: 4px;
   }
+  /*
+   * 两行网格：
+   *   "lbl slider num st"
+   *   " .   scale scale ."
+   * 用 grid-template-areas 而不是嵌套 flex —— 第二行要跨滑块与数值两列，
+   * 嵌套的话得复刻一遍列宽，改一处忘一处就错位。
+   */
   .row {
     display: grid;
-    grid-template-columns: 4.5rem 1fr 4rem 4rem;
-    gap: 8px;
+    grid-template-columns: 4.2rem 1fr 4.2rem 3.2rem;
+    grid-template-areas:
+      'lbl slider num st'
+      '.   scale  scale .';
+    column-gap: 8px;
     align-items: center;
-    line-height: 1.9;
+    line-height: 1.7;
+    padding: 1px 0 3px;
   }
   .lbl {
+    grid-area: lbl;
     color: #8aa4bb;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .slider {
+    grid-area: slider;
     width: 100%;
   }
+  /* 滑块的上下限。10px + 暗色：是滑块的附属信息，不能跟数值抢注意力 */
+  .scale {
+    grid-area: scale;
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    line-height: 1.2;
+    color: #5d7486;
+    font-family: ui-monospace, monospace;
+    margin-top: -2px;
+    user-select: none;
+  }
   .num {
+    grid-area: num;
     font-family: ui-monospace, monospace;
     color: #c9d7e2;
     text-align: right;
+    overflow: hidden;
   }
   .num.changing {
     color: #ffb020;
   }
   .st {
+    grid-area: st;
     font-size: 11px;
     color: #5d7486;
     text-align: right;

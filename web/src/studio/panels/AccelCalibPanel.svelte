@@ -24,7 +24,7 @@
   import { onMount } from 'svelte';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { messages, onMessages } from '../messagesFeed';
-  import { get, hasSeen } from '../../state/telemetry';
+  import { commit, get, hasSeen } from '../../state/telemetry';
   import { isPx4, readAutopilot } from '../../lib/vehicleMode';
   import { calibLink, resetCalibLink } from '../calibFeed';
   import PlaneIcon from './PlaneIcon.svelte';
@@ -79,6 +79,20 @@
   let progress = $state(0);
   let curRoll = $state(0);
   let curPitch = $state(0);
+  /**
+   * 是否已经收到过 ATTITUDE。
+   *
+   * **必须是 `$state`，不能在模板里直接写 `hasSeen(F_ROLL)`。**
+   *
+   * `hasSeen()` 读的是一个普通 `Uint8Array`，Svelte 看不见它变了。上一版模板里
+   * 直接写 `{#if hasSeen(F_ROLL)}`，而这个分支的 `else` 又只显示一句静态文字 ——
+   * 于是：挂载时还没收到姿态 → 渲染"还没收到 ATTITUDE" → 之后**再也没有任何
+   * 响应式量变化去触发这块重渲染**（`curRoll/curPitch` 只在 hasSeen 为真时才赋值，
+   * 是个死循环），那行字就永久挂在那里，哪怕 HUD 上角度已经在跳。
+   *
+   * 用户报的「明明实时一直有的」就是这一条。
+   */
+  let attSeen = $state(false);
   let busy = $state(false);
   let note = $state('');
   /** 飞控给的失败原因 */
@@ -290,7 +304,10 @@
       // ArduPilot 的 42429 优先于日志推断
       if (!px4) handleFcCommandLong();
     }
-    if (hasSeen(F_ROLL)) {
+    attSeen = hasSeen(F_ROLL);
+    if (attSeen) {
+      // 与 draw() 里同理：不能假设别人替我们 commit
+      commit();
       const v = get();
       curRoll = (v[F_ROLL] ?? 0) * RAD2DEG;
       curPitch = (v[F_PITCH] ?? 0) * RAD2DEG;
@@ -372,6 +389,11 @@
       raf = requestAnimationFrame(draw);
       const c = canvas;
       if (c === undefined) return;
+      // **自己 commit**：遥测是 values(写端) → snapshot(读端) 的双缓冲，
+      // commit 原本由 HUD / 地图 / 曲线的 rAF 循环调用。布局里只放这块校准面板时
+      // （没人提交）snapshot 永远是初值 0 —— 立方体就一直画成水平姿态，
+      // 看起来像"飞控没在报姿态"。TelemetryPanel 里踩过同一个坑。
+      commit();
       const ctx = c.getContext('2d');
       if (ctx === null) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -521,7 +543,7 @@
 
   <canvas bind:this={canvas} class="cube"></canvas>
   <div class="att">
-    {#if hasSeen(F_ROLL)}
+    {#if attSeen}
       roll <b>{curRoll.toFixed(0)}°</b> · pitch <b>{curPitch.toFixed(0)}°</b>
       <span class="dim">当前姿态 —— 要摆到哪一面、还差多少，看按钮上的提示</span>
     {:else}
@@ -539,7 +561,7 @@
   <div class="faces">
     {#each FACES as f (f.pos)}
       {@const dev = deviation(f.side, curRoll, curPitch)}
-      {@const ready = hasSeen(F_ROLL) && dev <= READY_DEG}
+      {@const ready = attSeen && dev <= READY_DEG}
       <!-- 飞控点名的那一面；飞控还没说时用「省力顺序」的建议面 -->
       {@const target = wantedSide !== null ? wantedSide === f.side : suggested === f.side}
       {@const isDone = doneSides.includes(f.side)}
@@ -552,7 +574,7 @@
         title={px4 ? SIDE_HINT[f.side] : SIDE_HINT[f.side] + '（摆好后点一下确认）'}
         onclick={() => confirmSide(f.side)}
       >
-        <PlaneIcon pos={f.pos} size={54} active={target} />
+        <PlaneIcon pos={f.pos} size={76} active={target} />
         <span class="fl">{SIDE_LABEL[f.side]}</span>
         <!--
           偏差只对**当前这一面**显示：
@@ -562,7 +584,7 @@
         -->
         {#if isDone}
           <span class="fd ok">已采集</span>
-        {:else if target && running && hasSeen(F_ROLL)}
+        {:else if target && running && attSeen}
           <span class="fd" class:ok={ready}>
             {ready ? (px4 ? '保持不动' : '已到位，点这里') : guide(f.side)}
           </span>
@@ -708,7 +730,7 @@
     padding: 4px 4px 6px;
     cursor: pointer;
     font-size: 11px;
-    min-height: 78px;
+    min-height: 96px;
   }
   .face:disabled {
     opacity: 0.4;

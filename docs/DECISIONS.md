@@ -11,8 +11,8 @@
 
 **决定**
 
-* 数据帧（20–50 Hz）：定长二进制 `[magic][kind][count][seq][t] + (u16 id, f32 value)*`
-* 控制帧（< 1 Hz）：JSON 文本
+- 数据帧（20–50 Hz）：定长二进制 `[magic][kind][count][seq][t] + (u16 id, f32 value)*`
+- 控制帧（< 1 Hz）：JSON 文本
 
 **理由**
 
@@ -42,10 +42,10 @@
 
 **决定**：需求方确认 macOS 不在范围内。目标平台收敛为：
 
-| 目标 | 构建方式 |
-|---|---|
-| `x86_64-pc-windows-msvc` | 本机 MSVC |
-| `x86_64-unknown-linux-gnu` | `cargo-zigbuild`（不需要 Docker） |
+| 目标                        | 构建方式                                   |
+| --------------------------- | ------------------------------------------ |
+| `x86_64-pc-windows-msvc`    | 本机 MSVC                                  |
+| `x86_64-unknown-linux-gnu`  | `cargo-zigbuild`（不需要 Docker）          |
 | `aarch64-unknown-linux-gnu` | `cargo-zigbuild`，或直接在 Orin 上原生编译 |
 
 CI 矩阵：`windows-latest` + `ubuntu-latest`，另加 `linux-arm64` 交叉编译 job。无 macOS。
@@ -60,9 +60,9 @@ CI 矩阵：`windows-latest` + `ubuntu-latest`，另加 `linux-arm64` 交叉编�
 
 **决定**
 
-* 默认 `--listen 127.0.0.1:8080`
-* 绑定非回环地址但没给 `--token` → **进程直接退出（exit 2）**
-* 有 token 时，未认证连接只收到 `auth_required`，拿不到任何数据帧
+- 默认 `--listen 127.0.0.1:8080`
+- 绑定非回环地址但没给 `--token` → **进程直接退出（exit 2）**
+- 有 token 时，未认证连接只收到 `auth_required`，拿不到任何数据帧
 
 **代价**：局域网演示多一步（生成 token）。换来的是"同网段的人打不开浏览器就能改飞控"这件事不会发生。
 
@@ -112,6 +112,7 @@ TASKS T0-001 写 7 个（漏了 `logparse`），PLAN §4 目录结构有 8 个�
 **不实现** `foxglove.websocket.v1`。
 
 **实测代价与收益**
+
 - 收益：一个依赖覆盖两条路线；schema/finalize/协议细节由 SDK 管
 - 代价：SDK 用自家子协议 `foxglove.sdk.v1` / `foxglove.sdk.v1.1`（不是 spec 里的 `foxglove.websocket.v1`），
   且 WS 的 advertise 里 schema 为空（MCAP 里却有）——已记入 `docs/FOXGLOVE.md` 的实测修正块
@@ -134,6 +135,7 @@ TASKS T0-001 写 7 个（漏了 `logparse`），PLAN §4 目录结构有 8 个�
 地面站自身要具备 Foxglove Studio 的能力（布局化多面板 + 数据源切换 + 时间轴回放）。
 
 **决定**
+
 - **主线改为 `docs/STUDIO.md`**：把固定页面改造成可组合的面板工作台
 - **不引入 Electron**：浏览器 + iPad 直连已是更强的形态（PLAN §2.3）
 - `docs/FOXGLOVE.md` 降级为"MCAP 归档格式与对外互通"的参考，**不再是主线**
@@ -180,11 +182,11 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 
 ### 选型对比
 
-| 方案 | 复用现有资产 | 体积 | 移动端 | 风险 |
-|---|---|---|---|---|
-| **Tauri 2** | **后端(Rust) 100% + 前端(web) 100%** | 3–10 MB | Win/Linux/macOS/Android/iOS | WebView 差异 |
-| Electron | 前端 100%，后端要另起进程 | 80–150 MB | 桌面为主 | 体积、内存 |
-| Flutter / Qt 重写 | **0%** | 小 | 全平台 | 重写全部 UI 与渲染 |
+| 方案              | 复用现有资产                         | 体积      | 移动端                      | 风险               |
+| ----------------- | ------------------------------------ | --------- | --------------------------- | ------------------ |
+| **Tauri 2**       | **后端(Rust) 100% + 前端(web) 100%** | 3–10 MB   | Win/Linux/macOS/Android/iOS | WebView 差异       |
+| Electron          | 前端 100%，后端要另起进程            | 80–150 MB | 桌面为主                    | 体积、内存         |
+| Flutter / Qt 重写 | **0%**                               | 小        | 全平台                      | 重写全部 UI 与渲染 |
 
 **选 Tauri 2**，理由不是"体积小"，而是**它让"网页端"和"原生 app"共享同一份后端与同一份 UI 代码**：
 我们已经有 7 个渲染器（HUD/地图/曲线/3D/Raw/参数/面板 DSL），重写一遍等于把 26 轮的工作丢弃。
@@ -221,18 +223,18 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 
 **决定**：做，但把边界写进代码（`crates/firmware/src/lib.rs` 的头注释）：
 
-| 做 | 不做 |
-|---|---|
-| `.apj` / `.px4` / 裸 `.bin` | 厂家私有 DFU 工具链 |
-| 经典 bootloader 协议（`AP_Bootloader` 与 `PX4-Bootloader` 共用） | SWD / JTAG |
-| 直连串口（USB CDC / UART） | libusb 的 STM32 DFU |
-| 型号校验 → 擦 → 写 → CRC → 重启，可取消 | 「恢复出厂」这类无回滚路径的操作 |
+| 做                                                               | 不做                             |
+| ---------------------------------------------------------------- | -------------------------------- |
+| `.apj` / `.px4` / 裸 `.bin`                                      | 厂家私有 DFU 工具链              |
+| 经典 bootloader 协议（`AP_Bootloader` 与 `PX4-Bootloader` 共用） | SWD / JTAG                       |
+| 直连串口（USB CDC / UART）                                       | libusb 的 STM32 DFU              |
+| 型号校验 → 擦 → 写 → CRC → 重启，可取消                          | 「恢复出厂」这类无回滚路径的操作 |
 
 **协议来源**（不是猜的，逐条对过上游）：
 
-* `ArduPilot/Tools/AP_Bootloader/bl_protocol.cpp` —— 帧格式、状态码、`PROG_MULTI_MAX=64`
-* `ArduPilot/Tools/scripts/uploader.py` —— 主机侧顺序、APJ 解析、CRC 补 `0xFF` 语义
-* `PX4/PX4-Autopilot/platforms/nuttx/src/bootloader/common/bl.c` —— 同一套协议
+- `ArduPilot/Tools/AP_Bootloader/bl_protocol.cpp` —— 帧格式、状态码、`PROG_MULTI_MAX=64`
+- `ArduPilot/Tools/scripts/uploader.py` —— 主机侧顺序、APJ 解析、CRC 补 `0xFF` 语义
+- `PX4/PX4-Autopilot/platforms/nuttx/src/bootloader/common/bl.c` —— 同一套协议
 
 **关键取舍**
 
@@ -252,10 +254,10 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
 
 **代价**
 
-* 多了一个 crate（`firmware`）与一个前端面板，`server` 多 6 个 REST 端点。
-* 「没有验证」的部分必须留在文档里：真机刷写、擦写耗时、PX4 bl_rev≥5、
+- 多了一个 crate（`firmware`）与一个前端面板，`server` 多 6 个 REST 端点。
+- 「没有验证」的部分必须留在文档里：真机刷写、擦写耗时、PX4 bl_rev≥5、
   重启后 COM 号变化 —— 见 `proto/firmware.md` §6。
-* `gcsd` 在刷写期间会**主动断开链路**（这是功能要求，不是 bug）。
+- `gcsd` 在刷写期间会**主动断开链路**（这是功能要求，不是 bug）。
 
 ---
 
@@ -320,3 +322,26 @@ Paths: eslint > file-entry-cache > flat-cache > rimraf > glob
   **不再**在代码里写死一份枚举（PX4 的 nav_state 会随固件增加，写死反而挡新值）。
 - 嫁接来的枚举标签可能落后于固件（1.15 → 1.18）。所以下拉里**始终同时显示编号**
   （`4 · 悬停`），而不是只显示标签 —— 数字才是飞控认的那个东西。
+
+## D-018 数值显示分两套口径：真值用最短往返，滑块按步进取整（2026-12-14）
+
+**背景**：`paramsFeed.shortestF32()` 的注释里写着"一律用它"，PID 面板照做，
+于是调参滑块旁边出现 `0.21426807`（用户报障）。反过来把参数列表也改成按
+`increment` 取整，又会把 `ATC_RAT_PIT_D = 0.0036` 抹成 `0.004` —— 那是**另一种**错误，
+注释里已经记过一次。
+
+**决定**：两处口径**有意不同**，并在代码里互相指认：
+
+| 场景              | 函数                  | 依据                                            |
+| ----------------- | --------------------- | ----------------------------------------------- |
+| 参数列表 / 编辑框 | `shortestF32`         | 值就是值，要能无损回写；四舍五入会造出假精度    |
+| 带滑块的面板      | `formatStep(v, step)` | 显示精度 = 能拖出来的精度；不取整会造出假分辨率 |
+
+`formatStep` 的小数位 = `ceil(-log10(step)) + 1`（0.01 → 3 位，0.0005 → 5 位，
+步进 ≥1 或数值 ≥1000 → 整数），剥掉补出来的尾零；精确值放 `title`。
+
+**边界**：
+
+- 元数据没写 `increment` 时用 `(max-min)/200` 当步进 —— 足够细又不至于"抖一下改太多"。
+- 区间缺失的参数（PX4 的 `MC_ROLLRATE_I` / `MC_ROLLRATE_FF` 就没写 `<range>`）
+  走兜底区间，刻度前标 `≈`，tooltip 说明来源。**不许**把兜底值画得跟真区间一样。
