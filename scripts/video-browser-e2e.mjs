@@ -18,6 +18,8 @@
 //   node scripts/video-browser-e2e.mjs --no-basic      # RTSP 发布器不开 Basic 认证
 //   node scripts/video-browser-e2e.mjs --disable-gpu   # 额外给 Edge 传 --disable-gpu
 //   node scripts/video-browser-e2e.mjs --port 18095 --rtsp-port 8577 --debug-port 9333
+//   node scripts/video-browser-e2e.mjs --rtsp-url rtsp://127.0.0.1:8578/live --allow-dark --video-size 640x480 --keep
+//     外部实时 RTSP 源（真实摄像头低光画面）+ 暗光判定（不要求 colorful）+ 期望画面尺寸 640×480
 // 退出码：0 = PASS，1 = FAIL。默认不依赖 web/dist 是否最新——脚本会对比 web/src 最新 mtime 并警告。
 
 import { spawn, spawnSync } from "node:child_process";
@@ -49,13 +51,20 @@ const EDGE_CANDIDATES = [
 
 function usage() {
   console.log(
-    "用法: node scripts/video-browser-e2e.mjs [--keep] [--build] [--no-basic] [--disable-gpu] [--port N] [--rtsp-port N] [--debug-port N] [--help]",
+    "用法: node scripts/video-browser-e2e.mjs [--keep] [--build] [--no-basic] [--disable-gpu] [--port N] [--rtsp-port N] [--debug-port N] [--rtsp-url URL] [--allow-dark] [--video-size WxH] [--help]",
   );
   console.log(
     "  --keep          保留本次 run 目录（日志 / report.json / screenshot.png）",
   );
   console.log("  --build         启动前执行 cargo build -p gcsd --offline");
   console.log("  --no-basic      测试发布器不启用 Basic 认证");
+  console.log("  --rtsp-url URL  使用外部实时 RTSP 源（如摄像头转码流），不启动内置测试发布器");
+  console.log(
+    "  --allow-dark    暗光/单色真实摄像头模式：不要求 colorful 帧，改用有效解码内容判定（readErrors=0、sampled 足够、latest 颜色数/非黑比例达标）",
+  );
+  console.log(
+    "  --video-size WxH 期望的原始视频/画布尺寸（默认 640x360；真实摄像头 640x480 时传 640x480）",
+  );
   console.log(
     "  --disable-gpu   给 Edge 额外传 --disable-gpu（默认不传，保留默认软/硬件解码选择）",
   );
@@ -83,6 +92,45 @@ const KEEP = hasFlag("keep");
 const BUILD = hasFlag("build");
 const BASIC = !hasFlag("no-basic");
 const DISABLE_GPU = hasFlag("disable-gpu");
+// --allow-dark：仅影响“画面是否有效上屏/重连后是否重新出画”的像素判定；彩色模式（默认）判定保持原样。
+const DARK = hasFlag("allow-dark");
+// --video-size WxH：替换脚本内原本硬编码的 640×360 期望（面板显示尺寸、canvas、探针 dims）。
+const VIDEO_SIZE_RAW = argValue("video-size", "640x360");
+const SIZE_MATCH = /^(\d+)\s*[xX×]\s*(\d+)$/.exec(String(VIDEO_SIZE_RAW).trim());
+if (!SIZE_MATCH) {
+  console.error(
+    "无效的 --video-size: " +
+      VIDEO_SIZE_RAW +
+      "（期望 WxH，例如 640x360 或 640x480）",
+  );
+  process.exit(2);
+}
+const VIDEO_W = Number(SIZE_MATCH[1]);
+const VIDEO_H = Number(SIZE_MATCH[2]);
+if (!(VIDEO_W >= 2 && VIDEO_H >= 2 && VIDEO_W <= 7680 && VIDEO_H <= 4320)) {
+  console.error("无效的 --video-size 尺寸: " + VIDEO_SIZE_RAW);
+  process.exit(2);
+}
+const EXPECTED_SIZE = VIDEO_W + "×" + VIDEO_H;
+
+// 暗光模式专用：画面“有有效解码内容”的判定（不要求 colorful，不修改探针原始统计）。
+//   - 非均匀/有少量非黑像素：latest.distinctColors >= 2 且 latest.nonBlackRatio > 0；或
+//   - 颜色层次足够：latest.distinctColors >= 8（纯暗灰渐变可能 nonBlack 很少但仍属有效画面）；
+//   - 读取的 latest 必须是本次期望尺寸的画面。
+function darkFrameValid(latest) {
+  if (!latest) return false;
+  if (latest.w !== VIDEO_W || latest.h !== VIDEO_H) return false;
+  const nonUniformWithLight =
+    latest.distinctColors >= 2 && latest.nonBlackRatio > 0;
+  const richEnough = latest.distinctColors >= 8;
+  return nonUniformWithLight || richEnough;
+}
+const DARK_RULE_TEXT =
+  "readErrors===0 && sampled>=10 && latest " +
+  EXPECTED_SIZE +
+  " && ((distinctColors>=2 && nonBlackRatio>0) || distinctColors>=8)";
+const COLOR_RULE_TEXT =
+  "readErrors===0 && latest.colorful===true && colorful>=10 && sampled>=10";
 
 function log(msg) {
   console.log("[video-browser-e2e] " + msg);
@@ -949,16 +997,39 @@ async function main() {
   const TOKEN = "e2e-video-" + randomBytes(9).toString("hex");
   const RTSP_USER = "camuser";
   const RTSP_PASS = "cam" + randomBytes(4).toString("hex");
-  const rtspUrl = BASIC
-    ? "rtsp://" +
-      RTSP_USER +
-      ":" +
-      RTSP_PASS +
-      "@127.0.0.1:" +
-      rtspPort +
-      "/live"
-    : "rtsp://127.0.0.1:" + rtspPort + "/live";
+  // --rtsp-url：使用外部已运行的 RTSP 源（如笔记本摄像头实时转码流），不再启动内置测试发布器。
+  const externalRtsp = argValue("rtsp-url", null);
+  const rtspUrl =
+    externalRtsp ||
+    (BASIC
+      ? "rtsp://" +
+        RTSP_USER +
+        ":" +
+        RTSP_PASS +
+        "@127.0.0.1:" +
+        rtspPort +
+        "/live"
+      : "rtsp://127.0.0.1:" + rtspPort + "/live");
   evidence.ports = { gcsd: gcsdPort, rtsp: rtspPort, debug: debugPort };
+  evidence.pixelCheck = {
+    mode: DARK ? "dark" : "colorful",
+    allowDark: DARK,
+    expectedSize: EXPECTED_SIZE,
+    rule: DARK ? DARK_RULE_TEXT : COLOR_RULE_TEXT,
+    externalRtsp: !!externalRtsp,
+  };
+  log(
+    "画面判定模式: " +
+      (DARK
+        ? "dark（--allow-dark：允许低光/单色真实摄像头画面，不要求 colorful；规则 " +
+          DARK_RULE_TEXT +
+          "）"
+        : "colorful（默认：要求彩条彩色帧，规则 " +
+          COLOR_RULE_TEXT +
+          "）") +
+      " / 期望尺寸 " +
+      EXPECTED_SIZE,
+  );
   log(
     "端口: gcsd=" +
       gcsdPort +
@@ -970,25 +1041,29 @@ async function main() {
       BASIC,
   );
 
-  // ---- 测试发布器 ----
-  const rtspArgs = [
-    join(REPO_ROOT, "scripts", "video-test-rtsp.mjs"),
-    "--h264",
-    h264,
-    "--port",
-    String(rtspPort),
-  ];
-  if (BASIC) rtspArgs.push("--user", RTSP_USER, "--pass", RTSP_PASS);
-  rtspChild = startProc(
-    "rtsp-test",
-    process.execPath,
-    rtspArgs,
-    join(runDir, "rtsp.log"),
-    { cwd: REPO_ROOT },
-  );
-  await waitTcp(rtspPort, 15000, "RTSP 测试发布器", rtspChild);
-  await sleep(200);
-  log("RTSP 测试发布器就绪: " + redact(rtspUrl));
+  // ---- 测试发布器（外部 RTSP 源时跳过）----
+  if (externalRtsp) {
+    log("使用外部 RTSP 源: " + redact(rtspUrl));
+  } else {
+    const rtspArgs = [
+      join(REPO_ROOT, "scripts", "video-test-rtsp.mjs"),
+      "--h264",
+      h264,
+      "--port",
+      String(rtspPort),
+    ];
+    if (BASIC) rtspArgs.push("--user", RTSP_USER, "--pass", RTSP_PASS);
+    rtspChild = startProc(
+      "rtsp-test",
+      process.execPath,
+      rtspArgs,
+      join(runDir, "rtsp.log"),
+      { cwd: REPO_ROOT },
+    );
+    await waitTcp(rtspPort, 15000, "RTSP 测试发布器", rtspChild);
+    await sleep(200);
+    log("RTSP 测试发布器就绪: " + redact(rtspUrl));
+  }
 
   // ---- gcsd ----
   const gcsdExe = join(REPO_ROOT, "target", "debug", "gcsd.exe");
@@ -1304,9 +1379,12 @@ async function main() {
   const streamingAt = Date.now();
 
   // 后端只从关键帧开始给新客户端转发：/video/ws 可能在首个 IDR 之后才建好，需等下一个 IDR
-  // （样本 45 帧 @15fps → IDR 周期约 3 秒），因此先等首帧彩色画面上屏（最多 12s），再做 2.8 秒统计。
+  // （样本 45 帧 @15fps → IDR 周期约 3 秒；真实摄像头 gop-size=15 @15fps → 约 1 秒），
+  // 因此先等首帧有效画面上屏（彩色模式：首帧彩色；暗光模式：首帧有有效解码内容），再做 2.8 秒统计。
   const paint = await waitFor(
-    "Canvas 出现首帧彩色画面（等待关键帧 + WebCodecs 解码 + 绘制）",
+    DARK
+      ? "Canvas 出现首帧有效暗光画面（等待关键帧 + WebCodecs 解码 + 绘制；dark 模式不要求 colorful）"
+      : "Canvas 出现首帧彩色画面（等待关键帧 + WebCodecs 解码 + 绘制）",
     async function () {
       const p = await callPage(readPanel);
       if (p.state === "error" || p.state === "unsupported")
@@ -1321,30 +1399,49 @@ async function main() {
             p.detail,
         );
       const pr = await callPage(readProbe);
-      return pr &&
-        pr.colorful > 0 &&
-        p.canvas &&
-        p.canvas.width === 640 &&
-        p.canvas.height === 360
-        ? { probe: pr, panel: p }
-        : null;
+      const onCanvas =
+        p.canvas && p.canvas.width === VIDEO_W && p.canvas.height === VIDEO_H;
+      // 彩色模式（默认）：与原脚本完全一致，要求首个 colorful 采样帧。
+      // 暗光模式：readErrors===0 且已有采样，latest 为期望尺寸且满足“有效解码内容”判定（不要求 colorful）。
+      const painted = DARK
+        ? pr &&
+          pr.readErrors === 0 &&
+          pr.sampled >= 1 &&
+          darkFrameValid(pr.latest)
+        : pr && pr.colorful > 0;
+      return painted && onCanvas ? { probe: pr, panel: p } : null;
     },
-    12000,
+    DARK ? 15000 : 12000,
     120,
   );
   const firstPaintWaitMs = Date.now() - streamingAt;
   const framesBeforeWindow = rawFrames.length;
   evidence.firstPaint = {
+    mode: DARK ? "dark" : "colorful",
     waitAfterStreamingMs: firstPaintWaitMs,
     state: paint.panel.state,
     canvas: paint.panel.canvas,
     overlay: paint.panel.overlay,
     colorfulSamples: paint.probe.colorful,
+    sampled: paint.probe.sampled,
+    latest: paint.probe.latest,
   };
   log(
-    "首帧彩色画面已上屏（streaming 后 " +
-      firstPaintWaitMs +
-      "ms），开始 2.8 秒采样…",
+    (DARK
+      ? "首帧有效暗光画面已上屏（streaming 后 " +
+        firstPaintWaitMs +
+        "ms；sampled=" +
+        paint.probe.sampled +
+        " colorful=" +
+        paint.probe.colorful +
+        " distinctColors=" +
+        (paint.probe.latest && paint.probe.latest.distinctColors) +
+        " nonBlackRatio=" +
+        (paint.probe.latest && paint.probe.latest.nonBlackRatio) +
+        "），开始 2.8 秒采样…"
+      : "首帧彩色画面已上屏（streaming 后 " +
+        firstPaintWaitMs +
+        "ms），开始 2.8 秒采样…"),
   );
 
   // ---- 采样 2.8 秒：面板 fps/尺寸/codec + Canvas 像素 ----
@@ -1454,13 +1551,15 @@ async function main() {
     "codec=" + last.codec,
   );
   check(
-    "面板显示 640×360（服务端 SPS 尺寸）",
-    last.size === "640×360",
+    "面板显示 " + EXPECTED_SIZE + "（服务端 SPS 尺寸）",
+    last.size === EXPECTED_SIZE,
     "size=" + last.size,
   );
   check(
-    "WebCodecs 解码器尺寸 640×360 已绘制到 canvas",
-    !!last.canvas && last.canvas.width === 640 && last.canvas.height === 360,
+    "WebCodecs 解码器尺寸 " + EXPECTED_SIZE + " 已绘制到 canvas",
+    !!last.canvas &&
+      last.canvas.width === VIDEO_W &&
+      last.canvas.height === VIDEO_H,
     "canvas=" + safeJson(last.canvas),
   );
   check(
@@ -1485,40 +1584,58 @@ async function main() {
     last.overlay === "",
     "overlay=" + safeJson(last.overlay),
   );
-  check(
-    "rAF 探针：Canvas 像素非全黑、非全白、含多种颜色",
+  // 两种模式共用同一份原始探针统计（colorful/black/white/distinctColors/meanRGB/... 均如实记录，暗光模式不改写）。
+  // 仅“是否算有效上屏画面”的判定分支不同：默认彩色模式保持原断言；--allow-dark 使用暗光判定。
+  const colorfulPaintOk =
     !!probe &&
-      probe.readErrors === 0 &&
-      !!probe.latest &&
-      probe.latest.colorful === true &&
-      probe.colorful >= 10 &&
-      probe.sampled >= 10,
-    safeJson(
-      probe && {
-        sampled: probe.sampled,
-        colorful: probe.colorful,
-        black: probe.black,
-        white: probe.white,
-        readErrors: probe.readErrors,
-        distinctColors: probe.latest && probe.latest.distinctColors,
-        meanRGB: probe.latest && [
-          probe.latest.meanR,
-          probe.latest.meanG,
-          probe.latest.meanB,
-        ],
-        nonBlackRatio: probe.latest && probe.latest.nonBlackRatio,
-        nonWhiteRatio: probe.latest && probe.latest.nonWhiteRatio,
-        satRatio: probe.latest && probe.latest.satRatio,
-        dims: probe.dims,
-      },
-    ),
+    probe.readErrors === 0 &&
+    !!probe.latest &&
+    probe.latest.colorful === true &&
+    probe.colorful >= 10 &&
+    probe.sampled >= 10;
+  const darkPaintOk =
+    !!probe &&
+    probe.readErrors === 0 &&
+    probe.sampled >= 10 &&
+    !!probe.latest &&
+    darkFrameValid(probe.latest);
+  const pixelStats = probe && {
+    mode: DARK ? "dark" : "colorful",
+    sampled: probe.sampled,
+    colorful: probe.colorful,
+    black: probe.black,
+    white: probe.white,
+    readErrors: probe.readErrors,
+    distinctColors: probe.latest && probe.latest.distinctColors,
+    meanRGB: probe.latest && [
+      probe.latest.meanR,
+      probe.latest.meanG,
+      probe.latest.meanB,
+    ],
+    nonBlackRatio: probe.latest && probe.latest.nonBlackRatio,
+    nonWhiteRatio: probe.latest && probe.latest.nonWhiteRatio,
+    satRatio: probe.latest && probe.latest.satRatio,
+    latestSize:
+      probe.latest && { w: probe.latest.w, h: probe.latest.h },
+    dims: probe.dims,
+    rule: DARK ? DARK_RULE_TEXT : COLOR_RULE_TEXT,
+    verdict: DARK ? darkPaintOk : colorfulPaintOk,
+  };
+  check(
+    DARK
+      ? "rAF 探针（dark 模式）：Canvas 有有效解码内容（低光/单色，不要求 colorful）"
+      : "rAF 探针：Canvas 像素非全黑、非全白、含多种颜色",
+    DARK ? darkPaintOk : colorfulPaintOk,
+    safeJson(pixelStats),
   );
   check(
-    "探针读取的 Canvas 尺寸含 640×360 且无 getImageData 异常",
+    "探针读取的 Canvas 尺寸含 " +
+      EXPECTED_SIZE +
+      " 且无 getImageData 异常",
     !!probe &&
       probe.readErrors === 0 &&
       probe.dims.some(function (d) {
-        return d.w === 640 && d.h === 360;
+        return d.w === VIDEO_W && d.h === VIDEO_H;
       }),
     "dims=" +
       safeJson(probe && probe.dims) +
@@ -1829,7 +1946,9 @@ async function main() {
     120,
   );
   const repaint = await waitFor(
-    "重连后 Canvas 重新绘制彩色帧",
+    DARK
+      ? "重连后 Canvas 重新绘制有效暗光帧（sampled 增量 + distinctColors/nonBlackRatio）"
+      : "重连后 Canvas 重新绘制彩色帧",
     async function () {
       const pr = await callPage(readProbe);
       if (!pr) return null;
@@ -1837,17 +1956,27 @@ async function main() {
         sampled: pr.sampled - baseProbe.sampled,
         colorful: pr.colorful - baseProbe.colorful,
       };
+      if (DARK) {
+        // 暗光模式：不要求重连后出现 colorful 帧；要求 readErrors=0、新采样帧数增量 >=10，
+        // 且 latest 为期望尺寸并满足暗光有效内容判定（distinctColors / nonBlackRatio）。
+        return pr.readErrors === 0 &&
+          delta.sampled >= 10 &&
+          darkFrameValid(pr.latest)
+          ? Object.assign({}, pr, { delta: delta })
+          : null;
+      }
       return delta.colorful >= 10
         ? Object.assign({}, pr, { delta: delta })
         : null;
     },
-    15000,
+    DARK ? 20000 : 15000,
     150,
   );
   await sleep(800);
   const againPanel = await callPage(readPanel);
   const againProbe = await callPage(readProbe);
   evidence.reconnect = {
+    mode: DARK ? "dark" : "colorful",
     state: againPanel.state,
     stateText: againPanel.stateText,
     codec: againPanel.codec,
@@ -1859,6 +1988,9 @@ async function main() {
     warns: againPanel.warns,
     deltaSampled: againProbe.sampled - baseProbe.sampled,
     deltaColorful: againProbe.colorful - baseProbe.colorful,
+    readErrorsAfterRepaint: againProbe.readErrors,
+    darkFrameValid: darkFrameValid(againProbe.latest),
+    rule: DARK ? DARK_RULE_TEXT : COLOR_RULE_TEXT,
     sampledAfterRepaint: againProbe.sampled,
     latest: againProbe.latest,
     dims: againProbe.dims,
@@ -1866,15 +1998,22 @@ async function main() {
       return /\/video\/ws(\?|$)/.test(s.url);
     }).length,
   };
-  check(
-    "断开后再次点「连接」：恢复 streaming + 彩色画面 + fps>0",
+  const reconnectCommonOk =
     againPanel.state === "streaming" &&
-      againPanel.canvas.width === 640 &&
-      againPanel.canvas.height === 360 &&
-      againPanel.overlay === "" &&
-      againProbe.sampled - baseProbe.sampled >= 10 &&
-      againProbe.colorful - baseProbe.colorful >= 10 &&
-      (againPanel.fps || 0) > 0,
+    !!againPanel.canvas &&
+    againPanel.canvas.width === VIDEO_W &&
+    againPanel.canvas.height === VIDEO_H &&
+    againPanel.overlay === "" &&
+    againProbe.sampled - baseProbe.sampled >= 10 &&
+    (againPanel.fps || 0) > 0;
+  const reconnectPaintOk = DARK
+    ? againProbe.readErrors === 0 && darkFrameValid(againProbe.latest)
+    : againProbe.colorful - baseProbe.colorful >= 10;
+  check(
+    DARK
+      ? "断开后再次点「连接」：恢复 streaming + 有效暗光画面（不要求 colorful 增量）+ fps>0"
+      : "断开后再次点「连接」：恢复 streaming + 彩色画面 + fps>0",
+    reconnectCommonOk && reconnectPaintOk,
     "state=" +
       againPanel.state +
       " canvas=" +
@@ -1884,7 +2023,15 @@ async function main() {
       " deltaSampled=" +
       (againProbe.sampled - baseProbe.sampled) +
       " deltaColorful=" +
-      (againProbe.colorful - baseProbe.colorful),
+      (againProbe.colorful - baseProbe.colorful) +
+      " readErrors=" +
+      againProbe.readErrors +
+      " distinctColors=" +
+      (againProbe.latest && againProbe.latest.distinctColors) +
+      " nonBlackRatio=" +
+      (againProbe.latest && againProbe.latest.nonBlackRatio) +
+      " mode=" +
+      (DARK ? "dark" : "colorful"),
   );
 
   // 收尾：再次断开并确认 idle
@@ -2028,6 +2175,8 @@ await sleep(250);
 const report = {
   timestamp: startedAtOuter.toISOString(),
   ok: passed,
+  mode: DARK ? "dark" : "colorful",
+  videoSize: EXPECTED_SIZE,
   fatal: fatal ? redact(fatal.message || String(fatal)) : null,
   passedChecks: passedCount,
   failedChecks: failedCount,
@@ -2079,9 +2228,17 @@ if (evidence.stream)
       " fps(max)=" +
       (evidence.fps && evidence.fps.max),
   );
+log(
+  "画面判定模式: " +
+    (DARK ? "dark（--allow-dark）" : "colorful（默认）") +
+    " / 期望尺寸 " +
+    EXPECTED_SIZE,
+);
 if (evidence.probe)
   log(
-    "像素探针: sampled=" +
+    "像素探针(" +
+      (DARK ? "dark" : "colorful") +
+      "): sampled=" +
       evidence.probe.sampled +
       " colorful=" +
       evidence.probe.colorful +
@@ -2091,6 +2248,12 @@ if (evidence.probe)
       evidence.probe.white +
       " distinctColors=" +
       (evidence.probe.latest && evidence.probe.latest.distinctColors) +
+      " nonBlackRatio=" +
+      (evidence.probe.latest && evidence.probe.latest.nonBlackRatio) +
+      " nonWhiteRatio=" +
+      (evidence.probe.latest && evidence.probe.latest.nonWhiteRatio) +
+      " satRatio=" +
+      (evidence.probe.latest && evidence.probe.latest.satRatio) +
       " meanRGB=" +
       safeJson(
         evidence.probe.latest && [
@@ -2100,20 +2263,39 @@ if (evidence.probe)
         ],
       ) +
       " distinctSignatures=" +
-      evidence.probe.distinctSignatures,
+      evidence.probe.distinctSignatures +
+      " readErrors=" +
+      evidence.probe.readErrors +
+      " latestSize=" +
+      safeJson(
+        evidence.probe.latest && {
+          w: evidence.probe.latest.w,
+          h: evidence.probe.latest.h,
+        },
+      ),
   );
 if (evidence.videoFrames)
   log("数据面 WS 帧统计: " + safeJson(evidence.videoFrames));
 if (evidence.reconnect)
   log(
-    "重连: state=" +
+    "重连(" +
+      evidence.reconnect.mode +
+      "): state=" +
       evidence.reconnect.state +
       " fps=" +
       evidence.reconnect.fps +
       " deltaSampled=" +
       evidence.reconnect.deltaSampled +
       " deltaColorful=" +
-      evidence.reconnect.deltaColorful,
+      evidence.reconnect.deltaColorful +
+      " distinctColors=" +
+      (evidence.reconnect.latest &&
+        evidence.reconnect.latest.distinctColors) +
+      " nonBlackRatio=" +
+      (evidence.reconnect.latest &&
+        evidence.reconnect.latest.nonBlackRatio) +
+      " readErrors=" +
+      evidence.reconnect.readErrorsAfterRepaint,
   );
 log("RESULT: " + (passed ? "PASS" : "FAIL"));
 

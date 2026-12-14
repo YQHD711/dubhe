@@ -329,4 +329,63 @@ node scripts/video-browser-e2e.mjs --build         # 可选：先 cargo build -p
 | `pnpm test` | exit 0：`tests 232, pass 232, fail 0` |
 | `pnpm build` | exit 0，`✓ built in 6.97s`（仅既有大 chunk 提示与其它面板 Svelte 告警；生成默认 extended dist） |
 
+### 6.5 真实笔记本摄像头暗光实时流实测（2026-12-14）
+
+**目的与夹具**：用真实摄像头实时流验证同一套浏览器 E2E（面板 `streaming` → Canvas 上屏 → 断开清理 → 同一页面重连）。摄像头为笔记本内置 **USB2.0 HD UVC WebCam**，由临时测试夹具转码/转发（不属于产品代码，未改任何 Rust/前端）：
+
+```text
+mfvideosrc (640×480@30 NV12) → videoconvert (I420) → videorate (15fps) → openh264enc gop-size=15
+  → h264parse config-interval=1 → rtph264pay config-interval=1 → UDP 127.0.0.1:5006
+  → G:/RGCS/.tmp/webcam-relay.mjs → RTSP rtsp://127.0.0.1:8578/live
+```
+
+GStreamer 管道（PID 9000）与 Node 中继脚本（PID 34284）在测试前已由外部启动，实测全程未由 E2E 脚本启动或终止它们；E2E 只管理自己启动的 `gcsd.exe` / Edge（以及默认模式下的内置测试发布器）。
+
+**脚本适配（仅 `scripts/video-browser-e2e.mjs`，彩色模式默认行为不变）**：
+
+* 新增 `--rtsp-url URL`（已有选项，本次沿用）：使用外部实时 RTSP 源，不再启动内置 RTSP 测试发布器。
+* 新增 `--allow-dark`：暗光/单色真实摄像头模式。rAF 探针仍采集与原来完全相同的原始统计（`colorful` / `black` / `white` / `distinctColors` / `meanRGB` / `nonBlackRatio` / `satRatio` / 签名等，暗光下 `colorful` 如实为 0，不伪造）。暗光分支只改变“有效画面上屏 / 重连后重新出画”的判定：`readErrors===0`、`sampled>=10`、`latest` 尺寸等于期望尺寸，且 `(latest.distinctColors>=2 && latest.nonBlackRatio>0) || latest.distinctColors>=8`；不再要求 `latest.colorful===true` 或 `colorful>=N`。
+* 新增 `--video-size WxH`（默认 `640x360`）：把原先硬编码的 640×360 期望（面板 SPS 尺寸文本 `W×H`、canvas 宽高、探针 `dims`/`latest` 尺寸）改为变量；传 `640x480` 适配摄像头。H.264 彩条素材的生成参数仍是 640×360（那是默认样本本身）。
+* 暗光分支仅用于：等首帧（有效解码内容，超时 15 s；彩色模式仍为 12 s）、像素有效上屏断言、重连重绘等待（`readErrors===0` 且 `sampled` 相对断开后基线增量 ≥10 且 `latest` 满足暗光有效内容判定，不要求 `deltaColorful`；超时 20 s）以及重连断言。其余断言（token 鉴权、`/video/ws?token=`、无凭据泄漏/错误横幅、状态转换、断开清空且 1.3 s 内 `sampled` 不增长、按钮状态、video 相关异常为 0 等）保持严格且未放宽。
+* 报告/日志新增 `mode: dark|colorful`、期望尺寸与所用像素规则；像素探针日志增加 `nonBlackRatio`/`nonWhiteRatio`/`satRatio`/`readErrors`/`latestSize`，原始统计照常打印。
+
+**暗光说明**：镜头当前画面几乎全黑，仅中央一小块暗灰；GStreamer 直接解码的帧同样如此。因此彩条判据（`colorful` 帧数、非黑/非白/饱和比例）不适用：本次 `colorful=0`、`black=468`（`nonBlackRatio=0.006` 低于探针的 `black` 阈值 0.02，故全部计入 `black`）、`satRatio=0`，但 `distinctColors=10–12`、`meanRGB≈[1,1,1]`、`nonBlackRatio=0.006`，说明 Canvas 确实在接收并绘制非均匀的低光解码内容。脚本没有修改探针阈值去“制造” colorful，而是由 `--allow-dark` 显式选择暗光判据。
+
+**命令**：
+
+```powershell
+node --check scripts/video-browser-e2e.mjs   # exit 0
+node scripts/video-browser-e2e.mjs --rtsp-url rtsp://127.0.0.1:8578/live --allow-dark --video-size 640x480 --keep   # exit 0
+node scripts/video-browser-e2e.mjs --keep    # 默认彩条样本回归，不带 --rtsp-url/--allow-dark，exit 0
+```
+
+**暗光真实摄像头实测结果（退出码 0，`28 passed, 0 failed, fatal=no` → `RESULT: PASS`）**
+
+证据目录：`G:/RGCS/.tmp/video-e2e/run-2026-12-14T15-19-15-425Z-32468/`（`report.json` 17718 bytes、`streaming.png` 42893 bytes、`gcsd.log`、`edge.log`、`edge-version.txt`、`data/`、`edge-profile/`）。
+
+| 项 | 实测值 |
+|---|---|
+| 环境 | Windows，Node v26.13.1；Microsoft Edge `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`，`/json/version` 报 `Edg/159.0.4402.55`，文件版本 `159.0.4402.55`；`--headless=new`，`disable-gpu=false`；gcsd 随机回环端口（本次 34136）+ 随机 token + 独立 data-dir；外部 RTSP 源 `rtsp://127.0.0.1:8578/live`（不启动内置发布器） |
+| 判定模式/期望尺寸 | `mode=dark`（`--allow-dark`），期望 `640×480` |
+| 面板状态 / codec / 尺寸 | `state=streaming`（「播放中」），`codec=avc1.42C016`，面板 `size=640×480`，canvas `640×480`，overlay `""`，`warns=[]`，`detail=""` |
+| 面板解码 fps（2.8 s 内 14 次读数，每 200 ms） | `[4,4,14,14,16,16,16,12,12,16,16,16,16,16]`，14/14 非零，峰值 16，末次 `fpsText=解码 16 fps`（源 15 fps，符合） |
+| 首帧暗光上屏 | 轮询看到 streaming 后 2 ms 已就绪（此前采样已上屏）：`sampled=42`、`colorful=0`、`distinctColors=12`、`nonBlackRatio=0.006`、`meanRGB=[1,1,1]`；`colorful=0` 下按暗光规则通过 |
+| Canvas 像素探针（安装至断开前累计，原始统计） | `sampled=468`（有效读取 640×480 帧；dims 含初始默认 300×150 与 640×480）、`colorful=0`、`black=468`、`white=0`、`satRatio=0`、`nonWhiteRatio=1`、`readErrors=0`；`latest`：`640×480`、`meanRGB=[1,1,1]`、`distinctColors=10`、`nonBlackRatio=0.006`，`distinctSignatures=7` |
+| 按钮 | streaming 时「截图」`disabled=false`、「全屏」存在且 `disabled=false` |
+| 数据面 / 鉴权 | `/video/ws?token=***` 由面板建立并带 query token；CDP 记录该 socket 二进制帧 49（文本 0），config 帧 1、关键帧 4 |
+| 浏览器错误 | video 相关未捕获异常/error/日志错误为 0；Log 仅 2 条 warning（既有 apple-mobile-web-app-capable 弃用提示 + 测试探针 getImageData 的 willReadFrequently 性能提示） |
+| 断开 | 真实点击「断开」→ `idle`/「空闲」；canvas `1×1`；`解码 0 fps`；overlay「未连接：输入 RTSP 地址后点「连接」」；按钮：截图 disabled、全屏 enabled、连接 enabled、断开 disabled；输入框保留原 URL；画布清空后 1.3 s 内探针 `sampled` 增量 0（483→483）；该次 `/video/ws` 由面板关闭（created=1/closed=1） |
+| 重连（同页面不刷新） | 再次真实点击「连接」→ `streaming`/「播放中」、`avc1.42C016`、`640×480`、canvas `640×480`、fps 16、overlay `""`；相对断开后基线 `deltaSampled=141`、`deltaColorful=0`（如实为 0，不要求增量）、`readErrors=0`、`latest.distinctColors=12`、`nonBlackRatio=0.006`、`darkFrameValid=true`；`/video/ws` 累计创建 2 个；再次真实点击「断开」→ `idle`、canvas `1×1`、`解码 0 fps` |
+
+**默认彩色彩条样本回归（未传 `--rtsp-url` / `--allow-dark`，`mode=colorful`，退出码 0，`28 passed, 0 failed, fatal=no` → `RESULT: PASS`）**
+
+证据目录：`G:/RGCS/.tmp/video-e2e/run-2026-12-14T15-19-29-423Z-3524/`（`report.json`、`streaming.png` 122490 bytes、`gcsd.log`、`rtsp.log`、`edge.log`、`edge-version.txt` 等）。
+
+* 环境同上：内部 `scripts/video-test-rtsp.mjs`（Basic 认证）+ `gcsd.exe` + Edge `Edg/159.0.4402.55`，期望尺寸默认 `640×360`。
+* 首帧彩色画面在 streaming 后 3318 ms 上屏（样本 45 帧/循环的 IDR 等待，非 bug）；面板 `streaming`、`avc1.42C016`、`640×360`、canvas `640×360`；fps 序列 `[0,0,14,14,14,12,12,14,14,12,12,12,14,14]`（12/14 非零，峰值 14）。
+* 探针原始统计：`sampled=433`、`colorful=427`、`black=6`、`white=0`、`readErrors=0`、`distinctColors=105`、`meanRGB=[127,124,144]`、`nonBlackRatio=0.9`、`nonWhiteRatio=0.852`、`satRatio=0.695`、`distinctSignatures=42`；断言仍要求 `latest.colorful===true && colorful>=10 && sampled>=10`，PASS。
+* 断开回 idle、canvas `1×1`、`sampled` 增量 0、`/video/ws` 关闭；重连恢复 `streaming`、`640×360`、fps 12、`deltaSampled=135`、`deltaColorful=135`；再次断开回 idle `1×1`。video 相关错误 0。
+
+结论：新增 `--allow-dark` 与 `--video-size` 后，真实笔记本摄像头低光实时流（640×480@15fps，GOP 15）端到端 28/28 PASS，默认彩条样本回归同样 28/28 PASS；本次仅改动测试脚本与本记录，产品代码/Rust/前端未改。
+
 
