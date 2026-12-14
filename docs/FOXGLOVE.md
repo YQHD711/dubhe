@@ -5,6 +5,8 @@
 > 当前接入范围（2026-12-15 核对）：2 个通道 —— `/gcs/telemetry`（10 Hz 全量有效字段快照，60 个遥测字段，JSON Schema `rgcs.Telemetry`）与 `/gcs/status`（链路状态变化：link / endpoint / mavlink_version，Schema `rgcs.LinkStatus`）；参数、任务、原始 MAVLink、事件消息等尚未接入。
 > 协议权威来源：`G:\RGCS\.tmp\ws-spec.md`（Foxglove WebSocket protocol v1，677 行）
 > 配套契约：`proto/foxglove.md`
+>
+> 方向说明：本文件讲的是 RGCS **向外**提供 Foxglove 端点 / MCAP 的选择性互通；**向内**在拓展版内置消费 ROS 2（作为 Foxglove Bridge 客户端、Topic/Raw/曲线都在 RGCS 里）见 `proto/ros.md`，那条路径不依赖外部 Foxglove Studio。
 
 **版本演变**
 

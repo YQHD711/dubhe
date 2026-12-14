@@ -307,7 +307,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 整套跑完约 **3 分钟**。任何一项偏离上表的数字，都应视为回归。
 ---
 
-## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 47 个）
+## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 48 个）
 
 这一节是「把地面站做到 MP 水平」这一轮扩张后的**面板级验收**。
 每个面板都标了验证方式与**没验证到的部分**——后者比前者更重要。
@@ -872,7 +872,7 @@ loading: 0                全部加载完成
 
 | 维度 | rgcs | Mission Planner | 评价 |
 |---|---|---|---|
-| 面板数 | **47** | 20+ 页 | 相当 |
+| 面板数 | **48** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
 | 预设/布局 | **18 套** | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
@@ -1124,6 +1124,23 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 | 视频 | `test-video.mjs` 20 项；`video-browser-e2e.mjs`（假源 + 真实笔记本摄像头暗光模式） | 28/28 PASS；真实笔记本摄像头 640×480 H.264 约 16 fps；未真实 IP 相机 / 真机验证 |
 
 能力与缺口现状见 [SUMMARY.md](SUMMARY.md) 与 [GAP-MP-QGC.md](GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9）。
+
+
+---
+
+## 31. 内置 ROS 2 数据源验收（2026-12-15，拓展版）
+
+| 项 | 验证方式 | 结果 |
+|---|---|---|
+| ros2msg 解析 + CDR 解码 | `cargo test -p gcsd --offline --lib -- ros2::` | 基础类型、嵌套 Header/Time、对齐、定长/变长数组、大数组截断、提前结束错误、bounded string、ros2idl 拒绝提示 |
+| 假 Foxglove Bridge 集成 | `cargo test -p gcsd --offline --lib -- ros_bridge::tests::end_to_end_with_fake_foxglove_bridge` | 连接 / serverInfo / advertise / 订阅 / CDR+JSON 解码 / 10 Hz 突发节流与 droppedFrames / 解码错误 / ros.get 快照 / unsubscribe / 断开全部通过 |
+| 真实 gcsd WS 控制面冒烟 | 假 Foxglove Bridge + `target/debug/gcsd.exe` + 主 `/ws`（`.tmp/ros-smoke.mjs`） | 9 项断言通过 |
+| 前端逻辑 | `node --test web/scripts/test-ros.mjs` | 5 项通过（状态/频道/样本快照、数值路径提取、错误、发送封装） |
+| 前端检查与构建 | `pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | 0 errors，262 passed / 0 failed |
+| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check` | 641 passed / 0 failed；clippy、fmt 通过 |
+
+边界：仅拓展版；仅 `ws://`；只读订阅；支持 `ros2msg` + CDR 与 JSON，不支持 `ros2idl` / ROS 1；每频道 UI 广播 ≤10 Hz，前端保留最近 300 样本；大数组仅预览；未在真实 ROS 2 / foxglove_bridge 上实测。
+
 
 ---
 

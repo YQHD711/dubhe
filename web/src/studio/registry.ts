@@ -196,6 +196,7 @@ const EXTENDED_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_EX
       joystick: lazyPanel(() => import('./panels/JoystickPanel.svelte')),
       console: lazyPanel(() => import('./panels/ConsolePanel.svelte')),
       passthrough: lazyPanel(() => import('./panels/PassthroughPanel.svelte')),
+      ros: lazyPanel(() => import('./panels/RosPanel.svelte')),
       'def-servo': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-relay': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte'))
     }
@@ -281,6 +282,15 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     group: '数据与日志',
     description:
       'SERIAL_CONTROL 串口直通（TELEM/GPS/SERIAL）与 ArduPilot BLHeli 4way 直通：接口查询、ESC 扫描与原始请求'
+  },
+  {
+    type: 'ros',
+    title: 'ROS 2 数据源',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '数据与日志',
+    description:
+      '内置 ROS 2（Foxglove Bridge 只读）数据源：Topic/Schema 浏览、订阅、Raw JSON 树与数值曲线；不依赖外部 Foxglove Studio'
   },
   {
     type: 'accelcal',

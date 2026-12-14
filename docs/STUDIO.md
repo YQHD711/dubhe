@@ -32,6 +32,7 @@
 | ROS 生态（topic 树、tf、message 定义） | ❌ | 我们不是 ROS 工具，用 MAVLink 语义就够了 |
 | Electron 桌面壳 | ❌ | 浏览器 + iPad 直连已是更强的形态（PLAN §2.3） |
 | 多文件/多数据源并排 | 🟡 P2 | 先支持单一数据源 + 布局保存 |
+| 内置 ROS 2 数据源（拓展版） | ✅ 已实现 | `ros` 面板：Foxglove Bridge 只读客户端 + Topic 浏览 / Raw JSON 树 / 数值曲线，见 `proto/ros.md` |
 
 ## 3. 核心架构：数据源抽象
 

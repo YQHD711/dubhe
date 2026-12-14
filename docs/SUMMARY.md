@@ -19,11 +19,11 @@
 | 项 | 数量 |
 |---|---|
 | Rust crate | 13 个（含协议层 `media`） |
-| 前后端契约 | 18 份 `proto/*.md` |
-| 面板 | **47 个**（含 14 个 DSL 独立面板） |
+| 前后端契约 | 19 份 `proto/*.md` |
+| 面板 | **48 个**（含 14 个 DSL 独立面板） |
 | 预设布局 | 18 套 |
 | DSL 定义 | 19 份 / 355 个参数项 |
-| 三档累计面板 | 核心版 11 / 标准版 39 / 拓展版 47 |
+| 三档累计面板 | 核心版 11 / 标准版 39 / 拓展版 48 |
 | 参数元数据 | ArduPilot Copter 4691 项 / PX4 parameters.xml 3092 项 |
 
 ---
@@ -34,7 +34,7 @@
 |---|---:|---|
 | 核心版 Core | 11 | 基础飞行与参数 / 任务 / 动作；RTK、GPS 完整性标配 |
 | 标准版 Standard | 39 | + 校准、围栏 / Rally、日志、固件、视频、声明式参数面板 |
-| 拓展版 Extended（默认） | 47 | + 专业调校、Console、串口 / DShot 直通、舵机 / 继电器全量配置、录制 / Foxglove、MCP / AI |
+| 拓展版 Extended（默认） | 48 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
 
 单一真源为 [editions.json](../editions.json)；机制与构建命令见 [EDITIONS.md](EDITIONS.md)。
 
@@ -54,7 +54,8 @@
 | 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化） |
 | 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 → RTP / AVCC → WebCodecs → Canvas；截图、全屏、重连；真实笔记本摄像头与 Edge 实测通过 |
 | 诊断与配置 | MAVLink Console（SHELL 全命令透传）；串口直通（TELEM / GPS / SERIAL0–9）；DShot 直通（ArduPilot AP_BLHeli 4way：接口查询、ESC 扫描、通用请求）；SERVO / RELAY 全量元数据 |
-| 扩展 | MCP 工具层、站内 AI、Foxglove 实时端点、MCAP 录制 |
+| 内置 ROS 2 | 拓展版 `ros` 面板：Foxglove Bridge 只读客户端（连接/自动重连）、频道发现与 `advertise/unadvertise`、订阅管理、`ros2msg` + CDR 与 JSON 解码、Raw JSON 树、数值字段曲线；每频道 ≤10 Hz 广播、最近 300 样本、大数组截断预览 |
+| 扩展 | MCP 工具层、站内 AI、可选的 Foxglove 实时端点（互通用）、MCAP 录制与回放 |
 
 ---
 
@@ -62,14 +63,15 @@
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **627 passed / 0 failed** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **641 passed / 0 failed** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **257 passed / 0 failed** |
+| 前端测试 | `cd web; pnpm test` | **262 passed / 0 failed** |
 | 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
+| ROS 2 接入 | Rust 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + `test-ros.mjs` 5 项 | 全部通过（ROS 2 `ros2msg`+CDR / JSON / 限速 / 错误 / 重连）；未在真实 ROS 2 环境实测 |
 | 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头 640×480 | 28 项断言通过 |
 | 签名冒烟 | 真实 debug gcsd + 假 TCP 飞控 | 设置脱敏、自动重连发签名帧、水位落盘与重启递增通过 |
 

@@ -1093,6 +1093,7 @@ dependencies = [
  "server",
  "telemetry",
  "tokio",
+ "tokio-tungstenite 0.29.0",
  "tracing",
  "tracing-subscriber",
  "transport",

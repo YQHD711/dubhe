@@ -8,13 +8,13 @@
 |---|---|---|---|---|
 | 核心版 Core | `core` | 最基础的飞行监控、参数、任务与动作；**RTK 与 GPS 完整性全系标配** | 11 | 无（不含 ai / recorder / firmware / logtools / tuning） |
 | 标准版 Standard | `standard` | 核心版 + 日常作业、校准、日志分析、固件刷写与 RTSP 视频；**RTK 标配** | 39 | firmware、logtools、tuning |
-| 拓展版 Extended | `extended`（默认） | 标准版 + 专业调校、MAVLink 控制台、舵机/继电器全量配置、MCAP/Foxglove、站内 AI；**RTK 标配** | 47 | 全部 |
+| 拓展版 Extended | `extended`（默认） | 标准版 + 专业调校、MAVLink 控制台、串口 / DShot 直通、**内置 ROS 2 数据源（Foxglove Bridge 只读）**、舵机/继电器全量配置、MCAP/Foxglove、站内 AI；**RTK 标配** | 48 | 全部 |
 
 每档在 `editions.json` 的 `panels` 是相对上一档的增量（core 列全部本档面板，standard/extended 列追加面板）。当前分配：
 
 - **core（11）**：hud、map、plot、status、messages、params、actions、table、raw、rtk、gnss（“GPS 完整性”：解析 MAVLink 441 GNSS_INTEGRITY 的干扰/欺骗/认证/RAIM 指示）。地图面板内只保留基础航点编辑/上传/下载，模板、统计、变换、KML/JSON 导入导出、ROI 工具在核心版不渲染。
 - **standard（追加 28）**：camera、fence、rally、accelcal、compasscal、calib、rc、airframe、actuators、preflight、wizard、backup、log、scene3d、firmware、**video**，以及 12 个常用声明式参数面板（飞行模式、失效保护、遥控输入、围栏参数、串口、消息速率、日志记录、EKF、通知、返航、电机、降落）。
-- **extended（追加 8）**：pid、spectrum、streamrates、joystick、console、passthrough（串口直通 + DShot/BLHeli 4way 直通）、def-servo、def-relay。
+- **extended（追加 9）**：pid、spectrum、streamrates、joystick、console、passthrough（串口直通 + DShot/BLHeli 4way 直通）、ros（内置 ROS 2 数据源：Foxglove Bridge 只读客户端 / Topic 浏览 / Raw / 曲线）、def-servo、def-relay。
 
 ## 2. 后端：Cargo feature
 
@@ -25,13 +25,14 @@
 default = ["edition-extended"]
 edition-core = []
 edition-standard = ["edition-core", "domain-firmware", "domain-logtools", "domain-tuning", "server/edition-standard"]
-edition-extended = ["edition-standard", "domain-ai", "domain-recorder", "server/edition-extended"]
+edition-extended = ["edition-standard", "domain-ai", "domain-recorder", "domain-ros", "server/edition-extended"]
 ```
 
 | 域 feature | 排除/保留内容 |
 |---|---|
 | `domain-ai` | 站内 AI、MCP 路由、`agent_bridge`；core/standard 排除 `agent` crate |
 | `domain-recorder` | MCAP 录制、Foxglove 端点、`--record`/`--foxglove-listen`、`mcap:` 回放；core/standard 排除 `recorder`/`mcap`/`foxglove`。`--source mcap:` 在非 recorder 档明确报错 |
+| `domain-ros` | 内置 ROS 2 数据源（`ros2.rs` / `ros_bridge.rs` + `tokio-tungstenite`）、`ros` 面板；仅拓展版启用，core/standard 的 WS 命令回 `not_supported` |
 | `domain-firmware` | 固件刷写、`/firmware/*` 路由；core 排除 `firmware` crate |
 | `domain-logtools` | 日志文件分析（`log.list/open/series/track/params/...`、`/logs/import`、gcsd `replay`）；core 排除 `logparse`，对应 WS 请求回 `log.error/not_supported`；`log.remote.*` 机载日志下载协议与 `--record-tlog` 仍保留 |
 | `domain-tuning` | 当前没有独立 server 路由；standard 起链接 `tuning` crate（`gcsd` 重新导出） |
@@ -59,7 +60,7 @@ node scripts/build-edition.mjs core --web-only
 node scripts/build-edition.mjs core --rust-only
 ```
 
-- 前端测试：`pnpm test`（含 `scripts/test-edition.mjs`：清单与 registry 面板一一对应、累计 11/39/47、RTK/GNSS 全档、三档预设裁剪、别名、布局净化）。
+- 前端测试：`pnpm test`（含 `scripts/test-edition.mjs`：清单与 registry 面板一一对应、累计 11/39/48、RTK/GNSS 全档、三档预设裁剪、别名、布局净化）。
 - 后端：`cargo check -p gcsd --no-default-features --features edition-{core,standard,extended} --all-targets --offline`；`cargo tree -p gcsd --no-default-features --features edition-core -i agent`（firmware/recorder/tuning/logparse/mcap/foxglove 同理）应显示不在依赖树。
 - CI（`.github/workflows/ci.yml`）在 rust job 里额外检查 core/standard 编译，在 web job 里额外构建 core/standard 前端。
 

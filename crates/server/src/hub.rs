@@ -161,6 +161,8 @@ pub struct Hub {
     replay: std::sync::Mutex<Option<Arc<crate::replay_ctl::ReplayCtl>>>,
     /// 这条链路的全部通道（一把锁）。断开时整体清空。
     channels: std::sync::Mutex<Channels>,
+    /// 内置 ROS 数据源命令队列（拓展版 domain-ros）。它与飞控链路无关，不随链路切换清空。
+    ros: std::sync::Mutex<Option<crate::ros_cmd::RosTx>>,
     /// 最后一次识别出的飞控身份（`vehicle.info` 帧）。
     ///
     /// 为什么要存：AUTOPILOT_VERSION 每条链路只请求一次，而前端随时可能刷新页面
@@ -228,6 +230,7 @@ impl Hub {
             raw_serialized: AtomicU64::new(0),
             replay: std::sync::Mutex::new(None),
             channels: std::sync::Mutex::new(Channels::default()),
+            ros: std::sync::Mutex::new(None),
             vehicle_info: std::sync::Mutex::new(None),
             command_seq: AtomicU64::new(1),
             write_seq: AtomicU64::new(1),
@@ -793,6 +796,25 @@ impl Hub {
         let tx = self.channels().console.clone();
         let Some(tx) = tx else {
             tracing::debug!("submit_console: 当前数据源没有链路（回放模式）");
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
+    /// 由 gcsd 在启动时注入 ROS 管理器通道。
+    pub fn set_ros(&self, tx: crate::ros_cmd::RosTx) {
+        if let Ok(mut g) = self.ros.lock() {
+            *g = Some(tx);
+        }
+    }
+
+    pub fn submit_ros(&self, cmd: crate::ros_cmd::RosCmd) -> Result<(), String> {
+        let tx = self.ros.lock().ok().and_then(|g| g.clone());
+        let Some(tx) = tx else {
+            tracing::debug!("submit_ros: 当前版本未启用 ROS 数据源（仅拓展版）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {

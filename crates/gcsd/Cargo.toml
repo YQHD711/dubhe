@@ -48,6 +48,8 @@ params = { workspace = true }
 firmware = { workspace = true, optional = true }
 # 参数元数据的软件内更新（下载 parameters.xml / apm.pdef.xml）
 ureq = { workspace = true }
+# 拓展版 domain-ros：Foxglove Bridge WebSocket 客户端（可离线，不引 TLS）
+tokio-tungstenite = { workspace = true, optional = true }
 
 [features]
 default = ["edition-extended"]
@@ -66,6 +68,7 @@ edition-extended = [
     "edition-standard",
     "domain-ai",
     "domain-recorder",
+    "domain-ros",
     "server/edition-extended",
 ]
 
@@ -75,3 +78,5 @@ domain-recorder = ["dep:recorder", "dep:mcap", "server/domain-recorder"]
 domain-firmware = ["dep:firmware", "server/domain-firmware"]
 domain-tuning = ["dep:tuning"]
 domain-logtools = ["server/domain-logtools"]
+# 内置 ROS 2（Foxglove Bridge）只读数据源：拓展版专属。
+domain-ros = ["dep:tokio-tungstenite"]

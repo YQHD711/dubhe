@@ -30,6 +30,10 @@ pub mod rally_link;
 pub mod rawgate;
 #[cfg(feature = "domain-recorder")]
 pub mod replay;
+#[cfg(feature = "domain-ros")]
+pub mod ros2;
+#[cfg(feature = "domain-ros")]
+pub mod ros_bridge;
 pub mod site_link;
 pub mod tlog_rec;
 
@@ -216,6 +220,15 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         })?;
 
     let hub = Hub::new(4096);
+
+    // ---- 内置 ROS 2 数据源（拓展版 domain-ros）：Foxglove Bridge 只读客户端 ----
+    #[cfg(feature = "domain-ros")]
+    {
+        let (ros_tx, ros_rx) = tokio::sync::mpsc::channel::<server::ros_cmd::RosCmd>(64);
+        hub.set_ros(ros_tx);
+        tokio::spawn(ros_bridge::run_manager(ros_rx, hub.clone()));
+        info!("内置 ROS 2 数据源已就绪（Foxglove Bridge 只读客户端，默认未连接）");
+    }
 
     // ---- 参数通道（阶段 1）----
     // 元数据索引只建一次（release 约 25 ms / 5855 条），然后 clone 给链路任务与 server。

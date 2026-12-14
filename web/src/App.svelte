@@ -54,6 +54,7 @@
     setPassthroughAvailable,
     setPassthroughTransport
   } from './studio/passthroughFeed';
+  import { ingestRosFrame, resetRosState, setRosAvailable, setRosTransport } from './studio/rosFeed';
   import { ingestVideoFrame, requestVideoGet, setVideoAvailable, setVideoTransport } from './studio/videoFeed';
   import {
     ingestSigningFrame,
@@ -811,6 +812,9 @@
           setConsoleAvailable(state === 'connected' && ui.datasource !== 'replay');
           setPassthroughAvailable(state === 'connected' && ui.datasource !== 'replay');
           if (state !== 'connected') resetPassthroughState();
+          // ROS 数据源只依赖页面 ↔ gcsd，不依赖飞控链路/回放；仅拓展版后端启用
+          setRosAvailable(state === 'connected' && isDomainEnabled('domain-ros'));
+          if (state !== 'connected') resetRosState();
           // 视频控制面只依赖页面↔gcsd：不接飞控/回放也成立
           setVideoAvailable(state === 'connected');
           setSigningAvailable(state === 'connected');
@@ -828,6 +832,7 @@
           if (ingestFenceFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestConsoleFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestPassthroughFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestRosFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestVideoFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestSigningFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestGnssFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
@@ -970,6 +975,7 @@
     setFenceTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setConsoleTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setPassthroughTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setRosTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 视频只依赖页面↔gcsd：同样走主 /ws 的 sendControl，断线重连由同一个 link 句柄承接
     setVideoTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setSigningTransport(link !== null ? (text: string) => link.sendControl(text) : null);

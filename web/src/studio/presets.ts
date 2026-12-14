@@ -11,7 +11,7 @@
  *      挤在一屏里既看不清又要来回拖分隔条，比多按一次下拉贵得多。
  *   4. **主次靠位置，不靠颜色**：左上是主角，右侧竖列是"看结果/改参数"的配角。
  *
- * 面板全集共 47 个，这份清单保证**每一个都在某个预设里有归属场景**——
+ * 面板全集共 48 个，这份清单保证**每一个都在某个预设里有归属场景**——
  * 新加面板时请顺手给它找个家（找不到就说明它该并进已有面板，而不是再开一页）。
  *
  * 找面板的顺序是「我现在要干什么」，所以预设按 5 组排列（下拉里是 optgroup）：
@@ -283,7 +283,7 @@ export const RAW_PRESETS: readonly Preset[] = [
         [0.36, 0.34, 0.3],
         [
           col([0.56, 0.44], [panel('raw'), panel('plot', plotSeries(60))]),
-          col([0.6, 0.4], [panel('params'), panel('def-stream-rates')]),
+          col([0.38, 0.3, 0.32], [panel('params'), panel('def-stream-rates'), panel('ros')]),
           panel('passthrough')
         ]
       )

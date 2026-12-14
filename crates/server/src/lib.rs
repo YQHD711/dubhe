@@ -24,6 +24,7 @@ pub mod passthrough_cmd;
 pub mod protocol;
 pub mod rally_cmd;
 pub mod replay_ctl;
+pub mod ros_cmd;
 pub mod rtcm;
 pub mod rtk;
 pub mod tiles;
@@ -2041,6 +2042,49 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if let Some((code, msg)) = failure {
                                     let out = json!({"type":"passthrough.error","code":code,"message":msg});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
+
+                            // ---- 内置 ROS 2（Foxglove Bridge）数据源（proto/ros.md，仅拓展版）----
+                            "ros.configure" | "ros.disconnect" | "ros.subscribe" | "ros.get" => {
+                                if !authed { continue }
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                let parsed: Result<crate::ros_cmd::RosCmd, (String, String)> = (|| {
+                                    use crate::ros_cmd::RosCmd as C;
+                                    match kind {
+                                        "ros.configure" => {
+                                            let url = v
+                                                .get("url")
+                                                .and_then(|x| x.as_str())
+                                                .ok_or(("bad_request".to_string(), "缺少字符串字段 url".to_string()))?;
+                                            Ok(C::Configure { url: url.to_string() })
+                                        }
+                                        "ros.disconnect" => Ok(C::Disconnect),
+                                        "ros.get" => Ok(C::Get),
+                                        "ros.subscribe" => {
+                                            let id = v
+                                                .get("channelId")
+                                                .and_then(|x| x.as_u64())
+                                                .and_then(|n| u32::try_from(n).ok())
+                                                .ok_or(("bad_request".to_string(), "缺少合法 channelId".to_string()))?;
+                                            let enabled = v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true);
+                                            Ok(C::Subscribe { channel_id: id, enabled })
+                                        }
+                                        _ => Err(("bad_request".to_string(), "未知 ROS 命令".to_string())),
+                                    }
+                                })();
+                                match parsed {
+                                    Err((code, msg)) => {
+                                        let out = json!({"type":"ros.error","code":code,"message":msg});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    }
+                                    Ok(cmd) => {
+                                        if let Err(code) = st.hub.submit_ros(cmd) {
+                                            let msg = if code == "busy" { "ROS 命令队列已满，请稍后重试" } else { "仅拓展版（domain-ros）支持内置 ROS 数据源" };
+                                            let out = json!({"type":"ros.error","code":code,"message":msg});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        }
+                                    }
                                 }
                             }
 

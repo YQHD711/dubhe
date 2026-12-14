@@ -1,0 +1,257 @@
+/**
+ * 内置 ROS 2 数据源（Foxglove Bridge 只读客户端，拓展版）—— 前端快照与封装。
+ * 服务端事件：ros.state / ros.channels / ros.message / ros.decodeError / ros.error。
+ * 每个频道在内存中保留最近 MAX_SAMPLES 个样本（含完整解码值）供 Raw 与 Plot 使用。
+ */
+
+export interface RosChannel {
+  id: number;
+  topic: string;
+  encoding: string;
+  schemaName: string;
+  schemaEncoding: string;
+  messageCount: number;
+}
+
+export interface RosMessage {
+  type: 'ros.message';
+  channelId: number;
+  topic: string;
+  seq: number;
+  timestampNs: number;
+  truncated: boolean;
+  value: unknown;
+}
+
+export interface RosSample {
+  seq: number;
+  timestampNs: number;
+  value: unknown;
+}
+
+export interface RosFrame {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface RosNumericLeaf {
+  path: string;
+  value: number;
+}
+
+export const MAX_SAMPLES = 300;
+
+export const rosState = {
+  available: false,
+  url: '',
+  status: 'idle' as string,
+  error: '',
+  serverName: '',
+  channelCount: 0,
+  subscribed: [] as number[],
+  droppedFrames: 0,
+  channels: [] as RosChannel[],
+  latest: {} as Record<number, RosMessage>,
+  samples: {} as Record<number, RosSample[]>,
+  decodeErrors: {} as Record<number, string>,
+  commandError: ''
+};
+
+let transport: ((text: string) => boolean) | null = null;
+const listeners = new Set<(frame: RosFrame) => void>();
+
+export function setRosTransport(fn: ((text: string) => boolean) | null): void {
+  transport = fn;
+}
+
+export function setRosAvailable(v: boolean): void {
+  rosState.available = v;
+}
+
+export function resetRosData(): void {
+  rosState.channels = [];
+  rosState.latest = {};
+  rosState.samples = {};
+  rosState.decodeErrors = {};
+  rosState.commandError = '';
+  rosState.channelCount = 0;
+  rosState.subscribed = [];
+  rosState.droppedFrames = 0;
+}
+
+export function resetRosState(): void {
+  rosState.url = '';
+  rosState.status = 'idle';
+  rosState.error = '';
+  rosState.serverName = '';
+  resetRosData();
+}
+
+export function onRosFrame(fn: (frame: RosFrame) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function num(v: unknown, fallback = 0): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+export function ingestRosFrame(frame: RosFrame): boolean {
+  switch (frame.type) {
+    case 'ros.state': {
+      const nextUrl = String(frame.url ?? '');
+      const nextStatus = String(frame.status ?? 'idle');
+      const urlChanged = nextUrl !== rosState.url;
+      if (urlChanged || nextStatus === 'idle') {
+        resetRosData();
+        if (!nextUrl || nextStatus === 'idle') rosState.serverName = '';
+      }
+      rosState.url = nextUrl;
+      rosState.status = nextStatus;
+      rosState.error = String(frame.error ?? '');
+      if (frame.serverName !== undefined) rosState.serverName = String(frame.serverName ?? '');
+      rosState.channelCount = num(frame.channelCount, rosState.channels.length);
+      rosState.subscribed = Array.isArray(frame.subscribed)
+        ? (frame.subscribed as unknown[]).map((x) => num(x)).filter((x) => x > 0)
+        : [];
+      rosState.droppedFrames = num(frame.droppedFrames);
+      if (nextStatus === 'connected') rosState.commandError = '';
+      break;
+    }
+    case 'ros.channels': {
+      const raw = Array.isArray(frame.channels) ? (frame.channels as Record<string, unknown>[]) : [];
+      const prev = new Map(rosState.channels.map((c) => [c.id, c]));
+      rosState.channels = raw.map((c) => ({
+        id: num(c.id),
+        topic: String(c.topic ?? ''),
+        encoding: String(c.encoding ?? ''),
+        schemaName: String(c.schemaName ?? ''),
+        schemaEncoding: String(c.schemaEncoding ?? ''),
+        messageCount: num(c.messageCount, prev.get(num(c.id))?.messageCount ?? 0)
+      }));
+      rosState.channelCount = rosState.channels.length;
+      const ids = new Set(rosState.channels.map((c) => c.id));
+      for (const key of Object.keys(rosState.latest)) if (!ids.has(Number(key))) delete rosState.latest[Number(key)];
+      for (const key of Object.keys(rosState.samples)) if (!ids.has(Number(key))) delete rosState.samples[Number(key)];
+      break;
+    }
+    case 'ros.message': {
+      const msg: RosMessage = {
+        type: 'ros.message',
+        channelId: num(frame.channelId),
+        topic: String(frame.topic ?? ''),
+        seq: num(frame.seq),
+        timestampNs: num(frame.timestampNs),
+        truncated: Boolean(frame.truncated),
+        value: frame.value
+      };
+      if (msg.channelId <= 0) break;
+      if (typeof frame.droppedFrames === 'number') rosState.droppedFrames = frame.droppedFrames;
+      rosState.latest[msg.channelId] = msg;
+      const list = rosState.samples[msg.channelId] ?? (rosState.samples[msg.channelId] = []);
+      list.push({ seq: msg.seq, timestampNs: msg.timestampNs, value: msg.value });
+      if (list.length > MAX_SAMPLES) list.splice(0, list.length - MAX_SAMPLES);
+      const ch = rosState.channels.find((c) => c.id === msg.channelId);
+      if (ch) ch.messageCount = Math.max(ch.messageCount + 1, msg.seq);
+      delete rosState.decodeErrors[msg.channelId];
+      break;
+    }
+    case 'ros.decodeError': {
+      const id = num(frame.channelId);
+      if (id > 0) rosState.decodeErrors[id] = String(frame.message ?? '解码失败');
+      break;
+    }
+    case 'ros.error':
+      rosState.commandError = String(frame.message ?? frame.code ?? 'ROS 数据源错误');
+      break;
+    default:
+      return false;
+  }
+  for (const fn of listeners) fn(frame);
+  return true;
+}
+
+function send(obj: Record<string, unknown>): boolean {
+  if (transport === null) {
+    rosState.commandError = '未连接：无法发送 ROS 命令';
+    return false;
+  }
+  rosState.commandError = '';
+  if (!transport(JSON.stringify(obj))) return false;
+  return true;
+}
+
+export function requestRosGet(): boolean {
+  return send({ type: 'ros.get' });
+}
+
+export function requestRosConnect(url: string): boolean {
+  const t = url.trim();
+  if (t === '') {
+    rosState.commandError = '请输入 Foxglove Bridge 地址，例如 ws://127.0.0.1:8765';
+    return false;
+  }
+  return send({ type: 'ros.configure', url: t });
+}
+
+export function requestRosDisconnect(): boolean {
+  return send({ type: 'ros.disconnect' });
+}
+
+export function requestRosSubscribe(channelId: number, enabled: boolean): boolean {
+  return send({ type: 'ros.subscribe', channelId, enabled });
+}
+
+/** 从解码后的消息值提取数值叶子字段（供曲线选择；跳过 $preview 等截断占位对象）。 */
+export function collectNumericLeaves(value: unknown, maxLeaves = 400, maxArrayItems = 64): RosNumericLeaf[] {
+  const out: RosNumericLeaf[] = [];
+  const walk = (v: unknown, path: string, depth: number): void => {
+    if (out.length >= maxLeaves || depth > 12) return;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      if (path !== '') out.push({ path, value: v });
+      return;
+    }
+    if (Array.isArray(v)) {
+      const n = Math.min(v.length, maxArrayItems);
+      for (let i = 0; i < n; i++) walk(v[i], `${path}[${i}]`, depth + 1);
+      return;
+    }
+    if (v !== null && typeof v === 'object') {
+      for (const [k, child] of Object.entries(v as Record<string, unknown>)) {
+        if (k.startsWith('$')) continue;
+        walk(child, path === '' ? k : `${path}.${k}`, depth + 1);
+      }
+    }
+  };
+  walk(value, '', 0);
+  return out;
+}
+
+/** 按 collectNumericLeaves 生成的路径读取数值（非数值返回 null）。 */
+export function getAtPath(value: unknown, path: string): number | null {
+  let cur: unknown = value;
+  const re = /([^.[\]]+)|\[(\d+)\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(path)) !== null) {
+    if (cur === null || cur === undefined) return null;
+    if (m[1] !== undefined) {
+      if (typeof cur !== 'object') return null;
+      cur = (cur as Record<string, unknown>)[m[1]];
+    } else {
+      if (!Array.isArray(cur)) return null;
+      cur = cur[Number(m[2])];
+    }
+  }
+  return typeof cur === 'number' && Number.isFinite(cur) ? cur : null;
+}
+
+export function formatRosTime(ns: number): string {
+  if (!Number.isFinite(ns) || ns <= 0) return '—';
+  const ms = Math.floor(ns / 1e6);
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const frac = String(ms % 1000).padStart(3, '0');
+  return `${hh}:${mm}:${ss}.${frac}`;
+}

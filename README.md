@@ -12,13 +12,14 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **627 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **641 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
 - **Rust 内核**：13 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
 - **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、18 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
+- **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理、Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、任务上下传、命令白名单与 ACK。
 - **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放。
@@ -38,6 +39,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 - `GNSS_INTEGRITY`（MAVLink 441）GPS 干扰 / 欺骗 / 认证 / RAIM 指示面板（核心版标配）；
 - SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等）；
 - 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与 DShot 直通（ArduPilot `AP_BLHeli` BLHeli 4way：接口查询、ESC 扫描、通用请求）；
+- 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、Raw 树与数值曲线；
 - 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键）。
 
 功能盘点与对标缺口见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9，其中 4 项为明确不做）。
@@ -48,9 +50,9 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 |---|---:|---|
 | **核心版 Core** | 11 | 飞行监控、地图、任务与动作、参数、原始消息、数值表、RTK、GPS 完整性 |
 | **标准版 Standard** | 39 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
-| **拓展版 Extended**（默认） | 47 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、站内 AI |
+| **拓展版 Extended**（默认） | 48 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
 
-**47 个面板**（含 14 个声明式项），**18 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 调试分析 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
+**48 个面板**（含 14 个声明式项），**18 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 调试分析 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
 
 其中 **14 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK 与 GPS 完整性三档标配；视频属于标准版与拓展版。
 面板分配以根目录 [editions.json](editions.json) 为单一真源，详见 [docs/EDITIONS.md](docs/EDITIONS.md)。
@@ -106,8 +108,9 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 定位与安全 | RTK / NTRIP、RTCM 注入、RTK 数据面；GPS 完整性（GNSS_INTEGRITY）、MAVLink v2 签名、围栏与失效保护参数面板 |
 | 视频与载荷 | RTSP-over-TCP H.264 → WebCodecs 解码、截图、全屏、重连、按需关键帧；相机 / 云台 / 载荷命令 |
 | 专业调校 | PID / 带宽分析、频谱与 IMU 振动、消息流率、参数调校、舵机 / 继电器全量配置、串口 / DShot 直通、MAVLink Console |
+| ROS 2 接入 | 拓展版内置只读 Foxglove Bridge 客户端：频道发现 / 订阅、`ros2msg` + CDR / JSON 解码、Raw JSON 树、数值字段曲线（每频道页面 ≤10 Hz、保留最近 300 样本）；只订阅不发布，数据在 RGCS 内部处理 |
 | 扩展 | MCP 工具层、站内 AI 助手、MCAP 录制与回放、`.tlog` 录制。内置 Studio 工作台不依赖外部软件；Foxglove WebSocket 端点 / MCAP 外部打开仅作为可选的对外互通 |
-| 界面 | 47 个面板、18 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
+| 界面 | 48 个面板、18 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
 
 ## 架构
 
@@ -133,7 +136,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 | `crates/gcsd` | Rust 主程序（同时是 lib，供桌面壳与 Android 内嵌） |
 | `web` | Vite + Svelte 5 + TypeScript，Canvas 2D 自绘 |
 | `desktop` | Tauri 2 原生外壳（Windows NSIS / MSI） |
-| `proto/` | 前后端契约 18 份：frames / params / raw / replay / mission / command / log / firmware / rtk / tiles / foxglove / video / console / signing / gnss / passthrough / rally / fence |
+| `proto/` | 前后端契约 19 份：frames / params / raw / replay / mission / command / log / firmware / rtk / tiles / foxglove / video / console / signing / gnss / passthrough / ros / rally / fence |
 
 ## 验证
 
@@ -141,12 +144,13 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **627 passed / 0 failed** |
+| Rust 测试 | `cargo test --workspace --offline` | **641 passed / 0 failed** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **257 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **262 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |
+| ROS 2 数据源 | 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + `test-ros.mjs` 5 项 | 9 项 WS 断言与全部单测通过；未在真实 ROS 2 环境实测 |
 | 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头（640×480 H.264） | 28 项断言通过 |
 
 更完整的历史证据与复现命令见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。提交前可运行 `powershell -File scripts/pre-commit.ps1`。
@@ -159,11 +163,13 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 - MAVLink 签名认证完整性但不加密，密钥以明文存于本机设置文件；未与真实飞控同密钥联调；
 - GPS 完整性仅展示接收机上报的 `GNSS_INTEGRITY`，不解析 UBX / NMEA、不做安全结论；依赖固件实际发送该消息；
 - 串口直通与 DShot（BLHeli 4way）直通已在假飞控上端到端验证，尚未在真实电调 / 飞控上实测；DShot 直通提供接口查询、ESC 识别与通用 4way 请求，不含固件刷写与配置向导；
+- ROS 2 数据源仅支持普通 `ws://` 的 Foxglove Bridge、`ros2msg` + CDR 与 JSON；不支持 `wss://`、`ros2idl`、ROS 1、向 ROS 发布或服务调用；大数组只保留预览，页面广播按频道限速 ≤10 Hz；已在假 Foxglove Bridge / Node WebSocket 端到端测试，未在真实 ROS 2 环境实测；
 - 地形剖面 / 地形跟随、GeoTAG、NMEA 输出、天线跟踪、PX4 component metadata 在线下发尚未实现（见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)）；
 - 需要真实硬件才能完成的验证（六面校准全流程、电机 / 云台实际动作、RC 有数据渲染、真机互传航线 / 日志对比等）在文档中如实标注为待验证。
 
 ## 文档
 
+- [proto/ros.md](proto/ros.md) —— 内置 ROS 2 数据源（Foxglove Bridge 只读）协议契约
 - [docs/SUMMARY.md](docs/SUMMARY.md) —— 当下状态与证据总结（先看这个）
 - [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md) —— 对标 Mission Planner / QGroundControl 的缺口盘点
 - [docs/EDITIONS.md](docs/EDITIONS.md) —— 三档发行版能力边界、Cargo feature、构建与发布

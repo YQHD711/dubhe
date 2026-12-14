@@ -862,3 +862,17 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 - **文档**：重写 README、SUMMARY、HANDOFF，更新 EDITIONS / STUDIO / GAP / ACCEPTANCE 等，面板计数 11 / 39 / 47。
 - **验证**：Rust 627 passed；前端 257 passed；clippy / fmt / svelte-check / eslint / prettier / build 与契约脚本全部通过。
 - **限制**：以上均未在真实飞控 / 电调 / 接收机硬件上验证；直通不含固件刷写与配置向导。
+
+
+---
+
+## 2026-12-15：拓展版内置 ROS 2 数据源（Foxglove Bridge 只读客户端）
+
+- 新增 `crates/gcsd/src/ros2.rs`：`ros2msg` schema 解析 + CDR 解码（基础类型、嵌套消息、定长/变长数组、Header/Time/Duration、大数组截断预览、错误处理），并覆盖 bounded string 与常量识别。
+- 新增 `crates/gcsd/src/ros_bridge.rs`：Foxglove WebSocket 只读客户端（serverInfo / advertise / unadvertise / subscribe / unsubscribe / Time 忽略 / 自动重连）与 `RosManager`（频道表、订阅集合、10 Hz 广播限速、droppedFrames、解码错误限频、`ros.get` 快照）；新增 `domain-ros` 拓展版专属 feature。
+- server 新增 `ros_cmd.rs` 与 WS 命令 `ros.configure / ros.disconnect / ros.subscribe / ros.get`；非拓展版返回 `not_supported`；Hub 的 ROS 通道独立于飞控链路。
+- 前端新增 `rosFeed.ts`、`RosPanel.svelte`（Topic/Schema 浏览器、订阅、Raw JSON 树、数值字段曲线、错误展示）与 `RosJsonTree.svelte`；注册为拓展版第 48 个面板并进「调试分析」预设。
+- 文档：新增 `proto/ros.md`，同步 README / SUMMARY / EDITIONS / DEVELOPMENT / GAP / ACCEPTANCE / I18N 等计数与说明。
+- 验证：Rust 641 passed；前端 262 passed；假 Foxglove Bridge 集成测试与真实 debug gcsd 冒烟 9 项通过；clippy / fmt / svelte-check / eslint / prettier / build / 文档计数通过。
+- 边界：ROS 2 `ros2msg` + CDR 与 JSON；不支持 `ros2idl`、ROS 1、`wss://`、发布/服务调用；未在真实 ROS 2 环境实测。
+
