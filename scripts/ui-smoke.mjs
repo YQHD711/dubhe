@@ -13,10 +13,13 @@
 // 要补齐：把 `CASES` 改成从 `registry.ts` 解析（`type` + `title`），
 // 顺手删掉这条手写同步。
 //
-// 做法：用 ?mock=1（不依赖后端）+ ?layout=<base64> 加载，抓 --dump-dom 的文本，
+// 做法：用 ?layout=<base64> 加载（后端必须已连上飞控/SITL 提供遥测），抓 --dump-dom 的文本，
 // 断言里面有该面板的标题，且 DOM 长度合理（不是白屏）。
 //
-// 用法：node scripts/ui-smoke.mjs [--keep]
+// ⚠ 合成数据源（`?mock=1`）已删除：它造的不是飞控真值，用它跑通只能证明
+// 「界面在假数据下不崩」。现在必须对着真实链路跑 —— `probe-check.mjs` 会自己拉 SITL。
+//
+// 用法：node scripts/ui-smoke.mjs [--keep] [-- http://127.0.0.1:PORT]
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -79,7 +82,7 @@ let fail = 0;
 const failures = [];
 
 for (const c of CASES) {
-  const url = `${BASE}/?mock=1&layout=${encodeURIComponent(layoutFor(c.type))}`;
+  const url = `${BASE}/?layout=${encodeURIComponent(layoutFor(c.type))}`;
   const r = spawnSync(EDGE, [
     '--headless=new', '--disable-gpu', '--hide-scrollbars',
     '--window-size=1200,800', '--virtual-time-budget=4000',

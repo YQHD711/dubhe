@@ -270,7 +270,7 @@ check-proto-types + check-frame-fields（帧名 + 已类型化帧的字段）。
 
 退出收尾的复现：
 ```powershell
-gcsd --synth --record data/shutdown-test.mcap --listen 127.0.0.1:18091
+gcsd --source tcp:127.0.0.1:5760 --record data/shutdown-test.mcap --listen 127.0.0.1:18091
 # 等 4 秒让它录一点
 curl -X POST http://127.0.0.1:18091/shutdown
 # 日志应出现「收到 POST /shutdown，开始收尾」-> 「录制已收尾 written=N bytes=M」

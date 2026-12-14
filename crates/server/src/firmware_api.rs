@@ -331,7 +331,7 @@ pub(crate) struct FlashReq {
     /// 断开链路**之前**先让飞控重启进 bootloader（MAV_CMD 246, param1=3）。
     ///
     /// 默认 false，但界面上默认勾选：飞控在正常运行时要靠这条命令才能进 bootloader，
-    /// 否则用户得手动按 BOOT 键或拔插 USB。链路不是 MAVLink（回放/合成源）时自动跳过。
+    /// 否则用户得手动按 BOOT 键或拔插 USB。链路不是 MAVLink（回放模式）时自动跳过。
     #[serde(default)]
     pub reboot_to_bootloader: bool,
 }

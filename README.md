@@ -34,7 +34,7 @@
 
 | 端 | 产物 / 用法 |
 |---|---|
-| **网页** | 由 `gcsd --web web/dist` 直接托管；开发用 `cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist` |
+| **网页** | 由 `gcsd --web web/dist` 直接托管；开发用 `cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist` |
 | **Windows** | `RGCS_0.2.0_x64-setup.exe`（NSIS，约 9.5 MB，支持 `/S /D=<目录>` 静默安装） |
 | **Android** | `RGCS_0.2.0_arm64-v8a.apk`（约 48 MB，minSdk 24；内嵌 gcsd，USB-OTG / 网络都能连飞控） |
 | **Linux** | `gcsd-x86_64-unknown-linux-gnu` / `gcsd-aarch64-unknown-linux-gnu`（x64 与 Jetson Orin；由 CI 原生构建 —— Windows 上交叉编译会被 `libudev-sys` 的 sysroot 检查挡住） |
@@ -42,10 +42,7 @@
 ## 快速开始
 
 ```powershell
-# 1) 合成数据（不需要 SITL / 飞控）
-cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist
-
-# 2) 连 SITL（SITL 默认入口是 tcp 5760，不是 UDP 14550）
+# 连 SITL（SITL 默认入口是 tcp 5760，不是 UDP 14550）
 cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --web web/dist
 
 # 3) 连真机串口（Windows 上 COM10+ 会自动规范成 \\.\COM10）

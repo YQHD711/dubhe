@@ -859,7 +859,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         Err(code) => {
                                             let msg = match code.as_str() {
                                                 "busy" => "写入队列已满（参数写入是串行的，请等前一条完成）",
-                                                "not_writable" => "当前数据源不支持写入（回放/合成源）",
+                                                "not_writable" => "当前数据源不支持写入（回放模式）",
                                                 _ => "无法写入",
                                             };
                                             params_ws::error_frame(&code, msg)
@@ -1007,7 +1007,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             }
                             // ---- 运行期切换数据源（连接管理）----
                             // 不重启进程就能从 SITL 换到串口、从串口换到 UDP。
-                            // 回放/合成源不支持，会回 not_switchable。
+                            // 回放模式不支持，会回 not_switchable。
                             "link.connect" => {
                                 let src = v.get("source").and_then(|x| x.as_str()).unwrap_or("").trim();
                                 if src.is_empty() {
@@ -1030,7 +1030,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     Err(code) => {
                                         let msg = match code {
                                             "busy" => "上一次切换还没处理完",
-                                            _ => "当前数据源不支持切换（回放 / 合成源）",
+                                            _ => "当前数据源不支持切换（回放模式）",
                                         };
                                         let out = crate::frames::Frame::LinkError {
                                             code,
@@ -1050,7 +1050,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     Err(code) => {
                                         let msg = match code {
                                             "busy" => "上一次链路操作还没处理完",
-                                            _ => "当前数据源不支持断开（回放 / 合成源）",
+                                            _ => "当前数据源不支持断开（回放模式）",
                                         };
                                         let out = crate::frames::Frame::LinkError {
                                             code,
@@ -1196,7 +1196,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                             Err(code) => {
                                                 let msg = match code.as_str() {
                                                     "busy" => "上一个目标还排在队列里（位置目标是 1 Hz 重发的，请等一拍）",
-                                                    "not_supported" => "当前数据源不支持控制动作（回放/合成源）",
+                                                    "not_supported" => "当前数据源不支持控制动作（回放模式）",
                                                     _ => "无法发送位置目标",
                                                 };
                                                 json!({"type":"guided.error","code":code,"message":msg})
@@ -1215,7 +1215,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         Err(code) => {
                                             let msg = match code.as_str() {
                                                 "busy" => "上一条命令还没回执",
-                                                "not_supported" => "当前数据源不支持控制动作（回放/合成源）",
+                                                "not_supported" => "当前数据源不支持控制动作（回放模式）",
                                                 _ => "无法执行",
                                             };
                                             json!({"type":"command.error","code":code,"message":msg})
@@ -1373,7 +1373,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if let Err(code) = st.hub.submit_log_remote(cmd) {
                                     let message = match code {
                                         "busy" => "上一个日志请求还没处理完",
-                                        _ => "当前数据源不是活链路（回放/合成源），下载不了机载日志",
+                                        _ => "当前数据源不是活链路（回放模式），下载不了机载日志",
                                     };
                                     let out = json!({"type":"log.error","code":code,"message":message});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
@@ -1398,7 +1398,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if let Err(code) = st.hub.submit_mission(cmd) {
                                     let msg = match code.as_str() {
                                         "busy" => "已有任务传输在进行",
-                                        "not_supported" => "当前数据源不支持任务操作（回放/合成源）",
+                                        "not_supported" => "当前数据源不支持任务操作（回放模式）",
                                         _ => "无法执行",
                                     };
                                     let out = json!({"type":"mission.error","code":code,"message":msg});

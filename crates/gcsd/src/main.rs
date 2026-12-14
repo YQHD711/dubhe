@@ -28,10 +28,6 @@ struct Args {
     #[arg(long, default_value = "auto")]
     source: String,
 
-    /// 用合成源（测试夹具，不连飞控）
-    #[arg(long)]
-    synth: bool,
-
     /// HTTP/WS 监听地址
     #[arg(long, default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
@@ -121,7 +117,6 @@ async fn main() -> anyhow::Result<()> {
 
     run(RunConfig {
         source: args.source,
-        synth: args.synth,
         listen: args.listen,
         web: args.web,
         token: args.token,

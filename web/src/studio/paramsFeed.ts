@@ -13,7 +13,6 @@
  */
 
 import {
-  parseControlFrame,
   type ControlFrame,
   type ParamsAckFrame,
   type ParamMetaItem,
@@ -66,7 +65,7 @@ export const paramsState = {
    * 为什么不在这里自己算：覆盖率要两个分母（飞控实际参数条数、pdef 条数），
    * 而客户端只有服务端**给过的那部分**元数据（`params.list` 分页）与值。
    * 服务端手上同时有完整索引和值快照，由它算才是权威口径。
-   * mock 源不产这条帧，那时面板回落到本地统计（见 ParamsPanel 的 coverageOf）。
+   * 参数还没拉到时服务端会发 0/0，那时面板回落到本地统计（见 ParamsPanel 的 coverageOf）。
    */
   coverage: null as ParamsCoverageFrame | null,
   /**
@@ -473,7 +472,7 @@ export function allKnownValues(): { name: string; value: number }[] {
   return out;
 }
 
-/** 统一的入口：真链路与 mock 都走这里，保证两条路解析的是同一套代码 */
+/** 统一的入口：控制帧与参数状态机之间只走这一条解析路径 */
 export function ingestParamsFrame(frame: ControlFrame): boolean {
   switch (frame.type) {
     case 'params.progress':
@@ -505,14 +504,8 @@ export function ingestParamsFrame(frame: ControlFrame): boolean {
   }
 }
 
-/** mock 源直接给 JSON 文本 */
-export function ingestParamsJson(text: string): void {
-  const frame = parseControlFrame(text);
-  if (frame !== null) ingestParamsFrame(frame);
-}
-
 // ---------------------------------------------------------------------------
-// 传输：面板只表达"我要什么"，怎么发出去由 source 决定（真链路 / mock）
+// 传输：面板只表达"我要什么"，怎么发出去由 source 决定
 // ---------------------------------------------------------------------------
 
 export interface ParamsSource {

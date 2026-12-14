@@ -25,7 +25,7 @@
     requestSubscription,
     type RawEntry
   } from '../rawFeed';
-  import { mockRawNames } from '../mockRaw';
+  import { seenNames } from '../rawFeed';
   import { commandState, sendCommand } from '../commandFeed';
   import JsonTree from './JsonTree.svelte';
 
@@ -76,7 +76,8 @@
   let pausedBase = 0;
   let lastRefreshReceived = -1;
 
-  const availableNames = mockRawNames();
+  /** 订阅按钮的消息名：链路上真实收到过的那些（合成源已删，不再有硬编码名单） */
+  let availableNames = $state<string[]>([]);
 
   function snapshot(): RawEntry[] {
     const kw = filterText.trim().toLowerCase();
@@ -106,6 +107,8 @@
     // 统计只在统计视图下算：遍历 perMsg 是 O(消息种类)，约 40 个，代价可忽略，
     // 但没必要在流视图下做。
     if (view === 'stats') stats = msgStats(performance.now());
+    // 消息名按钮跟着链路走：换一架飞机、换个固件，发的消息集合就不一样
+    availableNames = seenNames();
     stat = { received: rawStats.received, dropped: rawStats.dropped, buffered: rawStats.buffered, pausedNew: 0 };
   }
 
@@ -285,6 +288,7 @@
         clearRaw();
         rows = [];
         stats = [];
+        availableNames = [];
         selected = null;
         lastRefreshReceived = -1;
       }}

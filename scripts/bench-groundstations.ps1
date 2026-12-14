@@ -10,7 +10,7 @@
     内存给两个数：工作集（与任务管理器"内存"列一致）与私有字节（更接近真实占用）。
 
     被测量的是**空载**状态：不连飞控、不载入日志、不下载瓦片。地图像素与飞控数据都会
-    显著抬高两端数字，那种对比得另做（需要 SITL）。
+    显著抬高两端数字，那种对比得另做：给 -SitlPort 传一个正在跑的 SITL 端口。
 
 .EXAMPLE
     powershell -File scripts/bench-groundstations.ps1 -App gcs
@@ -30,9 +30,11 @@ param(
     # 只测后端、不拉浏览器：用来把 "gcsd 本体" 与 "浏览器 UI" 分开报数。
     # 端到端对比时会带上浏览器（因为用户看到的是那一整个窗口）。
     [switch]$BackendOnly,
-    # 不带 --synth：后端只起 HTTP/WS，页面收不到数据。用来把
-    # 「UI 静态渲染成本」与「50 Hz 活数据渲染成本」分开。
-    [switch]$NoSynth,
+    # 合成源（--synth）已删除：要测「活数据渲染成本」必须连真实 SITL。
+    # 0 = 不连链路（后端只起 HTTP/WS，页面收不到数据）—— 这也是空载基线。
+    # >0 = 连本机 SITL 的 SERIAL0 端口（例如 5760），用来把
+    # 「UI 静态渲染成本」与「活数据渲染成本」分开。
+    [int]$SitlPort = 0,
     [string]$Tag,
     # 覆盖可执行文件（例如 Tauri 原生壳 desktop/target/release/rgcs-desktop.exe）
     [string]$ExePath
@@ -93,7 +95,10 @@ Write-Host "[$App] 启动 $exe"
 $start = [System.Diagnostics.ProcessStartInfo]::new($exe)
 $start.WorkingDirectory = if ($App -eq 'gcs') { $root } else { Split-Path $exe }
 if ($App -eq 'gcs' -and -not $ExePath) {
-    $start.Arguments = if ($NoSynth) { "--listen 127.0.0.1:8080 --web web/dist" } else { "--synth --listen 127.0.0.1:8080 --web web/dist" }
+    # 0 端口 → 指向一个必然连不上的端点：确定性地处于「无链路」状态，
+    # 不依赖本机是否恰好有 SITL 在跑。
+    $src = if ($SitlPort -gt 0) { "--source tcp:127.0.0.1:$SitlPort" } else { '--source tcp:127.0.0.1:1' }
+    $start.Arguments = "$src --listen 127.0.0.1:8080 --web web/dist"
     $start.CreateNoWindow = $false
 }
 if ($isEdge) {

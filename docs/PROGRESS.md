@@ -3,6 +3,10 @@
 > **这是一份历史记录**（2026-12-06 当时的实测输出，含当时的版本串 `gcsd/0.1.0`）。
 > 当前状态与最新数字请看 [SUMMARY.md](SUMMARY.md)；版本与发版见 [README](../README.md) 与 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
+> ⚠ **文中的 `--synth` 与 `?mock=1` 已是历史**：合成数据源于 2026-12-14 删除
+> （见 [DECISIONS.md](DECISIONS.md) D-016）。下面的命令块是**当时实际跑过的记录**，
+> 不是现在可用的命令 —— 现在要数据请连 SITL 或回放日志。
+
 > 时间：2026-12-06
 > 对应 TASKS：T0-001 / 002 / 003(部分) / 005 / 006 / 007 / 008 / 013
 > 另加 REVIEW 提出的 T0-014 / T0-015 的部分落地（见末尾）
@@ -18,7 +22,7 @@
 | **T0-006** WS 服务 + 帧协议 | `/ws`、hello/snapshot/stats/ping、定长二进制数据帧、慢客户端丢帧 | `cargo test -p server` + 真的跑起来连 | ✅ 20.3 fps、0 malformed |
 | **T0-007** 前端骨架 | Vite+Svelte+TS strict、WS 自动重连、visibilitychange、decode | `pnpm build`（120 modules / 60.6 kB gz 23 kB）+ headless Edge 实测 | ✅ |
 | **T0-008** HUD | Canvas2D 地平仪 + 航向带 + 速度/高度带，直接读 `Float32Array` | 页面 fps 统计 | ✅ |
-| **T0-013** 合成源 | `gcsd --synth` | 端到端冒烟脚本 | ✅ |
+| **T0-013** 合成源 | `gcsd --synth` | 端到端冒烟脚本 | ✅（**合成源已于 2026-12-14 删除**） |
 
 ## 2. 端到端实测记录
 

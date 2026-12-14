@@ -105,7 +105,7 @@ impl Default for LinkState {
 /// 赋值，没有 await。用 tokio 的反而容易在 `select!` 分支里被跨 await 持有。
 #[derive(Default)]
 struct Channels {
-    /// 参数写入队列（阶段 2）。None = 链路不支持写入（回放/合成源）
+    /// 参数写入队列（阶段 2）。None = 链路不支持写入（回放模式）
     write: Option<crate::param_write::WriteTx>,
     /// 任务命令队列（阶段 3）
     mission: Option<crate::mission_cmd::MissionTx>,
@@ -280,7 +280,7 @@ impl Hub {
         ch.log_remote = None;
     }
 
-    /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式 / 合成源）。
+    /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式）。
     pub fn switch_link(&self, source: String) -> Result<(), &'static str> {
         self.send_link_cmd(LinkCmd::Connect(source))
     }
@@ -606,8 +606,8 @@ impl Hub {
     pub fn submit_guided(&self, target: crate::guided_cmd::GotoTarget) -> Result<(), String> {
         let tx = self.channels().guided.clone();
         let Some(tx) = tx else {
-            // 回放 / 合成源没有 MAVLink 链路 —— 预期行为，不是接线漏了。
-            tracing::debug!("submit_guided: 当前数据源没有链路（回放/合成源）");
+            // 回放模式没有 MAVLink 链路 —— 预期行为，不是接线漏了。
+            tracing::debug!("submit_guided: 当前数据源没有链路（回放模式）");
             return Err("not_supported".into());
         };
         tx.try_send(target).map_err(|e| match e {
@@ -645,9 +645,9 @@ impl Hub {
     pub fn submit_mission(&self, cmd: crate::mission_cmd::MissionCmd) -> Result<(), String> {
         let tx = self.channels().mission.clone();
         let Some(tx) = tx else {
-            // 合成源与回放模式没有 MAVLink 链路，自然没有任务通道 —— 这是预期行为，
+            // 回放模式没有 MAVLink 链路，自然没有任务通道 —— 这是预期行为，
             // 不是"接线漏了"。用户看到的应该是 not_supported 而不是一条惊悚的 warn。
-            tracing::debug!("submit_mission: 当前数据源没有链路（回放/合成源）");
+            tracing::debug!("submit_mission: 当前数据源没有链路（回放模式）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
@@ -747,7 +747,7 @@ impl Hub {
     /// 投递一条机载日志操作。
     ///
     /// 三种拒绝原因对用户是完全不同的三件事，所以不合并：
-    /// * `not_supported` —— 当前数据源不是活链路（回放 / 合成源）；
+    /// * `not_supported` —— 当前数据源不是活链路（回放模式）；
     /// * `busy` —— 队列满（连点了几次）；
     /// * `closed` —— 链路刚断，队列接收端没了。
     pub fn submit_log_remote(

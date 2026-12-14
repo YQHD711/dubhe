@@ -140,7 +140,18 @@ function buildSearch(msg: string, fields: Record<string, unknown>): string {
   return s;
 }
 
-/** 喂一条 raw 帧（WebSocket 与 mock 合成源共用） */
+/**
+ * 目前已经收到过的消息名（订阅按钮用）。
+ *
+ * 以前这里是一份合成源的硬编码名单。合成源删除后改用**链路上真实收到的消息名**：
+ * 不同飞控、不同固件发的消息集合本来就不一样，写死一份名单只会让用户看到
+ * 一排点了没反应的按钮。没收到任何帧时返回空数组（界面只留「全部」）。
+ */
+export function seenNames(): string[] {
+  return [...perMsg.keys()].sort();
+}
+
+/** 喂一条 raw 帧（WebSocket 唯一入口） */
 export function ingestRaw(frame: RawFrame): void {
   const entry: RawEntry = {
     id: idSeq++,
@@ -192,7 +203,7 @@ export function clearRaw(): void {
 }
 
 // ---------------------------------------------------------------------------
-// 订阅：面板只表达"我要看什么"，怎么送出去由 source 决定（真链路 or mock）
+// 订阅：面板只表达"我要看什么"，怎么送出去由 source 决定
 // ---------------------------------------------------------------------------
 
 export interface RawSource {

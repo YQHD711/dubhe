@@ -23,7 +23,6 @@ pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
 pub mod replay;
-pub mod synth;
 pub mod tlog_rec;
 
 use std::net::SocketAddr;
@@ -45,7 +44,6 @@ use tracing_subscriber::EnvFilter;
 #[derive(Debug, Clone)]
 pub struct RunConfig {
     pub source: String,
-    pub synth: bool,
     pub listen: SocketAddr,
     pub web: PathBuf,
     pub token: Option<String>,
@@ -277,10 +275,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     };
 
     // ---- 链路任务 ----
-    if args.synth {
-        let hub = hub.clone();
-        tokio::spawn(async move { synth::run(hub).await });
-    } else if let Some(path) = args.source.strip_prefix("mcap:") {
+    if let Some(path) = args.source.strip_prefix("mcap:") {
         // 回放：数据源换了，但推给前端的帧格式与 live 完全一样（docs/STUDIO.md §3）。
         // 前端不知道自己在看回放 —— 这就是"录 → 回放"闭环成立的原因。
         let clip = replay::load(std::path::Path::new(path))?;
@@ -593,11 +588,7 @@ async fn start_recorder(
         // 只做实时可视化，不落盘
         None => recorder::RecorderConfig::live_only(),
     }
-    .with_source(if args.synth {
-        "synth".to_string()
-    } else {
-        args.source.clone()
-    });
+    .with_source(args.source.clone());
 
     let rec = recorder::Recorder::create(cfg)?;
     if let Some(path) = rec.path() {

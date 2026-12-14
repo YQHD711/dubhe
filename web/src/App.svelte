@@ -3,7 +3,7 @@
    * 工作台外壳（docs/STUDIO.md §4）。
    *
    * 三层责任分得很清：
-   *   1. 数据源（ws / mock）—— 只往 state/telemetry 的 Float32Array 里写；
+   *   1. 数据源（ws）—— 只往 state/telemetry 的 Float32Array 里写；
    *   2. 布局（本文件 + studio/）—— 只在用户操作时变，低频；
    *   3. 面板（studio/panels/）—— 高频面板自己在 rAF 里读数组，不经过 Svelte。
    * 这三层之间没有"数据流"，只有两个共享点：telemetry 的缓冲区、控制帧回调。
@@ -31,14 +31,11 @@
   } from './studio/storage';
   import { migrateLayout } from './studio/panelMigration';
   import { createLink, type LinkHandle, type LinkUiState } from './lib/ws';
-  import { startMockSource, type MockHandle } from './lib/mock';
   import { ingestStatustext } from './studio/messagesFeed';
   import { currentLang, toggleLang } from './lib/i18n/lang.svelte';
   import { ingestDropped, ingestRaw, getSubscription, setRawSource, type RawSource } from './studio/rawFeed';
-  import { createMockRawSource } from './studio/mockRaw';
   import {
     ingestParamsFrame,
-    ingestParamsJson,
     setParamsSource,
     noteAutopilot,
     setParamsTransport,
@@ -54,7 +51,6 @@
   import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
   import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   import { setStreams } from './studio/streamFeed';
-  import { createMockParamsSource, mockParamsWrite } from './studio/paramsMock';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
   import {
@@ -438,8 +434,7 @@
     connecting: 'connecting',
     reconnecting: 'reconnecting',
     disconnected: 'disconnected',
-    offline: 'offline',
-    mock: 'mock'
+    offline: 'offline'
   };
 
   /**
@@ -489,14 +484,12 @@
    * 交代完整条链路；细节（端点、心跳秒数、上次错误）放 hover。
    */
   const pillText = $derived.by(() => {
-    if (ui.link === 'mock') return 'mock';
     if (ui.link !== 'connected') return LINK_LABEL[ui.link] ?? ui.link;
     if (ls.phase === 'connected') return ls.vehicle ? '飞控在线' : '已连接 · 无心跳';
     if (ls.phase === 'disconnected') return '已断开 · 重连中';
     return PHASE_LABEL[ls.phase];
   });
   const pillTone = $derived.by(() => {
-    if (ui.link === 'mock') return 'off';
     if (ui.link !== 'connected') return 'off';
     if (ls.phase === 'connected') return ls.vehicle ? 'ok' : 'warn';
     if (ls.phase === 'connecting' || ls.phase === 'disconnected') return 'wait';
@@ -715,24 +708,11 @@
       history.replaceState(null, '', url.toString());
     }
 
-    const params = new URLSearchParams(location.search);
-    const useMock = params.get('mock') === '1';
     let link: LinkHandle | null = null;
-    let mock: MockHandle | null = null;
     let rawSource: RawSource | null = null;
     let paramsSource: ParamsSource | null = null;
 
-    if (useMock) {
-      ui.link = 'mock';
-      ui.server = 'mock';
-      // ?hz=50 可把合成源提到 50 Hz（真机流率量级），用于"60 秒 × 50 Hz = 3000 点"的容量验收
-      const hz = Number(params.get('hz'));
-      mock = startMockSource(Number.isFinite(hz) && hz > 0 ? Math.min(120, hz) : 30);
-      // raw 通道的合成源：字段名与原始单位对齐 proto/frames.md 的 source 列
-      rawSource = createMockRawSource(ingestRaw, ingestDropped);
-      // 参数合成源：5855 条元数据 30 页 + 1370 条值 7 帧，形状与真机一致
-      paramsSource = createMockParamsSource(ingestParamsJson);
-    } else {
+    {
       link = createLink({
         onState(state) {
           ui.link = state;
@@ -748,7 +728,7 @@
           if (state === 'connected') onLinkReady();
           // 链路状态也补问一次：hello 里带的那份可能是断线前的旧值
           if (state === 'connected') controlSink?.(JSON.stringify({ type: 'link.status' }));
-          // 任务通道只在真有飞控时可用；replay/mock 下服务端回 not_supported，
+          // 任务通道只在真有飞控时可用；回放模式下服务端回 not_supported，
           // 所以直接按连接状态禁用编辑与上传（UI 要说明原因，而不是点了才报错）。
           setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
           setLogAvailable(state === 'connected');
@@ -875,41 +855,21 @@
     }
 
     if (rawSource !== null) setRawSource(rawSource);
-    if (paramsSource === null && link !== null) {
-      // 真链路：参数帧走文本控制帧
-      paramsSource = {
-        requestList: () => void link?.sendControl(encodeParamsList()),
-        search: (q: string, limit: number) => void link?.sendControl(encodeParamsSearch(q, limit)),
-        // 非查询类指令（目前只有 params.meta-update）直接透传
-        sendRaw: (json: string) => void link?.sendControl(json),
-        stop: () => {}
-      };
-    }
-    if (paramsSource !== null) setParamsSource(paramsSource);
-    // 写入通道：真链路直接发；mock 模式下走本地模拟（queued→pending→done），
-    // 这样 DSL 的 cond 联动 / bitmask 合成 / 写入状态机在离线环境也能被完整验证。
+    // 参数帧走文本控制帧
+    paramsSource = {
+      requestList: () => void link?.sendControl(encodeParamsList()),
+      search: (q: string, limit: number) => void link?.sendControl(encodeParamsSearch(q, limit)),
+      // 非查询类指令（目前只有 params.meta-update）直接透传
+      sendRaw: (json: string) => void link?.sendControl(json),
+      stop: () => {}
+    };
+    setParamsSource(paramsSource);
+    // 写入通道：全部走真链路。没有链路时为 null，面板据此禁用写入并说明原因。
     setMissionTransport(link !== null ? (text: string) => link.sendControl(text) : null);
-    // 日志通道不依赖飞控：只要有连接就能用（--synth / 回放模式同样可以）
+    // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);
-    setParamsTransport(
-      link !== null
-        ? (text: string) => link.sendControl(text)
-        : useMock
-          ? (text: string) => {
-              try {
-                const m = JSON.parse(text) as { type?: string; name?: string; value?: number };
-                if (m.type === 'params.set' && typeof m.name === 'string' && typeof m.value === 'number') {
-                  mockParamsWrite(m.name, m.value, ingestParamsJson);
-                  return true;
-                }
-              } catch {
-                /* 非 JSON，忽略 */
-              }
-              return false;
-            }
-          : null
-    );
+    setParamsTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 回放控制帧从 studio/replay.ts 构造，这里只给它一个发送口
     if (link !== null) {
       setReplayTransport((text) => link.sendControl(text));
@@ -946,7 +906,6 @@
       rawSource?.stop();
       setRawSource(null);
       link?.stop();
-      mock?.stop();
     };
   });
 </script>
@@ -988,10 +947,9 @@
         replay
       {:else if ls.phase === 'connected'}
         live{ls.vehicle ? '' : ' · 无心跳'}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
-      {:else if ui.rxFps > 0}
-        <!-- 有帧在推但链路是 idle：只可能是 gcsd --synth 的合成源。写清「合成源」，避免被误当成回放。 -->
-        合成源<span class="dim">（无飞控，测试夹具）</span>
       {:else}
+        <!-- 这里原本有一支「合成源（无飞控，测试夹具）」：有帧在推但链路是 idle 时显示。
+             合成源已删除，那一支现在只会在链路刚断、缓冲里还有帧的瞬间误报，去掉。 -->
         {PHASE_LABEL[ls.phase]}{#if ls.endpoint}<span class="dim">({ls.endpoint})</span>{/if}
       {/if}
     </span>

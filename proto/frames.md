@@ -182,7 +182,7 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 { "type": "link.error", "code": "bad_endpoint", "message": "..." }
 ```
 `code` 有四种：`bad_endpoint`（端点格式不对）、`bad_request`（缺 `source`）、
-`busy`（上一条链路命令还没处理完）、`not_switchable`（回放 / 合成源）。
+`busy`（上一条链路命令还没处理完）、`not_switchable`（回放模式）。
 
 #### `link.disconnect` —— 主动断开
 ```json

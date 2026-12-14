@@ -16,7 +16,7 @@
    `submit_param_write` / `submit_guided` / `submit_mission` / `submit_actuator` / `submit_manual`。
    agent 要做的事，和前端点按钮走的是**同一条路**。
 2. **所有拒绝收敛到服务端**：`command_cmd::ALLOWED`（16 条白名单）、参数写入串行队列、
-   回放/合成源模式下的 `not_supported`。agent 拿不到比浏览器更大的权限——
+   回放模式下的 `not_supported`。agent 拿不到比浏览器更大的权限——
    这一点是白送的，不需要为 agent 重做一套安全模型。
 
 真正要新增的只有两件：
@@ -241,7 +241,7 @@ agent: actuator.test {..., confirm_token: "<nonce>"}
   `heartbeat_age_s > 2`。这些不需要模型，也不该有延迟。
 * 模型只负责把多条规则命中合成一句人话，**且不允许在没有规则命中时主动说话**
   （否则是噪音源，飞手第二小时就会关掉它）。
-* 验收：合成源灌 10 分钟数据，播报 ≤3 次且每条可对应一条规则命中。
+* 验收：SITL 灌 10 分钟数据，播报 ≤3 次且每条可对应一条规则命中。
 
 ### 7.5 明确不做的 AI 功能
 
@@ -314,7 +314,7 @@ agent: actuator.test {..., confirm_token: "<nonce>"}
 
 ## 12. 验收（沿用项目三层文化）
 
-新增 `scripts/agent-probe.mjs`，5 项，**不需要 SITL**（用 `--synth` 源）：
+新增 `scripts/agent-probe.mjs`，5 项，**需要 SITL**（合成源已删除，agent 的动作必须落在真实链路上）：
 
 | # | 检查 | 判据 |
 |---|---|---|

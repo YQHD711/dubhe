@@ -457,7 +457,6 @@ pub fn run() {
                 let cfg = gcsd::RunConfig {
                     source: std::env::var("RGCS_SOURCE")
                         .unwrap_or_else(|_| "udpin:0.0.0.0:14550".to_string()),
-                    synth: std::env::var("RGCS_SYNTH").is_ok(),
                     listen: format!("127.0.0.1:{port}").parse()?,
                     web: web_dir,
                     token: None,

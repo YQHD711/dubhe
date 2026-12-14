@@ -5,9 +5,8 @@
    * 高频路径不经过 Svelte：canvas 上的东西全部由 render/scene3d.ts 的 rAF 循环画，
    * 面板只负责挂载、视角按钮、以及把 fps/单帧耗时 5 Hz 读出来显示。
    *
-   * 航点：阶段 3 之前没有任务数据，所以支持两种来源
+   * 航点：阶段 3 之前没有任务数据，所以支持显式给坐标
    *   ?wps=lat,lon;lat,lon;...          显式给坐标（alt 取 0）
-   *   ?mock=1                            生成一条以北京为中心的螺旋航线
    */
   import { onMount } from 'svelte';
   import { createScene3D, type CameraMode, type Scene3DHandle, type Scene3DStats } from '../../render/scene3d';
@@ -44,24 +43,6 @@
     return n > 0 ? out.subarray(0, n * 3) : null;
   }
 
-  /** mock 螺旋航线：围绕北京（mock 源的飞机就在这附近），半径与高度一起爬升 */
-  function spiralWaypoints(count = 24): Float32Array {
-    const out = new Float32Array(count * 3);
-    const lat0 = 39.9087;
-    const lon0 = 116.3975;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 3.2;
-      const r = 25 + (i / count) * 130;
-      // 米 → 度：纬度 1° ≈ 111320 m；经度要除以 cos(lat)
-      const dNorth = r * Math.cos(a);
-      const dEast = r * Math.sin(a);
-      out[i * 3] = lat0 + dNorth / 111320;
-      out[i * 3 + 1] = lon0 + dEast / (111320 * Math.cos((lat0 * Math.PI) / 180));
-      out[i * 3 + 2] = 10 + (i / count) * 70;
-    }
-    return out;
-  }
-
   onMount(() => {
     if (el === undefined) return;
     const s = createScene3D(el);
@@ -75,10 +56,6 @@
       const n = explicit.length / 3;
       s.setWaypoints(explicit, n);
       wpCount = n;
-    } else if (params.get('mock') === '1') {
-      const wps = spiralWaypoints();
-      s.setWaypoints(wps, wps.length / 3);
-      wpCount = wps.length / 3;
     }
 
     const stats: Scene3DStats = {

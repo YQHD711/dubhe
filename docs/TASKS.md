@@ -254,11 +254,12 @@
 
 > 依据 `docs/REVIEW.md` §3。这些任务在原清单里没有，但属于阶段 0 的阻塞项。
 
-## T0-013 · 回放 + 合成源  ✅ 已完成
-- **写范围**：`crates/gcsd/src/synth.rs`、`crates/transport` 的 `file:` 端点
-- **内容**：`gcsd --synth` 生成六条消息；`--source file:x.tlog` 按时间戳回放
+## T0-013 · 回放 + 合成源  ✅ 已完成（合成源部分已于 2026-12-14 删除）
+- **写范围**：`crates/gcsd/src/synth.rs`（**已删**）、`crates/transport` 的 `file:` 端点
+- **内容**：`--source file:x.tlog` 按时间戳回放（**仍然保留**）；`gcsd --synth` 生成六条消息（**已删除**）
 - **边界**：合成源只是夹具，**不响应命令、不模拟失效保护、不碰 bootloader**
 - **验收**：无 SITL 的机器上 `node scripts/verify-e2e.mjs` 通过
+- **变更**：见 `docs/DECISIONS.md` D-016 —— 合成源造的不是飞控真值，已由 SITL 取代
 
 ## T0-014 · 帧协议契约单点维护  🟡 进行中
 - **写范围**：`proto/frames.md`（**只有 Lead 能改**）

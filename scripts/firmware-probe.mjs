@@ -31,12 +31,23 @@ if (!existsSync(GCSD)) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const base = `http://127.0.0.1:${PORT}`;
 
-/** 起一个合成源实例：不需要 SITL / 飞控，链路照样「connected」 */
+/**
+ * 起一个后端实例。
+ *
+ * 合成源已删除，这里把链路指向一个**必然连不上的端点**：这个探针验的是
+ * 「HTTP 与 WS 之间那一层」，与飞控遥测无关，不需要（也不应该）有链路数据。
+ */
 function start() {
   const dir = mkdtempSync(join(tmpdir(), 'rgcs-fw-probe-'));
   const p = spawn(
     GCSD,
-    ['--synth', '--listen', `127.0.0.1:${PORT}`, '--web', join(root, 'web/dist'), '--no-params', '--data-dir', dir],
+    [
+      '--source', 'tcp:127.0.0.1:1',
+      '--listen', `127.0.0.1:${PORT}`,
+      '--web', join(root, 'web/dist'),
+      '--no-params',
+      '--data-dir', dir
+    ],
     { env: { ...process.env, RUST_LOG: 'info' } }
   );
   let buf = '';
@@ -141,7 +152,7 @@ try {
   await wait(300);
 }
 
-console.log(`=== 固件刷写端到端（合成源，端口 ${PORT}）===`);
+console.log(`=== 固件刷写端到端（无链路，端口 ${PORT}）===`);
 for (const r of results) {
   console.log(`  ${r.name.padEnd(28)} ${r.ok ? 'PASS' : 'FAIL'}  ${r.detail ?? ''}`);
 }

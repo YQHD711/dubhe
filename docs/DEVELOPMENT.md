@@ -21,8 +21,8 @@
 pnpm -C web install
 pnpm -C web build
 
-# 合成数据后端：不需要飞控，界面照样全活（HUD/地图/参数/任务都是假数据）
-cargo run -p gcsd -- --synth --listen 127.0.0.1:8080 --web web/dist
+# 连 SITL 后端（合成数据源已于 2026-12-14 删除：假数据验不出飞控语义问题）
+cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist
 # 浏览器打开 http://127.0.0.1:8080
 ```
 
@@ -189,7 +189,7 @@ gh release upload vX.Y.Z dist/gcsd-x86_64-unknown-linux-gnu --clobber
 
 | 手段 | 用法 |
 |---|---|
-| 合成数据 | `gcsd --synth`：姿态/位置/电池全是生成值，专门用来在没有飞控时看界面 |
+| 回放 | `gcsd --source file:x.tlog`：按时间戳回放录制的地面站视角日志，不需要飞控 |
 | 地图诊断 | 页面加 `?mapdiag=1`，右下角显示 css 尺寸 / 位图尺寸 / dpr / tileZ |
 | 地图句柄 | `window.__rgcsMap`：`readStats()`、`centerOn(lat,lon,z)`、`setGuidedTarget()` |
 | 地图日志 | `window.__gcsMapDebug = true`，控制台打印右键/双击的换算结果 |

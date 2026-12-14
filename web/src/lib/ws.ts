@@ -30,7 +30,7 @@ import {
 import { ingestBinary } from '../state/telemetry';
 
 /** UI 侧展示用的链路状态 */
-export type LinkUiState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'offline' | 'mock';
+export type LinkUiState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'offline';
 
 export interface LinkOptions {
   /** 完整 ws url；缺省用同源 /ws（走 Vite 代理或反向代理） */
@@ -44,7 +44,7 @@ export interface LinkOptions {
 export interface LinkHandle {
   /** 主动发起连接（幂等） */
   start(): void;
-  /** 停止并释放所有监听器/定时器（页面卸载或切 mock 时调用） */
+  /** 停止并释放所有监听器/定时器（页面卸载时调用） */
   stop(): void;
   /** 主动要一次完整快照（§2.2） */
   requestSnapshot(): void;

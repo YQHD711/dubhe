@@ -82,8 +82,7 @@ export function addFrameObserver(fn: FrameObserver): () => void {
 }
 
 /**
- * 喂入一帧原始字节。WebSocket 路径与 ?mock=1 合成路径**共用这一个入口**，
- * 保证离线验收走的是和线上完全相同的解码逻辑。
+ * 喂入一帧原始字节。WebSocket 是**唯一**入口 —— 解码逻辑只有一份。
  */
 export function ingestBinary(src: Uint8Array): void {
   const len = src.byteLength;
