@@ -1,115 +1,113 @@
 # Rally（集结点）协议
 
-> 状态：**协议与状态机已实现**（`crates/mission/src/rally.rs`，10 条单测）。
-> 服务端帧（`rally.*`）与前端面板尚未接线，等 P0 的并行开发落地后补。
+> 状态：协议与状态机已按 ArduPilot 4.5 `libraries/GCS_MAVLink/GCS_Rally.cpp` 修正，
+> 全链路（gcsd → server → 前端 RallyPanel）已接线。
 > MAVLink 侧：`RALLY_POINT` #175 / `RALLY_FETCH_POINT` #176（ardupilotmega 方言）。
 
 ## 1. 为什么单独一份契约
 
-集结点（Rally Point）是 ArduPilot 的失效保护落点：主任务失控或触发 failsafe 时，
-飞控就近选择集结点降落。它**不是航点**，不在任务里，走的是独立的消息对：
+集结点是 ArduPilot 的失效保护落点：主任务失控或触发 failsafe 时，飞控就近选择集结点降落。
+它不在任务里，走独立的消息对。
 
-| | 任务 | 围栏 | Rally |
-|---|---|---|---|
-| 上传方向 | 飞控逐条来要 | 我们主动推 | 我们主动推 |
-| 确认方式 | `MISSION_ACK` 终结 | 点原样回显 | 点原样回显 |
-| `idx` 起点 | 0 | **1**（0 留给 return point） | **0** |
-| 清空方式 | 上传 0 条 | 推 0 条 | `count = 0` 的一条 |
+**按源码核对后，与「想当然」的协议有三处实质差异**（早先的实现就是踩了这三条）：
 
-`idx` 起点和清空方式都跟围栏不一样，抄错的表现分别是「第一个点永远传不上去」
-和「点了清空却没清」。
+| 事项 | 想当然 | ArduPilot 实际 |
+|---|---|---|
+| 上传确认 | 飞控逐条回显 | **没有回显、没有 ACK**，只校验后写存储 |
+| 上传前置 | 直接推点 | 必须先把 `RALLY_TOTAL` 设为 N 并回读，否则 `Bad rally point ID/count` |
+| 清空 | 发 `count=0` 的 `RALLY_POINT` | 把 `RALLY_TOTAL` 写成 0 |
+| 空列表下载 | `FETCH idx=0` 回 `count=0` | **不回点**，只发 STATUSTEXT `Failed to get rally point` |
 
 ## 2. 点结构
 
-对应 `RALLY_POINT` 的字段，链路上与 JS 侧同名：
+对应 `RALLY_POINT` 的字段：
 
 | 字段 | 类型 | 单位 | 说明 |
 |---|---|---|---|
-| `lat` | f64 | 度 | 链路上是 degE7 的 i32，进出都转换 |
-| `lng` | f64 | 度 | 同上 |
-| `alt` | i16 | 米 | 中转/盘旋高度，**相对 home** |
-| `break_alt` | i16 | 米 | 断点高度，相对 home |
-| `land_dir` | u16 | 厘度 | 降落朝向 0–35999；负角度要归一（-10° → 35000） |
-| `flags` | u8 | 位掩码 | 见下 |
+| lat | f64 | 度 | 链路上是 degE7 的 i32，进出都转换 |
+| lng | f64 | 度 | 同上 |
+| alt | i16 | 米 | 中转/盘旋高度，相对 home |
+| break_alt | i16 | 米 | 断点高度，相对 home |
+| land_dir | u16 | 厘度 | 降落朝向 0–35999；负角度要归一（-10° → 35000） |
+| flags | u8 | 枚举单值 | 见下 |
 
-`flags` 位：
+**flags 在方言里是普通枚举不是位掩码**（rust-mavlink 对 `flags=0` 或组合值会
+`InvalidEnum` 丢帧），只接受：
 
 | 值 | 名称 | 含义 |
 |---|---|---|
-| 1 | `FAVORABLE_WIND` | 顺风降落，飞控据此选进近方向 |
-| 2 | `LAND_APPROACH` | 固定翼式进近（多旋翼忽略） |
-| 4 | `ALT_FRAME_AGL` | 高度按离地（AGL）而不是相对 home |
+| 1 | FAVORABLE_WIND | 顺风降落（默认） |
+| 2 | LAND_IMMEDIATELY | 到达后立即下降至断点高度并降落 |
+| 4 | ALT_FRAME_VALID | 高度框有效（ALT_FRAME 两位为 0 = 绝对高度） |
 
 ## 3. 下载
 
-协议没有「总条数」消息，**总数只能从 0 号回执的 `count` 字段读出**：
-
 ```
-GCS → RALLY_FETCH_POINT idx=0
-FC  → RALLY_POINT idx=0 count=N ...
+GCS → PARAM_REQUEST_READ RALLY_TOTAL
+FC  → PARAM_VALUE RALLY_TOTAL=N
    ├─ N == 0 → 结束（飞控没有集结点）
-   └─ N > 0  → GCS 依次 FETCH 1 .. N-1
+   └─ N > 0  → GCS 依次 FETCH idx = 0 .. N-1，飞控逐条回 RALLY_POINT
 ```
 
-两个必须守住的点：
-
-* `count == 0` 要**立刻结束**。不结束就会继续问 1..255 号，每个都超时重传三次，
-  用户要等十几分钟才看到「空」。
-* 回执 `idx` 与期望不符时记错但**不推进**。乱序在这里不致命（多问一次即可），
-  真正的伤害是把别人的点当成自己的存进去。
-
-超时重传上限 3 次（`MAX_RETRIES`），飞控对重复 `FETCH` 是幂等的。
+* 总数只能从 `RALLY_TOTAL` 参数读：`handle_rally_fetch_point` 在 `idx >= total`
+  或点不存在时只发 STATUSTEXT，不回点。
+* 回执 idx 与期望不符、或回执 count 与 N 不符 → 报错且不推进。
+* 超时重传上限 3 次（`MAX_RETRIES`）。
 
 ## 4. 上传
 
 ```
-GCS → RALLY_POINT idx=0 count=N (点)
-FC  → RALLY_POINT idx=0 count=N (回显)   ← 收到才算这一条成功
-GCS → RALLY_POINT idx=1 count=N ...
+GCS → PARAM_SET RALLY_TOTAL=N
+FC  → PARAM_VALUE RALLY_TOTAL=N     ← 回读等于 N 才继续
+GCS → RALLY_POINT idx=0 count=N
+GCS → RALLY_POINT idx=1 count=N
 ...
 ```
 
-* 点数为 0 时**不允许**用上传表达「清空」，走 §5。空上传什么都不做，
-  用户会以为清了其实没清。
-* 上限 255（`count` 是 u8）。
-* 飞控回显的 `count` 与本地上传数不符时**直接判失败**：飞控按自己的 count 存，
-  多出来的点会被静默丢掉，与其「看起来成功」不如明确报错。
+* N 为 0 不允许走上传（清空走 §5）。
+* 上限 255（count 是 u8）；另外飞控有存储上限 `get_rally_max()`，
+  超出会被 `Bad rally point ID` 拒掉。
+* 推点按 100 ms 一条节流（`site_link` 的 tick），**推完不等待任何回执**。
+* 飞控报错（STATUSTEXT 含 `Bad rally` / `Failed`）立即中止并标失败。
 
 ## 5. 清空
 
-一条 `RALLY_POINT`，`count = 0`。不需要逐条删除，也就不存在「删到一半断了」的中间态。
+`PARAM_SET RALLY_TOTAL=0`，回读等于 0 后清空本地列表。不是发 `count=0` 的点。
 
-## 6. 状态机接口（`mission::rally`）
+## 6. 线协议（WS 控制帧）
 
-```rust
-// 下载
-let mut d = Downloader::new();
-let tx = d.start();                       // Fetch { idx: 0 }
-let tx = d.on_message(msg)?;              // Option<RallyTx>：None = 完成
-let tx = d.on_timeout();                  // 重传，超过上限返回 None 并置 Failed
-d.points(); d.progress(); d.state(); d.error();
+| 帧 | 方向 | 说明 |
+|---|---|---|
+| `rally.get` | C→S | 读集结点 |
+| `rally.upload` | C→S | 上传整份列表（`points` 非空） |
+| `rally.clear` | C→S | 清空 |
+| `rally.points` | S→C | 当前列表（读取完成/上传完成/清空后） |
+| `rally.progress` | S→C | `dir`、`stage`（running/done/failed）、`received`、`total` |
+| `rally.error` | S→C | `code`（busy/not_supported/bad_request/rejected/timeout）、`message` |
 
-// 上传
-let mut u = Uploader::new(points);
-let tx = u.start()?;                      // 空列表 / >255 在这里就拒掉
-let tx = u.on_message(msg)?;
-u.on_timeout();
-
-// 清空
-let tx = rally::clear();                  // RallyTx::Clear
+```json
+{ "type": "rally.upload", "points": [
+  { "lat": 47.0, "lng": 8.0, "alt": 80, "break_alt": 40, "land_dir": 9000, "flags": 1 }
+] }
 ```
 
-失败一律带**人能读懂的原因**（`error()`），不做静默兜底 —— 与 `transfer.rs`、
-`fence.rs` 同一套纪律。
+集结点操作与围栏操作各自串行；同一类操作未完成时再次下发会回 `rally.error` 的 `busy`。
 
-## 7. 与飞控行为的核对清单（真机/SITL 待验）
+## 7. 状态机接口（`mission::rally`）
 
-以下三条是从协议文档与 ArduPilot 实现推出来的，**尚未在 SITL 上跑过**，
-接线时必须逐条验证：
+```rust
+// 下载（total 来自 RALLY_TOTAL 参数）
+let mut d = Downloader::new(total);
+let tx = d.start();                  // Option<RallyTx>：total==0 直接 None
+let tx = d.on_message(msg)?;         // Option<RallyTx>：None = 完成
+let tx = d.on_timeout();             // 重传，超过上限返回 None 并置 Failed
 
-1. 空列表时 `FETCH idx=0` 是否回 `count=0`（而不是不回）；
-2. 上传时飞控是否**原样回显**每个点（围栏是回显的，Rally 按同一套 `handle_rally_point` 推测）；
-3. `count=0` 是否真的清空（`RALLY_POINT` 的 count 字段在 AP 里同时充当「总数」与「清空信号」）。
+// 上传：先 SetTotal(N) 等参数回读，再逐条推点
+let mut u = Uploader::new(points);
+let tx = u.start()?;                 // SetTotal(N)
+u.on_param_total(N)?;                // 回读不符直接 Err 并 Failed
+while let Some(tx) = u.next_point() { /* 推 Point */ }
 
-验证方式：`cargo run -p gcsd --example fence_probe` 的同类探针（Rally 版待写），
-或 SITL + MAVProxy 的 `rally` 模块交叉核对。
+// 清空
+let tx = rally::clear();             // SetTotal(0)
+```

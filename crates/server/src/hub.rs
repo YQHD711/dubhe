@@ -109,6 +109,10 @@ struct Channels {
     write: Option<crate::param_write::WriteTx>,
     /// 任务命令队列（阶段 3）
     mission: Option<crate::mission_cmd::MissionTx>,
+    /// 集结点命令队列（proto/rally.md）
+    rally: Option<crate::rally_cmd::RallyTx>,
+    /// 多边形围栏命令队列（proto/fence.md）
+    fence: Option<crate::fence_cmd::FenceTx>,
     /// 通用命令队列（proto/command.md）
     command: Option<crate::command_cmd::CommandTx>,
     /// 手动控制（虚拟摇杆）。与命令队列分开：高频无回执，不排队。
@@ -272,6 +276,8 @@ impl Hub {
         let mut ch = self.channels();
         ch.write = None;
         ch.mission = None;
+        ch.rally = None;
+        ch.fence = None;
         ch.command = None;
         ch.manual = None;
         ch.actuator = None;
@@ -648,6 +654,38 @@ impl Hub {
             // 回放模式没有 MAVLink 链路，自然没有任务通道 —— 这是预期行为，
             // 不是"接线漏了"。用户看到的应该是 not_supported 而不是一条惊悚的 warn。
             tracing::debug!("submit_mission: 当前数据源没有链路（回放模式）");
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
+    pub fn set_rally(&self, tx: crate::rally_cmd::RallyTx) {
+        self.channels().rally = Some(tx);
+    }
+
+    pub fn submit_rally(&self, cmd: crate::rally_cmd::RallyCmd) -> Result<(), String> {
+        let tx = self.channels().rally.clone();
+        let Some(tx) = tx else {
+            tracing::debug!("submit_rally: 当前数据源没有链路（回放模式）");
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
+    pub fn set_fence(&self, tx: crate::fence_cmd::FenceTx) {
+        self.channels().fence = Some(tx);
+    }
+
+    pub fn submit_fence(&self, cmd: crate::fence_cmd::FenceCmd) -> Result<(), String> {
+        let tx = self.channels().fence.clone();
+        let Some(tx) = tx else {
+            tracing::debug!("submit_fence: 当前数据源没有链路（回放模式）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {

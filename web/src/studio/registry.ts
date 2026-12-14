@@ -24,6 +24,7 @@ import RcPanel from './panels/RcPanel.svelte';
 import PidPanel from './panels/PidPanel.svelte';
 import CalibPanel from './panels/CalibPanel.svelte';
 import FencePanel from './panels/FencePanel.svelte';
+import RallyPanel from './panels/RallyPanel.svelte';
 import CameraPanel from './panels/CameraPanel.svelte';
 import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
@@ -169,6 +170,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: '围栏开关、形状、越界动作、半径与最大高度'
+  },
+  {
+    type: 'rally',
+    title: '集结点',
+    defaultConfig: {},
+    component: RallyPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '规划与导航',
+    description: 'Rally 集结点：读取/编辑/上传/清空；上传先写 RALLY_TOTAL 再逐条推点'
   },
   {
     type: 'accelcal',

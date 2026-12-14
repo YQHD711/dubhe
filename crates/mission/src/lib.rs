@@ -10,6 +10,7 @@
 
 pub mod fence;
 pub mod io;
+pub mod rally;
 pub mod stats;
 pub mod transfer;
 

@@ -44,6 +44,8 @@
   } from './studio/paramsFeed';
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
+  import { ingestRallyFrame, setRallyAvailable, setRallyTransport } from './studio/rallyFeed';
+  import { ingestFenceFrame, setFenceAvailable, setFenceTransport } from './studio/fenceFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
@@ -749,6 +751,8 @@
           // 任务通道只在真有飞控时可用；回放模式下服务端回 not_supported，
           // 所以直接按连接状态禁用编辑与上传（UI 要说明原因，而不是点了才报错）。
           setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
+          setRallyAvailable(state === 'connected' && ui.datasource !== 'replay');
+          setFenceAvailable(state === 'connected' && ui.datasource !== 'replay');
           setLogAvailable(state === 'connected');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
           setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -758,6 +762,8 @@
           // replay.* / params.* 各有自己的状态机，先让它们吃掉
           if (ingestReplayFrame(frame)) return;
           if (ingestParamsFrame(frame)) return;
+          if (ingestRallyFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestFenceFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
@@ -884,6 +890,8 @@
     setParamsSource(paramsSource);
     // 写入通道：全部走真链路。没有链路时为 null，面板据此禁用写入并说明原因。
     setMissionTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setRallyTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setFenceTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);

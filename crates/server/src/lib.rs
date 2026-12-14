@@ -6,6 +6,7 @@
 
 pub mod actuator_cmd;
 pub mod command_cmd;
+pub mod fence_cmd;
 pub mod firmware_api;
 pub mod frames;
 pub mod guided_cmd;
@@ -17,6 +18,7 @@ pub mod mission_cmd;
 pub mod param_write;
 pub mod params_ws;
 pub mod protocol;
+pub mod rally_cmd;
 pub mod replay_ctl;
 pub mod rtcm;
 pub mod rtk;
@@ -1634,6 +1636,58 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     if send_text(&mut socket, &out.to_string()).await.is_err() {
                                         break;
                                     }
+                                }
+                            }
+                            // ---- 集结点（proto/rally.md）----
+                            "rally.get" | "rally.upload" | "rally.clear" => {
+                                if !authed { continue }
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                let cmd = match kind {
+                                    "rally.get" => crate::rally_cmd::RallyCmd::Download,
+                                    "rally.clear" => crate::rally_cmd::RallyCmd::Clear,
+                                    _ => match crate::rally_cmd::parse_points(&v) {
+                                        Ok(points) => crate::rally_cmd::RallyCmd::Upload(points),
+                                        Err(e) => {
+                                            let out = json!({"type":"rally.error","code":"bad_request","message":e});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                            continue;
+                                        }
+                                    },
+                                };
+                                if let Err(code) = st.hub.submit_rally(cmd) {
+                                    let msg = match code.as_str() {
+                                        "busy" => "已有集结点操作在进行",
+                                        "not_supported" => "当前数据源不是活链路（回放模式）",
+                                        _ => "无法执行",
+                                    };
+                                    let out = json!({"type":"rally.error","code":code,"message":msg});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
+                            // ---- 多边形围栏（proto/fence.md）----
+                            "fence.polygon.get" | "fence.polygon.set" | "fence.polygon.clear" => {
+                                if !authed { continue }
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                let cmd = match kind {
+                                    "fence.polygon.get" => crate::fence_cmd::FenceCmd::Download,
+                                    "fence.polygon.clear" => crate::fence_cmd::FenceCmd::Clear,
+                                    _ => match crate::fence_cmd::parse_polygon(&v) {
+                                        Ok(fence) => crate::fence_cmd::FenceCmd::Set(fence),
+                                        Err(e) => {
+                                            let out = json!({"type":"fence.error","code":"bad_request","message":e});
+                                            if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                            continue;
+                                        }
+                                    },
+                                };
+                                if let Err(code) = st.hub.submit_fence(cmd) {
+                                    let msg = match code.as_str() {
+                                        "busy" => "已有围栏操作在进行",
+                                        "not_supported" => "当前数据源不是活链路（回放模式）",
+                                        _ => "无法执行",
+                                    };
+                                    let out = json!({"type":"fence.error","code":code,"message":msg});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
                             }
                             "snapshot" => {

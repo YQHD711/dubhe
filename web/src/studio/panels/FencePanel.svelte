@@ -14,6 +14,93 @@
   import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_FENCE, PX4_FENCE_HOR, PX4_FENCE_VER } from '../../lib/paramNames';
+  import {
+    fencePolyState,
+    requestFenceClear,
+    requestFenceGet,
+    requestFenceSet,
+    type FencePolygonState
+  } from '../fenceFeed';
+  import type { FencePointRaw } from '../../lib/decode';
+
+  /** 多边形围栏快照（fenceFeed 是普通对象，定时搬进响应式变量） */
+  let poly = $state<{
+    returnPoint: FencePointRaw | null;
+    vertices: FencePointRaw[];
+    dir: string;
+    stage: string;
+    received: number;
+    total: number;
+    error: string;
+    available: boolean;
+  }>({
+    returnPoint: null,
+    vertices: [],
+    dir: '',
+    stage: 'idle',
+    received: 0,
+    total: 0,
+    error: '',
+    available: false
+  });
+  let polyDraft = $state<FencePointRaw[]>([]);
+  let polyDirty = $state(false);
+  let polyForm = $state({ lat: '', lon: '' });
+  let polyNote = $state('');
+
+  function refreshPoly(): void {
+    const s: FencePolygonState = fencePolyState;
+    poly = {
+      returnPoint: s.returnPoint,
+      vertices: s.vertices,
+      dir: s.dir,
+      stage: s.stage,
+      received: s.received,
+      total: s.total,
+      error: s.error,
+      available: s.available
+    };
+    if (!polyDirty) polyDraft = s.vertices.map((p) => ({ ...p }));
+  }
+
+  function addVertex(): void {
+    const lat = Number(polyForm.lat);
+    const lon = Number(polyForm.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      polyNote = '经纬度不合法';
+      return;
+    }
+    polyDraft = [...polyDraft, { lat, lon }];
+    polyDirty = true;
+    polyNote = '';
+  }
+
+  function removeVertex(i: number): void {
+    polyDraft = polyDraft.filter((_, k) => k !== i);
+    polyDirty = true;
+  }
+
+  function uploadPoly(): void {
+    if (polyDraft.length < 3) {
+      polyNote = '多边形至少 3 个顶点';
+      return;
+    }
+    if (requestFenceSet(polyDraft.map((p) => ({ ...p })))) {
+      polyDirty = false;
+      polyNote = `将写入 ${polyDraft.length + 2} 条 FENCE_POINT（含 return point 与闭合点）`;
+      refreshPoly();
+    }
+  }
+
+  function clearPolyOnFc(): void {
+    if (!window.confirm('清空飞控上的多边形围栏（FENCE_TOTAL=0）？')) return;
+    if (requestFenceClear()) {
+      polyDraft = [];
+      polyDirty = false;
+      polyNote = '已请求清空（FENCE_TOTAL=0）';
+      refreshPoly();
+    }
+  }
 
   const REFRESH_MS = 400;
 
@@ -112,8 +199,12 @@
 
   onMount(() => {
     const release = acquireParams();
-    const timer = window.setInterval(build, REFRESH_MS);
+    const timer = window.setInterval(() => {
+      build();
+      refreshPoly();
+    }, REFRESH_MS);
     build();
+    refreshPoly();
     return () => {
       window.clearInterval(timer);
       release();
@@ -233,6 +324,54 @@
     {/each}
   {/if}
 
+  {#if !px4}
+    <div class="item">
+      <div class="ih">
+        <span class="lbl">多边形围栏</span>
+        <span class="pn">FENCE_POINT 兼容协议</span>
+        <span class="grow"></span>
+        {#if poly.stage === 'running'}<span class="st">{poly.dir === 'upload' ? '上传' : '读取'}中 {poly.received}/{poly.total || '?'}</span>{/if}
+        <button class="tb" onclick={() => requestFenceGet()}>读取飞控</button>
+      </div>
+      {#if poly.error}<div class="hint bad">{poly.error}</div>{/if}
+      {#if polyNote}<div class="hint">{polyNote}</div>{/if}
+
+      <div class="cur">
+        飞控当前：{poly.vertices.length} 个顶点
+        {#if poly.returnPoint}（return point {poly.returnPoint.lat.toFixed(5)}, {poly.returnPoint.lon.toFixed(5)}）{/if}
+        {#if poly.vertices.length === 0}（没有多边形围栏）{/if}
+      </div>
+
+      {#if polyDraft.length > 0}
+        <div class="vertices">
+          {#each polyDraft as p, i (i)}
+            <div class="vrow">
+              <span class="pn">#{i + 1}</span>
+              <span class="pn">{p.lat.toFixed(6)}, {p.lon.toFixed(6)}</span>
+              <span class="grow"></span>
+              <button class="tb" onclick={() => removeVertex(i)}>删</button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      <div class="numrow">
+        <input placeholder="纬度" bind:value={polyForm.lat} />
+        <input placeholder="经度" bind:value={polyForm.lon} />
+        <button class="tb" onclick={addVertex}>加顶点</button>
+      </div>
+      <div class="numrow">
+        <button class="tb" onclick={uploadPoly} disabled={poly.stage === 'running' || !poly.available}>上传多边形</button>
+        <button class="tb" onclick={clearPolyOnFc} disabled={poly.stage === 'running' || !poly.available}>清空多边形</button>
+        {#if polyDirty}<span class="hint">有未上传修改</span>{/if}
+      </div>
+      <div class="hint">
+        至少 3 个顶点。上传前会先写 <code>FENCE_TOTAL = 顶点数 + 2</code>（含 return point 与闭合点），
+        回读确认后逐条推点；return point 缺省取顶点质心。上传后还需 FENCE_TYPE 勾选「多边形水平围栏」并启用总开关。
+      </div>
+    </div>
+  {/if}
+
   {#if px4}
     <div class="note">
       围栏就这 4 个参数：<code>GF_ACTION</code>（越界动作）、<code>GF_MAX_HOR_DIST</code>（水平半径）、
@@ -242,8 +381,9 @@
     </div>
   {:else}
     <div class="note">
-      <b>没做的部分</b>：多边形围栏（FENCE_TYPE bit1）需要上传点集，走的是 MAVLink FENCE_POINT 协议，
-      那是独立的状态机。本面板只覆盖圆形 + 高度围栏——它们只靠参数就生效。
+      多边形围栏走 <code>FENCE_POINT</code> 兼容协议（ArduPilot 4.x <code>handle_msg_fence_point</code>）：
+      上传前先写 <code>FENCE_TOTAL</code> 且必须等于「顶点数 + 2」，飞控对每条点<b>没有回执</b>，
+      出错只发 STATUSTEXT。
     </div>
   {/if}
 </div>
@@ -387,5 +527,19 @@
     color: #5d7486;
     line-height: 1.6;
     margin-top: 4px;
+  }
+  .hint.bad {
+    color: #ff8f8f;
+  }
+  .vertices {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 4px;
+  }
+  .vrow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>

@@ -518,6 +518,63 @@ export interface MissionErrorFrame {
 }
 
 // ---------------------------------------------------------------------------
+// proto/rally.md / proto/fence.md：集结点与多边形围栏
+// ---------------------------------------------------------------------------
+
+export interface RallyPointRaw {
+  lat: number;
+  lng: number;
+  alt: number;
+  break_alt: number;
+  land_dir: number;
+  flags: number;
+}
+
+export interface RallyPointsFrame {
+  type: 'rally.points';
+  points: RallyPointRaw[];
+}
+
+export interface RallyProgressFrame {
+  type: 'rally.progress';
+  dir: 'download' | 'upload';
+  stage: 'running' | 'done' | 'failed';
+  received: number;
+  total: number;
+}
+
+export interface RallyErrorFrame {
+  type: 'rally.error';
+  code: string;
+  message: string;
+}
+
+export interface FencePointRaw {
+  lat: number;
+  lon: number;
+}
+
+export interface FencePolygonFrame {
+  type: 'fence.polygon';
+  return_point: FencePointRaw | null;
+  vertices: FencePointRaw[];
+}
+
+export interface FenceProgressFrame {
+  type: 'fence.progress';
+  dir: 'download' | 'upload';
+  stage: 'running' | 'done' | 'failed';
+  received: number;
+  total: number;
+}
+
+export interface FenceErrorFrame {
+  type: 'fence.error';
+  code: string;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
 // proto/log.md：日志分析通道
 // ---------------------------------------------------------------------------
 
@@ -1049,6 +1106,12 @@ export type ControlFrame =
   | MissionProgressFrame
   | MissionItemsFrame
   | MissionErrorFrame
+  | RallyPointsFrame
+  | RallyProgressFrame
+  | RallyErrorFrame
+  | FencePolygonFrame
+  | FenceProgressFrame
+  | FenceErrorFrame
   | LogFilesFrame
   | SerialPortsFrame
   | ParamsMetaSourceFrame
@@ -1831,6 +1894,62 @@ export function parseControlFrame(text: string): ControlFrame | null {
         fetched_unix: num(o, 'fetched_unix', 0),
         message: str(o, 'message', '')
       };
+    case 'rally.points': {
+      const raw = Array.isArray(o.points) ? o.points : [];
+      const points: RallyPointRaw[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const lat = num(r, 'lat', Number.NaN);
+        const lng = num(r, 'lng', Number.NaN);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        points.push({
+          lat,
+          lng,
+          alt: num(r, 'alt', 0),
+          break_alt: num(r, 'break_alt', 0),
+          land_dir: num(r, 'land_dir', 0),
+          flags: num(r, 'flags', 1)
+        });
+      }
+      return { type: 'rally.points', points };
+    }
+    case 'rally.progress':
+      return {
+        type: 'rally.progress',
+        dir: str(o, 'dir', 'download') === 'upload' ? 'upload' : 'download',
+        stage: str(o, 'stage', 'running') === 'done' ? 'done' : str(o, 'stage', 'running') === 'failed' ? 'failed' : 'running',
+        received: num(o, 'received', 0),
+        total: num(o, 'total', 0)
+      };
+    case 'rally.error':
+      return { type: 'rally.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'fence.polygon': {
+      const pt = (x: unknown): FencePointRaw | null => {
+        if (x === null || typeof x !== 'object') return null;
+        const r = x as Record<string, unknown>;
+        const lat = num(r, 'lat', Number.NaN);
+        const lon = num(r, 'lon', Number.NaN);
+        return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+      };
+      const rp = pt(o.return_point);
+      const vertices: FencePointRaw[] = [];
+      for (const it of Array.isArray(o.vertices) ? o.vertices : []) {
+        const p = pt(it);
+        if (p) vertices.push(p);
+      }
+      return { type: 'fence.polygon', return_point: rp, vertices };
+    }
+    case 'fence.progress':
+      return {
+        type: 'fence.progress',
+        dir: str(o, 'dir', 'download') === 'upload' ? 'upload' : 'download',
+        stage: str(o, 'stage', 'running') === 'done' ? 'done' : str(o, 'stage', 'running') === 'failed' ? 'failed' : 'running',
+        received: num(o, 'received', 0),
+        total: num(o, 'total', 0)
+      };
+    case 'fence.error':
+      return { type: 'fence.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
       return { type: 'unknown', unknownType: type };

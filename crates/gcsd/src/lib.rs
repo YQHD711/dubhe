@@ -17,12 +17,16 @@
 
 pub mod agent_bridge;
 pub mod command_link;
+pub mod console_link;
+pub mod fence_link;
 pub mod log_link;
 pub mod mavftp;
 pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
+pub mod rally_link;
 pub mod replay;
+pub mod site_link;
 pub mod tlog_rec;
 
 use std::net::SocketAddr;
@@ -802,6 +806,22 @@ fn broadcast_mission_items(hub: &Arc<Hub>, m: &mission::Mission) {
     );
 }
 
+/// 执行集结点/围栏协调器产出的动作：发 MAVLink 或广播控制帧。
+fn apply_site_actions(
+    session: &mav_core::MavSession,
+    hub: &Arc<Hub>,
+    actions: Vec<site_link::Action>,
+) {
+    for a in actions {
+        match a {
+            site_link::Action::Send(msg) => {
+                let _ = session.sender().try_send(msg);
+            }
+            site_link::Action::Broadcast(s) => hub.broadcast_control(s),
+        }
+    }
+}
+
 /// 自动连接的探测窗口：每个候选端点最多等这么久听到 MAVLink 字节。
 ///
 /// 1.2 秒是权衡：太短则刚上电的飞控（心跳 1 Hz，可能晚一拍）会被漏掉；
@@ -1260,6 +1280,13 @@ async fn pump(
     let mut uploader: Option<mission::transfer::Uploader> = None;
     let mut mission_cached: mission::Mission = mission::Mission::new();
 
+    // ---- 集结点 / 多边形围栏：参数握手 + 逐条推点，状态机在 site_link ----
+    let (rl_tx, mut rl_rx) = tokio::sync::mpsc::channel::<server::rally_cmd::RallyCmd>(4);
+    hub.set_rally(rl_tx);
+    let (fn_tx, mut fn_rx) = tokio::sync::mpsc::channel::<server::fence_cmd::FenceCmd>(4);
+    hub.set_fence(fn_tx);
+    let mut site = site_link::SiteLink::new();
+
     // ---- 机载日志下载（proto/log.md 的 log.remote.*）----
     //
     // 协议本身在 log_link::LogTransfer 里（可以脱离链路单测）；这里只做三件事：
@@ -1316,6 +1343,24 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
+                        // ---- 集结点 / 围栏：参数回读与 FETCH 回执 ----
+                        {
+                            let now = std::time::Instant::now();
+                            if let mav_core::MavMessage::PARAM_VALUE(d) = &f.msg {
+                                let (name, val) = rally_link::param_value_int(d);
+                                let acts = site.on_param(&name, val, now);
+                                apply_site_actions(&session, &hub, acts);
+                            }
+                            if matches!(
+                                &f.msg,
+                                mav_core::MavMessage::RALLY_POINT(_)
+                                    | mav_core::MavMessage::FENCE_POINT(_)
+                                    | mav_core::MavMessage::STATUSTEXT(_)
+                            ) {
+                                let acts = site.on_mav(&f.msg, now);
+                                apply_site_actions(&session, &hub, acts);
+                            }
+                        }
                         // tlog：记录**收到的**每一帧（地面站视角）
                         if let Some(t) = tlog.as_ref() {
                             let _ = t.write(f.version, &f.header, &f.msg).await;
@@ -1442,6 +1487,7 @@ async fn pump(
 
                         if matches!(&f.msg, MavMessage::HEARTBEAT(_)) {
                             guided_sysid = f.header.system_id as u8;
+                            site.set_sysid(guided_sysid);
                             // 心跳年龄是界面上「飞控到底在不在」的唯一真值：
                             // 链路 connected 只说明字节流通了，串口对端可以是个哑巴。
                             hub.note_heartbeat();
@@ -1649,6 +1695,18 @@ async fn pump(
                     }
                 }
             }
+            // ---- 集结点命令 ----
+            cmd = rl_rx.recv() => {
+                let Some(cmd) = cmd else { continue };
+                let acts = site.submit_rally(cmd, std::time::Instant::now());
+                apply_site_actions(&session, &hub, acts);
+            }
+            // ---- 多边形围栏命令 ----
+            cmd = fn_rx.recv() => {
+                let Some(cmd) = cmd else { continue };
+                let acts = site.submit_fence(cmd, std::time::Instant::now());
+                apply_site_actions(&session, &hub, acts);
+            }
             // ---- 参数写入请求（阶段 2，串行）----
             cmd = async { write_rx.as_mut().expect("checked").recv().await }, if write_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
@@ -1758,6 +1816,8 @@ async fn pump(
             _ = log_tick.tick() => {
                 // 机载日志下载：打开超时 / 分段重传 / 列表静默（协议细节在 log_link.rs）
                 log_transfer.tick().await;
+                // 集结点/围栏：逐条推点节奏与握手超时重试
+                apply_site_actions(&session, &hub, site.tick(std::time::Instant::now()));
             }
             _ = sec.tick() => {
                 // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃
