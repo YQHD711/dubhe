@@ -24,7 +24,7 @@
 | # | 新增 | 规模 | 风险 |
 |---|---|---|---|
 | 1 | 读侧快照：`Hub::snapshot_json()` + `GET /api/v1/snapshot` | ~60 行 | 低（纯读，复用已有 `Aggregator`） |
-| 2 | `crates/agent`：MCP server（rmcp 3.13）+ 24 个工具封装 | ~1200 行 | 中（工具语义设计错了比代码写错更贵） |
+| 2 | `crates/agent`：MCP server + 24 个工具封装（**已落地 15 个**，见 §12.1） | ~1200 行 | 中（工具语义设计错了比代码写错更贵） |
 
 **不建议做的一件事**：把 LLM 放进 `gcsd`。gcsd 是 4.56 MB 安装包里的 sidecar，
 不该拖一个 HTTP/TLS/推理栈；更不该让「飞控链路」和「模型超时」共享进程生命周期。
@@ -48,7 +48,7 @@
 | 固件刷写 | firmware service + REST | firmware_api.rs | 无 |
 | 切链路/重连 | `Hub::switch_link` / `disconnect_link` | hub.rs:248/253 | 无 |
 
-**结论：24 个工具里 22 个是「已有能力的 JSON 化」，只有 2 个（快照、任务读回）需要新代码。**
+**结论：24 个工具（设计上限）里 22 个是「已有能力的 JSON 化」，只有 2 个（快照、任务读回）需要新代码。当前已实现 15 个，差额见 §12.1。**
 
 ---
 
@@ -126,7 +126,16 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 
 ---
 
-## 5. 工具表面（24 个上限，分级命名）
+## 5. 工具表面（设计上限 24 个，分级命名）
+
+> **已落地 15 个**：`state.snapshot` / `link.status` / `vehicle.info` / `param.search` /
+> `param.get` / `param.set` / `link.connect` / `link.disconnect` / `log.list` / `log.brief` /
+> `log.series` / `tuning.analyze` / `guided.goto` / `actuator.test` / `command.send`。
+> 权威清单是 `crates/agent/src/tools.rs::dispatch`，不是本文的表格。未落地项见 §12.1。
+>
+> 实现方式也变了：**没有引入 rmcp**，`crates/agent/src/mcp.rs` 是零依赖手写 JSON-RPC，
+> 只实现 `initialize` / `tools/list` / `tools/call` 三个方法（协议版本 `2024-11-05`）。
+> 本方案选 rmcp 是为了少写协议层，实际验证下来手写这三条不到 200 行，还省掉一棵依赖树。
 
 命名规范 `<名词>.<动词>`，与既有 WS 类型（`params.set`、`command.send`）一致，
 让模型和人只学一套词汇。
@@ -314,17 +323,54 @@ agent: actuator.test {..., confirm_token: "<nonce>"}
 
 ## 12. 验收（沿用项目三层文化）
 
-新增 `scripts/agent-probe.mjs`，5 项，**需要 SITL**（合成源已删除，agent 的动作必须落在真实链路上）：
+### 12.1 落地状态（2026-12-14 实测）
 
-| # | 检查 | 判据 |
-|---|---|---|
-| 1 | MCP 握手 | `initialize` 返回协议版本，`tools/list` 恰好 24 个 |
-| 2 | 快照形状 | 含 `t`、`link.phase`、≥40 个有效字段、每字段带 `unit` |
-| 3 | 白名单拒绝 | `command.send{command:9999}` → `forbidden`，且审计多一行 |
-| 4 | 确认协议 | 无 `confirm_token` 的 `actuator.test` → `confirm_required`；过期 → `expired` |
-| 5 | 回放只读 | `--source mcap:` 下所有 write 工具返回 `not_supported` |
+下面这张「设计判据」表是目标，不是现状。**当前实现只到第 1、4 项**，其余三项缺 Backend。
 
-再作为第 13 项并入 `scripts/regression.mjs`（需要 SITL）。
+| # | 设计判据 | 现状 | 差距原因 |
+|---|---|---|---|
+| 1 | `initialize` 返回协议版本，`tools/list` 恰好 24 个 | ✅ 协议 `2024-11-05`；工具 **15 个** | 24 是上限，9 个未实现（`mission.get`/`mission.upload`/`log.open`/`log.analyze`/`firmware.status`/`firmware.manifest`/`rtk.status`/`tiles.stats`/`metrics`/`replay.control`/`firmware.flash`） |
+| 2 | 快照含 `t`、`link.phase`、≥40 个有效字段、每字段带 `unit` | ❌ 只返回 `{note, link:{phase:"offline"}}` | `agentd` 是独立进程，用 `FileBackend`（从日志读参数），没有 Hub 就没有遥测。要满足这条必须先让 gcsd 内嵌 Backend |
+| 3 | `command.send{command:9999}` → `forbidden` | ⚠️ 返回 `本后端不支持…` | `FileBackend::submit_command` 直接拒绝，白名单校验在 Hub 里，到不了 |
+| 4 | 无 `confirm_token` 的 `actuator.test` → `confirm_required`；过期 → `expired` | ✅ 单元测试覆盖 | `policy.rs` 的 6 个测试 |
+| 5 | `--source mcap:` 下 write 工具 → `not_supported` | ❌ 未实现 | 没有 mcap 源，也没有回放态注入点 |
+
+**结论**：第 2、3、5 项不是文档写错了，是实现还没走到那一步。在 gcsd 内嵌 `Backend` 之前，
+不要对外宣称 agent 能读实时状态或控制真机 —— 它现在只能读日志。
+
+### 12.2 现在能跑的验收
+
+**单元测试**（不需要飞控、不需要 SITL）：
+
+```bash
+cargo test -p agent
+```
+
+覆盖：`initialize` 声明 tools 能力、`tools/list` 稳定、危险命令返回 `confirm_token`、
+未知方法报错；`policy` 的令牌绑定参数 / 绑定工具 / 一次性 / 不可猜、危险命令集含解锁起飞降落；
+未知工具默认按 Dangerous 处理。
+
+**端到端**（`scripts/mcp-probe.mjs`，不需要 SITL）：
+
+```bash
+# 1) 起 MCP 服务（当前形态：独立进程 + 文件后端）
+cargo run -p agent --bin agentd -- --http 127.0.0.1:8090 \
+  --log data/logs --params-from data/logs/apm-copter.bin
+
+# 2) 逐个调用全部工具
+node scripts/mcp-probe.mjs http://127.0.0.1:8090
+```
+
+它把 15 个工具逐个调一遍，打印 HTTP / `isError` / 耗时 / 结果摘要，末尾汇总
+「N/M 没有报错」。**2026-12-14 实测：11/15 无错**，4 个报错的是
+`param.set` / `link.connect` / `link.disconnect` / `command.send` —— 全部是
+「本后端不支持」，属于 `FileBackend` 的预期行为，不是缺陷。
+
+> 判定要看**报错内容而不是报错个数**：接上真链路后这 4 个应当变成成功，
+> 若仍报 `not_supported`，说明 Backend 没换上。
+
+**尚未并入 `probe-check.mjs`**：`FileBackend` 需要一份真实日志与 `--params-from`，
+与 `probe-check` 里「后端 + 链路」的夹具形态不同，暂时单列。
 
 ---
 

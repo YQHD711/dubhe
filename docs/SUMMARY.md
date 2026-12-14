@@ -114,10 +114,10 @@
 | 层 | 工具 | 结果 |
 |---|---|---|
 | 门禁 | `pre-commit.ps1` 9 项 | 全绿 |
-| 前端单测 | `cd web && pnpm test` | **27/27** |
+| 前端单测 | `cd web && pnpm test` | **79/79**（含机架几何 13 项） |
 | 探针自检 | `probe-check.mjs` 6 项 | ALL PASS |
 | 端到端 | `regression.mjs` 12 项 | **12/12 PASS** |
-| UI 冒烟 | `ui-smoke.mjs` 10 项 | **10/10 PASS** |
+| UI 冒烟 | `ui-smoke.mjs` 9 项（对真实 SITL） | **9/9 PASS** |
 
 三层各防一类失败，缺一层就漏一类：
 

@@ -11,9 +11,9 @@
 ```powershell
 # 0) 前置：Rust 1.85+（MSRV，见 Cargo.toml）/ Node 20+（前端）+ 可选 SITL
 
-# 1) 一条命令确认验证工具都活着（不需要 SITL，约 90 秒）
+# 1) 一条命令确认验证工具都活着（约 90 秒；UI/Foxglove 两项会自动拉 SITL 实例）
 node scripts/probe-check.mjs
-#    期望：6/6 通过
+#    期望：6/6 通过。找不到 SITL 时这两项记 SKIP、退出码 3 —— 3 不是失败，是「没验」
 
 # 2) 提交前门禁（不需要 SITL，约 60 秒）
 powershell -File scripts/pre-commit.ps1

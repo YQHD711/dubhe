@@ -123,7 +123,7 @@ pnpm -C web test                           # 前端逻辑单测（node --test）
 pnpm -C web lint
 
 powershell -File scripts/pre-commit.ps1    # 与 CI 对齐的门禁（9 项）
-node scripts/probe-check.mjs               # 探针自检（不需要 SITL）
+node scripts/probe-check.mjs               # 探针自检 6 项（UI/Foxglove 两项自动拉 SITL，缺则 SKIP，退出码 3）
 node scripts/regression.mjs                # 端到端 12 项（需要 SITL + gcsd）
 node scripts/transport-e2e.mjs             # 传输层（自己起临时实例）
 ```

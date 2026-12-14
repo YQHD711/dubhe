@@ -87,7 +87,7 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 | 层 | 命令 | 前提 | 回答 |
 |---|---|---|---|
 | 门禁 | `scripts/pre-commit.ps1` | 无 | 代码能过 CI 吗（9 项） |
-| **自检** | `node scripts/probe-check.mjs` | **无外部依赖** | 验证工具本身还能跑吗（6 项） |
+| **自检** | `node scripts/probe-check.mjs` | SITL（缺则 SKIP） | 验证工具本身还能跑吗（6 项） |
 | 回归 | `node scripts/regression.mjs` | SITL + gcsd | 业务功能正常吗（12 项） |
 
 > 中间那层是补出来的：round 49 发现 `ui-smoke` 加进回归后**从未成功运行过**，
@@ -98,7 +98,9 @@ gcsd --source mcap:data/run.mcap --listen 127.0.0.1:8080    # 回放
 # 提交前门禁：与 CI 完全对齐的 9 项（项数以脚本里的 Step 编号为准）
 powershell -File scripts/pre-commit.ps1
 
-# 探针自检：不需要 SITL，随时可跑
+# 探针自检 6 项：其中 ui-smoke / foxglove 需要遥测，脚本会自动拉专用 SITL 实例
+# （--instance 10/11，端口 5860/5870，不占你手边的 5760）
+# 找不到 SITL 时这两项记 SKIP，整轮退出码 3 —— 既不是 0 也不是 1
 node scripts/probe-check.mjs
 
 # 端到端回归 12 项（需要 SITL + gcsd 在跑）
