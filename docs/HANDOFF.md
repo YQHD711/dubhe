@@ -9,7 +9,7 @@
 ## 1. 十分钟跑起来
 
 ```powershell
-# 0) 前置：Rust 1.100+ / Node 20+（前端）+ 可选 SITL
+# 0) 前置：Rust 1.85+（MSRV，见 Cargo.toml）/ Node 20+（前端）+ 可选 SITL
 
 # 1) 一条命令确认验证工具都活着（不需要 SITL，约 90 秒）
 node scripts/probe-check.mjs
