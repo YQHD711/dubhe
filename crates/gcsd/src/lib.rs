@@ -398,11 +398,15 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 //
                 // 判据用端点：它是「换了一台设备」最可靠的信号，而同一端点的
                 // 抖动重连不会被误清。
+                //
+                // 冷启动（`last_ep` 还是 None）不算「换」：那时表里本来就没东西，
+                // 清了是空操作，而日志会写出「上一台飞控」—— 用户第一次连真机就
+                // 看到这句，只会去追查一台根本不存在的设备。
                 let ep_now = ep.to_string();
                 if last_ep.as_deref() != Some(ep_now.as_str()) {
-                    if let Some(h) = params.as_ref() {
+                    if let (Some(prev), Some(h)) = (last_ep.as_deref(), params.as_ref()) {
                         h.clear_values();
-                        tracing::info!(endpoint = %ep_now, "端点变化，已清空上一台飞控的参数值");
+                        tracing::info!(endpoint = %ep_now, previous = %prev, "端点变化，已清空上一台飞控的参数值");
                     }
                     last_ep = Some(ep_now);
                 }
