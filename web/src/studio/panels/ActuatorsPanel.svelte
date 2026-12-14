@@ -26,6 +26,8 @@
   // 滑块用 ACTUATOR_TEST（高频重发），按钮仍用 DO_SET_SERVO（持久设定）
   import { actuatorStop, actuatorTest } from '../actuatorFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
+  import { airframeOf, px4AirframeOf, stackOf, type Airframe } from '../../lib/airframe';
+  import { PX4_AIRFRAMES } from '../../lib/px4Airframes.generated';
   import {
     PX4_MOTOR_POLARITY,
     PX4_OUTPUT_CHANNELS,
@@ -39,7 +41,7 @@
   const MAX_CH = 32;
   /** 单个电机测试的默认时长（秒）。QGC 默认 2 秒 */
   const DEFAULT_DURATION = 2;
-  /** 顺序测试每个电机之间的间隔（毫秒） */
+  /** 依次测试时两个电机之间的间隔（毫秒） */
   const SEQ_GAP_MS = 400;
 
   const px4 = $derived(isPx4Now());
@@ -78,8 +80,35 @@
   let throttlePct = $state(10);
   let durationS = $state(DEFAULT_DURATION);
   let testingMotor = $state<number | null>(null);
-  let seqTimer = 0;
+  /** 是否正在测试（顺序测试的停转间隙里也为真，「停止」要一直可用） */
+  let testing = $state(false);
   let canvas: HTMLCanvasElement | undefined = $state();
+
+  /** 机架参数：ArduPilot 用 FRAME_CLASS/FRAME_TYPE，PX4 用 SYS_AUTOSTART */
+  let frameClass = $state<number | null>(null);
+  let frameType = $state<number | null>(null);
+  let sysAutostart = $state<number | null>(null);
+
+  /**
+   * 当前机架的电机几何与旋向。**没有权威数据就是 null**，
+   * 界面据此不画位置与旋向 —— 画一张猜的图比不画危险得多。
+   */
+  const airframe = $derived<Airframe | null>(px4 ? px4AirframeOf(getParamValue) : airframeOf(frameClass, frameType));
+  /** PX4 机架身份（SYS_AUTOSTART → 名称/类型），与 QGC 同源的上游元数据 */
+  const px4Meta = $derived(px4 && sysAutostart !== null ? (PX4_AIRFRAMES[Math.round(sysAutostart)] ?? null) : null);
+
+  /** 电机圆半径（像素） */
+  const MOTOR_R = 13;
+
+  /**
+   * 电机号 → `DO_MOTOR_TEST` 的 param1。
+   *
+   * param1 是**测试序号**而不是电机号：固件 `output_test_seq()` 按 `_test_order`
+   * 找电机，Quad X 下序号 2 驱动的是电机 4。按电机号发会转错电机。
+   */
+  function testOrderOf(no: number): number {
+    return airframe?.motors.find((m) => m.no === no)?.testOrder ?? no;
+  }
 
   /**
    * 输出协议参数：**两边是两组完全不同的参数**，而且改错会让电调不出力。
@@ -352,6 +381,11 @@
             ' ms';
     }
 
+    // 机架参数决定电机几何与旋向（ArduPilot 侧）；PX4 走 SYS_AUTOSTART，这里没有对应数据
+    frameClass = px4 ? null : (getParamValue('FRAME_CLASS') ?? null);
+    frameType = px4 ? null : (getParamValue('FRAME_TYPE') ?? null);
+    sysAutostart = px4 ? (getParamValue('SYS_AUTOSTART') ?? null) : null;
+
     const out: ChRow[] = [];
 
     if (px4) {
@@ -435,41 +469,44 @@
   }
 
   /**
-   * 电机在布局图上的角度（度，0 = 正前，顺时针）。
+   * 画一段带箭头的圆弧表示旋向（俯视）。
    *
-   * 四轴用 ArduCopter 的编号顺序（1 右前 / 2 左后 / 3 左前 / 4 右后），
-   * 与 QGC 的 Quad X 图一致；其它轴数按均匀分布画。
-   * **转向不画**：那由机架定义决定，猜错会让人照着装反桨。
+   * 画布 y 轴向下，角度增大即屏幕上的顺时针方向，所以 cw 用 anticlockwise=false。
+   * 上一版把反向画成 `arc(..., anticlockwise=true)`，结果不是镜像短弧而是一个近 300° 的环。
    */
-  /**
-   * 电机在机体坐标系里的位置（FRD：x 前、y 右），单位是「半臂长」。
-   *
-   * 四轴用 ArduCopter「Quad X」的官方坐标：
-   *   1 右前 ( 1,  1)   2 左后 (-1, -1)
-   *   3 左前 (-1,  1)   4 右后 ( 1, -1)
-   *
-   * 上一版按角度表画，135° 在屏幕上是「右后」，于是 3/4 的位置互换，
-   * 照那张图接电机会翻。现在直接给坐标，屏幕映射只做一次：
-   *   sx = cx + y * R（y 向右）   sy = cy - x * R（x 向前 = 屏幕上）
-   *
-   * 其它轴数没有通用编号顺序（各机型不同），均匀排布并在界面上标明是示意。
-   * QGC 的做法是把固件元数据里的几何坐标直接拿去画，我们还没接那条数据，
-   * 所以这里只对「Quad X」这个确定有官方定义的布局给真实坐标。
-   */
-  function motorPos(i: number, n: number): { x: number; y: number } {
-    if (n === 4) {
-      const table = [
-        { x: 1, y: 1 },
-        { x: -1, y: -1 },
-        { x: -1, y: 1 },
-        { x: 1, y: -1 }
-      ];
-      return table[i] ?? { x: 0, y: 0 };
-    }
-    const a = (((360 / n) * i + 45 - 90) * Math.PI) / 180;
-    return { x: Math.sin(a) * -1, y: Math.cos(a) };
+  function drawSpin(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, cw: boolean, color: string): void {
+    const start = -Math.PI * 0.75;
+    const sweep = Math.PI * 1.5;
+    const end = cw ? start + sweep : start - sweep;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, r, start, end, !cw);
+    ctx.stroke();
+    // 箭头落在弧的终点，沿切线方向
+    const tx = x + Math.cos(end) * r;
+    const ty = y + Math.sin(end) * r;
+    const dx = cw ? -Math.sin(end) : Math.sin(end);
+    const dy = cw ? Math.cos(end) : -Math.cos(end);
+    const head = 6;
+    const nx = -dy;
+    const ny = dx;
+    ctx.beginPath();
+    ctx.moveTo(tx + dx * head, ty + dy * head);
+    ctx.lineTo(tx - dx * head * 0.3 + nx * head * 0.55, ty - dy * head * 0.3 + ny * head * 0.55);
+    ctx.lineTo(tx - dx * head * 0.3 - nx * head * 0.55, ty - dy * head * 0.3 - ny * head * 0.55);
+    ctx.closePath();
+    ctx.fill();
   }
 
+  /**
+   * 画机架俯视图：位置与旋向全部来自 `airframe`（转录自 ArduPilot 电机矩阵）。
+   *
+   * 屏幕映射只做一次，保证是**俯视而不是镜像**：
+   *   sx = cx + y * R（y 向右）   sy = cy - x * R（x 向前 = 屏幕上方）
+   * 镜像会把左右装反，比不画更糟。
+   */
   function drawLayout(): void {
     const c = canvas;
     if (c === undefined) return;
@@ -487,16 +524,15 @@
     ctx.clearRect(0, 0, w, h);
 
     const cx = w / 2;
-    const cy = h / 2 + 4;
-    const R = Math.min(w, h) * 0.33;
-    const n = Math.max(1, motorCount);
+    const cy = h / 2 + 6;
+    const R = Math.min(w, h) * 0.3;
 
     // 机头方向（屏幕上方）
     ctx.strokeStyle = '#ffb020';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(cx, cy - R * 1.75);
-    ctx.lineTo(cx, cy - R * 1.25);
+    ctx.lineTo(cx, cy - R * 1.3);
     ctx.stroke();
     ctx.fillStyle = '#ffb020';
     ctx.beginPath();
@@ -510,115 +546,164 @@
     ctx.textBaseline = 'middle';
     ctx.fillText('机头', cx, cy - R * 2.08);
 
-    // 机架十字
+    const af = airframe;
+    if (af === null) {
+      // 没有权威数据就只说不知道：不画位置、不画旋向
+      ctx.fillStyle = '#5d7486';
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillText('无可用电机几何数据', cx, cy - 7);
+      ctx.fillText('不绘制位置与旋向', cx, cy + 9);
+      return;
+    }
+
+    // 机臂（同轴电机共用一根臂）：按位置去重
+    const arms: { x: number; y: number }[] = [];
+    for (const m of af.motors) {
+      if (arms.some((a) => Math.abs(a.x - m.x) < 0.01 && Math.abs(a.y - m.y) < 0.01)) continue;
+      arms.push({ x: m.x, y: m.y });
+    }
     ctx.strokeStyle = '#24303d';
     ctx.lineWidth = 3;
-    for (let i = 0; i < n; i++) {
-      const pos = motorPos(i, n);
+    for (const p of arms) {
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + pos.y * R, cy - pos.x * R);
+      ctx.lineTo(cx + p.y * R, cy - p.x * R);
       ctx.stroke();
     }
 
     // 机体中心
     ctx.fillStyle = '#3b4b5a';
     ctx.beginPath();
-    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
     ctx.fill();
 
-    // 电机圆
-    for (let i = 0; i < n; i++) {
-      const pos = motorPos(i, n);
-      const x = cx + pos.y * R;
-      const y = cy - pos.x * R;
-      const on = testingMotor === i + 1;
+    // 同轴电机（Y6 / X8 / 十二轴）在图上要错开画
+    const stack = stackOf(af.motors);
+    for (const m of af.motors) {
+      const st = stack.get(m.no) ?? { index: 0, size: 1 };
+      const ax = m.y * R;
+      const ay = -m.x * R;
+      const len = Math.hypot(ax, ay) || 1;
+      // 同轴成对：沿机臂法线左右错开，读起来是「这根臂上有两个电机」
+      const nx = -ay / len;
+      const ny = ax / len;
+      const off = (st.index - (st.size - 1) / 2) * (2 * MOTOR_R + 3);
+      const x = cx + ax + nx * off;
+      const y = cy + ay + ny * off;
+      const on = testingMotor === m.no;
+
       ctx.fillStyle = on ? '#35d07f' : '#2d6ba8';
       ctx.beginPath();
-      ctx.arc(x, y, 14, 0, Math.PI * 2);
+      ctx.arc(x, y, MOTOR_R, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = on ? '#8ee9b0' : '#3d5a75';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = '#eaf3fb';
       ctx.font = 'bold 12px ui-monospace, monospace';
-      ctx.fillText(String(i + 1), x, y + 1);
+      ctx.fillText(String(m.no), x, y + 1);
 
-      //
-      // 方向：画一段弧形箭头（顺时针 = 正向，逆时针 = 反向），比文字更像 QGC。
-      // 两边的实现手段不同，但都是「让这个电机反着转」：
-      //   PX4        DSHOT_MOT_POLn（电机极性）
-      //   ArduPilot  SERVOn_REVERSED（把输出脉宽反转）
-      // 注意：**真正决定转向的是三根线与电调的接法**，这里只反映参数状态。
-      const pol = motorPolarity(i + 1);
-      const rr = 20;
-      ctx.strokeStyle = pol ? '#d9a441' : '#5d7486';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(x, y, rr, -1.05, 1.05, pol);
-      ctx.stroke();
-      // 箭头尖（落在弧的终点，方向随顺/逆时针变化）
-      const tipA = pol ? -1.05 : 1.05;
-      const tx2 = x + Math.cos(tipA) * rr;
-      const ty2 = y + Math.sin(tipA) * rr;
-      ctx.beginPath();
-      if (pol) {
-        ctx.moveTo(tx2, ty2);
-        ctx.lineTo(tx2 - 2, ty2 + 6);
-        ctx.lineTo(tx2 + 5, ty2 + 4);
-      } else {
-        ctx.moveTo(tx2, ty2);
-        ctx.lineTo(tx2 - 2, ty2 - 6);
-        ctx.lineTo(tx2 + 5, ty2 - 4);
+      // 旋向：固件表里 yaw 系数为 0 的电机不参与偏航差动，没有旋向可言
+      if (m.spin !== 'NONE') {
+        drawSpin(ctx, x, y, MOTOR_R + 6, m.spin === 'CW', on ? '#8ee9b0' : '#5d7486');
       }
-      ctx.closePath();
-      ctx.fillStyle = pol ? '#d9a441' : '#5d7486';
-      ctx.fill();
     }
   }
 
-  /** 测试一个电机：DO_MOTOR_TEST(209) */
-  function testMotor(n: number): void {
+  /** 单个测试的高亮收尾定时器 */
+  let singleTimer = 0;
+  /** 依次测试的待发队列与定时器 */
+  let seqQueue: number[] = [];
+  let seqTimer = 0;
+
+  function motorTestParams(no: number, throttle: number, duration: number): Record<string, number> {
+    return { param1: testOrderOf(no), param2: 0, param3: throttle, param4: duration, param5: 1, param6: 0 };
+  }
+
+  /** 驱动单个电机：`DO_MOTOR_TEST(209)`，param1 = 测试序号 */
+  function testMotor(no: number): void {
     if (!propsRemoved) return;
-    testingMotor = n;
-    // param1=电机号, param2=0(百分比), param3=油门%, param4=时长, param5=0(默认数量), param6=0(默认顺序)
+    window.clearTimeout(singleTimer);
+    window.clearTimeout(seqTimer);
+    seqQueue = [];
+    testingMotor = no;
+    testing = true;
     sendCommand(
       209,
-      { param1: n, param2: 0, param3: throttlePct, param4: durationS, param5: 0, param6: 0 },
-      '测试电机 ' + n + '（' + throttlePct + '% / ' + durationS + 's）'
+      motorTestParams(no, throttlePct, durationS),
+      '电机 ' + no + ' 测试（' + throttlePct + '% / ' + durationS + ' s）'
     );
     drawLayout();
-    window.setTimeout(
+    singleTimer = window.setTimeout(
       () => {
-        if (testingMotor === n) testingMotor = null;
+        testingMotor = null;
+        testing = false;
         drawLayout();
       },
       durationS * 1000 + 200
     );
   }
 
-  /** 顺序测试 1..N（QGC 的「全部测试」） */
+  /**
+   * 依次测试：**逐个发命令**，与 QGC 的做法一致，因此 ArduPilot 与 PX4 行为相同。
+   *
+   * 上一条命令还在等回执时先不发下一条 —— 命令通道一次只允许一条在途，
+   * 抢发会被直接拒绝，表现为「跳过一个电机」。
+   */
   function testAll(): void {
     if (!propsRemoved) return;
+    window.clearTimeout(singleTimer);
     window.clearTimeout(seqTimer);
-    let i = 1;
-    const step = (): void => {
-      if (i > motorCount) {
-        testingMotor = null;
-        drawLayout();
-        return;
-      }
-      testMotor(i);
-      i++;
-      seqTimer = window.setTimeout(step, durationS * 1000 + SEQ_GAP_MS);
-    };
-    step();
+    const byOrder = [...(airframe?.motors ?? [])].sort((a, b) => a.testOrder - b.testOrder).map((m) => m.no);
+    seqQueue = byOrder.length > 0 ? byOrder : Array.from({ length: motorCount }, (_, i) => i + 1);
+    testing = true;
+    runNext();
   }
 
-  function stopSequence(): void {
-    window.clearTimeout(seqTimer);
-    testingMotor = null;
+  function runNext(): void {
+    if (seqQueue.length === 0) {
+      testingMotor = null;
+      testing = false;
+      drawLayout();
+      return;
+    }
+    if (isBusy()) {
+      seqTimer = window.setTimeout(runNext, 150);
+      return;
+    }
+    const no = seqQueue.shift() as number;
+    testingMotor = no;
     drawLayout();
+    const ok = sendCommand(
+      209,
+      motorTestParams(no, throttlePct, durationS),
+      '电机 ' + no + ' 测试（' + throttlePct + '% / ' + durationS + ' s）'
+    );
+    if (!ok) {
+      seqQueue = [];
+      testingMotor = null;
+      testing = false;
+      drawLayout();
+      return;
+    }
+    seqTimer = window.setTimeout(runNext, durationS * 1000 + SEQ_GAP_MS);
+  }
+
+  /**
+   * 停止：与 QGC 一致 —— 发一条**油门 0、时长 0** 的测试命令。
+   *
+   * ArduPilot 侧这会立刻走 `motor_test_stop()`（结束测试并上锁）。
+   * 上一版那个按钮叫「停止标记」，只清界面高亮，电机还在按原时长转。
+   */
+  function stopTest(): void {
+    window.clearTimeout(singleTimer);
+    window.clearTimeout(seqTimer);
+    seqQueue = [];
+    const no = testingMotor ?? 1;
+    testingMotor = null;
+    testing = false;
+    drawLayout();
+    sendCommand(209, motorTestParams(no, 0, 0), '停止电机测试');
   }
 
   /** 测试某个通道：lvl 1=低 2=中 3=高 */
@@ -700,6 +785,7 @@
     build();
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(singleTimer);
       window.clearTimeout(seqTimer);
       release();
     };
@@ -715,17 +801,25 @@
   </div>
 
   <div class="warn">
-    <strong>测试会让执行器真的动。</strong>电机接桨、舵机接舵盘时，点一下就会输出。 请先确认：<strong>
-      桨已拆除
-    </strong>、机体周围无人、飞控处于未解锁状态。
-    <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />桨已拆除</label>
+    <strong>测试会让执行器真实动作。</strong>操作前确认：螺旋桨已拆除、机体周围无人、飞控未解锁。
+    <label class="chk inline"><input type="checkbox" bind:checked={propsRemoved} />螺旋桨已拆除</label>
   </div>
 
-  <!-- ============ 电机 ============ -->
+  <!-- ============ 电机测试 ============ -->
   <div class="sec">
     <div class="sec-h">
-      <b>电机</b>
-      <span class="dim">按功能分配自动数出 {motorCount} 个</span>
+      <b>电机测试</b>
+      <span class="dim">
+        {#if px4}
+          {px4Meta !== null ? px4Meta.name + ' · ' + px4Meta.type : 'PX4 机架'}
+          {#if sysAutostart !== null}（SYS_AUTOSTART {Math.round(sysAutostart)}）{/if}
+        {:else if airframe !== null}
+          {airframe.name}（FRAME_CLASS {frameClass} / FRAME_TYPE {frameType}）
+        {:else}
+          机架参数未读到
+        {/if}
+        · 输出功能已分配 {motorCount} 个电机
+      </span>
     </div>
     <div class="motors">
       <canvas bind:this={canvas} class="layout"></canvas>
@@ -740,67 +834,57 @@
         </div>
         <div class="mbtns">
           {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
-            <button class="mb" disabled={!propsRemoved || busy} onclick={() => testMotor(n)}>{n}</button>
-          {/each}
-        </div>
-        <div class="mbtns">
-          <button class="tb" disabled={!propsRemoved || busy} onclick={testAll}>逐个测试 1 → {motorCount}</button>
-          <button class="tb" disabled={testingMotor === null} onclick={stopSequence}>停止标记</button>
-        </div>
-        <!--
-          转向。两边实现手段不同，但都是"让这个电机反着转"：
-            DShot     DSHOT_MOT_POLn（电机极性）
-            PWM       SERVOn_REVERSED（反转输出脉宽）
-          真正决定转向的仍是三根线的接法，这里改的是飞控侧的解释。
-        -->
-        <div class="polrow">
-          {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
-            <label
-              class="pol"
-              title={motorDirWritable()
-                ? '写 DShot 极性参数（真正改变旋向）'
-                : 'PWM 输出无法用参数改旋向，请交换电机三根线'}
+            <button
+              class="mb"
+              disabled={!propsRemoved || busy}
+              title={airframe !== null ? '驱动电机 ' + n : '驱动测试序号 ' + n + '（对应哪个电机由飞控决定）'}
+              onclick={() => testMotor(n)}
             >
-              <input
-                type="checkbox"
-                checked={motorPolarity(n)}
-                disabled={!motorDirWritable()}
-                onchange={(e) => setMotorPolarity(n, e.currentTarget.checked)}
-              />{n} 反向
-            </label>
+              {n}
+            </button>
           {/each}
+          <button class="tb" disabled={!propsRemoved || busy} onclick={testAll}>依次测试</button>
+          <button class="tb" disabled={!testing} onclick={stopTest}>停止</button>
         </div>
+
         <div class="dim small">
-          点编号只转那一个（QGC 的 Identify &amp; Assign Motors 就是逐个转一遍）。
-          {#if motorCount === 4}
-            图中编号是四轴 X 型的标准顺序：1 右前、2 左后、3 左前、4 右后。
-          {:else}
-            当前 {motorCount} 轴：图上各电机的<strong>
-              角度是示意
-            </strong>（均匀分布），编号顺序由固件决定，请以机架文档为准。
-          {/if}
-          圆弧箭头表示参数里的方向状态；真正决定转向的是电机三根线的接法，装桨前请再核对一次机架说明。
+          点击编号只驱动该电机。「依次测试」由飞控按测试顺序逐个驱动，每个 {durationS} 秒。
         </div>
-        {#if !dshotActive()}
-          <div class="warn small">
-            <strong>当前是 PWM 输出。</strong>
-            电机方向<strong>没有参数可改</strong> —— 交换该电机的三根线。 这里的「反向」框对电机是禁用的：<code>
-              SERVOn_REVERSED
-            </code>
-            / <code>PWM_x_REV</code>
-            反的是输出行程（脉宽高低互换），对电调等于把油门取反，不是改旋向。
+
+        {#if airframe !== null}
+          <div class="dim small">
+            {px4 ? '位置与旋向取自飞控控制分配参数（CA_ROTORn_PX/PY/KM）' : '位置与旋向取自 ArduPilot 电机矩阵'}（↻
+            顺时针 / ↺ 逆时针，均为俯视）。装桨前请按机架说明核对桨型。
           </div>
+          {#if airframe.motors.length !== motorCount}
+            <div class="warn small">
+              <strong>电机数不一致。</strong>机架定义 {airframe.motors.length} 个，输出功能分配了 {motorCount} 个。 请在下方「输出通道」里核对后再测试。
+            </div>
+          {/if}
         {:else}
           <div class="warn small">
-            <strong>当前是数字协议（DShot / BLHeli）。</strong>
-            反向<strong>不走</strong> SERVOn_REVERSED —— 那个参数对数字电调只是把油门值取反，改变不了旋向。
-            {#if px4}
-              这里写 <code>DSHOT_MOT_POLn</code>（电机极性）。
-            {:else}
-              这里写 <code>SERVO_BLH_RVMASK</code> 的对应位，由电调侧完成反向。
-            {/if}
-            改完必须重新上电并对电调做一次方向确认。
+            <strong>没有可用的电机几何数据。</strong>
+            {px4
+              ? '未读到控制分配几何（CA_ROTOR_COUNT / CA_ROTORn_PX/PY/KM），'
+              : '当前 FRAME_CLASS / FRAME_TYPE 不在 ArduPilot 电机矩阵里，'}按钮按测试序号驱动，位置与旋向请以官方机架图为准。
           </div>
+        {/if}
+
+        {#if dshotActive()}
+          <div class="polrow">
+            {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
+              <label class="pol" title="由飞控下发反向（数字协议）">
+                <input
+                  type="checkbox"
+                  checked={motorPolarity(n)}
+                  onchange={(e) => setMotorPolarity(n, e.currentTarget.checked)}
+                />{n} 反向
+              </label>
+            {/each}
+          </div>
+          <div class="dim small">旋向修正：数字协议（DShot / BLHeli）可由飞控下发反向，改完重新上电并确认旋向。</div>
+        {:else}
+          <div class="dim small">旋向修正：PWM 输出无法用参数改变旋向，需交换该电机任意两根相线。</div>
         {/if}
       </div>
     </div>
@@ -1252,10 +1336,6 @@
   .warn.small {
     font-size: 11px;
     line-height: 1.6;
-  }
-  .warn code {
-    font-family: ui-monospace, monospace;
-    color: #ffd479;
   }
   /* 组头：一行说明这是哪一段输出 + 该组的协议 */
   .ghead {
