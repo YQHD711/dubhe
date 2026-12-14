@@ -20,6 +20,7 @@ pub mod manual_cmd;
 pub mod mission_cmd;
 pub mod param_write;
 pub mod params_ws;
+pub mod passthrough_cmd;
 pub mod protocol;
 pub mod rally_cmd;
 pub mod replay_ctl;
@@ -1961,6 +1962,88 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 }
                             }
                             // ---- 视频控制面（proto/video.md）：/ws JSON 帧，数据面走独立的 /video/ws ----
+                            // ---- 串口直通 / DShot（BLHeli 4way）直通（proto/passthrough.md）----
+                            "passthrough.get" | "passthrough.open" | "passthrough.close"
+                            | "passthrough.clear" | "passthrough.send" | "blheli.get"
+                            | "blheli.open" | "blheli.close" | "blheli.request" => {
+                                if !authed { continue }
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                type PErr = (&'static str, String);
+                                let parsed: Result<crate::passthrough_cmd::PassthroughCmd, PErr> = (|| {
+                                    use crate::passthrough_cmd::PassthroughCmd as C;
+                                    let num = |key: &str| -> Result<u64, PErr> {
+                                        v.get(key).and_then(|x| x.as_u64()).ok_or(("bad_request", format!("缺少整数字段 {key}")))
+                                    };
+                                    match kind {
+                                        "passthrough.get" => Ok(C::SerialGet),
+                                        "passthrough.close" => Ok(C::SerialClose),
+                                        "passthrough.clear" => Ok(C::SerialClear),
+                                        "passthrough.open" => {
+                                            let device = num("device")?;
+                                            let baud = v.get("baud").and_then(|x| x.as_u64()).unwrap_or(0);
+                                            let timeout = v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(0).min(u64::from(u16::MAX));
+                                            let exclusive = v.get("exclusive").and_then(|x| x.as_bool()).unwrap_or(true);
+                                            Ok(C::SerialOpen {
+                                                device: u16::try_from(device).map_err(|_| ("bad_request", "device 超出 u16".to_string()))?,
+                                                baud: u32::try_from(baud).map_err(|_| ("bad_request", "baud 超出 u32".to_string()))?,
+                                                timeout: timeout as u16,
+                                                exclusive,
+                                            })
+                                        }
+                                        "passthrough.send" => {
+                                            let hex = v.get("hex").and_then(|x| x.as_str()).ok_or(("bad_request", "缺少字符串字段 hex".to_string()))?;
+                                            let data = crate::passthrough_cmd::decode_hex(hex)?;
+                                            if data.is_empty() || data.len() > 8192 {
+                                                return Err(("bad_request", "单次发送需为 1..8192 字节".to_string()));
+                                            }
+                                            Ok(C::SerialSend { data })
+                                        }
+                                        "blheli.get" => Ok(C::BlheliGet),
+                                        "blheli.open" => Ok(C::BlheliOpen),
+                                        "blheli.close" => Ok(C::BlheliClose),
+                                        "blheli.request" => {
+                                            let id = num("id")?;
+                                            let cmd = num("cmd")?;
+                                            let address = v.get("address").and_then(|x| x.as_u64()).unwrap_or(0);
+                                            let payload = match v.get("payloadHex").and_then(|x| x.as_str()) {
+                                                Some(h) => crate::passthrough_cmd::decode_hex(h)?,
+                                                None => Vec::new(),
+                                            };
+                                            if payload.len() > 256 {
+                                                return Err(("bad_request", "payload 超过 256 字节".to_string()));
+                                            }
+                                            let timeout_ms = v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(1000);
+                                            Ok(C::BlheliRequest {
+                                                id,
+                                                cmd: u8::try_from(cmd).map_err(|_| ("bad_request", "cmd 超出 u8".to_string()))?,
+                                                address: u16::try_from(address).map_err(|_| ("bad_request", "address 超出 u16".to_string()))?,
+                                                payload,
+                                                timeout_ms,
+                                            })
+                                        }
+                                        _ => Err(("bad_request", "未知的直通命令".to_string())),
+                                    }
+                                })();
+                                let failure = match parsed {
+                                    Err((code, msg)) => Some((code.to_string(), msg)),
+                                    Ok(cmd) => match st.hub.submit_passthrough(cmd) {
+                                        Ok(()) => None,
+                                        Err(code) => Some((
+                                            code.clone(),
+                                            match code.as_str() {
+                                                "busy" => "直通命令队列已满，请稍后重试".to_string(),
+                                                "not_supported" => "当前数据源不是活链路（回放模式）".to_string(),
+                                                _ => "直通命令未被接受".to_string(),
+                                            },
+                                        )),
+                                    },
+                                };
+                                if let Some((code, msg)) = failure {
+                                    let out = json!({"type":"passthrough.error","code":code,"message":msg});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
+
                             "video.configure" => {
                                 if !authed { continue }
                                 match v.get("url").and_then(|x| x.as_str()) {

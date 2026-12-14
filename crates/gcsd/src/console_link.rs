@@ -306,3 +306,279 @@ mod tests {
         assert_eq!(c.output(), "boot ok\n", "输出是排障线索，断链后仍要保留");
     }
 }
+
+// ============================================================================
+// 串口直通（SERIAL_CONTROL 通用设备，GAP 5.15）
+// ============================================================================
+
+/// 串口直通允许的设备号（MAVLink `SERIAL_CONTROL_DEV` 的线缆值）。
+/// ArduPilot `GCS_serial_control.cpp` 实际处理：TELEM1(0)、TELEM2(1)、GPS1(2)、GPS2(3)、
+/// SERIAL0..SERIAL9(100..=109)。SHELL(10) 走 MAVLink Console，ESC0..7 走 BLHeli 原始直通。
+pub const PASSTHROUGH_DEVICES: &[u16] =
+    &[0, 1, 2, 3, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109];
+
+/// 一条待发送的 SERIAL_CONTROL 帧描述。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialChunk {
+    pub device: u16,
+    pub data: Vec<u8>,
+    pub count: u8,
+    pub baudrate: u32,
+    pub timeout: u16,
+    pub respond: bool,
+    pub multi: bool,
+    pub exclusive: bool,
+}
+
+/// 串口直通会话：只保存排队字节与计数，帧的构造/发送由 gcsd 的 pump 做。
+pub struct SerialPassthrough {
+    open: bool,
+    device: u16,
+    baud: u32,
+    timeout: u16,
+    exclusive: bool,
+    pending: VecDeque<u8>,
+    first_frame: bool,
+    tx_bytes: u64,
+    rx_bytes: u64,
+    rx_frames: u64,
+}
+
+impl Default for SerialPassthrough {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SerialPassthrough {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            device: 0,
+            baud: 0,
+            timeout: 0,
+            exclusive: false,
+            pending: VecDeque::new(),
+            first_frame: false,
+            tx_bytes: 0,
+            rx_bytes: 0,
+            rx_frames: 0,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn device(&self) -> u16 {
+        self.device
+    }
+
+    pub fn baud(&self) -> u32 {
+        self.baud
+    }
+
+    pub fn timeout(&self) -> u16 {
+        self.timeout
+    }
+
+    pub fn exclusive(&self) -> bool {
+        self.exclusive
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn stats(&self) -> (u64, u64, u64) {
+        (self.tx_bytes, self.rx_bytes, self.rx_frames)
+    }
+
+    /// 打开一个串口直通目标。设备号/波特率不合法或已有会话时返回原因。
+    pub fn open(
+        &mut self,
+        device: u16,
+        baud: u32,
+        timeout: u16,
+        exclusive: bool,
+    ) -> Result<(), &'static str> {
+        if self.open {
+            return Err("已有串口直通在进行，请先关闭");
+        }
+        if !PASSTHROUGH_DEVICES.contains(&device) {
+            return Err("不支持的直通设备");
+        }
+        if baud != 0 && !(1200..=12_000_000).contains(&baud) {
+            return Err("波特率超出范围（0 表示保持，或 1200..12000000）");
+        }
+        self.open = true;
+        self.device = device;
+        self.baud = baud;
+        self.timeout = timeout;
+        self.exclusive = exclusive;
+        self.pending.clear();
+        self.first_frame = true;
+        self.tx_bytes = 0;
+        self.rx_bytes = 0;
+        self.rx_frames = 0;
+        Ok(())
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.pending.clear();
+        self.first_frame = false;
+    }
+
+    /// 只清待发队列与统计，保持会话打开。
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.tx_bytes = 0;
+        self.rx_bytes = 0;
+        self.rx_frames = 0;
+    }
+
+    /// 提交要原样发出的字节（不追加换行、不做编码）。
+    pub fn submit(&mut self, bytes: &[u8]) -> Result<usize, &'static str> {
+        if !self.open {
+            return Err("未打开串口直通");
+        }
+        if bytes.is_empty() {
+            return Err("空数据不发送");
+        }
+        if self.pending.len() + bytes.len() > MAX_PENDING {
+            return Err("待发送队列已满，等串口回显后再发");
+        }
+        self.pending.extend(bytes);
+        Ok(bytes.len().div_ceil(CHUNK))
+    }
+
+    /// 取下一帧：有排队数据时发数据片（带配置的 timeout 与 RESPOND|MULTI|EXCLUSIVE），
+    /// 否则在 `poll_due` 周期发一帧零长度轮询（timeout=0），把飞控缓冲区里的数据读回来。
+    /// 打开后的第一帧携带配置波特率，之后为 0（ArduPilot：0 表示不改）。
+    pub fn next_chunk(&mut self, poll_due: bool) -> Option<SerialChunk> {
+        if !self.open {
+            return None;
+        }
+        if !self.pending.is_empty() {
+            let n = CHUNK.min(self.pending.len());
+            let data: Vec<u8> = (0..n).filter_map(|_| self.pending.pop_front()).collect();
+            let baudrate = if self.first_frame { self.baud } else { 0 };
+            self.first_frame = false;
+            self.tx_bytes += n as u64;
+            return Some(SerialChunk {
+                device: self.device,
+                count: n as u8,
+                data,
+                baudrate,
+                timeout: self.timeout,
+                respond: true,
+                multi: true,
+                exclusive: self.exclusive,
+            });
+        }
+        if poll_due {
+            let baudrate = if self.first_frame { self.baud } else { 0 };
+            self.first_frame = false;
+            return Some(SerialChunk {
+                device: self.device,
+                data: Vec::new(),
+                count: 0,
+                baudrate,
+                timeout: 0,
+                respond: true,
+                multi: true,
+                exclusive: self.exclusive,
+            });
+        }
+        None
+    }
+
+    /// 记录收到的回包字节，返回本次新增字节数。
+    pub fn on_rx(&mut self, bytes: &[u8]) -> usize {
+        self.rx_bytes += bytes.len() as u64;
+        self.rx_frames += 1;
+        bytes.len()
+    }
+
+    pub fn on_link_down(&mut self) {
+        self.open = false;
+        self.pending.clear();
+        self.first_frame = false;
+    }
+}
+
+#[cfg(test)]
+mod serial_passthrough_tests {
+    use super::*;
+
+    #[test]
+    fn open_validates_device_and_baud() {
+        let mut p = SerialPassthrough::new();
+        assert!(p.open(10, 0, 0, false).is_err(), "SHELL 不走串口直通");
+        assert!(p.open(20, 0, 0, false).is_err(), "ESC 走 BLHeli 原始直通");
+        assert!(
+            p.open(4, 0, 0, false).is_err(),
+            "TELEM3 不在 ArduPilot 支持表"
+        );
+        assert!(p.open(100, 999, 0, false).is_err());
+        assert!(p.open(100, 115200, 10, true).is_ok());
+        assert!(p.open(101, 0, 0, false).is_err(), "重复打开被拒");
+    }
+
+    #[test]
+    fn data_is_chunked_and_first_frame_carries_baud() {
+        let mut p = SerialPassthrough::new();
+        p.open(101, 115200, 25, true).unwrap();
+        let data = vec![0xAAu8; 150];
+        assert_eq!(p.submit(&data).unwrap(), 3);
+        let c1 = p.next_chunk(false).unwrap();
+        assert_eq!(c1.count, 70);
+        assert_eq!(c1.data.len(), 70);
+        assert_eq!(c1.baudrate, 115200);
+        assert_eq!(c1.timeout, 25);
+        assert!(c1.respond && c1.multi && c1.exclusive);
+        let c2 = p.next_chunk(false).unwrap();
+        assert_eq!(c2.count, 70);
+        assert_eq!(c2.baudrate, 0);
+        let c3 = p.next_chunk(false).unwrap();
+        assert_eq!(c3.count, 10);
+        assert_eq!(c3.data, vec![0xAAu8; 10]);
+        assert!(p.next_chunk(false).is_none());
+        assert_eq!(p.stats().0, 150);
+    }
+
+    #[test]
+    fn poll_frame_is_zero_length_without_timeout() {
+        let mut p = SerialPassthrough::new();
+        p.open(0, 0, 500, false).unwrap();
+        assert!(p.next_chunk(false).is_none());
+        let c = p.next_chunk(true).unwrap();
+        assert_eq!(c.count, 0);
+        assert!(c.data.is_empty());
+        assert_eq!(c.timeout, 0);
+        assert!(c.respond && c.multi && !c.exclusive);
+    }
+
+    #[test]
+    fn queue_is_bounded_and_close_drops_pending() {
+        let mut p = SerialPassthrough::new();
+        p.open(100, 0, 0, false).unwrap();
+        assert!(p.submit(&[1u8; MAX_PENDING]).is_ok());
+        assert!(p.submit(&[1]).is_err());
+        p.close();
+        assert!(p.next_chunk(true).is_none());
+        assert!(p.submit(b"x").is_err());
+        // 关闭后可重新打开
+        p.open(102, 9600, 0, false).unwrap();
+        assert_eq!(p.submit(b"x").unwrap(), 1);
+    }
+
+    #[test]
+    fn rx_counts_bytes_and_frames() {
+        let mut p = SerialPassthrough::new();
+        assert_eq!(p.on_rx(b"$GNGGA"), 6);
+        assert_eq!(p.on_rx(b"abc"), 3);
+        assert_eq!(p.stats(), (0, 9, 2));
+    }
+}

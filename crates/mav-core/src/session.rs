@@ -10,7 +10,7 @@
 //! 也不降级），入站按 crate 语义校验；坏签名/重放/未签名被拒的帧只计数并跳过，读循环继续。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
 use mavlink::Message as _;
@@ -59,6 +59,10 @@ pub type Incoming = Frame;
 
 pub struct MavSession {
     tx: mpsc::Sender<MavMessage>,
+    /// 原始字节发送端：串口/BLHeli 直通绕过 MAVLink 封帧，直接写到底层链路。
+    raw_tx: mpsc::UnboundedSender<Vec<u8>>,
+    /// true 时丢弃普通 MAVLink 出站消息（直通占用链路期间不让心跳/遥测请求插入原始帧）。
+    raw_active: Arc<AtomicBool>,
     rx: broadcast::Sender<Frame>,
     version: Arc<AtomicU8>,
     counters: Arc<Counters>,
@@ -109,7 +113,39 @@ impl MavSession {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
+        Self::start_inner(reader, writer, cfg, signing, None)
+    }
+
+    /// 与 `start_with_signing` 相同，但由调用方提供“原始直通模式”共享标志：
+    /// 读取包装（如 gcsd 的 RawTap）与写任务使用同一个 `AtomicBool`，保证进出直通模式原子可见。
+    pub fn start_with_signing_and_raw<R, W>(
+        reader: R,
+        writer: W,
+        cfg: SessionConfig,
+        signing: Option<SigningOptions>,
+        raw_active: Arc<AtomicBool>,
+    ) -> Self
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::start_inner(reader, writer, cfg, signing, Some(raw_active))
+    }
+
+    fn start_inner<R, W>(
+        reader: R,
+        writer: W,
+        cfg: SessionConfig,
+        signing: Option<SigningOptions>,
+        raw_active: Option<Arc<AtomicBool>>,
+    ) -> Self
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
         let (out_tx, out_rx) = mpsc::channel::<MavMessage>(cfg.outbox_capacity);
+        let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let raw_active = raw_active.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
         let (in_tx, _in_rx) = broadcast::channel::<Frame>(cfg.broadcast_capacity);
         let version = Arc::new(AtomicU8::new(version_to_u8(cfg.initial_version)));
         let counters = Arc::new(Counters::new());
@@ -271,8 +307,34 @@ impl MavSession {
             let mut writer = writer;
             let mut seq: u8 = 0;
             let active_signing = active_signing.clone();
+            let raw_active_w = raw_active.clone();
             tasks.push(tokio::spawn(async move {
-                while let Some(msg) = out_rx.recv().await {
+                let mut raw_open = true;
+                loop {
+                    // 原始直通字节优先：串口/BLHeli 事务必须按写入顺序到达，不能被心跳插队。
+                    let msg = tokio::select! {
+                        biased;
+                        raw = raw_rx.recv(), if raw_open => {
+                            match raw {
+                                Some(bytes) => {
+                                    if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
+                                        warn!("raw passthrough write error —— 结束写任务");
+                                        return;
+                                    }
+                                    continue;
+                                }
+                                None => { raw_open = false; continue; }
+                            }
+                        }
+                        m = out_rx.recv() => match m {
+                            Some(m) => m,
+                            None => return,
+                        },
+                    };
+                    if raw_active_w.load(Ordering::Acquire) {
+                        // 直通会话占用链路：丢弃普通 MAVLink 出站帧（含心跳），避免污染原始字节流。
+                        continue;
+                    }
                     let header = mavlink::MavHeader {
                         system_id: u32::from(GCS_SYSID),
                         component_id: GCS_COMPID,
@@ -322,6 +384,8 @@ impl MavSession {
 
         Self {
             tx: out_tx,
+            raw_tx,
+            raw_active,
             rx: in_tx,
             version,
             counters,
@@ -364,6 +428,21 @@ impl MavSession {
 
     pub fn sender(&self) -> mpsc::Sender<MavMessage> {
         self.tx.clone()
+    }
+
+    /// 原始字节发送端（串口/BLHeli 直通）。写入的字节不封 MAVLink 帧。
+    pub fn raw_sender(&self) -> mpsc::UnboundedSender<Vec<u8>> {
+        self.raw_tx.clone()
+    }
+
+    /// 进出原始直通模式：true 时普通 MAVLink 出站帧被丢弃，读取侧是否改道由调用方的读取包装决定。
+    pub fn set_raw_mode(&self, on: bool) {
+        self.raw_active.store(on, Ordering::Release);
+    }
+
+    /// 直通模式共享标志（读取包装与写任务用同一个）。
+    pub fn raw_mode_flag(&self) -> Arc<AtomicBool> {
+        self.raw_active.clone()
     }
 
     pub fn version(&self) -> MavlinkVersion {

@@ -18,9 +18,9 @@
 
 | 类别 | 含义 | 数量 |
 |---|---|---|
-| 🟢 已对标/超出 | 有实现且有证据 | 18 项（含补齐的 3.1–3.3、3.5–3.10、4.1–4.3、5.1、5.5、5.9、5.10、5.11；5.12 仅面板层） |
-| 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | 4 项 |
-| 🔴 未做 | 完全没有，其中一部分是**明确不做** | 12 项 |
+| 🟢 已对标/超出 | 有实现且有证据 | 20 项（含补齐的 3.1–3.3、3.5–3.10、3.12、4.1–4.3、5.1、5.5、5.9–5.12、5.15） |
+| 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | 3 项（3.11、4.5、5.3） |
+| 🔴 未做 | 完全没有，其中一部分是**明确不做** | 9 项（3.4、4.4、5.2、5.4、5.6、5.7、5.8、5.13、5.14） |
 
 > 注意：现有文档（README / SUMMARY / HANDOFF）的自我定位是「对标 MP 日常高频部分，
 > 不追求全部」。本文件是**按你要求把标准抬到「完全对标」**后重新盘点的结果——
@@ -95,9 +95,10 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 5.9 | **GPS 欺骗/干扰指示** | QGC 5.1 | 🟢 已补（严格 A 方案，仅解析 MAVLink `GNSS_INTEGRITY`）：`mav-core` 已切到 all 方言（all.xml 含 development.xml），gcsd pump 捕获 GNSS_INTEGRITY（MAVLink 441：接收机 id、系统错误位、干扰/欺骗/认证/RAIM 状态、RAIM HFOM/VFOM、四项质量字段），映射为保留原始数值的 `gnss.integrity` 控制帧并广播，Hub 缓存最新快照；server 新增 `gnss.get` 应答（同帧附 age_ms，无快照时 available:false）。Web：`decode.ts` 严格类型守卫 + `studio/gnssFeed.ts`（ingest / classify）+ `GnssPanel`「GPS 完整性」进入 core（累计 11/39/46 面板），`gnss` 归入预设 rtk；DETECTED / RAIM FAILED / 认证 ERROR / system_errors 非零显示警告，MITIGATED / DISABLED / INITIALIZING / UNKNOWN 按规则注意事项，5 s 无更新视为过期、10 s 无上报提示固件/接收机可能不支持或未启用，255 / 65535 显示不可用；注明仅展示接收机上报、不等于任务安全结论。**未真机验证**：只有固件/接收机确实发送 GNSS_INTEGRITY 时才有数据（不解析 UBX/NMEA、不从其它遥测推断），见 proto/gnss.md | — |
 | 5.10 | **MAVLink 签名指示 + 密钥管理** | QGC 5.1 | 🟢 已补（协议层 + 设置 + 状态指示）：`mav-core` 启用 `mav2-message-signing`，`MavSession::start_with_signing` 出站一律 MAVLink v2 签名帧（link_id + 单调 48-bit 时间戳 + SHA-256/48），入站用 crate `SigningData::verify_signature` 验签并按 (link_id,sysid,compid) 流内防重放；坏签名/篡改/重放与未签名帧只计数并跳过、读循环继续；`allow_unsigned` 默认 false（开启签名后严格拒收未签名 v2/v1），签名默认关闭不改变旧行为。`SigningOptions` / `SigningCounters` / 共享 AtomicU64 水位；gcsd 每次建链重读 settings、计数变化广播 `signing.status`（无密钥）、`hello.signing` + `signing.get` 应答；时间戳水位落盘 `<data_dir>/signing-state.json`（1 Hz tick + 链路结束补写，重启/时钟回退从持久化值之上起步）。设置新增 enabled/key(64 hex)/link_id(0..255)/allow_unsigned；GET/POST 响应与审计补丁脱敏（key 置空 + `mavlink_signing_key_set`），非法 key/越界 link_id 400 不落盘；保存后若链路已连接自动同端点重连生效；`SettingsDock` 新增签名区块与状态徽标（`signingFeed`）。验证：mav-core session 签名集成测试 6 项 + signing 单测 5 项、server settings 单测、web test-signing 4 项，均通过；边界：未做真实飞控/真机同密钥联调（SITL 默认不签名，严格模式下其帧按设计被拒，需飞控配置同 key 或显式勾选允许未签名帧）；出站水位最多丢失崩溃前约 1 秒推进；签名不加密、不替代飞控端配置。详见 `proto/signing.md` | — |
 | 5.11 | 参数 Favorites tab | QGC 5.1 Full/Modified/Favorites | 🟢 已补：`paramsFeed` 完整基表 + `ParamsPanel` 收藏星标与「收藏视图」（只列全部收藏、缺失收藏提示、收藏内关键词/分组筛选）；`paramFavorites`（localStorage `rgcs.paramFavorites`，容错/降级内存）纯逻辑单测 11 项 | — |
-| 5.12 | 冷门参数组 SERVO_* / RELAY_* | MP 全覆盖 | 🟡 面板层已补、枚举元数据待修：新增 `def-servo`「舵机配置」（`servo.json`，177 项：SERVO1–32 的 FUNCTION/MIN/MAX/TRIM/REVERSED + PWM 全局 + BLHeli/DShot 13 项）与 `def-relay`「继电器配置」（`relay.json`，RELAY1–16 的 PIN/DEFAULT 32 项），已注册并进新预设「舵机与继电器」；`check-dsl-types` 通过对 pdef 的校验。⚠ 本地 `data/apm.pdef.xml` 的 SERVOx_FUNCTION 枚举只有 176–179，`ParamWrite::validate` 会拒写 0/33 等常见功能值，修好 pdef 前真机功能分配不可用 | 数据修复低 |
+| 5.12 | 冷门参数组 SERVO_* / RELAY_* | MP 全覆盖 | 🟢 已补：`def-servo`「舵机配置」（`servo.json`，177 项）与 `def-relay`「继电器配置」（`relay.json`，32 项）已注册并进「舵机与继电器」预设；2026-12-15 用 ArduPilot 官方 `apm.pdef.xml` 替换本地 250 个 SERVO/RELAY 参数定义（`SERVOx_FUNCTION` 枚举恢复完整 128 项，RELAY 引脚/功能/掩码同步补全）并补中文枚举词典；`check-dsl-types`/`check-i18n` 通过。真机写入未实测 | — |
 | 5.13 | PX4 component metadata 在线下发 | QGC 会解析缓存 | 🔴 未做（老板子才需要） |
 | 5.14 | macOS / iOS 客户端 | QGC 全平台 | 🔴 明确不做 macOS；iOS 无 |
+| 5.15 | **串口直通 + DShot（BLHeli 4way）直通** | MP 串口直通 / 外置 BLHeliSuite 经飞控直通电调 | 🟢 已补（拓展版 `passthrough` 面板，后端三档编译）：串口直通走 `SERIAL_CONTROL` 的 TELEM1/2、GPS1/2、SERIAL0–9（按设备号与 Console 的 SHELL 分流），支持波特率/超时/EXCLUSIVE、70 字节分片、零长度 RESPOND\|MULTI 轮询、文本/HEX 收发与回包缓冲；DShot 直通实现 ArduPilot `AP_BLHeli` 替代协议：`MavSession` 原始字节通道 + 读取 `RawTap`，直通期间暂停 MAVLink 出站与心跳判据、pump 看门狗改用内部存活拍，退出发 `InterfaceExit` 并留 10 秒心跳宽限、120 秒空闲自动退出；面板提供接口查询（0x31/0x32/0x33）、逐通道 ESC 扫描（0x35 DeviceReset + 0x37 DeviceInitFlash，显示设备签名）与通用 4way 原始请求（含 ACK/CRC 错误说明）。验证：Rust 单测 14 项 + 真实 debug gcsd 与假飞控（MAVLink + 4way 应答）WS 端到端 14 项断言通过；**未在真实电调/真机验证**，不含固件刷写与配置向导，详见 `proto/passthrough.md` | — |
 
 ---
 

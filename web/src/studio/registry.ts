@@ -195,6 +195,7 @@ const EXTENDED_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_EX
       streamrates: lazyPanel(() => import('./panels/StreamRatesPanel.svelte')),
       joystick: lazyPanel(() => import('./panels/JoystickPanel.svelte')),
       console: lazyPanel(() => import('./panels/ConsolePanel.svelte')),
+      passthrough: lazyPanel(() => import('./panels/PassthroughPanel.svelte')),
       'def-servo': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
       'def-relay': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte'))
     }
@@ -271,6 +272,15 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '数据与日志',
     description: 'nsh 终端：SERIAL_CONTROL 直通飞控，支持全部命令，不做白名单'
+  },
+  {
+    type: 'passthrough',
+    title: '串口 / DShot 直通',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '数据与日志',
+    description:
+      'SERIAL_CONTROL 串口直通（TELEM/GPS/SERIAL）与 ArduPilot BLHeli 4way 直通：接口查询、ESC 扫描与原始请求'
   },
   {
     type: 'accelcal',

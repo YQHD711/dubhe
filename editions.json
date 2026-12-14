@@ -67,6 +67,7 @@
         "streamrates",
         "joystick",
         "console",
+        "passthrough",
         "def-servo",
         "def-relay"
       ]

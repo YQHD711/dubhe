@@ -17,6 +17,7 @@
 
 #[cfg(feature = "domain-ai")]
 pub mod agent_bridge;
+pub mod blheli_link;
 pub mod command_link;
 pub mod console_link;
 pub mod fence_link;
@@ -26,6 +27,7 @@ pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
 pub mod rally_link;
+pub mod rawgate;
 #[cfg(feature = "domain-recorder")]
 pub mod replay;
 pub mod site_link;
@@ -35,10 +37,12 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use mav_core::MavMessage;
+use num_traits::FromPrimitive;
 use server::ServerConfig;
 use server::hub::Hub;
 #[cfg(feature = "domain-recorder")]
@@ -1184,13 +1188,13 @@ where
     tokio::pin!(fut);
 
     let body = std::panic::AssertUnwindSafe(async {
-        let mut last_count = hub.rx_frames.load(Relaxed);
+        let mut last_count = (hub.rx_frames.load(Relaxed), hub.pump_ticks.load(Relaxed));
         let mut last_progress = std::time::Instant::now();
         loop {
             tokio::select! {
                 r = &mut fut => return r,
                 _ = tick.tick() => {
-                    let now_count = hub.rx_frames.load(Relaxed);
+                    let now_count = (hub.rx_frames.load(Relaxed), hub.pump_ticks.load(Relaxed));
                     if now_count != last_count {
                         last_count = now_count;
                         last_progress = std::time::Instant::now();
@@ -1279,6 +1283,138 @@ fn gnss_integrity_json(
     })
 }
 
+/// 串口直通状态快照（广播给所有前端，不含任何密钥/原始数据）。
+fn serial_state_json(s: &console_link::SerialPassthrough) -> serde_json::Value {
+    let (tx_bytes, rx_bytes, rx_frames) = s.stats();
+    serde_json::json!({
+        "type": "passthrough.state",
+        "open": s.is_open(),
+        "device": s.device(),
+        "baud": s.baud(),
+        "timeoutMs": s.timeout(),
+        "exclusive": s.exclusive(),
+        "txBytes": tx_bytes,
+        "rxBytes": rx_bytes,
+        "rxFrames": rx_frames,
+    })
+}
+
+/// 把一块串口直通数据封成一帧 MAVLink `SERIAL_CONTROL`（最多 70 字节）。
+fn send_serial_chunk(session: &mav_core::MavSession, chunk: console_link::SerialChunk) {
+    use mav_core::mavlink::dialects::all as apm;
+    let Some(device) = apm::SerialControlDev::from_u16(chunk.device) else {
+        warn!(
+            device = chunk.device,
+            "未知的 SERIAL_CONTROL 设备号，跳过发送"
+        );
+        return;
+    };
+    let mut flags = apm::SerialControlFlag::empty();
+    if chunk.respond {
+        flags |= apm::SerialControlFlag::SERIAL_CONTROL_FLAG_RESPOND;
+    }
+    if chunk.multi {
+        flags |= apm::SerialControlFlag::SERIAL_CONTROL_FLAG_MULTI;
+    }
+    if chunk.exclusive {
+        flags |= apm::SerialControlFlag::SERIAL_CONTROL_FLAG_EXCLUSIVE;
+    }
+    let mut data = [0u8; 70];
+    let n = chunk.data.len().min(70);
+    data[..n].copy_from_slice(&chunk.data[..n]);
+    let msg = MavMessage::SERIAL_CONTROL(apm::SERIAL_CONTROL_DATA {
+        baudrate: chunk.baudrate,
+        timeout: chunk.timeout,
+        device,
+        flags,
+        count: chunk.count,
+        data,
+    });
+    let _ = session.sender().try_send(msg);
+}
+
+/// 处理 server 转发的串口直通 / DShot 直通命令。
+async fn apply_passthrough_cmd(
+    cmd: server::passthrough_cmd::PassthroughCmd,
+    session: &mav_core::MavSession,
+    hub: &Arc<Hub>,
+    serial: &mut console_link::SerialPassthrough,
+    blheli: &mut blheli_link::BlheliRuntime,
+    raw_grace_until: &mut Option<std::time::Instant>,
+) {
+    use server::passthrough_cmd::PassthroughCmd as C;
+    match cmd {
+        C::SerialGet => hub.broadcast_control(serial_state_json(serial).to_string()),
+        C::SerialOpen { device, baud, timeout, exclusive } => {
+            if blheli.is_open() {
+                hub.broadcast_control(
+                    serde_json::json!({"type":"passthrough.denied","code":"busy","message":"DShot 直通占用链路中，请先断开"})
+                        .to_string(),
+                );
+                return;
+            }
+            match serial.open(device, baud, timeout, exclusive) {
+                Ok(()) => hub.broadcast_control(serial_state_json(serial).to_string()),
+                Err(msg) => hub.broadcast_control(
+                    serde_json::json!({"type":"passthrough.denied","code":"bad_request","message":msg})
+                        .to_string(),
+                ),
+            }
+        }
+        C::SerialClose => {
+            let was = serial.is_open();
+            serial.close();
+            if was {
+                hub.broadcast_control(serial_state_json(serial).to_string());
+            }
+        }
+        C::SerialClear => {
+            serial.clear();
+            hub.broadcast_control(serial_state_json(serial).to_string());
+        }
+        C::SerialSend { data } => match serial.submit(&data) {
+            Ok(chunks) => hub.broadcast_control(
+                serde_json::json!({"type":"passthrough.accepted","bytes":data.len(),"chunks":chunks})
+                    .to_string(),
+            ),
+            Err(msg) => hub.broadcast_control(
+                serde_json::json!({"type":"passthrough.denied","code":"not_open","message":msg})
+                    .to_string(),
+            ),
+        },
+        C::BlheliGet => hub.broadcast_control(blheli.state_json(None).to_string()),
+        C::BlheliOpen => {
+            if serial.is_open() {
+                hub.broadcast_control(
+                    serde_json::json!({"type":"blheli.error","code":"busy","message":"串口直通会话进行中，请先关闭"})
+                        .to_string(),
+                );
+                return;
+            }
+            match blheli.open(session) {
+            Ok(()) => hub.broadcast_control(blheli.state_json(None).to_string()),
+            Err(msg) => hub.broadcast_control(
+                serde_json::json!({"type":"blheli.error","code":"busy","message":msg}).to_string(),
+            ),
+        }
+        }
+        C::BlheliClose => {
+            if blheli.close(session, true) {
+                *raw_grace_until = Some(std::time::Instant::now() + Duration::from_secs(10));
+                hub.broadcast_control(blheli.state_json(Some("closed")).to_string());
+            }
+        }
+        C::BlheliRequest { id, cmd, address, payload, timeout_ms } => {
+            if let Err((code, msg)) = blheli.request(session, id, cmd, address, &payload, timeout_ms) {
+                hub.broadcast_control(
+                    serde_json::json!({"type":"blheli.error","id":id,"code":code,"message":msg})
+                        .to_string(),
+                );
+            }
+        }
+    }
+}
+
 #[allow(deprecated)]
 async fn pump(
     io: Box<dyn transport::Duplex>,
@@ -1355,11 +1491,17 @@ async fn pump(
         None
     };
     let (rd, wr) = tokio::io::split(io);
-    let session = mav_core::MavSession::start_with_signing(
-        rd,
+    // 原始直通（BLHeli 4way）：读取闸门与写任务共享同一个 raw 标志；
+    // 普通模式完全透明，开启后读取字节改道到 raw_feed_rx、普通 MAVLink 出站帧被丢弃。
+    let raw_flag = Arc::new(AtomicBool::new(false));
+    let (raw_feed_tx, mut raw_feed_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let tapped_rd = rawgate::RawTap::new(rd, raw_feed_tx, raw_flag.clone());
+    let session = mav_core::MavSession::start_with_signing_and_raw(
+        tapped_rd,
         wr,
         mav_core::SessionConfig::default(),
         signing_options,
+        raw_flag,
     );
     let counters = session.counters();
     let signing_counters = session.signing_counters();
@@ -1484,6 +1626,15 @@ async fn pump(
     hub.set_console(console_tx);
     let mut console = console_link::Console::new();
 
+    // ---- 串口直通 / DShot（BLHeli 4way）直通（proto/passthrough.md）----
+    let (pt_tx, mut pt_rx) =
+        tokio::sync::mpsc::channel::<server::passthrough_cmd::PassthroughCmd>(64);
+    hub.set_passthrough(pt_tx);
+    let mut serial_pt = console_link::SerialPassthrough::new();
+    let mut blheli = blheli_link::BlheliRuntime::new();
+    let mut raw_grace_until: Option<std::time::Instant> = None;
+    let mut raw_rx_open = true;
+
     // ---- 机载日志下载（proto/log.md 的 log.remote.*）----
     //
     // 协议本身在 log_link::LogTransfer 里（可以脱离链路单测）；这里只做三件事：
@@ -1572,16 +1723,36 @@ async fn pump(
                         if let mav_core::MavMessage::COMMAND_ACK(d) = &f.msg {
                             commander.on_ack(d.command as u16, d.result as u8).await;
                         }
-                        // ---- MAVLink Console 输出（SERIAL_CONTROL 回显）----
+                        // ---- MAVLink Console 输出 / 串口直通回包（SERIAL_CONTROL）----
+                        // 按设备号分流：SHELL 的回显给 Console；当前打开的串口直通设备的 REPLY 帧给
+                        // SerialPassthrough。两者互不污染，直通设备本身的文本不做 ANSI 剥离。
                         if let mav_core::MavMessage::SERIAL_CONTROL(d) = &f.msg
                             && d.count > 0
                         {
                             let n = usize::from(d.count).min(d.data.len());
-                            let added = console.on_rx(&d.data[..n]);
-                            if !added.is_empty() {
+                            let bytes = &d.data[..n];
+                            if d.device as u8 == 10 {
+                                let added = console.on_rx(bytes);
+                                if !added.is_empty() {
+                                    hub.broadcast_control(
+                                        serde_json::json!({"type":"console.output","text":added})
+                                            .to_string(),
+                                    );
+                                }
+                            } else if serial_pt.is_open()
+                                && u16::from(d.device as u8) == serial_pt.device()
+                            {
+                                serial_pt.on_rx(bytes);
+                                let (tx_bytes, rx_bytes, rx_frames) = serial_pt.stats();
                                 hub.broadcast_control(
-                                    serde_json::json!({"type":"console.output","text":added})
-                                        .to_string(),
+                                    serde_json::json!({
+                                        "type":"passthrough.rx",
+                                        "hex": blheli_link::to_hex(bytes),
+                                        "txBytes": tx_bytes,
+                                        "rxBytes": rx_bytes,
+                                        "rxFrames": rx_frames,
+                                    })
+                                    .to_string(),
                                 );
                             }
                         }
@@ -1952,6 +2123,30 @@ async fn pump(
                     }
                 }
             }
+            // ---- 串口直通 / DShot 直通命令 ----
+            cmd = pt_rx.recv() => {
+                let Some(cmd) = cmd else { continue };
+                apply_passthrough_cmd(
+                    cmd,
+                    &session,
+                    &hub,
+                    &mut serial_pt,
+                    &mut blheli,
+                    &mut raw_grace_until,
+                )
+                .await;
+            }
+            // ---- BLHeli 4way 原始回复字节（RawTap 改道而来，不经过 MAVLink 解析）----
+            bytes = raw_feed_rx.recv(), if raw_rx_open => {
+                match bytes {
+                    Some(bytes) => {
+                        for ev in blheli.on_bytes(&bytes) {
+                            hub.broadcast_control(ev.to_string());
+                        }
+                    }
+                    None => { raw_rx_open = false; }
+                }
+            }
             // ---- 参数写入请求（阶段 2，串行）----
             cmd = async { write_rx.as_mut().expect("checked").recv().await }, if write_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
@@ -2059,6 +2254,8 @@ async fn pump(
                 }
             }
             _ = log_tick.tick() => {
+                // 存活拍数：直通占用链路期间没有 MAVLink 帧，但 pump 仍在跑，看门狗据此不误判停摆。
+                hub.pump_ticks.fetch_add(1, Ordering::Relaxed);
                 // 机载日志下载：打开超时 / 分段重传 / 列表静默（协议细节在 log_link.rs）
                 log_transfer.tick().await;
                 // 集结点/围栏：逐条推点节奏与握手超时重试
@@ -2080,6 +2277,22 @@ async fn pump(
                         data,
                     });
                     let _ = session.sender().try_send(msg);
+                }
+                // 串口直通：每 100 ms 最多一帧——有排队字节发数据片，否则发零长度轮询把回包读回来
+                if !blheli.is_open()
+                    && let Some(chunk) = serial_pt.next_chunk(true)
+                {
+                    send_serial_chunk(&session, chunk);
+                }
+                // BLHeli 直通：请求超时检测 + 空闲自动退出（发 InterfaceExit 并恢复 MAVLink 出站）
+                let raw_now = std::time::Instant::now();
+                for ev in blheli.tick(&session, raw_now) {
+                    if ev.get("type").and_then(|v| v.as_str()) == Some("blheli.state")
+                        && ev.get("reason").and_then(|v| v.as_str()) == Some("idle_timeout")
+                    {
+                        raw_grace_until = Some(raw_now + Duration::from_secs(10));
+                    }
+                    hub.broadcast_control(ev.to_string());
                 }
             }
             _ = sec.tick() => {
@@ -2185,7 +2398,17 @@ async fn pump(
                 // heartbeat_age_s 在"从未收到心跳"时是 f32::INFINITY
                 let hb_seen = hb_age.is_finite();
                 let past_grace = established.elapsed() > Duration::from_secs(10);
-                if (hb_seen || past_grace) && hb_age > 5.0 {
+                // 原始直通期间飞控不回 MAVLink 心跳；退出后给 10 秒宽限等心跳恢复，避免误判断链。
+                let raw_busy = session.raw_mode_flag().load(Ordering::Acquire);
+                if !raw_busy {
+                    if let Some(until) = raw_grace_until {
+                        if std::time::Instant::now() >= until || hb_age <= 5.0 {
+                            raw_grace_until = None;
+                        }
+                    }
+                }
+                let raw_grace = raw_busy || raw_grace_until.is_some();
+                if !raw_grace && (hb_seen || past_grace) && hb_age > 5.0 {
                     warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
                     break PumpExit::Closed;
                 }
@@ -2201,6 +2424,15 @@ async fn pump(
     }
     let had_pending_console = console.has_pending();
     console.on_link_down();
+    // 串口直通 / BLHeli 直通随链路结束一起收尾（旧路径的字节不会写进下一条链路）
+    let serial_was_open = serial_pt.is_open();
+    serial_pt.on_link_down();
+    if serial_was_open {
+        hub.broadcast_control(serial_state_json(&serial_pt).to_string());
+    }
+    if blheli.on_link_down() {
+        hub.broadcast_control(blheli.state_json(Some("disconnected")).to_string());
+    }
     if had_pending_console {
         hub.broadcast_control(
             serde_json::json!({

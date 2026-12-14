@@ -115,6 +115,8 @@ struct Channels {
     fence: Option<crate::fence_cmd::FenceTx>,
     /// MAVLink Console 命令队列（proto/console.md）
     console: Option<crate::console_cmd::ConsoleTx>,
+    /// 串口直通 / DShot(BLHeli 4way) 直通命令队列（proto/passthrough.md）
+    passthrough: Option<crate::passthrough_cmd::PassthroughTx>,
     /// 通用命令队列（proto/command.md）
     command: Option<crate::command_cmd::CommandTx>,
     /// 手动控制（虚拟摇杆）。与命令队列分开：高频无回执，不排队。
@@ -171,6 +173,9 @@ pub struct Hub {
     pub seq: AtomicU32,
     started: Instant,
     pub rx_frames: AtomicU64,
+    /// pump 内部 100 ms 定时器累计拍数。看门狗用它区分「链路暂时没有 MAVLink 帧」（如
+    /// BLHeli 原始直通期间暂停心跳）与「pump 循环真的卡死」；只在 pump 循环仍在跑时递增。
+    pub pump_ticks: AtomicU64,
     pub push_count: AtomicU64,
     pub drop_frames: AtomicU64,
     pub clients: AtomicU64,
@@ -229,6 +234,7 @@ impl Hub {
             seq: AtomicU32::new(0),
             started: Instant::now(),
             rx_frames: AtomicU64::new(0),
+            pump_ticks: AtomicU64::new(0),
             push_count: AtomicU64::new(0),
             drop_frames: AtomicU64::new(0),
             clients: AtomicU64::new(0),
@@ -302,6 +308,7 @@ impl Hub {
         ch.rally = None;
         ch.fence = None;
         ch.console = None;
+        ch.passthrough = None;
         ch.command = None;
         ch.manual = None;
         ch.actuator = None;
@@ -786,6 +793,25 @@ impl Hub {
         let tx = self.channels().console.clone();
         let Some(tx) = tx else {
             tracing::debug!("submit_console: 当前数据源没有链路（回放模式）");
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
+    pub fn set_passthrough(&self, tx: crate::passthrough_cmd::PassthroughTx) {
+        self.channels().passthrough = Some(tx);
+    }
+
+    pub fn submit_passthrough(
+        &self,
+        cmd: crate::passthrough_cmd::PassthroughCmd,
+    ) -> Result<(), String> {
+        let tx = self.channels().passthrough.clone();
+        let Some(tx) = tx else {
+            tracing::debug!("submit_passthrough: 当前数据源没有链路（回放模式）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
