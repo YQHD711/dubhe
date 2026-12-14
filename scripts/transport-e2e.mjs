@@ -61,11 +61,40 @@ function startGcsd(source, port) {
   let buf = '';
   p.stdout.on('data', (d) => (buf += d.toString()));
   p.stderr.on('data', (d) => (buf += d.toString()));
+
+  // **接收计数从 WS 的 stats 帧拿，不再从日志正则里数。**
+  // 2026-12-14 核对发现：这里原本数的是日志里的 `rx sysid=`，而 gcsd 早就
+  // 不再输出这条日志了 —— 计数恒为 0，于是 udpin / udpout 双双 FAIL。
+  // 那是脚本的假阴性，不是传输层坏了（同一次核对里直接读 `stats.rx_msgs`，
+  // 投喂 400 帧收到的就是 400）。日志兜底留着：万一将来又加回来，取两者的大者。
+  const stat = { last: null, frames: 0 };
+  let ws = null;
+  try {
+    ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    ws.addEventListener('message', (ev) => {
+      if (typeof ev.data !== 'string') return;
+      try {
+        const v = JSON.parse(ev.data);
+        if (v.type === 'stats') { stat.last = v; stat.frames++; }
+      } catch {}
+    });
+  } catch {
+    // 没有全局 WebSocket（Node < 22）时退回日志计数
+    ws = null;
+  }
   return {
     proc: p,
     output: () => buf,
-    rxCount: () => (buf.match(/rx sysid=/g) || []).length,
-    kill: () => { try { p.kill(); } catch {} },
+    rxCount: () => {
+      const fromWs = typeof stat.last?.rx_msgs === 'number' ? stat.last.rx_msgs : 0;
+      const fromLog = (buf.match(/rx sysid=/g) || []).length;
+      return Math.max(fromWs, fromLog);
+    },
+    statsFrames: () => stat.frames,
+    kill: () => {
+      try { ws?.close(); } catch {}
+      try { p.kill(); } catch {}
+    },
   };
 }
 
