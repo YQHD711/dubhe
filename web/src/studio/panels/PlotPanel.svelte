@@ -21,6 +21,12 @@
    * 第二层的清单来自**链路上真的收到过的字段**（`seenNames` / `lastFieldsOf`），
    * 不是方言定义的全集 —— 否则下拉里一半选项选了永远没数据。
    *
+   * 但「收到过」有个前提：**raw 通道未订阅就一条都不推**（`proto/raw.md` §4 规则 1）。
+   * 所以清单不能等用户先开「原始消息」面板凑出来 —— 那是「控件依赖另一个面板的数据」，
+   * 表现为"字段下拉里只有 ATTITUDE 一条，想看别的必须先开原始消息"。
+   * 做法是面板自己开一段**盘点窗口**：挂载时与每次点开来源下拉时，订阅全部消息、
+   * 不限流，几秒后自动收回（见 `openInventory`）。
+   *
    * ## 命名
    *
    * 快照字段有中文名（lib/i18n/fieldLabels.ts），raw 字段是「消息中文名 · 字段原名」，
@@ -33,7 +39,7 @@
   import { FIELDS } from '../../lib/fields';
   import { fieldLabel, msgLabel } from '../../lib/i18n/fieldLabels';
   import { currentLang } from '../../lib/i18n/lang.svelte';
-  import { lastFieldsOf, seenNames } from '../rawFeed';
+  import { lastFieldsOf, seenNames, dropWant, setWant } from '../rawFeed';
   import { parseKey, plottableRawFields, rawKey, seriesLabel, seriesUnit, snapKey, type SeriesKey } from '../series';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
@@ -139,6 +145,43 @@
   }
 
   /**
+   * 盘点窗口：订阅**全部消息、不限流**，用来把「飞控在发什么」这份清单凑出来。
+   *
+   * 为什么必须订阅：raw 通道未订阅就一条不推（`proto/raw.md` §4 规则 1），
+   * 而字段下拉的候选来自「真的收到过的消息」。不订阅的话，冷启动时下拉里
+   * 只有别的面板（原始消息 / 频谱 / rc）恰好订阅的那几条 —— 用户会以为
+   * 曲线只支持这几种消息，得先开原始消息面板才能看到全的。
+   *
+   * 为什么要有窗口、还要自动收回：
+   *   * 限流不能代替它 —— 服务端的 `max_hz` 是**每秒总量**（`RawGate::accept`），
+   *     压到 20 Hz 时预算全被 ATTITUDE 这类高频消息吃掉，1 Hz 的 SYS_STATUS 一条都进不来，
+   *     盘点出来的清单会缺一大半。所以只能不限流。
+   *   * 不限流 = 288 帧/s × 435 B ≈ 125 KB/s 的 JSON 解析 + 18 MB 环形缓冲。
+   *     这一步"看一眼就行"，长期开着等于让每个曲线面板都在做全量解码（移动端会烫）。
+   *     几秒后 `dropWant`，`perMsg` 里的消息名与最近字段**留着**，清单不会消失。
+   */
+  const WANT_INVENTORY = 'plot-inventory';
+  const INVENTORY_MS = 8000;
+  let inventoryTimer: number | undefined;
+  /** 盘点窗口已经关过一轮了（用来把提示语从「正在盘点」换成「没收到」） */
+  let inventoryDone = $state(false);
+
+  function openInventory(): void {
+    setWant(WANT_INVENTORY, [], -1);
+    messages = seenNames();
+    inventoryDone = false;
+    if (inventoryTimer !== undefined) window.clearTimeout(inventoryTimer);
+    inventoryTimer = window.setTimeout(() => {
+      inventoryTimer = undefined;
+      dropWant(WANT_INVENTORY);
+      messages = seenNames();
+      // 一整轮下来一条都没有：多半是链路没连上，别一直挂着「正在盘点」
+      inventoryDone = messages.length === 0;
+      if (pickSource !== 'snap') rawFields = rawFieldsOf(pickSource);
+    }, INVENTORY_MS);
+  }
+
+  /**
    * 导出当前可见曲线为 CSV。
    *
    * 用**相对秒**而不是绝对时间戳：曲线缓冲里的 t 是本地到达时钟，
@@ -196,6 +239,9 @@
 
   onMount(() => {
     installPlotSampler();
+    // 挂载就先盘点一轮：这样用户第一次点开「来源」下拉时清单已经是全的
+    // （等他自己点开再订阅的话，原生下拉是打开状态，新选项不会立即出现在弹层里）
+    openInventory();
     if (canvasEl === undefined) return;
     const p = createPlot(canvasEl, []);
     p.setWindowSec(windowS);
@@ -213,8 +259,10 @@
       paused = p.paused;
       // 消息清单只在拿到新消息时变。每 400 ms 拍一次快照比给 rawFeed 加订阅便宜，
       // 而且这是面板里唯一读 seenNames() 的地方。
+      // 比较用逐项相等而不是只看长度：换一架飞机后消息种类数可能不变，
+      // 只看长度会让下拉一直停在旧的那几种。
       const seen = seenNames();
-      if (seen.length !== messages.length) messages = seen;
+      if (seen.length !== messages.length || seen.some((n, i) => n !== messages[i])) messages = seen;
       // 字段清单跟着真实数据走：同一条消息的字段集在固件/机型之间不一样，
       // 而且首帧到达之前是空的，所以每次轮询都重算一次（几十项的数组，不值得优化）
       if (pickSource !== 'snap') rawFields = rawFieldsOf(pickSource);
@@ -222,6 +270,8 @@
 
     return () => {
       window.clearInterval(poll);
+      if (inventoryTimer !== undefined) window.clearTimeout(inventoryTimer);
+      dropWant(WANT_INVENTORY);
       unregister();
       for (const key of subscribed) unsubscribeSeries(key);
       subscribed.clear();
@@ -313,6 +363,8 @@
     <select
       class="add"
       title="字段来源：快照字段，或飞控已经发过的某条 MAVLink 消息"
+      onpointerdown={openInventory}
+      onfocus={openInventory}
       onchange={(e) => {
         pickSource = (e.currentTarget as HTMLSelectElement).value;
         rawFields = pickSource === 'snap' ? [] : rawFieldsOf(pickSource);
@@ -323,6 +375,13 @@
         <option value={m}>{m} · {msgLabel(m, currentLang())}</option>
       {/each}
     </select>
+    {#if messages.length === 0}
+      <!-- 清单为空只有一种原因：raw 通道还没收到任何帧。盘点窗口已经开了，
+           告诉用户"它会自己长出来"，别让人以为面板坏了。 -->
+      <span class="hint">
+        {inventoryDone ? '未收到任何原始消息 —— 先检查链路是否连上' : '正在盘点飞控在发哪些消息…'}
+      </span>
+    {/if}
 
     <select
       class="add"
@@ -339,6 +398,11 @@
           <option value={snapKey(f.id)}>{f.id} {fieldLabel(f.name, currentLang())} ({f.unit})</option>
         {/each}
       {:else}
+        {#if rawFields.length === 0}
+          <!-- 选了消息但一个可画的数值字段都没有：给一句原因，别让下拉是空的。
+               两种情形——还没收到过这条（盘点刚开）或它只有字符串/布尔字段。 -->
+          <option value="">（该消息暂无可画的数值字段）</option>
+        {/if}
         {#each rawFields as fd (fd)}
           <option value={rawKey(pickSource, fd)}>{fd}</option>
         {/each}
@@ -427,6 +491,10 @@
   .note {
     font-size: 11px;
     color: #35d07f;
+  }
+  .hint {
+    font-size: 11px;
+    color: #ffb020;
   }
   .stat {
     font-size: 11px;
