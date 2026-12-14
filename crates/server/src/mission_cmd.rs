@@ -53,6 +53,90 @@ pub fn parse_items(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
     Ok(out)
 }
 
+/// `mission.stats` 的参数：速度/电量由前端从飞控参数读出后传进来。
+/// 缺省 0 = 未知，mission crate 会用自己的默认值并在 note 里说明。
+pub fn stats_input(v: &Value) -> mission::stats::StatsInput {
+    let n = |k: &str| -> f64 {
+        v.get(k)
+            .and_then(|x| x.as_f64())
+            .filter(|x| x.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0)
+    };
+    mission::stats::StatsInput {
+        cruise_mps: n("cruise_mps"),
+        climb_mps: n("climb_mps"),
+        descend_mps: n("descend_mps"),
+        capacity_mah: n("capacity_mah"),
+        cruise_a: n("cruise_a"),
+    }
+}
+
+/// `mission.transform` 的操作参数。未知 kind 返回 Err，让调用方回 bad_request —— 静默忽略
+/// 会让用户点了按钮却没反应（同类 bug 在 mission_link 上踩过：未知命令被兜底成航点）。
+pub fn parse_transform(
+    v: &Value,
+) -> Result<(mission::stats::TransformOp, Option<(f64, f64)>), String> {
+    let op = v.get("op").ok_or("缺 op")?;
+    let kind = op.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+    let num = |o: &Value, k: &str| -> f64 {
+        o.get(k)
+            .and_then(|x| x.as_f64())
+            .filter(|x| x.is_finite())
+            .unwrap_or(0.0)
+    };
+    let center = {
+        let c = v.get("center");
+        match c {
+            Some(c) if c.is_object() => {
+                let lat = num(c, "lat");
+                let lon = num(c, "lon");
+                if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
+                    Some((lat, lon))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    };
+    let parsed = match kind {
+        "translate" => mission::stats::TransformOp::Translate {
+            north_m: num(op, "north_m"),
+            east_m: num(op, "east_m"),
+        },
+        "rotate" => mission::stats::TransformOp::Rotate {
+            deg: num(op, "deg"),
+        },
+        "scale" => {
+            let f = num(op, "factor");
+            if !(0.01..=100.0).contains(&f) {
+                return Err("缩放倍数必须在 0.01..100 之间".to_string());
+            }
+            mission::stats::TransformOp::Scale { factor: f }
+        }
+        "altitude" => {
+            let mode = match op.get("mode").and_then(|x| x.as_str()).unwrap_or("") {
+                "set" => mission::stats::AltMode::Set,
+                "offset" => mission::stats::AltMode::Offset,
+                _ => return Err("高度模式必须是 set 或 offset".to_string()),
+            };
+            mission::stats::TransformOp::Altitude {
+                mode,
+                value: num(op, "value"),
+            }
+        }
+        _ => return Err(format!("未知的变换类型：{kind}")),
+    };
+    Ok((parsed, center))
+}
+
+/// 解析 `mission.stats` / `mission.transform` 的 items。与 upload 共用一份解析，
+/// 保证三处对 items 的字段口径一致（少一处就会出现"上传能读、统计读不到"）。
+pub fn parse_items_field(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
+    parse_items(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +167,60 @@ mod tests {
     #[test]
     fn rejects_missing_items() {
         assert!(parse_items(&json!({})).is_err());
+    }
+
+    #[test]
+    fn parses_stats_input_with_defaults() {
+        let s = stats_input(&json!({"cruise_mps": 12.0, "capacity_mah": 5000.0}));
+        assert_eq!(s.cruise_mps, 12.0);
+        assert_eq!(s.capacity_mah, 5000.0);
+        assert_eq!(s.climb_mps, 0.0, "没给的字段 = 未知，不是随便填一个数");
+        // 负数要夹到 0，不能变成"默认速度"
+        let s2 = stats_input(&json!({"cruise_mps": -5.0}));
+        assert_eq!(s2.cruise_mps, 0.0);
+    }
+
+    #[test]
+    fn parses_all_transform_kinds() {
+        let (op, _) =
+            parse_transform(&json!({"op": {"kind": "translate", "north_m": 10, "east_m": 20}}))
+                .unwrap();
+        assert_eq!(
+            op,
+            mission::stats::TransformOp::Translate {
+                north_m: 10.0,
+                east_m: 20.0
+            }
+        );
+
+        let (op, c) = parse_transform(&json!({
+            "op": {"kind": "rotate", "deg": 90},
+            "center": {"lat": 47.0, "lon": 8.0}
+        }))
+        .unwrap();
+        assert_eq!(op, mission::stats::TransformOp::Rotate { deg: 90.0 });
+        assert_eq!(c, Some((47.0, 8.0)));
+
+        let (op, _) = parse_transform(&json!({"op": {"kind": "scale", "factor": 1.5}})).unwrap();
+        assert_eq!(op, mission::stats::TransformOp::Scale { factor: 1.5 });
+
+        let (op, _) =
+            parse_transform(&json!({"op": {"kind": "altitude", "mode": "set", "value": 80}}))
+                .unwrap();
+        assert_eq!(
+            op,
+            mission::stats::TransformOp::Altitude {
+                mode: mission::stats::AltMode::Set,
+                value: 80.0
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_bad_transform_ops() {
+        assert!(parse_transform(&json!({"op": {"kind": "warp"}})).is_err());
+        assert!(parse_transform(&json!({"op": {"kind": "scale", "factor": 0}})).is_err());
+        assert!(parse_transform(&json!({"op": {"kind": "altitude", "mode": "double"}})).is_err());
+        assert!(parse_transform(&json!({})).is_err());
     }
 }

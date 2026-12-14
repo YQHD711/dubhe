@@ -1379,6 +1379,81 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
                             }
+                            // ---- 任务统计 / 变换（纯计算，不碰飞控链路）----
+                            //
+                            // 与 log.analysis 同型：前端把 items 发过来，这里调 mission crate 的
+                            // 纯函数算完，把结果作为**定向答复帧**发回这一个客户端（不广播——
+                            // 别的客户端正在编辑自己的草稿，收到别人的变换结果会串台）。
+                            "mission.stats" => {
+                                if !authed { continue }
+                                let items = match crate::mission_cmd::parse_items_field(&v) {
+                                    Ok(x) => x,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let home = v.get("home").and_then(|h| {
+                                    let la = h.get("lat")?.as_f64()?;
+                                    let lo = h.get("lon")?.as_f64()?;
+                                    if (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo) {
+                                        Some((la, lo))
+                                    } else { None }
+                                });
+                                let st = mission::stats::mission_stats(&items, home, crate::mission_cmd::stats_input(&v));
+                                let out = json!({
+                                    "type":"mission.stats.result",
+                                    "waypoints": st.waypoints,
+                                    "distance_m": st.distance_m,
+                                    "max_home_m": st.max_home_m,
+                                    "climb_m": st.climb_m,
+                                    "descend_m": st.descend_m,
+                                    "time_s": st.time_s,
+                                    "energy_mah": st.energy_mah,
+                                    "batteries": st.batteries,
+                                    "note": st.note,
+                                });
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "mission.transform" => {
+                                if !authed { continue }
+                                let items = match crate::mission_cmd::parse_items_field(&v) {
+                                    Ok(x) => x,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let (op, center) = match crate::mission_cmd::parse_transform(&v) {
+                                    Ok(x) => x,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let home = v.get("home").and_then(|h| {
+                                    let la = h.get("lat")?.as_f64()?;
+                                    let lo = h.get("lon")?.as_f64()?;
+                                    if (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo) {
+                                        Some((la, lo))
+                                    } else { None }
+                                });
+                                let out_items: Vec<serde_json::Value> = mission::stats::transform(&items, op, center, home)
+                                    .iter()
+                                    .map(|w| json!({
+                                        "seq": w.seq, "command": w.command, "frame": w.frame,
+                                        "lat": w.lat, "lon": w.lon, "alt": w.alt,
+                                        "param1": w.param1, "param2": w.param2,
+                                        "param3": w.param3, "param4": w.param4,
+                                        "current": w.current, "autocontinue": w.autocontinue,
+                                    }))
+                                    .collect();
+                                let out = json!({"type":"mission.transform.result","items": out_items});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             // ---- 任务（阶段 3）----
                             "mission.download" | "mission.current" | "mission.upload" => {
                                 if !authed { continue }

@@ -83,6 +83,46 @@
 | `{"type":"mission.download"}` | 从飞控下载当前任务 |
 | `{"type":"mission.upload","items":[{...}]}` | 上传一条任务（items 为空 = 清空任务） |
 | `{"type":"mission.current"}` | 查询服务端缓存的任务与当前航点 |
+| `{"type":"mission.stats",...}` | 统计当前草稿（纯计算，不碰飞控） |
+| `{"type":"mission.transform",...}` | 对当前草稿做几何变换，返回新 items（纯计算） |
+
+### 统计与变换（纯计算帧）
+
+这两条**不读写飞控**：前端把本地草稿 items 发过来，服务端调 `mission::stats` 的纯函数算完，
+把结果**定向发回发起的这个客户端**（不广播——别的客户端在编辑自己的草稿）。
+算法、单测在 [crates/mission/src/stats.rs](../crates/mission/src/stats.rs)。
+
+`mission.stats` 请求（速度/电量由前端从飞控参数读出，0 = 未知）：
+```jsonc
+{ "type": "mission.stats",
+  "items": [ /* upload 同款元素 */ ],
+  "home": { "lat": 47.3977, "lon": 8.5456 },   // 可为 null
+  "cruise_mps": 12, "climb_mps": 5, "descend_mps": 3,
+  "capacity_mah": 5000, "cruise_a": 10 }
+```
+答复 `mission.stats.result`：
+```jsonc
+{ "type": "mission.stats.result",
+  "waypoints": 8, "distance_m": 1234.5, "max_home_m": 980.2,
+  "climb_m": 120, "descend_m": 120,
+  "time_s": 210.5, "energy_mah": 584.7, "batteries": 0.12,
+  "note": "巡航速度未知，按 12 m/s 估算" }
+```
+`null` 的字段表示**未知**（没给电量参数、没 home），前端显示"—"并给出原因，不拿默认值冒充真值。
+
+`mission.transform` 请求（`op` 四选一；`center` 缺省用 home，再缺省用带坐标航点的质心）：
+```jsonc
+{ "type": "mission.transform", "items": [ ... ],
+  "op": { "kind": "translate", "north_m": 10, "east_m": 20 } }
+{ "type": "mission.transform", "items": [ ... ],
+  "op": { "kind": "rotate", "deg": 90 }, "center": { "lat": 47.0, "lon": 8.0 } }
+{ "type": "mission.transform", "items": [ ... ],
+  "op": { "kind": "scale", "factor": 1.5 } }
+{ "type": "mission.transform", "items": [ ... ],
+  "op": { "kind": "altitude", "mode": "set", "value": 80 } }   // mode: set | offset
+```
+答复 `mission.transform.result`：`{"type":"mission.transform.result","items":[ /* 变换后的同款元素 */ ]}`。
+无坐标的动作（DO_ 系 / RTL / LAND / JUMP / TAKEOFF）坐标不动——它们在飞控里本就不读经纬度。
 
 `items[]` 的元素（与 `proto/frames.md` 的字段命名一致，单位见 §1）：
 ```jsonc
