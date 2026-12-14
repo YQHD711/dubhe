@@ -27,7 +27,7 @@
 
 ## 当前状态
 
-**最新发布：[v0.3.0](https://github.com/YQHD711/rgcs/releases/tag/v0.3.0)**（历史发布资产仍沿用改名前的文件名，后续版本统一为 `RGCS-*`）。
+**最新发布：[v0.3.0](https://github.com/YQHD711/rgcs/releases/tag/v0.3.0)**。历史版本的归档内容保持发布时原貌（包内界面与目录可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 
