@@ -1,8 +1,10 @@
 # 面板声明式 DSL 设计（阶段 2 的硬前置，T2-P）
 
 > 状态：**已实现**（2026-12-06）。渲染器 = `web/src/studio/panels/dsl/PanelEditor.svelte`，
-> 现有 10 个面板定义在 `web/src/studio/panels/defs/*.json`，7 种字段类型全部有实例覆盖。
-> 全部能渲染已由 `scripts/ui-smoke.mjs` 验证（10/10）。
+> 现有 17 个面板定义在 `web/src/studio/panels/defs/*.json`（其中 12 个注册成独立面板类型），
+> 7 种字段类型全部有实例覆盖。
+> 渲染链路由 `scripts/check-dsl-types.mjs`（类型与字段校验）与 `scripts/dsl-write-e2e.mjs`
+> （真机写入闭环）把关；`scripts/ui-smoke.mjs` 只覆盖 9 个面板类型，**不覆盖声明式面板**。
 > 原因（PLAN §6 / PITFALLS H）：MP 的 61 个配置面板**全部手写 WinForms**，
 > 这是它体积失控的真正根因。新项目如果也手写，两年后就是同一个结局。
 

@@ -48,12 +48,16 @@ jobs:
           path: target/release/gcsd
       # 契约检查：文档/前端/后端三方一致性。以前只在 pre-commit 里跑，
       # 所以「本地门禁与 CI 完全对齐」这句话本身不成立（CI 少这三项）。
+      # 后三项是本轮补的跨语言/跨文档门禁（编译不报错、界面上看不出来的那类）。
       - name: contract checks
         run: |
           node scripts/check-dsl-types.mjs
           node scripts/check-proto-types.mjs
           node scripts/check-frame-fields.mjs
           node scripts/check-i18n.mjs
+          node scripts/check-cmd-numbers.mjs
+          node scripts/check-panel-aliases.mjs
+          node scripts/check-doc-counts.mjs
 
   # DCO：PR 里每个提交都要有 Signed-off-by（见 CONTRIBUTING.md §1）。
   # 只在 PR 上跑：main 上的提交由维护者自己在本地带 -s，重复检查没意义。

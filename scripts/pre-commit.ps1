@@ -59,7 +59,19 @@ Step '7/9 pnpm check + build' $web { pnpm check; if ($LASTEXITCODE -eq 0) { pnpm
 Step '8/9 check-dsl-types' $root { node scripts/check-dsl-types.mjs } 3
 # 契约文档声称的帧类型 vs 代码里实际处理的字符串。
 # 上一轮核的是数字（容量/超时），这一轮核帧名——两者都是"文档说了但代码没有"的重灾区。
-Step '9/9 契约与文案检查' $root { node scripts/check-proto-types.mjs; if ($LASTEXITCODE -eq 0) { node scripts/check-frame-fields.mjs }; if ($LASTEXITCODE -eq 0) { node scripts/check-i18n.mjs } } 4
+#
+# 后面三项是本轮补的**跨语言/跨文档**门禁，都是"编译不报错、界面上看不出来"的那类：
+#   * check-cmd-numbers   前端 sendCommand 的编号 vs 后端白名单（拍照 200/203 那次事故）
+#   * check-panel-aliases 别名链终点必须是真实面板（def-motor-test → motortest → actuators）
+#   * check-doc-counts    文档里的面板数/预设数 vs 源码真值（已漂移过 24/32/35/39/40 五版）
+Step '9/9 契约与文案检查' $root {
+  node scripts/check-proto-types.mjs
+  if ($LASTEXITCODE -eq 0) { node scripts/check-frame-fields.mjs }
+  if ($LASTEXITCODE -eq 0) { node scripts/check-i18n.mjs }
+  if ($LASTEXITCODE -eq 0) { node scripts/check-cmd-numbers.mjs }
+  if ($LASTEXITCODE -eq 0) { node scripts/check-panel-aliases.mjs }
+  if ($LASTEXITCODE -eq 0) { node scripts/check-doc-counts.mjs }
+} 6
 
 Write-Host ''
 if ($fail.Count -eq 0) {

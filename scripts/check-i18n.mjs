@@ -19,7 +19,8 @@
  * 跑法：`node scripts/check-i18n.mjs`（verbose: 加 `--top 40` 打印更多未覆盖项）
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { ENUM, enumZh, isKept } from '../web/src/lib/i18n/enums.ts';
 import { ZH_DOCS, ZH_ENUMS, ZH_FIX_DOCS, ZH_FIX_ENUMS, ZH_FIX_NAMES, ZH_NAMES } from '../web/src/lib/i18n/zh.generated.ts';
@@ -29,6 +30,18 @@ import { isNoTranslateEnum, isNoTranslateName } from './lib/i18n-skip.mjs';
 
 const APM = 'data/apm.pdef.xml';
 const PX4 = 'data/px4-parameters.xml';
+
+/** 递归列出某目录下指定后缀的文件（跳过 node_modules 与隐藏目录）。 */
+function walkFiles(dir, exts) {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkFiles(p, exts));
+    else if (exts.some((x) => e.name.endsWith(x))) out.push(p);
+  }
+  return out;
+}
 
 /** 机翻常见错译：出现在词典里就算失败 */
 const BANNED = [
@@ -178,6 +191,30 @@ if (banned.length > 0) {
   console.log('禁用译法命中 ' + banned.length + ' 条：');
   for (const b of banned.slice(0, 20)) console.log('  ' + b);
   if (banned.length > 20) console.log('  …');
+  bad++;
+}
+
+// 1b) 黑名单扫**面板层**
+//
+// 词典之外的文案是手写的，恰恰是机翻错译最容易漏网的地方：只扫词典时，
+// 面板里的「留待」会让门禁报绿灯，而用户天天看着它。
+// 所以把 web/src 下的 .ts/.svelte/.json 全部纳入，按「文件:行」报出来。
+const panelHits = [];
+for (const file of walkFiles('web/src', ['.ts', '.svelte', '.json'])) {
+  const lines = readFileSync(file, 'utf8').split('\n');
+  lines.forEach((line, i) => {
+    // 跳过整行注释：注释里讨论某个译法该不该用是正常的
+    const t = line.trim();
+    if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) return;
+    for (const b of BANNED) {
+      if (line.includes(b)) panelHits.push(`${file}:${i + 1} → ${b}`);
+    }
+  });
+}
+if (panelHits.length > 0) {
+  console.log('面板层禁用译法命中 ' + panelHits.length + ' 条：');
+  for (const h of panelHits.slice(0, 20)) console.log('  ' + h);
+  if (panelHits.length > 20) console.log('  …');
   bad++;
 }
 

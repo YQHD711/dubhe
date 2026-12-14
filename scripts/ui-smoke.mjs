@@ -1,9 +1,17 @@
 // UI 全景冒烟：对**每一种面板类型**单独渲染一次，确认它不白屏、不报错。
 //
 // 为什么需要：前面各面板都是单独验收的（打开某一个、看某一个的数字），
-// 但没人验证过「10 种类型全部都在」，也没人验证过某个类型会不会让整页崩掉。
+// 但没人验证过「所有类型全部都在」，也没人验证过某个类型会不会让整页崩掉。
 // `fallbackType()` 的注释里写着「未知类型降级成第一个面板，避免整页白屏」——
 // 说明这种担心是真实存在的。
+//
+// ## 覆盖范围（别当成全覆盖）
+//
+// `CASES` 是**手写**的，只列了 9 个类型，而 `registry.ts` 注册了 40 个。
+// 也就是说 31 个面板类型从未被这个脚本渲染过 —— 注释里「与 PANELS 一一对应」
+// 是**不成立**的。启动时会打印真实覆盖率，别再靠印象判断。
+// 要补齐：把 `CASES` 改成从 `registry.ts` 解析（`type` + `title`），
+// 顺手删掉这条手写同步。
 //
 // 做法：用 ?mock=1（不依赖后端）+ ?layout=<base64> 加载，抓 --dump-dom 的文本，
 // 断言里面有该面板的标题，且 DOM 长度合理（不是白屏）。
@@ -11,7 +19,7 @@
 // 用法：node scripts/ui-smoke.mjs [--keep]
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
@@ -21,7 +29,8 @@ const BASE = process.argv[3] || 'http://127.0.0.1:8080';
 const OUT = 'G:\\RGCS\\.tmp\\ui-smoke';
 mkdirSync(OUT, { recursive: true });
 
-// 与 registry.ts 的 PANELS 一一对应（改名时这里也要改——所以断言用 title）
+// 与 registry.ts 的 PANELS **不是**一一对应（只覆盖其中 9 个，见文件头「覆盖范围」）。
+// 改名时这里也要改——所以断言用 title。
 const CASES = [
   { type: 'hud', title: 'HUD' },
   { type: 'map', title: '地图' },
@@ -37,6 +46,24 @@ const CASES = [
   { type: 'params', title: '参数' },
   { type: 'table', title: '数值表' },
 ];
+
+// 真实覆盖率：registry.ts 注册了多少个面板类型，我们只渲染了几个。
+// 打印出来是为了让「9/40」这件事每次运行都可见，而不是藏在注释里。
+try {
+  const reg = readFileSync('web/src/studio/registry.ts', 'utf8');
+  const block = reg.slice(reg.indexOf('export const PANELS'));
+  const total = [...block.matchAll(/^\s{4}type: '([^']+)'/gm)].length;
+  const covered = new Set(CASES.map((c) => c.type));
+  const missing = [...block.matchAll(/^\s{4}type: '([^']+)'/gm)]
+    .map((m) => m[1])
+    .filter((t) => !covered.has(t));
+  console.log(
+    `覆盖率：${CASES.length}/${total} 个面板类型` +
+      (missing.length > 0 ? `（未覆盖：${missing.join(', ')}）` : '')
+  );
+} catch {
+  console.log('覆盖率：读不到 web/src/studio/registry.ts，跳过统计');
+}
 
 function layoutFor(type) {
   const layout = {
