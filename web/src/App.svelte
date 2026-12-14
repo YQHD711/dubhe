@@ -46,6 +46,7 @@
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
   import { ingestRallyFrame, setRallyAvailable, setRallyTransport } from './studio/rallyFeed';
   import { ingestFenceFrame, setFenceAvailable, setFenceTransport } from './studio/fenceFeed';
+  import { ingestConsoleFrame, setConsoleAvailable, setConsoleTransport } from './studio/consoleFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
@@ -753,6 +754,7 @@
           setMissionAvailable(state === 'connected' && ui.datasource !== 'replay');
           setRallyAvailable(state === 'connected' && ui.datasource !== 'replay');
           setFenceAvailable(state === 'connected' && ui.datasource !== 'replay');
+          setConsoleAvailable(state === 'connected' && ui.datasource !== 'replay');
           setLogAvailable(state === 'connected');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
           setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -764,6 +766,7 @@
           if (ingestParamsFrame(frame)) return;
           if (ingestRallyFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestFenceFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestConsoleFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
@@ -892,6 +895,7 @@
     setMissionTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setRallyTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setFenceTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setConsoleTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);

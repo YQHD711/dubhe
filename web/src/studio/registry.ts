@@ -25,6 +25,7 @@ import PidPanel from './panels/PidPanel.svelte';
 import CalibPanel from './panels/CalibPanel.svelte';
 import FencePanel from './panels/FencePanel.svelte';
 import RallyPanel from './panels/RallyPanel.svelte';
+import ConsolePanel from './panels/ConsolePanel.svelte';
 import CameraPanel from './panels/CameraPanel.svelte';
 import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
@@ -179,6 +180,15 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: 'Rally 集结点：读取/编辑/上传/清空；上传先写 RALLY_TOTAL 再逐条推点'
+  },
+  {
+    type: 'console',
+    title: 'MAVLink 控制台',
+    defaultConfig: {},
+    component: ConsolePanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '数据与日志',
+    description: '受控 nsh 终端：白名单放行只读诊断，改状态命令需二次确认，元字符拒绝'
   },
   {
     type: 'accelcal',

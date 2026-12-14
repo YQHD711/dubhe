@@ -575,6 +575,42 @@ export interface FenceErrorFrame {
 }
 
 // ---------------------------------------------------------------------------
+// proto/console.md：MAVLink Console
+// ---------------------------------------------------------------------------
+
+export interface ConsoleOutputFrame {
+  type: 'console.output';
+  text: string;
+}
+
+export interface ConsoleNeedConfirmFrame {
+  type: 'console.need_confirm';
+  cmd: string;
+  reason: string;
+}
+
+export interface ConsoleDeniedFrame {
+  type: 'console.denied';
+  cmd: string;
+  reason: string;
+}
+
+export interface ConsoleSentFrame {
+  type: 'console.sent';
+  cmd: string;
+}
+
+export interface ConsoleClearedFrame {
+  type: 'console.cleared';
+}
+
+export interface ConsoleErrorFrame {
+  type: 'console.error';
+  code: string;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
 // proto/log.md：日志分析通道
 // ---------------------------------------------------------------------------
 
@@ -1112,6 +1148,12 @@ export type ControlFrame =
   | FencePolygonFrame
   | FenceProgressFrame
   | FenceErrorFrame
+  | ConsoleOutputFrame
+  | ConsoleNeedConfirmFrame
+  | ConsoleDeniedFrame
+  | ConsoleSentFrame
+  | ConsoleClearedFrame
+  | ConsoleErrorFrame
   | LogFilesFrame
   | SerialPortsFrame
   | ParamsMetaSourceFrame
@@ -1950,6 +1992,18 @@ export function parseControlFrame(text: string): ControlFrame | null {
       };
     case 'fence.error':
       return { type: 'fence.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'console.output':
+      return { type: 'console.output', text: str(o, 'text', '') };
+    case 'console.need_confirm':
+      return { type: 'console.need_confirm', cmd: str(o, 'cmd', ''), reason: str(o, 'reason', '') };
+    case 'console.denied':
+      return { type: 'console.denied', cmd: str(o, 'cmd', ''), reason: str(o, 'reason', '') };
+    case 'console.sent':
+      return { type: 'console.sent', cmd: str(o, 'cmd', '') };
+    case 'console.cleared':
+      return { type: 'console.cleared' };
+    case 'console.error':
+      return { type: 'console.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
       return { type: 'unknown', unknownType: type };

@@ -1287,6 +1287,12 @@ async fn pump(
     hub.set_fence(fn_tx);
     let mut site = site_link::SiteLink::new();
 
+    // ---- MAVLink Console：守门在 console_link，这里只做队列与 SERIAL_CONTROL 收发 ----
+    let (console_tx, mut console_rx) =
+        tokio::sync::mpsc::channel::<server::console_cmd::ConsoleCmd>(8);
+    hub.set_console(console_tx);
+    let mut console = console_link::Console::new();
+
     // ---- 机载日志下载（proto/log.md 的 log.remote.*）----
     //
     // 协议本身在 log_link::LogTransfer 里（可以脱离链路单测）；这里只做三件事：
@@ -1368,6 +1374,19 @@ async fn pump(
                         // ---- 命令回执（proto/command.md）----
                         if let mav_core::MavMessage::COMMAND_ACK(d) = &f.msg {
                             commander.on_ack(d.command as u16, d.result as u8).await;
+                        }
+                        // ---- MAVLink Console 输出（SERIAL_CONTROL 回显）----
+                        if let mav_core::MavMessage::SERIAL_CONTROL(d) = &f.msg
+                            && d.count > 0
+                        {
+                            let n = usize::from(d.count).min(d.data.len());
+                            let added = console.on_rx(&d.data[..n]);
+                            if !added.is_empty() {
+                                hub.broadcast_control(
+                                    serde_json::json!({"type":"console.output","text":added})
+                                        .to_string(),
+                                );
+                            }
                         }
                         // ---- 任务消息（阶段 3）：上传优先，因为只有上传时飞控才会 Request ----
                         if matches!(
@@ -1707,6 +1726,45 @@ async fn pump(
                 let acts = site.submit_fence(cmd, std::time::Instant::now());
                 apply_site_actions(&session, &hub, acts);
             }
+            // ---- MAVLink Console 命令 ----
+            cmd = console_rx.recv() => {
+                let Some(cmd) = cmd else { continue };
+                match cmd {
+                    server::console_cmd::ConsoleCmd::Clear => {
+                        console.clear();
+                        hub.broadcast_control(
+                            serde_json::json!({"type":"console.cleared"}).to_string(),
+                        );
+                    }
+                    server::console_cmd::ConsoleCmd::Exec { cmd, confirm } => {
+                        let d = console_link::classify(&cmd, confirm);
+                        match d.verdict {
+                            console_link::Verdict::Deny => {
+                                hub.broadcast_control(
+                                    serde_json::json!({"type":"console.denied","cmd":cmd,"reason":d.reason}).to_string(),
+                                );
+                            }
+                            console_link::Verdict::NeedConfirm => {
+                                hub.broadcast_control(
+                                    serde_json::json!({"type":"console.need_confirm","cmd":cmd,"reason":d.reason}).to_string(),
+                                );
+                            }
+                            console_link::Verdict::Allow => match console.submit(&cmd, true) {
+                                Ok(_) => {
+                                    hub.broadcast_control(
+                                        serde_json::json!({"type":"console.sent","cmd":cmd}).to_string(),
+                                    );
+                                }
+                                Err(reason) => {
+                                    hub.broadcast_control(
+                                        serde_json::json!({"type":"console.denied","cmd":cmd,"reason":reason}).to_string(),
+                                    );
+                                }
+                            },
+                        }
+                    }
+                }
+            }
             // ---- 参数写入请求（阶段 2，串行）----
             cmd = async { write_rx.as_mut().expect("checked").recv().await }, if write_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
@@ -1818,6 +1876,23 @@ async fn pump(
                 log_transfer.tick().await;
                 // 集结点/围栏：逐条推点节奏与握手超时重试
                 apply_site_actions(&session, &hub, site.tick(std::time::Instant::now()));
+                // MAVLink Console：每 100 ms 发一片（SERIAL_CONTROL 单帧最多 70 字节）
+                if let Some((chunk, count)) = console.next_chunk() {
+                    use mav_core::mavlink::dialects::ardupilotmega as apm;
+                    let mut data = [0u8; 70];
+                    let n = chunk.len().min(70);
+                    data[..n].copy_from_slice(&chunk[..n]);
+                    let msg = MavMessage::SERIAL_CONTROL(apm::SERIAL_CONTROL_DATA {
+                        baudrate: 0,
+                        timeout: 0,
+                        device: apm::SerialControlDev::SERIAL_CONTROL_DEV_SHELL,
+                        flags: apm::SerialControlFlag::SERIAL_CONTROL_FLAG_RESPOND
+                            | apm::SerialControlFlag::SERIAL_CONTROL_FLAG_EXCLUSIVE,
+                        count,
+                        data,
+                    });
+                    let _ = session.sender().try_send(msg);
+                }
             }
             _ = sec.tick() => {
                 // 任务传输超时：3 秒无任何任务消息 -> 重传或放弃

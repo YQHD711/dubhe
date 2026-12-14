@@ -6,6 +6,7 @@
 
 pub mod actuator_cmd;
 pub mod command_cmd;
+pub mod console_cmd;
 pub mod fence_cmd;
 pub mod firmware_api;
 pub mod frames;
@@ -1687,6 +1688,27 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         _ => "无法执行",
                                     };
                                     let out = json!({"type":"fence.error","code":code,"message":msg});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                }
+                            }
+                            // ---- MAVLink Console（proto/console.md）----
+                            "console.exec" | "console.clear" => {
+                                if !authed { continue }
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                let cmd = if kind == "console.clear" {
+                                    crate::console_cmd::ConsoleCmd::Clear
+                                } else {
+                                    let text = v.get("cmd").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                    let confirm = v.get("confirm").and_then(|x| x.as_bool()).unwrap_or(false);
+                                    crate::console_cmd::ConsoleCmd::Exec { cmd: text, confirm }
+                                };
+                                if let Err(code) = st.hub.submit_console(cmd) {
+                                    let msg = match code.as_str() {
+                                        "busy" => "控制台还有命令在排队",
+                                        "not_supported" => "当前数据源不是活链路（回放模式）",
+                                        _ => "无法执行",
+                                    };
+                                    let out = json!({"type":"console.error","code":code,"message":msg});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
                             }

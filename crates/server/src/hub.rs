@@ -113,6 +113,8 @@ struct Channels {
     rally: Option<crate::rally_cmd::RallyTx>,
     /// 多边形围栏命令队列（proto/fence.md）
     fence: Option<crate::fence_cmd::FenceTx>,
+    /// MAVLink Console 命令队列（proto/console.md）
+    console: Option<crate::console_cmd::ConsoleTx>,
     /// 通用命令队列（proto/command.md）
     command: Option<crate::command_cmd::CommandTx>,
     /// 手动控制（虚拟摇杆）。与命令队列分开：高频无回执，不排队。
@@ -278,6 +280,7 @@ impl Hub {
         ch.mission = None;
         ch.rally = None;
         ch.fence = None;
+        ch.console = None;
         ch.command = None;
         ch.manual = None;
         ch.actuator = None;
@@ -686,6 +689,22 @@ impl Hub {
         let tx = self.channels().fence.clone();
         let Some(tx) = tx else {
             tracing::debug!("submit_fence: 当前数据源没有链路（回放模式）");
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
+    pub fn set_console(&self, tx: crate::console_cmd::ConsoleTx) {
+        self.channels().console = Some(tx);
+    }
+
+    pub fn submit_console(&self, cmd: crate::console_cmd::ConsoleCmd) -> Result<(), String> {
+        let tx = self.channels().console.clone();
+        let Some(tx) = tx else {
+            tracing::debug!("submit_console: 当前数据源没有链路（回放模式）");
             return Err("not_supported".into());
         };
         tx.try_send(cmd).map_err(|e| match e {
