@@ -87,10 +87,13 @@
     moveWaypoint,
     coordsUsed,
     coordRole,
+    onMissionResult,
     paramLabels,
     patchWaypoint,
     removeWaypoint,
     requestDownload,
+    requestMissionStats,
+    requestMissionTransform,
     submitUpload
   } from '../missionFeed';
 
@@ -912,6 +915,29 @@
     const poll = window.setInterval(refresh, 200);
     refresh();
 
+    // 异步计算结果（stats / transform）从 App 的 onControl 进来，不走本组件的事件，
+    // 订阅后立刻刷新快照 —— 否则要等 200ms 轮询，变换看起来"卡了一下"。
+    const offMissionResult = onMissionResult(refresh);
+
+    /**
+     * 统计只在**本地航点真的变了**时重算：600 ms 检查一次签名（条数 + 每条的坐标/高度）。
+     * 不能挂进 200 ms 的 refresh —— 那会每 200 ms 发一帧 WS，把链路刷爆。
+     * 用签名而不是 rev：拖动地图点也会改坐标，签名能捕捉到。
+     */
+    let lastStatsSig = '';
+    const statsTimer = window.setInterval(() => {
+      if (!snap.available || missionState.local.length === 0) {
+        lastStatsSig = '';
+        return;
+      }
+      const sig = missionState.local
+        .map((w) => w.command + ':' + w.lat.toFixed(6) + ',' + w.lon.toFixed(6) + ',' + w.alt.toFixed(1))
+        .join('|');
+      if (sig === lastStatsSig) return;
+      lastStatsSig = sig;
+      requestStats();
+    }, 600);
+
     /**
      * 日志航迹：打开日志后自动画到地图上（橙色虚线 + 起终点）。
      *
@@ -971,6 +997,8 @@
       window.clearInterval(trackTimer);
       window.clearInterval(cursorTimer);
       window.clearInterval(fenceTimer);
+      window.clearInterval(statsTimer);
+      offMissionResult();
       releaseParams();
       unregister();
       offGuided();
@@ -1078,6 +1106,100 @@
     patchWaypoint(it.seq, { alt: v });
     refresh();
   }
+
+  // ---------------------------------------------------------------------------
+  // 任务变换 + 统计（计算在 Rust 的 mission crate，前端只发参数、画结果）
+  // ---------------------------------------------------------------------------
+
+  let xformOpen = $state(false);
+  let xfNorth = $state('10');
+  let xfEast = $state('0');
+  let xfDeg = $state('90');
+  let xfFactor = $state('1.5');
+  let xfAlt = $state('50');
+  let xfAltMode = $state<'set' | 'offset'>('set');
+  let xfNote = $state('');
+
+  /**
+   * 从飞控参数读估算速度/电池，读不到就传 0 —— Rust 侧会标"未知"并给默认值，
+   * 不会拿默认值冒充飞控真值（proto/mission.md §6）。
+   * ArduPilot 的 WPNAV_SPEED 是 cm/s（÷100），PX4 的 MPC_XY_VEL_MAX 已是 m/s。
+   */
+  function statsOptions(): {
+    cruise_mps: number;
+    climb_mps: number;
+    descend_mps: number;
+    capacity_mah: number;
+    cruise_a: number;
+  } {
+    const px4 = readAutopilot() === AUTOPILOT_PX4;
+    const pos = (names: string[], scale = 1): number => {
+      for (const n of names) {
+        const v = getParamValue(n);
+        if (v !== null && Number.isFinite(v) && v > 0) return v * scale;
+      }
+      return 0;
+    };
+    return px4
+      ? {
+          cruise_mps: pos(['MPC_XY_VEL_MAX']),
+          climb_mps: pos(['MPC_Z_VEL_MAX_UP']),
+          descend_mps: pos(['MPC_Z_VEL_MAX_DN']),
+          capacity_mah: pos(['BAT1_CAPACITY']),
+          cruise_a: 0
+        }
+      : {
+          cruise_mps: pos(['WPNAV_SPEED'], 0.01),
+          climb_mps: pos(['WPNAV_SPEED_UP'], 0.01),
+          descend_mps: pos(['WPNAV_SPEED_DN'], 0.01),
+          capacity_mah: pos(['BATT_CAPACITY']),
+          cruise_a: 0
+        };
+  }
+
+  function requestStats(): void {
+    if (missionState.local.length === 0 || !snap.available) return;
+    requestMissionStats(statsOptions());
+  }
+
+  type XfOp = Parameters<typeof requestMissionTransform>[0];
+  function doTransform(op: XfOp): void {
+    if (missionState.local.length === 0) return;
+    const ok = requestMissionTransform(op);
+    xfNote = ok ? '已提交，正在计算…' : '没有可用的连接';
+    if (ok) xformOpen = false;
+  }
+
+  /** 统计结果的可显示文本 —— null 一律显示"—"，并说明为什么没有。 */
+  const statView = $derived.by(() => {
+    const s = missionState.stats;
+    if (s === null || s.waypoints === 0) return [];
+    const fmtM = (m: number): string => (m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m');
+    const fmtT = (sec: number | null): string =>
+      sec === null
+        ? '—'
+        : sec >= 3600
+          ? Math.floor(sec / 3600) + 'h ' + Math.round((sec % 3600) / 60) + 'm'
+          : sec >= 60
+            ? Math.floor(sec / 60) + 'm ' + Math.round(sec % 60) + 's'
+            : Math.round(sec) + 's';
+    const rows: { k: string; v: string }[] = [
+      { k: '航点', v: String(s.waypoints) },
+      { k: '总距离', v: fmtM(s.distance_m) },
+      { k: '预计时间', v: fmtT(s.time_s) }
+    ];
+    if (s.max_home_m !== null) rows.push({ k: '最远距 home', v: fmtM(s.max_home_m) });
+    if (s.climb_m > 0 || s.descend_m > 0) {
+      rows.push({ k: '爬升/下降', v: fmtM(s.climb_m) + ' / ' + fmtM(s.descend_m) });
+    }
+    if (s.batteries !== null && s.energy_mah !== null) {
+      rows.push({
+        k: '估算耗电',
+        v: Math.round(s.energy_mah) + ' mAh · ' + s.batteries.toFixed(2) + ' 块'
+      });
+    }
+    return rows;
+  });
 
   const diff = $derived.by(() => {
     void rev;
@@ -1370,6 +1492,16 @@
       >
         编辑
       </button>
+      <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
+      <button
+        class="tb"
+        class:armed={xformOpen}
+        disabled={!snap.available || !edit || snap.localCount === 0}
+        title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
+        onclick={() => (xformOpen = !xformOpen)}
+      >
+        变换
+      </button>
       <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
       <button
         class="tb warn"
@@ -1421,6 +1553,61 @@
       {#if snap.hasHome}<span class="home">H</span>{/if}
       {#if snap.touched}<span class="dirty">未上传改动</span>{/if}
     </span>
+
+    {#if xformOpen}
+      <!-- 变换面板。无坐标的动作不动（飞控本来就不读它们的经纬度）。
+           中心：有 home 用 home，否则用带坐标航点的质心（Rust 侧决定）。 -->
+      <div class="xform" role="dialog" aria-label="航线几何变换">
+        <div class="xf-h">
+          <b>航线变换</b>
+          <span class="grow"></span>
+          <button class="wc-x" title="关闭" onclick={() => (xformOpen = false)}>×</button>
+        </div>
+        <div class="xf-tip">整体作用于全部航点；RTL/降落/跳转/延时等无坐标动作不动。</div>
+        <div class="xf-row">
+          <span>平移</span>
+          <label>北 <input type="number" bind:value={xfNorth} /><i>m</i></label>
+          <label>东 <input type="number" bind:value={xfEast} /><i>m</i></label>
+          <button
+            class="tbb"
+            onclick={() => doTransform({ kind: 'translate', north_m: Number(xfNorth), east_m: Number(xfEast) })}
+          >
+            应用
+          </button>
+        </div>
+        <div class="xf-row">
+          <span>旋转</span>
+          <label>角度 <input type="number" bind:value={xfDeg} /><i>° 顺时针</i></label>
+          <button class="tbb" onclick={() => doTransform({ kind: 'rotate', deg: Number(xfDeg) })}>应用</button>
+        </div>
+        <div class="xf-row">
+          <span>缩放</span>
+          <label>倍数 <input type="number" step="0.1" bind:value={xfFactor} /></label>
+          <button class="tbb" onclick={() => doTransform({ kind: 'scale', factor: Number(xfFactor) })}>应用</button>
+        </div>
+        <div class="xf-row">
+          <span>高度</span>
+          <select bind:value={xfAltMode}>
+            <option value="set">设为</option>
+            <option value="offset">增减</option>
+          </select>
+          <label><input type="number" bind:value={xfAlt} /><i>m</i></label>
+          <button
+            class="tbb"
+            onclick={() =>
+              doTransform({
+                kind: 'altitude',
+                mode: xfAltMode,
+                value: Number(xfAlt)
+              })}
+          >
+            应用
+          </button>
+        </div>
+        {#if xfNote !== ''}<div class="xf-note">{xfNote}</div>{/if}
+        <div class="xf-tip dim">变换只改本地草稿，要生效仍需「上传」。</div>
+      </div>
+    {/if}
   </div>
 
   {#if statusText !== ''}
@@ -1481,6 +1668,22 @@
           </div>
         {/if}
       </div>
+      <!-- 任务统计：Rust mission::stats 算的，前端只画。航点一变就自动重算。 -->
+      {#if statView.length > 0}
+        <div class="wl-stats" title={missionState.stats?.note ?? ''}>
+          <div class="wst-h">
+            <b>任务统计</b>
+            <button class="wst-r" title="重新计算（速度/电池来自飞控参数）" onclick={requestStats}>↻</button>
+          </div>
+          <div class="wst-grid">
+            {#each statView as row (row.k)}
+              <span class="wst-k">{row.k}</span>
+              <span class="wst-v">{row.v}</span>
+            {/each}
+          </div>
+          {#if missionState.stats?.note}<div class="wst-note">{missionState.stats.note}</div>{/if}
+        </div>
+      {/if}
       {#if missionState.remoteHome !== null}
         <div class="wl-home" title="起飞点（seq=0，不可编辑）">
           <span class="wl-seq h">H</span>
@@ -1831,6 +2034,49 @@
     color: #5d7486;
     line-height: 1.6;
   }
+  .wl-stats {
+    border-top: 1px solid #1b2733;
+    padding: 5px 8px 7px;
+    background: #0d1720;
+  }
+  .wst-h {
+    display: flex;
+    align-items: center;
+    font-size: 11px;
+    color: #8aa4bb;
+    margin-bottom: 3px;
+  }
+  .wst-r {
+    background: none;
+    border: none;
+    color: #6c8399;
+    cursor: pointer;
+    font-size: 13px;
+    padding: 0 4px;
+  }
+  .wst-r:hover {
+    color: #4aa3ff;
+  }
+  .wst-grid {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 1px 8px;
+    font-size: 11px;
+  }
+  .wst-k {
+    color: #6c8399;
+  }
+  .wst-v {
+    color: #cfe3f5;
+    font-family: ui-monospace, monospace;
+    text-align: right;
+  }
+  .wst-note {
+    margin-top: 4px;
+    font-size: 10px;
+    color: #5d7486;
+    line-height: 1.4;
+  }
   .wl-home {
     display: grid;
     grid-template-columns: 1.6rem 1fr;
@@ -1910,6 +2156,76 @@
     border: 1px solid #4a2128;
     border-radius: 5px;
     box-shadow: 0 8px 24px #000a;
+  }
+  .xform {
+    position: absolute;
+    top: 30px;
+    left: 8px;
+    z-index: 40;
+    width: 21rem;
+    padding: 9px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: #101a24;
+    border: 1px solid #2c4358;
+    border-radius: 5px;
+    box-shadow: 0 8px 24px #000a;
+    font-size: 11px;
+  }
+  .xf-h {
+    display: flex;
+    align-items: center;
+    color: #cfe3f5;
+  }
+  .xf-tip {
+    color: #7f98ad;
+    line-height: 1.5;
+  }
+  .xf-tip.dim {
+    color: #5d7486;
+    border-top: 1px solid #1b2733;
+    padding-top: 5px;
+  }
+  .xf-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .xf-row > span:first-child {
+    flex: 0 0 2.4rem;
+    color: #8aa4bb;
+  }
+  .xf-row label {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    color: #7f98ad;
+  }
+  .xf-row input {
+    width: 4.2rem;
+    background: #0b131a;
+    color: #cfe3f5;
+    border: 1px solid #2c4358;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-size: 11px;
+  }
+  .xf-row select {
+    background: #0b131a;
+    color: #cfe3f5;
+    border: 1px solid #2c4358;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-size: 11px;
+  }
+  .xf-row i {
+    font-style: normal;
+    color: #5d7486;
+  }
+  .xf-note {
+    color: #ffb020;
+    line-height: 1.4;
   }
   .cptitle {
     font-size: 12px;

@@ -57,8 +57,27 @@ export const missionState = {
   /** 任务通道是否可用（回放/离线时为 false：没有飞控可写） */
   available: false,
   /** 当前选中的航点 seq（0 = 未选中） */
-  selected: 0
+  selected: 0,
+  /** 任务统计（由 Rust mission::stats 计算，null = 还没算/没有航点） */
+  stats: null as MissionStatsResult | null,
+  /** 统计请求的版本号：每次编辑 +1，用来丢弃过期答复 */
+  statsRev: 0
 };
+
+/** 与服务端 mission.stats.result 一一对应（proto/mission.md） */
+export interface MissionStatsResult {
+  waypoints: number;
+  distance_m: number;
+  max_home_m: number | null;
+  climb_m: number;
+  descend_m: number;
+  time_s: number | null;
+  energy_mah: number | null;
+  batteries: number | null;
+  note: string;
+  /** 这份统计对应的航点数，用来判断是不是过期答复 */
+  forCount?: number;
+}
 
 export function setMissionAvailable(v: boolean): void {
   missionState.available = v;
@@ -229,6 +248,24 @@ export function setMissionTransport(fn: ((text: string) => boolean) | null): voi
   transport = fn;
 }
 
+/**
+ * 异步计算结果的订阅者。
+ *
+ * missionState 是普通对象（不是 $state），面板靠 refresh() 把它的快照搬进响应式变量。
+ * stats / transform 的答复帧走 App.svelte 的 onControl 进来，不会自动触发面板重渲染，
+ * 所以要给面板一个"结果到了，重新取快照"的钩子 —— 纯轮询会让它慢 1.5 秒才更新。
+ */
+const resultListeners = new Set<() => void>();
+export function onMissionResult(fn: () => void): () => void {
+  resultListeners.add(fn);
+  return () => {
+    resultListeners.delete(fn);
+  };
+}
+function notifyResult(): void {
+  for (const fn of resultListeners) fn();
+}
+
 function send(obj: unknown): boolean {
   if (transport === null) return false;
   return transport(JSON.stringify(obj));
@@ -250,6 +287,44 @@ export function requestDownload(): boolean {
 
 export function requestCurrent(): void {
   send({ type: 'mission.current' });
+}
+
+/**
+ * 任务统计：把本地草稿发给 Rust 算（纯计算，不碰飞控）。
+ *
+ *速度和电量由调用方从飞控参数读出来传进来 —— mission crate 不知道参数系统，
+ *这样保持它零依赖。0 = 未知，服务端会用默认值并在 note 里说清楚。
+ */
+export function requestMissionStats(opts: {
+  cruise_mps: number;
+  climb_mps: number;
+  descend_mps: number;
+  capacity_mah: number;
+  cruise_a: number;
+}): boolean {
+  const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
+  const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
+  missionState.statsRev++;
+  return send({ type: 'mission.stats', items, home, ...opts });
+}
+
+/**
+ * 几何变换：把本地草稿交给 Rust 算，结果由 ingestMissionFrame 的
+ * mission.transform.result 分支写回 missionState.local。
+ */
+export function requestMissionTransform(op: {
+  kind: 'translate' | 'rotate' | 'scale' | 'altitude';
+  north_m?: number;
+  east_m?: number;
+  deg?: number;
+  factor?: number;
+  mode?: 'set' | 'offset';
+  value?: number;
+}): boolean {
+  if (missionState.local.length === 0) return false;
+  const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
+  const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
+  return send({ type: 'mission.transform', items, op, home });
 }
 
 export function canUpload(): { ok: boolean; reason: string } {
@@ -367,6 +442,42 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
         if (Number.isFinite(lat) && Number.isFinite(lon)) home = { lat, lon, alt: num(hr, 'alt', 0) };
       }
       adoptDownloaded(items, home);
+      return true;
+    }
+    case 'mission.stats.result': {
+      const r = frame as unknown as MissionStatsResult;
+      // 只认数字字段；缺的按"未知"(null)处理，不拿 0 冒充真值
+      const f = (k: string): number | null => {
+        const v = (r as unknown as Record<string, unknown>)[k];
+        return typeof v === 'number' && Number.isFinite(v) ? v : null;
+      };
+      missionState.stats = {
+        waypoints: Math.max(0, Math.round(f('waypoints') ?? 0)),
+        distance_m: f('distance_m') ?? 0,
+        max_home_m: f('max_home_m'),
+        climb_m: f('climb_m') ?? 0,
+        descend_m: f('descend_m') ?? 0,
+        time_s: f('time_s'),
+        energy_mah: f('energy_mah'),
+        batteries: f('batteries'),
+        note: typeof r.note === 'string' ? r.note : ''
+      };
+      notifyResult();
+      return true;
+    }
+    case 'mission.transform.result': {
+      const raw = Array.isArray(frame.items) ? frame.items : [];
+      const items: MissionItem[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const parsed = parseItem(it as Record<string, unknown>);
+        if (parsed !== null) items.push(parsed);
+      }
+      // parse_items 把 seq 重编成 0..N-1；本地草稿是 1..N（seq=0 是 home 占位）。
+      // 这里 +1 还原，否则选中/编辑会全部错位一格。
+      missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
+      missionState.touched = true;
+      notifyResult();
       return true;
     }
     case 'mission.error':
