@@ -32,7 +32,7 @@
 
 import { addFrameObserver } from '../state/telemetry';
 import { addRawObserver, dropWant, setWant, type RawEntry } from './rawFeed';
-import { parseKey, rawFieldValue, type SeriesKey } from './series';
+import { nextRawSampleTime, parseKey, rawFieldValue, vehicleTimeS, type RawClock, type SeriesKey } from './series';
 
 /** 每序列容量（点数）。
  *
@@ -57,6 +57,28 @@ export interface SeriesBuffer {
 
 /** 已分配的序列缓冲。只为"被订阅"的序列分配 */
 const buffers = new Map<SeriesKey, SeriesBuffer>();
+
+/**
+ * 缓冲数量上限（条）。
+ *
+ * 每个缓冲 2×6000×4 B = 48 KB，64 条 ≈ 3 MB。留这么多是因为一个面板最多十几条曲线、
+ * 用户来回切配置时**要能立刻拿回上一条的历史**（切走再切回来不该是一条空图）。
+ *
+ * 为什么需要上限：`unsubscribeSeries` 原来只删订阅、不删缓冲，而 `PlotPanel`
+ * 每次加载配置会先全退订再按新配置重订 —— 于是一整天下来，凡是**曾经选过**的字段
+ * 都留着 48 KB，这是本模块唯一会随运行时长单调增长的结构。
+ * 超上限时淘汰「最早插入、且当前没订阅」的那些（Map 保持插入序）。
+ */
+const MAX_SERIES_BUFFERS = 64;
+
+/** 淘汰多余的空闲缓冲。只在退订时调用，代价是 O(buffers) */
+function pruneBuffers(): void {
+  if (buffers.size <= MAX_SERIES_BUFFERS) return;
+  for (const key of buffers.keys()) {
+    if (buffers.size <= MAX_SERIES_BUFFERS) break;
+    if (!subscribed.has(key)) buffers.delete(key);
+  }
+}
 /**
  * 当前订阅的序列集合（面板一帧读它，别用 Map.keys() 每次都建迭代器）。
  *
@@ -139,9 +161,29 @@ function onRaw(entry: RawEntry): void {
   const fields = rawSubs.get(entry.msg);
   if (fields === undefined || fields.size === 0) return;
   const now = nowS();
+  const t = rawSampleTime(entry, now);
   for (const spec of fields) {
-    record('r:' + entry.msg + ':' + spec, rawFieldValue(entry.fields, spec), now);
+    record('r:' + entry.msg + ':' + spec, rawFieldValue(entry.fields, spec), t);
   }
+}
+
+/**
+ * 每条消息的时间锚（见 PITFALLS F25）。丢订阅时不清：清了下次要重新锚定，
+ * 曲线会在重订的那一下出现一段错位。
+ */
+const rawClocks = new Map<string, RawClock>();
+
+/**
+ * 这一帧的采样时刻：优先用机载时间差接力，没有机载时间才用到达时刻。
+ *
+ * 到达时刻不能用在这里：raw 帧在链路上是**成批**到的（实测 70% 的帧间隔 <1 ms），
+ * 一批样本会挤进同一个像素列，画出来就是曲线上挂着一排竖毛刺 —— 见 series.ts 的注释。
+ */
+function rawSampleTime(entry: RawEntry, now: number): number {
+  const r = nextRawSampleTime(rawClocks.get(entry.msg), vehicleTimeS(entry.fields), now);
+  if (r.clock === null) rawClocks.delete(entry.msg);
+  else rawClocks.set(entry.msg, r.clock);
+  return r.t;
 }
 
 /** 幂等安装：第一个面板挂载时调用，返回的函数可忽略（全局只装一次） */
@@ -195,6 +237,9 @@ export function unsubscribeSeries(key: SeriesKey): void {
     }
     syncRawWant();
   }
+  // 缓冲故意不立刻删：切走再切回来要能看到刚才那段历史。
+  // 但必须有个上限，否则「曾经选过多少字段」就决定了内存占用（见 MAX_SERIES_BUFFERS）。
+  pruneBuffers();
 }
 
 export function isSubscribed(key: SeriesKey): boolean {

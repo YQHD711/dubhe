@@ -122,6 +122,69 @@ export function rawFieldValue(fields: Record<string, unknown>, field: string): n
 }
 
 /**
+ * 消息**自带的采样时刻**（秒）；没有这个字段就返回 NaN。
+ *
+ * ## 为什么不能直接用"浏览器收到的时刻"（PITFALLS F25）
+ *
+ * 串口链路在 gcsd 里是批量读的，一批 3–5 帧会几乎同时到浏览器：实测 **70%** 的 raw 帧
+ * 与上一帧间隔 <1 ms，随后是 60–220 ms 的空档（二进制遥测帧则是均匀的 61 ms，没有这个现象）。
+ * 用到达时刻当时间戳，一批 4 个样本会挤进同一个像素列 —— 图上就是曲线上挂着一排竖毛刺，
+ * 而数据本身是干净的（60 s / 1799 帧中值滤波残差为 0）。
+ *
+ * 消息里的 `time_boot_ms` / `time_usec` 才是**样本真正被采下来的时刻**，
+ * 拿它做相邻帧的差值，间距就恢复成机载的真实间距。
+ *
+ * 两个单位都认：PX4 与 ArduPilot 的大多数消息用 `time_boot_ms`（毫秒），
+ * `HIGHRES_IMU`/`ODOMETRY`/`ATT_POS_MOCAP` 这类用 `time_usec`（微秒）。
+ * 两者都没有的消息（`HEARTBEAT`、`SYS_STATUS`）只能退回到达时刻。
+ */
+export function vehicleTimeS(fields: Record<string, unknown>): number {
+  const ms = fields['time_boot_ms'];
+  if (typeof ms === 'number' && Number.isFinite(ms)) return ms / 1000;
+  const us = fields['time_usec'];
+  if (typeof us === 'number' && Number.isFinite(us)) return us / 1e6;
+  return Number.NaN;
+}
+
+/** 一条消息的时间锚：上一帧的机载时刻与它对应的本地时刻 */
+export interface RawClock {
+  vt: number;
+  lt: number;
+}
+
+/**
+ * 把机载时间差**接**到本地时钟上：新样本时刻 = 上一帧本地时刻 + 机载时间差。
+ *
+ * 为什么不整体改用机载时间当坐标：曲线里要能和快照字段混画（它们用本地到达时钟），
+ * 两套时基混在一张图上就是 F21 那个"错位 57 年"。这里的做法只借**间距**，
+ * 基准仍锚在本地时钟，所以两类序列天然同轴。
+ *
+ * 重新锚定的四种情形（都退回到达时刻）：
+ *   * 没有机载时间字段（`HEARTBEAT` / `VFR_HUD` / `SYS_STATUS` 等）；
+ *   * 机载时间**没在走**（`d === 0`：个别固件填 0 或只填上电时刻）；
+ *   * 机载时间回退（飞控重启 / 记录回放跳回）；
+ *   * 间隔大得不正常（链路断过一段，接上后不该补出一段假数据）。
+ *
+ * 实机核对过（PX4 1.18，25 种消息）：凡是有时间字段的消息都严格单调、无重复，
+ * 所以这条路径是常态而不是兜底。
+ */
+export function nextRawSampleTime(
+  prev: RawClock | undefined,
+  vt: number,
+  now: number,
+  maxStepS = 5
+): { t: number; clock: RawClock | null } {
+  if (!Number.isFinite(vt)) return { t: now, clock: null };
+  if (prev === undefined) return { t: now, clock: { vt, lt: now } };
+  const d = vt - prev.vt;
+  if (d > 0 && d <= maxStepS) {
+    const t = prev.lt + d;
+    return { t, clock: { vt, lt: t } };
+  }
+  return { t: now, clock: { vt, lt: now } };
+}
+
+/**
  * 一条 raw 帧里**所有可画字段**的清单（下拉用）。
  *
  * 数组展开成 `name[i]`，定长数组（MAVLink 里的 `uint16_t voltages[10]`）会有空槽，

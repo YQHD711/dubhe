@@ -10,6 +10,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  nextRawSampleTime,
+  vehicleTimeS,
   parseKey,
   plottableRawFields,
   rawFieldValue,
@@ -87,4 +89,54 @@ test('快照键的辅助判断', () => {
   assert.equal(snapIdOf(rawKey('ATTITUDE', 'roll')), 0);
   assert.equal(isKnownSnapKey(snapKey(78)), true);
   assert.equal(isKnownSnapKey(snapKey(999)), false, '配置里可能留着已删除的字段');
+});
+
+// ---- 采样时刻（PITFALLS F25：raw 帧成批到达，不能用到达时刻当时间戳）----
+
+test('机载时间：优先 time_boot_ms（毫秒），其次 time_usec（微秒），都没有则 NaN', () => {
+  assert.equal(vehicleTimeS({ time_boot_ms: 12345 }), 12.345);
+  assert.equal(vehicleTimeS({ time_usec: 12345678 }), 12.345678);
+  assert.equal(vehicleTimeS({ time_boot_ms: 1000, time_usec: 9e9 }), 1);
+  assert.ok(Number.isNaN(vehicleTimeS({ roll: 0.1 })));
+  assert.ok(Number.isNaN(vehicleTimeS({ time_boot_ms: 'x' })));
+});
+
+test('采样时刻：一批 4 帧挤在同一毫秒到达，仍按机载时间拉开 33 ms', () => {
+  // 这是毛刺的根因：4 帧到达时刻几乎相同，机载时间才是真实间距
+  let clock;
+  const now = 100;
+  const ts = [];
+  for (let i = 0; i < 4; i++) {
+    const r = nextRawSampleTime(clock, 33.3 + i * 0.0333, now); // 机载 33 ms 一帧，到达同一刻
+    ts.push(r.t);
+    clock = r.clock;
+  }
+  assert.ok(Math.abs(ts[0] - 100) < 1e-9, '首帧锚在到达时刻');
+  for (let i = 1; i < 4; i++) {
+    const gap = ts[i] - ts[i - 1];
+    assert.ok(Math.abs(gap - 0.0333) < 1e-6, '间距应是机载的 33.3 ms，实际 ' + gap);
+  }
+});
+
+test('采样时刻：机载时间回退 / 跳太远 / 没有机载时间，都重新锚定到到达时刻', () => {
+  const clock = { vt: 100, lt: 50 };
+  // 回退（飞控重启）
+  assert.equal(nextRawSampleTime(clock, 1, 200).t, 200);
+  // 跳太远（链路断过）
+  assert.equal(nextRawSampleTime(clock, 100 + 30, 200).t, 200);
+  // 没有机载时间
+  const r = nextRawSampleTime(clock, Number.NaN, 200);
+  assert.equal(r.t, 200);
+  assert.equal(r.clock, null);
+});
+
+test('采样时刻：机载时间为 0 是合法值（刚上电第一帧）', () => {
+  const r = nextRawSampleTime({ vt: 0, lt: 10 }, 0.0333, 99);
+  assert.ok(Math.abs(r.t - 10.0333) < 1e-9);
+});
+
+test('采样时刻：机载时间没在走（d=0）时退回到达时刻，不把所有样本叠在一列', () => {
+  const r = nextRawSampleTime({ vt: 5, lt: 10 }, 5, 99);
+  assert.equal(r.t, 99, '时间字段冻住时要以到达时刻为准');
+  assert.equal(r.clock.lt, 99);
 });
