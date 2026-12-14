@@ -1294,3 +1294,41 @@ if (attSeen) { curRoll = …; curPitch = …; }   // 这两个才会动起来
 **教训**：只要模板里出现"非响应式函数 + `$state` 变量"，就要问一句
 「**谁的变化会触发这块重渲染？**」。答案是"没人"的时候，那句文案就是永久的。
 判据不是"我 put 了 $state"，而是"有一条从数据到 signal 的赋值路径"。
+
+### F20. 状态总览在 PX4 上有 14 格「—」，而飞控其实一直在发（2026-12-14，用户报障「显示更多更全面数据」）
+
+**现象**：`serial:COM14`（PX4 1.18）上，状态总览的电池 / GPS / EKF / 导航整列是「—」，
+右上角挂着「14 项无数据」。同时 HUD 上姿态、高度都在跳。
+
+**先把三类原因分开**（这是本次唯一的有效动作 —— 不分开就会去改渲染层）：
+
+| 类别 | 判据 | 例子 | 该做什么 |
+|---|---|---|---|
+| 真没有 | 连原始消息都没有 | 无 GPS → 一条 `GPS_RAW_INT` 都没有 | 如实说「未上报」，别画控件 |
+| 有消息但字段是哨兵 | 消息在、值是"未知" | `BATTERY_STATUS.voltages` 全 `0xFFFF`、`SYS_STATUS.voltage_battery=0xFFFF` | 如实说「未配置」，别显示 0 V |
+| 有数据但没进快照 | 消息在、值有效、字段表里没有 | `ALTITUDE`、`LOCAL_POSITION_NED`、`ESTIMATOR_STATUS`、`EXTENDED_SYS_STATE` | **补字段**（唯一的"bug"） |
+
+**关键发现**：
+
+1. **PX4 不发 `EKF_STATUS_REPORT`**，发 `ESTIMATOR_STATUS`（1 Hz）。后者位定义
+   （`ESTIMATOR_STATUS_FLAGS`）与前者的 `MAV_EKF_STATUS_FLAG` **前 12 位逐位相同**，
+   所以直接映射到同一个字段 58，界面那套位判断一行都不用改。
+2. **无 GPS 时 PX4 只发 `ALTITUDE` 和 `LOCAL_POSITION_NED`**，`GLOBAL_POSITION_INT`
+   要有全局位置才发。面板的高度/速度全挂在后者上，于是整块空着 —— 而 EKF 高度
+   10 Hz 一直在发。补两张消息即可，但**不能与 `GLOBAL_POSITION_INT` 同时写**：
+   `relative_alt` 相对 home、`altitude_relative` 相对 EKF 原点，混写会让数字在两套基准间跳。
+   规则：见过 `GLOBAL_POSITION_INT` 就只认它（`gpi_seen`）。
+3. **PX4 用 NaN 表示"这个量现在没有"**，不是省略字段：`VFR_HUD.airspeed`、
+   `ESTIMATOR_STATUS.vel_ratio` / `pos_horiz_ratio` 实测都是 NaN（JSON 里是 `null`）。
+   于是出现两个后果，都被误当成显示 bug 排查过：
+   * 快照里存进 NaN 后 `values[i] != v` 恒真 → **该字段每帧都标脏、每帧都推**；
+   * 界面只能显示 "NaN"。
+   修法：`Aggregator::set` 丢弃非有限值，字段保持「未收到」。
+4. **"可用性"与"数值"是两件事**：`pos_horiz_ratio` 在无位置源时 PX4 发 **0**。
+   一个绿色的 `0.00` 会被读成「完美匹配」，真相是「这条测量根本不存在」。
+   所以检验比单元格要跟 EKF 收敛位联动：那一路不可用时显示「—」而不是数字。
+
+**教训**：一屏「—」不是一种故障，是三种。**先分「有没有消息」→「值是不是哨兵」→
+「字段表里有没有」**，否则会在渲染层绕很久（本次前三轮排查都停在渲染层）。
+以及：面板要区分「暂时没数据（unknown）」与「本机没有这个通道（na）」，
+否则右上角那个"N 项无数据"会把「没接 GPS」和「链路丢了」写成同一句话。

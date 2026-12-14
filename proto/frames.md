@@ -302,11 +302,45 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 | 55 | wp_dist | m | NAV_CONTROLLER_OUTPUT.wp_dist |
 | 56 | wp_index | - | MISSION_CURRENT.seq |
 | 57 | sats_visible | - | 同 28（历史别名，保留占位） |
-| 58 | ekf_flags | bitmask | EKF_STATUS_REPORT.flags |
+| 58 | ekf_flags | bitmask | EKF_STATUS_REPORT.flags；PX4 无那条消息时取 ESTIMATOR_STATUS.flags（**位定义逐位相同**） |
 | 59 | power_status | bitmask | POWER_STATUS.flags |
 | 60 | clocksync_offset | s | TIMESYNC 派生（**TODO(unknown-spec)**） |
+| 61 | batt_temp | °C | BATTERY_STATUS.temperature (**cdegC**，-1/INT16_MIN/INT16_MAX = 未知) |
+| 62 | batt_cell_max | V | BATTERY_STATUS.voltages 最大值（**mV**，u16::MAX = 空槽） |
+| 63 | batt_cell_min | V | 同上，最小值 |
+| 64 | batt_mah | mAh | BATTERY_STATUS.current_consumed |
+| 65 | sens_health | bitmask | SYS_STATUS.onboard_control_sensors_health |
+| 66 | drop_rate | % | SYS_STATUS.drop_rate_comm（**c%**） |
+| 67 | err1 | - | SYS_STATUS.errors_count1 |
+| 68 | err2 | - | SYS_STATUS.errors_count2 |
+| 69 | err3 | - | SYS_STATUS.errors_count3 |
+| 70 | err4 | - | SYS_STATUS.errors_count4 |
+| 71 | sens_present | bitmask | SYS_STATUS.onboard_control_sensors_present |
+| 72 | sens_enabled | bitmask | SYS_STATUS.onboard_control_sensors_enabled |
+| 73 | landed_state | - | EXTENDED_SYS_STATE.landed_state（0 未知 / 1 地面 / 2 空中 / 3 起飞中 / 4 降落中） |
+| 74 | est_pos_vert_ratio | - | ESTIMATOR_STATUS.pos_vert_ratio |
+| 75 | est_pos_horiz_acc | m | ESTIMATOR_STATUS.pos_horiz_accuracy（1σ） |
+| 76 | est_pos_vert_acc | m | ESTIMATOR_STATUS.pos_vert_accuracy（1σ） |
+| 77 | local_dist | m | LOCAL_POSITION_NED 的 (x,y) → hypot，**相对 EKF 原点** |
+| 78 | local_up | m | LOCAL_POSITION_NED.z **取反**（相对 EKF 原点，向上为正） |
 
 **字段 43 / 47 / 48 / 60 是明确的不确定项**，按 PITFALLS「G. 臆造规格」处理：先占位、注释 `TODO(unknown-spec)`、不填臆测值，前端必须能容忍它们恒为 0。
+
+### 3.1 同一物理量的多来源与取舍
+
+高度（9/10）与速度（11–13）在 PX4 上可能同时来自两条消息，**不能都写**：
+
+| 字段 | 主源 | 备用源（仅当主源从未出现） | 为什么不能同时用 |
+|---|---|---|---|
+| 9 alt_msl / 10 alt_rel | GLOBAL_POSITION_INT | ALTITUDE | `relative_alt` 相对 **home**，`altitude_relative` 相对 **EKF 原点**，混写会来回跳 |
+| 11–13 vx/vy/vz | GLOBAL_POSITION_INT | LOCAL_POSITION_NED | 同上（NED 基准不同） |
+| 77/78 local_dist/local_up | LOCAL_POSITION_NED | — | 这条消息**独有**「相对起飞点多远」，GLOBAL_POSITION_INT 给不出来 |
+
+### 3.2 非有限值一律丢弃
+
+PX4 用 **NaN** 表示「这个量现在没有」（`VFR_HUD.airspeed`、`ESTIMATOR_STATUS.*_ratio` 实测如此），
+不是省略字段。`Aggregator::set` 丢弃非有限值：字段保持「未收到」，前端显示 `—`。
+**不允许**把 NaN 写进快照——`NaN != NaN` 会让该字段每帧都标脏、每帧都推。
 
 ---
 

@@ -2,7 +2,7 @@
 //!
 //! 设计要点：
 //!
-//! * 快照是 `[f32; 64]` 定长数组：渲染层直接按下标读，不产生对象（PITFALLS F2）。
+//! * 快照是 `[f32; SLOTS]` 定长数组（`SLOTS = MAX_FIELD_ID + 1`，当前 79 槽）：渲染层直接按下标读，不产生对象（PITFALLS F2）。
 //! * 每个字段有一个 `valid` 位与一个 `dirty` 位；只有 dirty 的字段会进数据帧。
 //! * 所有单位转换集中在这里，且**每条都写明来源消息的原始单位**（PITFALLS B2）。
 
@@ -37,10 +37,18 @@ pub struct Aggregator {
     ///
     /// `HOME_POSITION` 给的家坐标（度）。
     ///
-    /// **不在 64 个字段里**：它是「算离 home 多远」的中间量，界面要的是距离（字段 53/54）
+    /// 不是字段：它是「算离 home 多远」的中间量，界面要的是距离（字段 53/54）
     /// 而不是家的经纬度。存下来是因为 GLOBAL_POSITION_INT 与 HOME_POSITION 是两条
     /// 不同频率的消息，算术只能在两者都到过之后做。
     home: Option<(f64, f64, f32)>,
+    /// 是否收到过 GLOBAL_POSITION_INT。
+    ///
+    /// 用来决定**谁当主源**：`ALTITUDE` 与 `LOCAL_POSITION_NED` 也能给高度与速度，
+    /// 但它们的基准和 GLOBAL_POSITION_INT 不一样（PX4 的 `altitude_relative` 相对
+    /// EKF 原点，`relative_alt` 相对 home）。两个源同时写同一个字段，格会在 10 cm~几米
+    /// 之间来回跳 —— 看起来像「高度不稳」，其实是两个坐标系轮流说话。
+    /// 所以：有 GLOBAL_POSITION_INT 就只认它，没有（PX4 室内/无 GPS 常见）才用替代源。
+    gpi_seen: bool,
 }
 
 impl Default for Aggregator {
@@ -56,6 +64,7 @@ impl Aggregator {
             valid: 0,
             dirty: 0,
             home: None,
+            gpi_seen: false,
         }
     }
 
@@ -70,8 +79,19 @@ impl Aggregator {
     }
 
     /// 写入一个字段；值未变化时不置 dirty（这是"只推变化字段"的基石）。
+    ///
+    /// **非有限值直接丢弃**。PX4 在"这个估计量现在没有"时发的是 **NaN**，不是省略字段
+    /// —— `VFR_HUD.airspeed`、`ESTIMATOR_STATUS` 的 vel_ratio / pos_horiz_ratio 实测都是
+    /// 这样（JSON 侧表现为 `null`）。NaN 一旦进快照会带来两个后果：
+    ///   1. `values[i] != v` 对 NaN 恒为真，于是这一格**每帧都标脏、每帧都推**；
+    ///   2. 界面无论怎么格式化都只能显示 "NaN"，看着像格式化 bug，其实是没数据。
+    ///
+    /// 丢弃 = 保持「未收到」，前端显示「—」，这才是真话。
     #[inline]
     pub fn set(&mut self, id: u16, v: f32) {
+        if !v.is_finite() {
+            return;
+        }
         let i = id as usize;
         if i >= SLOTS {
             return;
@@ -122,6 +142,8 @@ impl Aggregator {
             }
             // GLOBAL_POSITION_INT：lat/lon 是 deg×1e7；alt/relative_alt 是毫米；v 是 cm/s；hdg 是 cdeg
             MavMessage::GLOBAL_POSITION_INT(d) => {
+                // 一旦有了它，它就是高度/速度的唯一来源（见 gpi_seen 的注释）。
+                self.gpi_seen = true;
                 self.set(7, d.lat as f32 * 1e-7);
                 self.set(8, d.lon as f32 * 1e-7);
                 self.set(9, d.alt as f32 * 1e-3);
@@ -151,6 +173,32 @@ impl Aggregator {
                 self.set(19, f32::from(d.heading));
                 self.set(20, d.alt);
             }
+            // ALTITUDE(141)：EKF 自己的高度（米），PX4 10 Hz 常发。
+            //
+            // 只在没有 GLOBAL_POSITION_INT 时补 9/10（见 gpi_seen 的注释）。
+            // PX4 在无 GPS 的台架上也照发这条，而 GLOBAL_POSITION_INT 要有全局位置才发 ——
+            // 所以「室内 / 无 GPS」这个最常见的场景下，面板上原来「高度」整列是空的。
+            MavMessage::ALTITUDE(d) => {
+                if !self.gpi_seen {
+                    self.set(9, d.altitude_amsl);
+                    self.set(10, d.altitude_relative);
+                }
+            }
+            // LOCAL_POSITION_NED(32)：相对 EKF 原点的位置与速度（米、米/秒），PX4 30 Hz。
+            //
+            //   * vx/vy/vz 在无 GLOBAL_POSITION_INT 时补 11/12/13；
+            //   * 77/78 是**「相对起飞点」**的量，GLOBAL_POSITION_INT 根本给不出来
+            //     （它只有经纬度，没有「离原点多远」），所以这两项无条件写。
+            //     z 是 NED 的「下」，取反成「上」，与界面上「高度」的直觉一致。
+            MavMessage::LOCAL_POSITION_NED(d) => {
+                if !self.gpi_seen {
+                    self.set(11, d.vx);
+                    self.set(12, d.vy);
+                    self.set(13, d.vz);
+                }
+                self.set(77, (d.x * d.x + d.y * d.y).sqrt());
+                self.set(78, -d.z);
+            }
             // SYS_STATUS：voltage_battery 是 mV，current_battery 是 cA（-1 = 未知），
             // load 是 d%（千分比），battery_remaining 是 %（-1 = 未知）
             MavMessage::SYS_STATUS(d) => {
@@ -178,10 +226,6 @@ impl Aggregator {
                 self.set(68, f32::from(d.errors_count2));
                 self.set(69, f32::from(d.errors_count3));
                 self.set(70, f32::from(d.errors_count4));
-                // 供电轨电压（5V 等）：有的飞控不上报，-1/0 时忽略
-                if d.voltage_battery == u16::MAX {
-                    // 交给 BATTERY_STATUS 补
-                }
             }
             // GPS_RAW_INT：lat/lon deg×1e7；alt 毫米；eph/epv 是 cm；vel 是 cm/s；cog 是 cdeg
             MavMessage::GPS_RAW_INT(d) => {
@@ -267,6 +311,15 @@ impl Aggregator {
                     let sum: f32 = cells.iter().sum();
                     self.set(21, sum);
                 }
+                // 电流/剩余电量同理：PX4 的 SYS_STATUS 这两项恒为 -1（"未知"），
+                // 只有 BATTERY_STATUS 是有效的。**两边都只在"已知"时才写**，
+                // 所以谁先到都不冲突；两条都没有就一直显示「—」。
+                if d.current_battery != -1 {
+                    self.set(22, f32::from(d.current_battery) * 0.01);
+                }
+                if d.battery_remaining != -1 {
+                    self.set(23, f32::from(d.battery_remaining));
+                }
             }
             // EKF_STATUS_REPORT(193)：估计器收敛状态。
             //
@@ -280,6 +333,32 @@ impl Aggregator {
                 self.set(58, f32::from(d.flags.bits()));
                 self.set(47, d.velocity_variance);
                 self.set(48, d.pos_horiz_variance);
+            }
+            // ESTIMATOR_STATUS(230)：**PX4 的 EKF 状态走这条，不是 EKF_STATUS_REPORT**。
+            //
+            // 实测：COM14 上 PX4 1.18 一次 EKF_STATUS_REPORT 都没发，只发 ESTIMATOR_STATUS
+            // 1 Hz。于是面板上「EKF」整组是「—」—— 而飞控其实一直在说
+            // 「姿态、垂直速度、绝对垂直位置都收敛，水平位置没有」。
+            //
+            // 两者的位定义是**同一套**（MAV_EKF_STATUS_FLAG 与 ESTIMATOR_STATUS_FLAGS
+            // 前 12 位逐位对齐：1 姿态 / 2 水平速度 / 4 垂直速度 / 8 相对水平位置 /
+            // 16 绝对水平位置 / 32 绝对垂直位置 / 64 相对地面高度 / 128 恒定位置模式），
+            // 所以 flags 可以原样写进 58，界面那套位判断不用改。
+            //
+            // 「没有这个估计量」时 PX4 发的是 **NaN**（vel_ratio / pos_horiz_ratio 实测为 null），
+            // 由 set() 统一丢弃，字段保持「未收到」。
+            MavMessage::ESTIMATOR_STATUS(d) => {
+                self.set(58, f32::from(d.flags.bits()));
+                self.set(47, d.vel_ratio);
+                self.set(48, d.pos_horiz_ratio);
+                self.set(74, d.pos_vert_ratio);
+                self.set(75, d.pos_horiz_accuracy);
+                self.set(76, d.pos_vert_accuracy);
+            }
+            // EXTENDED_SYS_STATE(245)：landed_state 直接回答「现在在地上还是在空中」。
+            // 判 «能不能解锁» / «是不是真的起来了» 比看高度可靠 —— 气压高度在地面也有 0.3 m 抖动。
+            MavMessage::EXTENDED_SYS_STATE(d) => {
+                self.set(73, f32::from(d.landed_state as u8));
             }
             // RC_CHANNELS(65)：rssi 是 0..=100 的百分比；**255 = 飞控不知道**。
             // 当成 255% 显示过——那比不显示更糟。
@@ -406,5 +485,125 @@ mod tests {
         }));
         assert_eq!(a.value(36), 1.0);
         assert_eq!(a.value(37), 3.0);
+    }
+
+    /// NaN 不是"数据"，不能进快照。
+    ///
+    /// 存在理由：PX4 用 NaN 表示"这个量现在没有"（airspeed / vel_ratio 实测如此）。
+    /// 一旦写进去，`values[i] != v` 恒真 → 每帧都脏、每帧都推，且界面只能显示 NaN。
+    #[test]
+    fn non_finite_values_are_dropped() {
+        let mut a = Aggregator::new();
+        a.set(16, f32::NAN);
+        assert!(!a.is_valid(16), "NaN 不该让字段变有效");
+        assert_eq!(a.take_dirty(), 0, "NaN 也不该标脏");
+        a.set(16, f32::INFINITY);
+        assert!(!a.is_valid(16));
+        a.set(16, 12.0);
+        assert!(a.is_valid(16));
+    }
+
+    fn altitude(amsl: f32, rel: f32) -> MavMessage {
+        MavMessage::ALTITUDE(ALTITUDE_DATA {
+            time_usec: 1,
+            altitude_monotonic: amsl,
+            altitude_local: rel,
+            altitude_relative: rel,
+            altitude_amsl: amsl,
+            altitude_terrain: f32::NAN,
+            bottom_clearance: f32::NAN,
+        })
+    }
+
+    /// 无 GPS 时用 ALTITUDE 补高度；有 GLOBAL_POSITION_INT 之后只认它，避免两套基准打架。
+    #[test]
+    fn altitude_is_fallback_until_global_position_arrives() {
+        let mut a = Aggregator::new();
+        a.on_message(&altitude(376.5, 8.9));
+        assert!(
+            (a.value(9) - 376.5).abs() < 1e-3,
+            "没有 GPI 时应采用 ALTITUDE"
+        );
+        assert!((a.value(10) - 8.9).abs() < 1e-3);
+
+        a.on_message(&MavMessage::GLOBAL_POSITION_INT(GLOBAL_POSITION_INT_DATA {
+            time_boot_ms: 0,
+            lat: 473_977_419,
+            lon: 85_539_000,
+            alt: 400_000,
+            relative_alt: 50_000,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            hdg: 0,
+        }));
+        assert!((a.value(9) - 400.0).abs() < 1e-3);
+
+        // GPI 之后再来的 ALTITUDE 不能把值改回去（否则界面会在两个基准间跳）
+        a.on_message(&altitude(376.5, 8.9));
+        assert!((a.value(9) - 400.0).abs() < 1e-3, "GPI 在时必须只认 GPI");
+        assert!((a.value(10) - 50.0).abs() < 1e-3);
+    }
+
+    /// 相对起飞点的位置与速度：GLOBAL_POSITION_INT 给不出来，LOCAL_POSITION_NED 可以。
+    #[test]
+    fn local_position_gives_takeoff_frame_and_velocity() {
+        let mut a = Aggregator::new();
+        a.on_message(&MavMessage::LOCAL_POSITION_NED(LOCAL_POSITION_NED_DATA {
+            time_boot_ms: 0,
+            x: 3.0,
+            y: -4.0,
+            z: -8.86, // NED 的「下」为负 = 在上方 8.86 m
+            vx: 1.5,
+            vy: 0.0,
+            vz: -0.2,
+        }));
+        assert!((a.value(77) - 5.0).abs() < 1e-5, "水平距离 = hypot(3, -4)");
+        assert!((a.value(78) - 8.86).abs() < 1e-5, "local_up = -z");
+        assert!((a.value(11) - 1.5).abs() < 1e-6, "没有 GPI 时用 LPN 的速度");
+        assert!((a.value(13) + 0.2).abs() < 1e-6);
+    }
+
+    /// PX4 的估计器状态走 ESTIMATOR_STATUS；位定义与 ArduPilot 的 EKF 标志逐位一致。
+    #[test]
+    fn estimator_status_maps_to_ekf_fields() {
+        let mut a = Aggregator::new();
+        a.on_message(&MavMessage::ESTIMATOR_STATUS(ESTIMATOR_STATUS_DATA {
+            time_usec: 0,
+            vel_ratio: f32::NAN, // PX4 在没有该估计量时发 NaN
+            pos_horiz_ratio: f32::NAN,
+            pos_vert_ratio: 0.0028,
+            mag_ratio: f32::NAN,
+            hagl_ratio: f32::NAN,
+            tas_ratio: f32::NAN,
+            pos_horiz_accuracy: 0.014,
+            pos_vert_accuracy: 0.263,
+            flags: EstimatorStatusFlags::ESTIMATOR_ATTITUDE
+                | EstimatorStatusFlags::ESTIMATOR_VELOCITY_VERT
+                | EstimatorStatusFlags::ESTIMATOR_POS_VERT_ABS,
+        }));
+        // 1 | 4 | 32 = 37
+        assert_eq!(a.value(58), 37.0);
+        assert!(!a.is_valid(47), "NaN 的检验比保持「未收到」");
+        assert!(!a.is_valid(48));
+        assert!((a.value(74) - 0.0028).abs() < 1e-6);
+        assert!((a.value(75) - 0.014).abs() < 1e-6);
+        assert!((a.value(76) - 0.263).abs() < 1e-6);
+    }
+
+    /// 落地状态：地面 / 空中是飞行前检查里最硬的一条，不能靠气压高度猜。
+    #[test]
+    fn landed_state_comes_from_extended_sys_state() {
+        let mut a = Aggregator::new();
+        a.on_message(&MavMessage::EXTENDED_SYS_STATE(EXTENDED_SYS_STATE_DATA {
+            vtol_state: MavVtolState::MAV_VTOL_STATE_UNDEFINED,
+            landed_state: MavLandedState::MAV_LANDED_STATE_ON_GROUND,
+        }));
+        assert_eq!(a.value(73), 1.0);
+        a.on_message(&MavMessage::EXTENDED_SYS_STATE(EXTENDED_SYS_STATE_DATA {
+            vtol_state: MavVtolState::MAV_VTOL_STATE_UNDEFINED,
+            landed_state: MavLandedState::MAV_LANDED_STATE_IN_AIR,
+        }));
+        assert_eq!(a.value(73), 2.0);
     }
 }

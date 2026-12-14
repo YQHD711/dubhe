@@ -352,6 +352,35 @@ pub const MAPPINGS: &[FieldSource] = &[
             s("estimator_status", "pos_test_ratio"),
         ],
     },
+    // ---- 估计器垂直/精度（字段 74~76）----
+    //
+    // 74 两边都有：AP 的 XKF4.SH 就是高度创新检验比，PX4 的 estimator_status.hgt_test_ratio 同义。
+    // 75/76 只有 PX4 有：ArduPilot 日志里没有 1σ 位置精度这一项（它只记检验比），
+    // 所以 ap 留空 —— 留空等于「这份固件没有」，不是「忘了写」。
+    FieldSource {
+        target: "est_pos_vert_ratio",
+        ap: &[s("XKF4", "SH")],
+        px4: &[
+            s("estimator_status_0", "hgt_test_ratio"),
+            s("estimator_status", "hgt_test_ratio"),
+        ],
+    },
+    FieldSource {
+        target: "est_pos_horiz_acc",
+        ap: &[],
+        px4: &[
+            s("estimator_status_0", "pos_horiz_accuracy"),
+            s("estimator_status", "pos_horiz_accuracy"),
+        ],
+    },
+    FieldSource {
+        target: "est_pos_vert_acc",
+        ap: &[],
+        px4: &[
+            s("estimator_status_0", "pos_vert_accuracy"),
+            s("estimator_status", "pos_vert_accuracy"),
+        ],
+    },
     // ---- 气压 / 温度 ----
     FieldSource {
         target: "press_abs",
@@ -426,6 +455,14 @@ pub const NOT_IN_LOG: &[&str] = &[
     "hdg",
     "heading",
     "rc_rssi",
+    // 落地状态（73）：日志侧没有同义量。AP 没有 EXTENDED_SYS_STATE 这条 MAVLink 消息；
+    // PX4 的 vehicle_land_detected.landed 是**布尔**，与这里的 5 态枚举不是一套语义，
+    // 映射过去会把「起飞中/降落中」永远压成「地面」。宁可空着。
+    "landed_state",
+    // 相对起飞点的距离/高度（77/78）：日志里只有 x/y/z 三个分量，
+    // brief 不做派生几何（hypot / 取反），所以列在这里而不是硬凑一个近似。
+    "local_dist",
+    "local_up",
 ];
 
 /// 取某个字段在某份日志里的序列：(相对微秒, 已换算到字典单位的值)。

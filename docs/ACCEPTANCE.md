@@ -323,7 +323,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 7 | 参数备份 | `backup` | paramsFeed | 阶段 2 已有的导出/导入流程 | — |
 | 8 | 日志分析 | `log` | DataFlash / tlog | 45 MB / 119 万条：解析 463 ms，取曲线 75 ms | — |
 | 9 | 3D 场景 | `scene3d` | 遥测 + 任务 | 阶段 0 已有 | 真机姿态平滑度 |
-| 10 | 状态总览 | `status` | 遥测 60 字段 | CDP：链路 0.47s/100%、GPS RTK fixed·10 颗·1.2m、8 项无数据如实标注 | 电池/振动/EKF 项（SITL 无这些传感器） |
+| 10 | 状态总览 | `status` | 遥测 78 字段 | CDP：链路 0.47s/100%、GPS RTK fixed·10 颗·1.2m、8 项无数据如实标注 | 电池/振动/EKF 项（SITL 无这些传感器） |
 | 11 | 动作 | `actions` | 遥测 + commandFeed | CDP：8 个模式按钮 + 解锁/起飞/降落/返航/开始任务；起飞在未解锁时禁用 | **没有真的解锁起飞过**（会改变 SITL 状态） |
 | 12 | 遥控通道 | `rc` | raw 通道订阅 RC_CHANNELS | 空状态提示正确（SITL 无遥控接收机） | **有数据时的渲染完全没验证过** |
 | 13 | 电机测试 | `motortest` | commandFeed | 勾选「桨已拆除」后按钮解锁；真实发 DO_MOTOR_TEST → result=0 已接受（834 ms） | 电机是否真的转动（SITL 无电机） |
@@ -829,7 +829,7 @@ loading: 0                全部加载完成
 |---|---|---|
 | 动作面板（Arm/模式/起降/返航） | `ActionsPanel` | **完整闭环实测**：UI 点击 → ACK 9/25/26 ms → 飞机离地 10.00 m → 降落 armed 归 0（§14） |
 | 飞行模式配置 | `def-flight-modes` | FLTMODE1..6 + CH 读到真实值（§21） |
-| 状态总览（电池/GPS/EKF 健康度） | `StatusPanel` | 七组；链路 0.75s/100%、GPS RTK fixed·10 颗·1.2m（§21） |
+| 状态总览（电池/GPS/EKF 健康度） | `StatusPanel` | 十组（链路/飞控/姿态/高度速度/EKF/电池/GPS/振动/导航/环境）；链路 0.75s/100%、GPS RTK fixed·10 颗·1.2m（§21） |
 
 ### B. 传感器与调校 —— ✅ 完成（部分需硬件）
 

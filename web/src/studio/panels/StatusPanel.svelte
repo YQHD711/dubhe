@@ -31,6 +31,9 @@
 
   const REFRESH_MS = 200;
 
+  /** 内部一律弧度（frames.md 铁律），只在这块面板显示时换角度 */
+  const DEG = 180 / Math.PI;
+
   /**
    * 本次会话见过的**最高电池电压**，用来推断电芯数。
    *
@@ -88,6 +91,28 @@
   const F_ERR2 = fid('err2');
   const F_ERR3 = fid('err3');
   const F_ERR4 = fid('err4');
+  // ---- 73~78：PX4 上「有数据但以前没进快照」的那批 ----
+  const F_LANDED = fid('landed_state');
+  const F_EST_VERT_RATIO = fid('est_pos_vert_ratio');
+  const F_EST_HACC = fid('est_pos_horiz_acc');
+  const F_EST_VACC = fid('est_pos_vert_acc');
+  const F_LOCAL_DIST = fid('local_dist');
+  const F_LOCAL_UP = fid('local_up');
+  const F_ATT_AGE = fid('attitude_age');
+  // ---- 原本就有、但面板从没显示过的字段 ----
+  const F_ROLL = fid('roll');
+  const F_PITCH = fid('pitch');
+  const F_YAW = fid('yaw');
+  const F_YAWS = fid('yawspeed');
+  const F_ALT_MSL = fid('alt_msl');
+  const F_ALT_REL = fid('alt_rel');
+  const F_VX = fid('vx');
+  const F_VY = fid('vy');
+  const F_VZ = fid('vz');
+  const F_CLIMB = fid('climb');
+  const F_GROUNDSPEED = fid('groundspeed');
+  const F_AIRSPEED = fid('airspeed');
+  const F_THROTTLE = fid('throttle');
 
   /** MAV_SYS_STATUS_SENSOR 位定义（只列常见的前 10 项，够判断「哪个传感器挂了」） */
   const SENSOR_BITS: { bit: number; name: string }[] = [
@@ -104,7 +129,7 @@
   ];
   const F_RC_RSSI = fid('rc_rssi');
 
-  type Level = 'ok' | 'warn' | 'bad' | 'unknown';
+  type Level = 'ok' | 'warn' | 'bad' | 'unknown' | 'na';
   interface Cell {
     label: string;
     value: string;
@@ -149,6 +174,7 @@
     // ---- 链路 ----
     const hb = read(v, F_HEARTBEAT_AGE);
     const lq = read(v, F_LINK_QUALITY);
+    const attAge = read(v, F_ATT_AGE);
     const linkCells: Cell[] = [
       cell(
         '心跳',
@@ -160,7 +186,13 @@
         '链路质量',
         fmt(lq, 0, '%'),
         lq === null ? 'unknown' : lq < 30 ? 'bad' : lq < 70 ? 'warn' : 'ok',
-        '内部估计：丢帧与重传的综合，不是飞控上报的 RSSI'
+        '内部估计：本机每秒收到的消息数 ÷ 期望的 68 msg/s。不是飞控上报的 RSSI'
+      ),
+      cell(
+        '姿态帧龄',
+        fmt(attAge, 2, ' s'),
+        attAge === null ? 'unknown' : attAge > 0.5 ? 'bad' : attAge > 0.2 ? 'warn' : 'ok',
+        'ATTITUDE 最近一次的年龄：超过 0.5 s 说明姿态流断了（HUD 会停在原地，不会报错）'
       )
     ];
 
@@ -168,108 +200,218 @@
     const volt = zeroIsMissing(read(v, F_BATT_VOLTAGE));
     const curr = zeroIsMissing(read(v, F_BATT_CURRENT));
     const rem = zeroIsMissing(read(v, F_BATT_REMAIN));
-    const cells = cellCount(volt);
-    const perCell = volt === null ? null : volt / cells;
-    const battCells: Cell[] = [
-      cell(
-        '电压',
-        fmt(volt, 2, ' V'),
-        perCell === null ? 'unknown' : perCell < 3.4 ? 'bad' : perCell < 3.6 ? 'warn' : 'ok',
-        volt === null
-          ? '没有收到电压（飞控可能没配电池监测）'
-          : '单节约 ' + perCell!.toFixed(2) + ' V（按 ' + cells + 'S 推断，满电 4.2 V/cell）'
-      ),
-      cell('电流', fmt(curr, 1, ' A'), 'ok', '实时放电电流'),
-      cell('电池温度', fmt(zeroIsMissing(read(v, F_BATT_TEMP)), 1, ' °C'), 'ok', '来自 BATTERY_STATUS（不是飞控板温）'),
-      cell('单节最高', fmt(zeroIsMissing(read(v, F_CELL_MAX)), 3, ' V'), 'ok', 'BATTERY_STATUS 里最高的一节'),
-      cell(
-        '单节最低',
-        fmt(zeroIsMissing(read(v, F_CELL_MIN)), 3, ' V'),
-        (() => {
-          const mn = zeroIsMissing(read(v, F_CELL_MIN));
-          return mn === null ? 'unknown' : mn < 3.4 ? 'bad' : mn < 3.6 ? 'warn' : 'ok';
-        })(),
-        '压差大说明电芯不均衡'
-      ),
-      cell('已耗容量', fmt(zeroIsMissing(read(v, F_MAH)), 0, ' mAh'), 'ok', '容量积分'),
-      cell(
-        '剩余',
-        fmt(rem, 0, '%'),
-        rem === null ? 'unknown' : rem < 15 ? 'bad' : rem < 30 ? 'warn' : 'ok',
-        '飞控按容量积分估算'
-      )
-    ];
+    const cellMax = zeroIsMissing(read(v, F_CELL_MAX));
+    const cellMin = zeroIsMissing(read(v, F_CELL_MIN));
+    const battTemp = zeroIsMissing(read(v, F_BATT_TEMP));
+    const mah = read(v, F_MAH);
+    const cellsN = cellCount(volt);
+    const perCell = volt === null ? null : volt / cellsN;
+    // 「一项都没有」和「有值但很小」必须分开：PX4 没配电池监测时，BATTERY_STATUS 的
+    // 电压/电流/剩余全是哨兵（u16::MAX / -1），SYS_STATUS 的电压是 0xFFFF。
+    // 七个格全显示「—」会让人怀疑自己看错了，所以整组折叠成一句**说明原因**的话。
+    const battKnown = [volt, curr, rem, cellMax, cellMin, battTemp].filter((x) => x !== null).length;
+    const battCells: Cell[] =
+      battKnown === 0
+        ? [
+            cell(
+              '监测',
+              '未配置',
+              'na',
+              '飞控没有上报任何电池数据：BATTERY_STATUS 的电压/电流/剩余电量全是「未知」哨兵，SYS_STATUS.voltage_battery 是 0xFFFF。没接电流计、或 BAT1_* 没设时就是这样（纯 USB 供电必然是）'
+            )
+          ]
+        : [
+            cell(
+              '电压',
+              fmt(volt, 2, ' V'),
+              perCell === null ? 'unknown' : perCell < 3.4 ? 'bad' : perCell < 3.6 ? 'warn' : 'ok',
+              volt === null
+                ? '没有收到电压'
+                : '单节约 ' + perCell!.toFixed(2) + ' V（按 ' + cellsN + 'S 推断，满电 4.2 V/cell）'
+            ),
+            cell('电流', fmt(curr, 1, ' A'), 'ok', 'BATTERY_STATUS / SYS_STATUS 的有效值'),
+            cell('电池温度', fmt(battTemp, 1, ' °C'), 'ok', '来自 BATTERY_STATUS（不是飞控板温）'),
+            cell('单节最高', fmt(cellMax, 3, ' V'), 'ok', 'BATTERY_STATUS.voltages 里最高的一节'),
+            cell(
+              '单节最低',
+              fmt(cellMin, 3, ' V'),
+              cellMin === null ? 'unknown' : cellMin < 3.4 ? 'bad' : cellMin < 3.6 ? 'warn' : 'ok',
+              '压差大说明电芯不均衡'
+            ),
+            cell('已耗容量', fmt(mah, 0, ' mAh'), 'ok', '容量积分（BATTERY_STATUS.current_consumed）'),
+            cell(
+              '剩余',
+              fmt(rem, 0, '%'),
+              rem === null ? 'unknown' : rem < 15 ? 'bad' : rem < 30 ? 'warn' : 'ok',
+              '飞控按容量积分估算'
+            )
+          ];
 
     // ---- GPS ----
     const fix = read(v, F_GPS_FIX);
     const sats = read(v, F_GPS_SATS);
     const eph = read(v, F_GPS_EPH);
     const FIX_NAMES = ['no gps', 'no fix', '2D', '3D', 'DGPS', 'RTK float', 'RTK fixed', 'static'];
-    const gpsCells: Cell[] = [
+    /** 一条 GPS_RAW_INT 都没收到（不是「收到但没定位」——那种 fix=0/1，是有值的） */
+    const gpsAbsent = fix === null && sats === null && eph === null;
+    const gpsCells: Cell[] = gpsAbsent
+      ? [
+          cell(
+            '接收机',
+            '未上报',
+            'na',
+            '一条 GPS_RAW_INT 都没收到。PX4 在没有 GPS 驱动/没接模块时根本不发这条消息（室内台架就是这样），不是链路丢了'
+          )
+        ]
+      : [
+          cell(
+            '定位',
+            fix === null ? '—' : (FIX_NAMES[Math.round(fix)] ?? 'fix ' + fix),
+            fix === null ? 'unknown' : fix < 3 ? 'bad' : fix >= 4 ? 'ok' : 'warn',
+            '3D fix 及以上才允许自动模式解锁'
+          ),
+          cell(
+            '卫星',
+            fmt(sats, 0),
+            sats === null ? 'unknown' : sats < 6 ? 'bad' : sats < 10 ? 'warn' : 'ok',
+            '少于 6 颗时 EKF 通常拒绝解锁'
+          ),
+          cell(
+            '水平精度',
+            fmt(eph, 1, ' m'),
+            eph === null ? 'unknown' : eph > 3 ? 'bad' : eph > 1.5 ? 'warn' : 'ok',
+            'GPS_RAW_INT.eph：接收机自报的水平位置不确定度'
+          )
+        ];
+
+    // ---- 姿态 ----
+    const roll = read(v, F_ROLL);
+    const pitch = read(v, F_PITCH);
+    const yaw = read(v, F_YAW);
+    const yaws = read(v, F_YAWS);
+    const yawDeg = yaw === null ? null : (((yaw * DEG) % 360) + 360) % 360;
+    const attCells: Cell[] = [
       cell(
-        '定位',
-        fix === null ? '—' : (FIX_NAMES[Math.round(fix)] ?? 'fix ' + fix),
-        fix === null ? 'unknown' : fix < 3 ? 'bad' : fix >= 4 ? 'ok' : 'warn',
-        '3D fix 及以上才允许自动模式解锁'
+        '滚转',
+        fmt(roll === null ? null : roll * DEG, 1, '°'),
+        roll === null ? 'unknown' : Math.abs(roll * DEG) > 50 ? 'bad' : Math.abs(roll * DEG) > 30 ? 'warn' : 'ok',
+        '正 = 右翼下沉（ATTITUDE.roll，内部存弧度，这里换成度）'
       ),
       cell(
-        '卫星',
-        fmt(sats, 0),
-        sats === null ? 'unknown' : sats < 6 ? 'bad' : sats < 10 ? 'warn' : 'ok',
-        '少于 6 颗时 EKF 通常拒绝解锁'
+        '俯仰',
+        fmt(pitch === null ? null : pitch * DEG, 1, '°'),
+        pitch === null ? 'unknown' : Math.abs(pitch * DEG) > 50 ? 'bad' : Math.abs(pitch * DEG) > 30 ? 'warn' : 'ok',
+        '正 = 机头抬起'
       ),
+      cell('航向', fmt(yawDeg, 0, '°'), 'ok', '0° = 机头朝北，顺时针增加'),
+      cell('偏航角速度', fmt(yaws === null ? null : yaws * DEG, 1, ' °/s'), 'ok', '正值 = 右转（ATTITUDE.yawspeed）')
+    ];
+
+    // ---- 高度 / 速度 ----
+    const altRel = read(v, F_ALT_REL);
+    const altMsl = read(v, F_ALT_MSL);
+    const vz = read(v, F_VZ);
+    const vx = read(v, F_VX);
+    const vy = read(v, F_VY);
+    const vxH = vx === null && vy === null ? null : Math.hypot(vx ?? 0, vy ?? 0);
+    // VFR_HUD.climb 是飞控自己算的爬升率；没有就用 -vz（NED 的 z 向下为正）
+    const climb = read(v, F_CLIMB) ?? (vz === null ? null : -vz);
+    const gs = read(v, F_GROUNDSPEED);
+    const airspd = read(v, F_AIRSPEED);
+    const thr = read(v, F_THROTTLE);
+    const flightCells: Cell[] = [
       cell(
-        '水平精度',
-        fmt(eph, 1, ' m'),
-        eph === null ? 'unknown' : eph > 3 ? 'bad' : eph > 1.5 ? 'warn' : 'ok',
-        'GPS_RAW_INT.eph：接收机自报的水平位置不确定度'
-      )
+        '相对高度',
+        fmt(altRel, 1, ' m'),
+        'ok',
+        'GLOBAL_POSITION_INT.relative_alt；没有 GPS 时取 ALTITUDE.altitude_relative（EKF 原点基准）'
+      ),
+      cell('海拔', fmt(altMsl, 1, ' m'), 'ok', '同一来源的 MSL 高度'),
+      cell(
+        '升降速度',
+        fmt(climb, 2, ' m/s'),
+        climb === null ? 'unknown' : Math.abs(climb) > 8 ? 'warn' : 'ok',
+        '正 = 上升'
+      ),
+      cell('地速', fmt(gs, 1, ' m/s'), 'ok', 'VFR_HUD.groundspeed（无风的水平速度，不是空速）'),
+      cell(
+        '水平速度',
+        fmt(vxH === null ? null : vxH, 2, ' m/s'),
+        'ok',
+        'hypot(vx, vy)：来自 GLOBAL_POSITION_INT，无 GPS 时取 LOCAL_POSITION_NED'
+      ),
+      airspd === null
+        ? cell('空速', '无传感器', 'na', '没有有效的空速：多旋翼通常不装空速计，PX4 没装时发 NaN（不是 0）')
+        : cell('空速', fmt(airspd, 1, ' m/s'), 'ok', 'VFR_HUD.airspeed'),
+      cell('油门', fmt(thr, 0, '%'), 'ok', 'VFR_HUD.throttle（解锁后才反映实际输出）')
     ];
 
     // ---- EKF ----
-    // flags 是 MAV_EKF_STATUS_FLAG，直接说明各估计量当前能不能信。
-    // PX4 的 SYS_STATUS 健康位语义不标准，这个才是判「能不能飞」的依据。
+    // flags 是 MAV_EKF_STATUS_FLAG / ESTIMATOR_STATUS_FLAGS，位定义两边逐位相同。
+    // PX4 不发 EKF_STATUS_REPORT，发 ESTIMATOR_STATUS —— 后端已把两者都映射到字段 58。
     const ekfFlags = read(v, F_EKF_FLAGS);
-    const ekfItem = (bit: number, name: string, why: string): Cell => {
+    /**
+     * 单个收敛位。缺省的严重度分两档：
+     *   姿态没有 = 解发散架，不能飞（bad）；其它没有 = 少一路外部观测（warn）。
+     * 全部按 bad 判会让「无 GPS 的室内台架」满屏红色，那种红没有信息量。
+     */
+    const ekfItem = (bit: number, name: string, why: string, missing: Level = 'warn'): Cell => {
       if (ekfFlags === null) return cell(name, '—', 'unknown', why);
       const ok = (ekfFlags & bit) !== 0;
-      return cell(name, ok ? '正常' : '未收敛', ok ? 'ok' : 'bad', why);
+      return cell(name, ok ? '正常' : '不可用', ok ? 'ok' : missing, why);
     };
-    const ekfCells2: Cell[] = [
-      ekfItem(1, '姿态', 'MAV_EKF_STATUS_FLAG_ATTITUDE'),
-      ekfItem(2, '水平速度', 'MAV_EKF_STATUS_FLAG_VELOCITY_HORIZ'),
-      ekfItem(16, '绝对水平位置', '需要 GPS/视觉定位；没有就只能在手动/自稳模式飞'),
-      ekfItem(32, '绝对高度', '气压计或 GPS 高度是否可信')
-    ];
-    // 检验比不能用 zeroIsMissing：0 是**合法值**（测量与 EKF 解完全一致），
-    // 把它当缺失会让最健康的状态显示成「—」。
+    const constPos = ekfFlags === null ? null : (ekfFlags & 128) !== 0;
     const vr = read(v, F_EKF_VR);
     const ph = read(v, F_EKF_PH);
+    const vrt = read(v, F_EST_VERT_RATIO);
+    const hacc = read(v, F_EST_HACC);
+    const vacc = read(v, F_EST_VACC);
+    /**
+     * 检验比单元格。
+     *
+     * `active` = 这一路估计量当前可用。**不可用时必须显示「—」而不是数字**：
+     * PX4 在没有水平位置源时会把 pos_horiz_ratio 发成 0，一个绿色的 `0.00` 会读成
+     * 「完美匹配」，而真相是「根本没有这个测量」。数据在，但此刻无意义 —— 那也不能画成正常。
+     */
+    const ratioCell = (label: string, n: number | null, active: boolean, why: string): Cell =>
+      !active
+        ? cell(label, '—', 'na', '这一路估计量当前不可用，检验比没有意义（不是 0，是没有）')
+        : cell(label, fmt(n, 2), n === null ? 'unknown' : n > 1 ? 'bad' : n > 0.8 ? 'warn' : 'ok', why);
+    const accCell = (label: string, n: number | null, why: string): Cell =>
+      cell(label, fmt(n, 2, ' m'), n === null ? 'unknown' : n > 5 ? 'bad' : n > 2 ? 'warn' : 'ok', why);
     const ekfCells: Cell[] = [
-      ...ekfCells2,
+      ekfItem(1, '姿态', 'ESTIMATOR_ATTITUDE：没有它就等于姿态解发散架', 'bad'),
+      ekfItem(2, '水平速度', '需要 GPS / 光流 / 视觉；只有气压计的台架上必然不可用'),
+      ekfItem(4, '垂直速度', '气压计即可给出'),
+      ekfItem(16, '绝对水平位置', '需要 GPS / 视觉定位；没有就只能手动/自稳模式飞'),
+      ekfItem(32, '绝对垂直位置', '气压计或 GPS 高度是否可信'),
       cell(
-        '速度检验比',
-        fmt(vr, 2),
-        vr === null ? 'unknown' : vr > 1 ? 'bad' : vr > 0.8 ? 'warn' : 'ok',
-        '创新检验比：0 = 完全一致，1 = 滤波器拒绝该测量的阈值'
+        '恒定位置模式',
+        constPos === null ? '—' : constPos ? '是' : '否',
+        constPos === null ? 'unknown' : constPos ? 'warn' : 'ok',
+        'EKF 正在假设「原地不动」（没有任何外部位置源）。室外正常飞行应当是「否」'
       ),
-      cell(
-        '位置检验比',
-        fmt(ph, 2),
-        ph === null ? 'unknown' : ph > 1 ? 'bad' : ph > 0.8 ? 'warn' : 'ok',
-        '创新检验比：>1 表示水平位置测量已被拒绝'
-      )
+      ratioCell(
+        '速度检验比',
+        vr,
+        ekfFlags !== null && (ekfFlags & (2 | 4)) !== 0,
+        '创新检验比：0 = 测量与解完全一致，1 = 滤波器拒绝该测量的阈值'
+      ),
+      ratioCell('水平位置检验比', ph, ekfFlags !== null && (ekfFlags & (8 | 16)) !== 0, '>1 表示水平位置测量被拒绝'),
+      ratioCell('垂直位置检验比', vrt, ekfFlags !== null && (ekfFlags & (32 | 64)) !== 0, '>1 表示垂直位置测量被拒绝'),
+      accCell('水平精度', hacc, '位置估计的 1σ 不确定度（ESTIMATOR_STATUS.pos_horiz_accuracy）'),
+      accCell('垂直精度', vacc, '位置估计的 1σ 不确定度（pos_vert_accuracy）')
     ];
 
     // ---- 振动 ----
-    const vx = zeroIsMissing(read(v, F_VIBE_X));
-    const vy = zeroIsMissing(read(v, F_VIBE_Y));
-    const vz = zeroIsMissing(read(v, F_VIBE_Z));
-    const vmax = Math.max(vx ?? 0, vy ?? 0, vz ?? 0);
+    const vbx = zeroIsMissing(read(v, F_VIBE_X));
+    const vby = zeroIsMissing(read(v, F_VIBE_Y));
+    const vbz = zeroIsMissing(read(v, F_VIBE_Z));
+    const vmax = Math.max(vbx ?? 0, vby ?? 0, vbz ?? 0);
     const vibeCells: Cell[] = [
-      cell('X', fmt(vx, 1), vx === null ? 'unknown' : vx > 30 ? 'bad' : vx > 20 ? 'warn' : 'ok', ''),
-      cell('Y', fmt(vy, 1), vy === null ? 'unknown' : vy > 30 ? 'bad' : vy > 20 ? 'warn' : 'ok', ''),
-      cell('Z', fmt(vz, 1), vz === null ? 'unknown' : vz > 30 ? 'bad' : vz > 20 ? 'warn' : 'ok', ''),
+      cell('X', fmt(vbx, 1), vbx === null ? 'unknown' : vbx > 30 ? 'bad' : vbx > 20 ? 'warn' : 'ok', ''),
+      cell('Y', fmt(vby, 1), vby === null ? 'unknown' : vby > 30 ? 'bad' : vby > 20 ? 'warn' : 'ok', ''),
+      cell('Z', fmt(vbz, 1), vbz === null ? 'unknown' : vbz > 30 ? 'bad' : vbz > 20 ? 'warn' : 'ok', ''),
       cell(
         '峰值',
         fmt(vmax, 1, ' m/s²'),
@@ -282,20 +424,46 @@
     const hd = read(v, F_HOME_DIST);
     const wd = read(v, F_WP_DIST);
     const wi = read(v, F_WP_INDEX);
+    const ld = read(v, F_LOCAL_DIST);
+    const lu = read(v, F_LOCAL_UP);
+    const landed = read(v, F_LANDED);
+    const LANDED_NAMES = ['未知', '地面', '空中', '起飞中', '降落中'];
     const navCells: Cell[] = [
-      cell('离 home', fmt(hd, 0, ' m'), 'ok', ''),
-      cell('离航点', fmt(wd, 0, ' m'), 'ok', ''),
-      cell('航点序号', wi === null ? '—' : String(Math.round(wi)), 'ok', '自动模式下当前目标')
+      cell(
+        '落地状态',
+        landed === null ? '未上报' : (LANDED_NAMES[Math.round(landed)] ?? String(Math.round(landed))),
+        // 不判 unknown：ArduPilot 根本不发 EXTENDED_SYS_STATE，那不是故障。
+        landed === null ? 'na' : 'ok',
+        'EXTENDED_SYS_STATE.landed_state（PX4 会发，ArduPilot 不发）：比看气压高度可靠 —— 地面上气压高度也有 0.3 m 抖动'
+      ),
+      cell(
+        '离起飞点',
+        fmt(ld, 1, ' m'),
+        'ok',
+        'LOCAL_POSITION_NED 的水平距离：相对 EKF 原点（通常是上电位置），不需要 GPS'
+      ),
+      cell('相对原点高', fmt(lu, 1, ' m'), 'ok', 'LOCAL_POSITION_NED.z 取反：相对 EKF 原点的高度，同样不依赖 GPS'),
+      hd === null
+        ? cell('离 home', '没有 home', 'na', '无 GPS 定位时飞控不给 HOME_POSITION，这个量无从谈起')
+        : cell('离 home', fmt(hd, 0, ' m'), 'ok', 'HOME_POSITION 与当前位置的水平距离'),
+      wd === null
+        ? cell('离航点', '—', 'na', 'NAV_CONTROLLER_OUTPUT 只在执行任务/导航时才有意义')
+        : cell('离航点', fmt(wd, 0, ' m'), 'ok', '到下一个航点的水平距离'),
+      cell('航点序号', wi === null ? '—' : String(Math.round(wi)), 'ok', 'MISSION_CURRENT.seq（0 = 没有任务）')
     ];
 
     // ---- 环境 ----
     const temp = read(v, F_TEMP);
     const rssi = read(v, F_RC_RSSI);
+    const press = zeroIsMissing(read(v, F_PRESS));
+    const pressAlt = read(v, F_PRESS_ALT);
     const envCells: Cell[] = [
-      cell('温度', fmt(temp, 0, ' °C'), 'ok', '飞控板载传感器'),
-      cell('遥控 RSSI', fmt(rssi, 0, '%'), rssi === null ? 'unknown' : rssi < 30 ? 'warn' : 'ok', '来自 RC 通道'),
-      cell('气压', fmt(zeroIsMissing(read(v, F_PRESS)), 1, ' hPa'), 'ok', 'SCALED_PRESSURE.press_abs'),
-      cell('气压高度', fmt(read(v, F_PRESS_ALT), 1, ' m'), 'ok', '按国际标准大气换算，不是 EKF 高度')
+      cell('温度', fmt(temp, 0, ' °C'), 'ok', '飞控板载气压计的温度'),
+      cell('气压', fmt(press, 1, ' hPa'), 'ok', 'SCALED_PRESSURE.press_abs 读数'),
+      cell('气压高度', fmt(pressAlt, 1, ' m'), 'ok', '按国际标准大气换算，不是 EKF 高度'),
+      rssi === null
+        ? cell('遥控 RSSI', '未上报', 'na', '这条链路不报 RSSI（PX4 走 RC_CHANNELS 才有，数传/手柄常没有）')
+        : cell('遥控 RSSI', fmt(rssi, 0, '%'), rssi < 30 ? 'warn' : 'ok', 'RC_CHANNELS.rssi')
     ];
 
     // ---- 飞控内部 ----
@@ -359,9 +527,11 @@
     blocks = [
       { title: '链路', cells: linkCells },
       { title: '飞控', cells: sysCells },
+      { title: '姿态', cells: attCells },
+      { title: '高度/速度', cells: flightCells },
+      { title: 'EKF', cells: ekfCells },
       { title: '电池', cells: battCells },
       { title: 'GPS', cells: gpsCells },
-      { title: 'EKF', cells: ekfCells },
       { title: '振动', cells: vibeCells },
       { title: '导航', cells: navCells },
       { title: '环境', cells: envCells }
@@ -373,17 +543,33 @@
     let bad = 0;
     let warn = 0;
     let unknown = 0;
+    let na = 0;
+    const unkLabels: string[] = [];
+    const badLabels: string[] = [];
+    const warnLabels: string[] = [];
     for (const b of blocks) {
       for (const c of b.cells) {
-        if (c.level === 'bad') bad++;
-        else if (c.level === 'warn') warn++;
-        else if (c.level === 'unknown') unknown++;
+        if (c.level === 'bad') {
+          bad++;
+          badLabels.push(b.title + '·' + c.label);
+        } else if (c.level === 'warn') {
+          warn++;
+          warnLabels.push(b.title + '·' + c.label);
+        } else if (c.level === 'unknown') {
+          unknown++;
+          unkLabels.push(b.title + '·' + c.label);
+        } else if (c.level === 'na') na++;
       }
     }
-    if (bad > 0) return { text: bad + ' 项异常', cls: 'bad' };
-    if (warn > 0) return { text: warn + ' 项注意', cls: 'warn' };
-    if (unknown > 0) return { text: unknown + ' 项无数据', cls: 'unknown' };
-    return { text: '全部正常', cls: 'ok' };
+    if (bad > 0) return { text: bad + ' 项异常', cls: 'bad', detail: badLabels.join('、') };
+    if (warn > 0) return { text: warn + ' 项注意', cls: 'warn', detail: warnLabels.join('、') };
+    // 「本机没有这个东西」（无 GPS、没配电池监测）不算问题，但也不能当作正常糊过去。
+    // 分成两个数：真·没数据（该有却没有）与已知的能力缺失。
+    if (unknown > 0) {
+      return { text: unknown + ' 项无数据', cls: 'unknown', detail: unkLabels.join('、') };
+    }
+    if (na > 0) return { text: na + ' 项本机未提供', cls: 'ok', detail: '' };
+    return { text: '全部正常', cls: 'ok', detail: '' };
   });
 
   let armed = $state(false);
@@ -416,7 +602,7 @@
     <span class="pill" class:on={armed}>{armed ? '已解锁' : '未解锁'}</span>
     {#if seen}<span class="dim">{sysStatusName(sys)}</span>{/if}
     <span class="grow"></span>
-    <span class="overall {overall.cls}">{overall.text}</span>
+    <span class="overall {overall.cls}" title={overall.detail}>{overall.text}</span>
   </div>
 
   <div class="grid">
@@ -496,6 +682,9 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
     gap: 6px;
+    /* 默认 stretch 会把只有一行内容的「电池」「GPS」拉成和 EKF 一样高 ——
+       一块几十像素的空白边框看着像「有内容没加载出来」。改成各自按内容高度。 */
+    align-items: start;
   }
   .blk {
     background: #0b131a;
@@ -531,6 +720,12 @@
   }
   .val.unknown {
     color: #5d7486;
+  }
+  /* 「本机没有这个通道」比「暂时没数据」更弱：不提示问题，只是不适用。
+     与 unknown 同色但斜体，避免看起来像「正在等数据」。 */
+  .val.na {
+    color: #46586a;
+    font-style: italic;
   }
   /* ---- 窄屏（横屏手机）----
      414 px 宽的面板里，11rem 的列只能排一列，每块之间 6 px 空隙 + 1.6 行高

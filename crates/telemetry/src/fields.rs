@@ -673,10 +673,64 @@ pub const FIELDS: &[FieldDef] = &[
         stat: Stat::Flags,
         digits: 0,
     },
+    // ---- 73~78：PX4 上「有数据但以前没进快照」的那批 ----
+    //
+    // 起因：状态总览在 PX4 真机上有 14 格是「—」。逐条对原始消息后发现分三类：
+    //   真没有（无 GPS、未配电池监测）、语义没接（ESTIMATOR_STATUS / EXTENDED_SYS_STATE）、
+    //   字段不在表里（ALTITUDE / LOCAL_POSITION_NED 的高度与速度）。
+    // 前一类只能如实说「没有」，后两类是纯浪费 —— 飞控 10~30 Hz 一直在发。
+    FieldDef {
+        id: 73,
+        name: "landed_state",
+        unit: "-",
+        disp_unit: "-",
+        stat: Stat::Enum,
+        digits: 0,
+    },
+    FieldDef {
+        id: 74,
+        name: "est_pos_vert_ratio",
+        unit: "-",
+        disp_unit: "-",
+        stat: Stat::Mean,
+        digits: 2,
+    },
+    FieldDef {
+        id: 75,
+        name: "est_pos_horiz_acc",
+        unit: "m",
+        disp_unit: "m",
+        stat: Stat::Peak,
+        digits: 2,
+    },
+    FieldDef {
+        id: 76,
+        name: "est_pos_vert_acc",
+        unit: "m",
+        disp_unit: "m",
+        stat: Stat::Peak,
+        digits: 2,
+    },
+    FieldDef {
+        id: 77,
+        name: "local_dist",
+        unit: "m",
+        disp_unit: "m",
+        stat: Stat::Peak,
+        digits: 1,
+    },
+    FieldDef {
+        id: 78,
+        name: "local_up",
+        unit: "m",
+        disp_unit: "m",
+        stat: Stat::MaxAbs,
+        digits: 1,
+    },
 ];
 
 /// id 上限（含）。字段 0 不使用。
-pub const MAX_FIELD_ID: usize = 72;
+pub const MAX_FIELD_ID: usize = 78;
 
 pub fn def(id: u16) -> Option<FieldDef> {
     FIELDS.iter().copied().find(|f| f.id == id)

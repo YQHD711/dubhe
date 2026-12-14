@@ -14,7 +14,7 @@ export interface FieldInfo {
   readonly unit: string;
 }
 
-/** 1..71，顺序与 frames.md §3 表格一致。**改后端字段表必须同步这里**——
+/** 1..78，顺序与 frames.md §3 表格一致。**改后端字段表必须同步这里**——
  *  这是前端唯一的一份硬编码副本，缺一项只会让对应格显示「—」，不会崩。 */
 export const FIELDS: readonly FieldInfo[] = [
   { id: 1, name: 'roll', unit: 'rad' }, //                     ATTITUDE.roll (rad)
@@ -93,7 +93,14 @@ export const FIELDS: readonly FieldInfo[] = [
   { id: 69, name: 'err3', unit: '-' }, //                      SYS_STATUS.errors_count3
   { id: 70, name: 'err4', unit: '-' }, //                      SYS_STATUS.errors_count4
   { id: 71, name: 'sens_present', unit: 'bitmask' }, //        SYS_STATUS.onboard_control_sensors_present
-  { id: 72, name: 'sens_enabled', unit: 'bitmask' } //         SYS_STATUS.onboard_control_sensors_enabled
+  { id: 72, name: 'sens_enabled', unit: 'bitmask' }, //        SYS_STATUS.onboard_control_sensors_enabled
+  // 73~78：PX4 上有数据、以前没进快照的那批（见 proto/frames.md §3.1/§3.2）
+  { id: 73, name: 'landed_state', unit: '-' }, //              EXTENDED_SYS_STATE.landed_state（0未知/1地面/2空中/3起飞/4降落）
+  { id: 74, name: 'est_pos_vert_ratio', unit: '-' }, //        ESTIMATOR_STATUS.pos_vert_ratio
+  { id: 75, name: 'est_pos_horiz_acc', unit: 'm' }, //         ESTIMATOR_STATUS.pos_horiz_accuracy（1σ）
+  { id: 76, name: 'est_pos_vert_acc', unit: 'm' }, //          ESTIMATOR_STATUS.pos_vert_accuracy（1σ）
+  { id: 77, name: 'local_dist', unit: 'm' }, //                LOCAL_POSITION_NED → hypot(x,y)，相对 EKF 原点
+  { id: 78, name: 'local_up', unit: 'm' } //                   LOCAL_POSITION_NED.z 取反，相对 EKF 原点向上为正
 ];
 
 /** 名字 → 字段定义。**改字段名时这里会自动跟上**，不再靠各处硬编码 id。 */
