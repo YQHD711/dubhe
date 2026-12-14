@@ -1,7 +1,7 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，17 套）：
+ * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，18 套）：
  *
  *   1. **每列最多 2 块面板**。三块竖排在 1080p 上每块只剩 ~280 px 高，
  *      面板内部两行表格就开始滚动条打架——原「传感器调校」一屏 9 块正是这么挤的。
@@ -11,7 +11,7 @@
  *      挤在一屏里既看不清又要来回拖分隔条，比多按一次下拉贵得多。
  *   4. **主次靠位置，不靠颜色**：左上是主角，右侧竖列是"看结果/改参数"的配角。
  *
- * 面板全集共 42 个，这份清单保证**每一个都在某个预设里有归属场景**——
+ * 面板全集共 45 个，这份清单保证**每一个都在某个预设里有归属场景**——
  * 新加面板时请顺手给它找个家（找不到就说明它该并进已有面板，而不是再开一页）。
  *
  * 找面板的顺序是「我现在要干什么」，所以预设按 5 组排列（下拉里是 optgroup）：
@@ -26,6 +26,7 @@
 import type { LayoutDoc, LayoutNode } from './types';
 import { newId, normalizeSizes, toFitGrid, walkPanels } from './layout';
 import type { PanelNode } from './types';
+import { isPanelEnabled } from './edition';
 
 function panel(type: string, config: Record<string, unknown> = {}): LayoutNode {
   return { kind: 'panel', id: newId(), type, config };
@@ -79,7 +80,9 @@ function plotSeries(windowS: number) {
   };
 }
 
-const RAW_PRESETS: readonly Preset[] = [
+/** 完整的 18 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
+/** 完整的 18 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
+export const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
     id: 'flight',
@@ -162,6 +165,19 @@ const RAW_PRESETS: readonly Preset[] = [
           col([0.62, 0.38], [panel('actuators'), panel('def-motor')])
         ]
       )
+    })
+  },
+  {
+    id: 'servo-relay',
+    name: '舵机与继电器',
+    group: '装机与校准',
+    summary: '执行器测试 + 舵机输出映射/行程 + 继电器引脚与上电状态：调舵面、接开关负载时用',
+    build: () => ({
+      version: 1,
+      name: '舵机与继电器',
+      // 舵机（SERVO1–32）与继电器（RELAY1–16）各自是一张长参数表，和机架/遥控挤在
+      // 「执行器与机架」里会超过每屏 6 块的上限；单开一页，旁边放执行器页面用来改完立刻验证。
+      root: row([0.28, 0.42, 0.3], [panel('actuators'), panel('def-servo'), panel('def-relay')])
     })
   },
   {
@@ -366,14 +382,16 @@ const RAW_PRESETS: readonly Preset[] = [
     id: 'camera',
     name: '相机与云台',
     group: '规划与数据',
-    summary: '地图 + 云台控制 + HUD：对着目标调角度、按快门',
+    summary: '地图 + 云台控制 + 视频：对着目标调角度、按快门，同时看 RTSP 实时画面',
     build: () => ({
       version: 1,
       name: '相机与云台',
       // 云台要边看地图边点角度，所以地图给 0.6 且与它并排，不是上下叠。
+      // 视频（RTSP）和云台同属「看/拍」：放在右列下半，调角度/按快门后立刻能看画面。
+      // 有地图时独立的 HUD 会被 dropHudWhenMapPresent 去掉（地图自带画中画），这里不再重复摆它。
       root: row(
         [0.6, 0.4],
-        [panel('map', { provider: 'esri-hybrid' }), col([0.6, 0.4], [panel('camera'), panel('hud')])]
+        [panel('map', { provider: 'esri-hybrid' }), col([0.5, 0.5], [panel('camera'), panel('video')])]
       )
     })
   },
@@ -412,6 +430,7 @@ const RAW_PRESETS: readonly Preset[] = [
   }
 ];
 
+/** 全部 18 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
 /**
  * 对外只给**一屏单列**版本。
  *
@@ -474,20 +493,65 @@ export function dropHudWhenMapPresent(root: LayoutNode): LayoutNode {
   return stripped ?? root;
 }
 
-export const PRESETS: readonly Preset[] = RAW_PRESETS.map((p) => ({
-  ...p,
-  build: () => {
-    const doc = p.build();
-    // 先去掉重复的 HUD，再排成一屏网格 —— 顺序反了会把删掉的那格空出来
-    return { ...doc, root: toFitGrid(dropHudWhenMapPresent(doc.root)) };
+/** 递归剔除非启用面板；空 split 返回 null，单孩子 split 折叠，多孩子份额重新归一化 */
+function stripDisabled(node: LayoutNode, isEnabled: (type: string) => boolean): LayoutNode | null {
+  if (node.kind === 'panel') return isEnabled(node.type) ? node : null;
+  const kept: LayoutNode[] = [];
+  const sizes: number[] = [];
+  node.children.forEach((child, i) => {
+    const next = stripDisabled(child, isEnabled);
+    if (next === null) return;
+    kept.push(next);
+    sizes.push(node.sizes[i] ?? 1 / node.children.length);
+  });
+  if (kept.length === 0) return null;
+  if (kept.length === 1) return kept[0]!;
+  normalizeSizes(sizes);
+  return { ...node, children: kept, sizes };
+}
+
+/**
+ * 按发行版裁剪单套预设（纯函数）：
+ *   - 面板节点不在启用集合内就剔除（只删不改类型）；
+ *   - split 去掉空子节点，只剩一个孩子时折叠掉，多孩子按原份额重新归一化；
+ *   - 所有面板都被裁掉的预设返回 null（整组都没有可用预设时组自然消失）；
+ *   - 裁剪后仍走与 extended 相同的 dropHudWhenMapPresent → toFitGrid，产物是合法的一屏网格 LayoutDoc。
+ *
+ * isEnabled 由调用方给出：运行期用清单派生的 isPanelEnabled，测试可用假清单的累计集合。
+ */
+export function filterPresetForEdition(preset: Preset, isEnabled: (type: string) => boolean): Preset | null {
+  const buildDoc = (): LayoutDoc | null => {
+    const raw = preset.build();
+    const filtered = stripDisabled(raw.root, isEnabled);
+    if (filtered === null) return null;
+    return { ...raw, root: toFitGrid(dropHudWhenMapPresent(filtered)) };
+  };
+  const first = buildDoc();
+  if (first === null) return null;
+  return {
+    ...preset,
+    build: () => buildDoc() ?? first
+  };
+}
+
+/** 按清单顺序过滤预设；元数据、组内顺序与分组归属保持不变 */
+export function buildPresets(presets: readonly Preset[], isEnabled: (type: string) => boolean): Preset[] {
+  const out: Preset[] = [];
+  for (const preset of presets) {
+    const filtered = filterPresetForEdition(preset, isEnabled);
+    if (filtered !== null) out.push(filtered);
   }
-}));
+  return out;
+}
+
+/** 对外只暴露当前发行版可用的预设（default extended 下仍是全部 18 套，行为不变） */
+export const PRESETS: readonly Preset[] = buildPresets(RAW_PRESETS, isPanelEnabled);
 
 export function presetById(id: string): Preset | undefined {
   return PRESETS.find((p) => p.id === id);
 }
 
-/** 按分组取预设，给下拉渲染用（组内保持声明的顺序） */
+/** 按分组取预设，给下拉渲染用（组内保持声明的顺序；裁剪后只剩仍有预设的分组） */
 export function presetsInGroup(group: PresetGroup): Preset[] {
   return PRESETS.filter((p) => p.group === group);
 }

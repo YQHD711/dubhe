@@ -1,14 +1,12 @@
 /**
  * MAVLink Console 通道（proto/console.md）。
  *
- * 服务端三档判定：放行 / 需二次确认 / 拒绝。
- * 前端不自己判定，只把服务端的判定原样展示——拒绝原因本来就该说给用户听。
+ * 服务端不做命令白名单：用户输入什么就原样透传给飞控 nsh/shell。这里只负责
+ * 展示回显、错误与发送状态；唯一会被拒绝的是空命令或待发送队列已满。
  */
 export interface ConsoleState {
   text: string;
-  /** 服务端要求二次确认的命令（确认后带 confirm=true 重发） */
-  pending: { cmd: string; reason: string } | null;
-  /** 被拒绝的命令与原因 */
+  /** 最近一次被服务端拒绝的命令与原因（空命令 / 队列已满） */
   denied: { cmd: string; reason: string } | null;
   error: string;
   available: boolean;
@@ -16,7 +14,6 @@ export interface ConsoleState {
 
 export const consoleState: ConsoleState = {
   text: '',
-  pending: null,
   denied: null,
   error: '',
   available: false
@@ -46,16 +43,10 @@ export function ingestConsoleFrame(frame: { type: string } & Record<string, unkn
     case 'console.output':
       appendLocal(String(frame.text ?? ''));
       return true;
-    case 'console.need_confirm':
-      consoleState.pending = { cmd: String(frame.cmd ?? ''), reason: String(frame.reason ?? '') };
-      consoleState.denied = null;
-      return true;
     case 'console.denied':
-      consoleState.pending = null;
       consoleState.denied = { cmd: String(frame.cmd ?? ''), reason: String(frame.reason ?? '') };
       return true;
     case 'console.sent':
-      consoleState.pending = null;
       consoleState.denied = null;
       return true;
     case 'console.cleared':
@@ -75,31 +66,24 @@ function send(obj: Record<string, unknown>): boolean {
     return false;
   }
   consoleState.error = '';
-  return transport(JSON.stringify(obj));
+  if (!transport(JSON.stringify(obj))) {
+    consoleState.error = '连接不可用：命令未发送';
+    return false;
+  }
+  return true;
 }
 
-export function requestConsoleExec(cmd: string, confirm = false): boolean {
+export function requestConsoleExec(cmd: string): boolean {
   const c = cmd.trim();
   if (c === '') return false;
-  if (!confirm) {
-    // 本地先回显命令行，输出到达时紧接着显示在下面
-    appendLocal('\n> ' + c + '\n');
-  }
-  return send({ type: 'console.exec', cmd: c, confirm });
+  if (!send({ type: 'console.exec', cmd: c })) return false;
+  // 发送成功后再本地回显，避免发送失败时误显示成已执行
+  appendLocal('\n> ' + c + '\n');
+  return true;
 }
 
-export function confirmConsolePending(): boolean {
-  const p = consoleState.pending;
-  if (p === null) return false;
-  appendLocal('\n> ' + p.cmd + '  （已确认）\n');
-  return send({ type: 'console.exec', cmd: p.cmd, confirm: true });
-}
-
-export function dismissConsolePending(): void {
-  consoleState.pending = null;
-}
-
-export function requestConsoleClear(): void {
+export function requestConsoleClear(): boolean {
+  if (!send({ type: 'console.clear' })) return false;
   consoleState.text = '';
-  send({ type: 'console.clear' });
+  return true;
 }

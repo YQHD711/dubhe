@@ -2,7 +2,7 @@
 
 > 日期：2026-12-14（当天已按 §9 第一、二梯队完成补齐，进展见每行「RGCS现状」）
 > 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS（rgcs）还有哪些没做好？
-> 方法：逐文件核对 40 个面板（补齐后 42 个）/ 12 个 crate / 11 份 proto 契约 / 命令白名单，
+> 方法：逐文件核对 40 个面板（补齐后 44 个）/ 12 个 crate / 11 份 proto 契约 / 命令白名单，
 > 对照 MP 官方功能页（DATA/PLAN/SETUP/CONFIG/SIMULATION/Advanced）与 QGC 5.x 用户指南（Fly/Plan/Vehicle Config/Analyze/Settings）。
 > 纪律：每条缺口都落到「有没有代码 / 代码走到哪一步」，不靠印象。
 
@@ -18,9 +18,9 @@
 
 | 类别 | 含义 | 数量 |
 |---|---|---|
-| 🟢 已对标/超出 | 有实现且有证据 | ~42 项（含本轮补齐的 3.1/3.2/3.5–3.9/4.1–4.3/5.1） |
-| 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | ~9 项 |
-| 🔴 未做 | 完全没有，其中一部分是**明确不做** | ~11 项 |
+| 🟢 已对标/超出 | 有实现且有证据 | ~46 项（含补齐的 3.1–3.3、3.5–3.10、4.1–4.3、5.1、5.5、5.11；5.12 仅面板层） |
+| 🟡 半做/未验证 | 有代码但没走完整回路，或缺外部条件 | ~8 项 |
+| 🔴 未做 | 完全没有，其中一部分是**明确不做** | ~8 项 |
 
 > 注意：现有文档（README / SUMMARY / HANDOFF）的自我定位是「对标 MP 日常高频部分，
 > 不追求全部」。本文件是**按你要求把标准抬到「完全对标」**后重新盘点的结果——
@@ -32,13 +32,13 @@
 
 | 域 | 能力 | 证据 |
 |---|---|---|
-| 飞行监控 | HUD / 地图(GCJ-02) / 3D 场景 / 原始消息 / 数值表 | registry 42 面板；[ACCEPTANCE §14](ACCEPTANCE.md) 完整飞行闭环 |
+| 飞行监控 | HUD / 地图(GCJ-02) / 3D 场景 / 原始消息 / 数值表 | registry 44 面板；[ACCEPTANCE §14](ACCEPTANCE.md) 完整飞行闭环 |
 | 曲线 | **任意 MAVLink 消息任意字段**（D-020 后）、订阅并集 | `DECISIONS D-020`；`git log 3cc4df5` |
 | 参数 | 4691(AP)/3092(PX4) 元数据、参数树、Ctrl+F、按位 requires、备份 | SUMMARY §3 / §5 |
-| 声明式面板 | 17 份 DSL / 155 项 | [PANEL_DSL](PANEL_DSL.md) |
+| 声明式面板 | 19 份 DSL / 355 项（其中 14 个注册为独立面板） | [PANEL_DSL](PANEL_DSL.md) |
 | 固件刷写 | AP/PX4 官方索引 + 版本选择 + URL + 本地文件，擦/写/CRC/重启 | [D-014](DECISIONS.md)；真机各一次 |
 | RTK | NTRIP + RTCM 注入，5 种数据源，固定/浮点/基线 | `proto/rtk.md`；RtkPanel |
-| 布局 | 17 套预设 + 自由拆分 | `presets.ts`（MP/QGC 都没有对等物） |
+| 布局 | 18 套预设 + 自由拆分 | `presets.ts`（MP/QGC 都没有对等物） |
 | 多端 | Win / Linux x64+arm64 / Android / Web | README |
 | AI | MCP 15 工具 + 站内 AI | [AGENT-MCP](AGENT-MCP.md) |
 
@@ -52,14 +52,14 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 |---|---|---|---|---|
 | 3.1 | **多边形围栏** | 都有（QGC `+Polygon` / MP 多边形） | 🟢 已补：`mission::fence` + `fence_link` + `FencePanel` 地图绘制；旧探针的 `Invalid FENCE_TOTAL` 已查明是 `FENCE_TOTAL = 顶点数 + 2`（≥5）的 off-by-two，非协议不通（`docs/P1-WIRING.md §3`） | — |
 | 3.2 | **Rally 集结点** | 都有（QGC 独立 Rally 页 / MP 右键加集结点） | 🟢 已补：`mission::rally` + `rally_link` + `RallyPanel`（读取/编辑/上传/清空，`RALLY_TOTAL` 先写后推），已进「规划」预设 | — |
-| 3.3 | **Survey / 走廊 / 结构扫描测绘模式** | QGC Pattern 工具一键生成蛇形航线 | 🔴 完全没有（代码里 `survey/corridor/scan` 零命中） | 中高，算法+参数面板 |
+| 3.3 | **Survey / 走廊 / 结构扫描测绘模式** | QGC Pattern 工具一键生成蛇形航线 | 🟢 已补：Rust `mission::template` 新增 `copter_corridor`（走廊扫描）、`copter_structure`（结构立面环绕）、`copter_grid` 支持 `angle_deg`（任意朝向蛇形），均有参数校验与单测；`MapPanel`「模板」弹层动态展示模板与新参数 | — |
 | 3.4 | **地形剖面图 / 地形跟随规划** | QGC 底栏 Terrain Profile | 🔴 无（只有飞行模式里的「地形跟随」枚举翻译） | 高，需地形高程数据源 |
 | 3.5 | **任务统计**（总距离/预计时间/最大遥测距离/耗电） | 都有 | 🟢 已补：Rust `mission::stats` + `mission.stats` 帧 + `MapPanel` 统计条 | — |
 | 3.6 | **任务变换**（平移 / 旋转 / 重定位 / 改高度） | QGC Transform mission | 🟢 已补：Rust `mission::transfer` + `mission.transform` 帧 + `MapPanel`「变换」弹层 | — |
-| 3.7 | **任务模板** | QGC 按机型筛选模板 / MP 多套生成向导 | 🟢 已补：Rust `mission::template`（5 套：环绕/测绘蛇形/矩形/转场/两点，按机型筛选，参数越界报错）+ `mission.templates` / `mission.template.apply` + `MapPanel`「模板」弹层 | — |
+| 3.7 | **任务模板** | QGC 按机型筛选模板 / MP 多套生成向导 | 🟢 已补：Rust `mission::template`（7 套：环绕/测绘蛇形/走廊扫描/结构立面环绕/矩形/转场/两点，按机型筛选，参数越界报错；新增 `copter_corridor`、`copter_structure`，`copter_grid` 新增 `angle_deg`）+ `mission.templates` / `mission.template.apply` + `MapPanel`「模板」弹层 | — |
 | 3.8 | **KML 导入导出** | QGC `Save as KML` | 🟢 已补（P0）：Rust `mission::io` + `MapPanel`「文件」弹层（KML / 任务 .json） | — |
 | 3.9 | **任务文件 Open / Save** | 都有（本地存航线文件） | 🟢 已补（P0）：`MapPanel`「文件」弹层保存/打开 .json（保留全部动作与参数） | — |
-| 3.10 | ROI 地图工具 | QGC ROI 工具 | 🟡 命令层支持 `DO_SET_ROI`(205 已映射)，但无地图点选工具；SITL 不回执 | 低 |
+| 3.10 | ROI 地图工具 | QGC ROI 工具 | 🟢 已补：`MapPanel` 工具栏「◎ ROI」点选地图生成/原地更新 `MAV_CMD_DO_SET_ROI` 任务项（更正：ROI 命令号是 **201**，`MAV_ROI_LOCATION(3)`；205 是 `DO_MOUNT_CONTROL`，旧文档写错），`map.ts` 洋红靶环+高度标注，`roi.ts` 纯逻辑 13 项单测；Rust `has_position` 已排除 201，统计/变换不把 ROI 当航点。真机/SITL 上传回执待联调 | — |
 | 3.11 | 航线与 MP 互传 | — | 🟡 自测闭环通过，缺 MP 客户端实测 | 需外部条件 |
 | 3.12 | 高级命令（跳转/延时/改变速/样条） | 都有 | 🟢 `CMD_NAMES` 已覆盖 16/17-19/82/93/112/177/178 等 | — |
 
@@ -84,18 +84,18 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 
 | # | 功能 | MP / QGC | RGCS现状 |
 |---|---|---|---|
-| 5.1 | **MAVLink Console**（直接发命令到飞控） | QGC Analyze 独立工具 | 🟢 已补：`console_link` 三档判定（Allow / NeedConfirm / Deny，拒绝 shell 元字符）+ `SERIAL_CONTROL` 分片 + `ConsolePanel` 终端；已进「链路诊断」预设 |
+| 5.1 | **MAVLink Console**（直接发命令到飞控） | QGC Analyze 独立工具 | 🟢 已补：`console_link` 全命令透传（不做白名单/二次确认，仅拒绝空命令与队列已满）+ `SERIAL_CONTROL` 分片 + `ConsolePanel` 终端；已进「链路诊断」预设 |
 | 5.2 | **SITL / HIL 启动管理** | MP SIMULATION / QGC 外部 | 🔴 明确不做（PLAN §1.2），但有只读 mock 源不违反边界 |
-| 5.3 | **视频流 + 仪表叠加** | 都有（QGC 核心特性 / MP HUD 视频） | 🔴 明确不做 |
+| 5.3 | **视频流 + 仪表叠加** | 都有（QGC 核心特性 / MP HUD 视频） | 🟡 基础视频链路已补（标准版/拓展版，核心版不含）：Rust `crates/media` + `server::video*` 拉 RTSP-over-TCP H.264 → RTP 重组/AVCC → `/video/ws` 二进制帧；`VideoPanel` WebCodecs 解码到 Canvas，支持截图/全屏/断线重连；`video.configure/get/state` 控制帧，URL 凭据不广播。已验证：Rust 单测 58 项 + 本机假 RTSP 源端到端（config/关键帧/AVCC/时间戳递增/脱敏/断开）；未真实相机/浏览器人工验证。未做：音频、仪表叠加、H.265、RTSP/UDP、Digest/rtsps、PLI/NACK、WebRTC/MSE 降级 | 🟡 待增强 |
 | 5.4 | **多机管理** | QGC 支持多载具 / MP Follow Me 等 | 🔴 明确不做（单机地面站） |
-| 5.5 | **语音播报**（事件/低电量语音） | MP Speech | 🔴 无（前端无 speechSynthesis） |
+| 5.5 | **语音播报**（事件/低电量语音） | MP Speech | 🟢 已补：`voice.ts`（Web Speech API，zh-CN，不支持时安全降级；默认关闭、纯前端 `localStorage` 开关 `rgcs.voiceAlerts`）播报链路丢失/恢复、解锁/上锁、飞行模式切换、低电量（阈值默认 20%，滞回 3%，一次锁存）与 ERROR 及以上 STATUSTEXT；设置面板有开关与阈值；25 项纯逻辑单测。真实浏览器/真机 TTS 未人工验证 | — |
 | 5.6 | **插件机制 / Python 脚本** | MP 插件 dll + Python 脚本 | 🔴 明确不做（有意的取舍，行为可审计） |
 | 5.7 | **NMEA 输出** | MP Ctrl-G 输出 2Hz NMEA 到串口 | 🔴 无 |
 | 5.8 | **天线跟踪器** | MP Antenna Tracker | 🔴 无 |
 | 5.9 | **GPS 欺骗/干扰指示** | QGC 5.1 | 🔴 无 |
 | 5.10 | **MAVLink 签名指示 + 密钥管理** | QGC 5.1 | 🔴 无（`mav-core` 无 signing） |
-| 5.11 | 参数 Favorites tab | QGC 5.1 Full/Modified/Favorites | 🟡 有 Ctrl+F 五态提示，但无「收藏」概念 |
-| 5.12 | 冷门参数组 SERVO_* / RELAY_* | MP 全覆盖 | 🟡 未做（NTF_* 已做，优先级低） |
+| 5.11 | 参数 Favorites tab | QGC 5.1 Full/Modified/Favorites | 🟢 已补：`paramsFeed` 完整基表 + `ParamsPanel` 收藏星标与「收藏视图」（只列全部收藏、缺失收藏提示、收藏内关键词/分组筛选）；`paramFavorites`（localStorage `rgcs.paramFavorites`，容错/降级内存）纯逻辑单测 11 项 | — |
+| 5.12 | 冷门参数组 SERVO_* / RELAY_* | MP 全覆盖 | 🟡 面板层已补、枚举元数据待修：新增 `def-servo`「舵机配置」（`servo.json`，177 项：SERVO1–32 的 FUNCTION/MIN/MAX/TRIM/REVERSED + PWM 全局 + BLHeli/DShot 13 项）与 `def-relay`「继电器配置」（`relay.json`，RELAY1–16 的 PIN/DEFAULT 32 项），已注册并进新预设「舵机与继电器」；`check-dsl-types` 通过对 pdef 的校验。⚠ 本地 `data/apm.pdef.xml` 的 SERVOx_FUNCTION 枚举只有 176–179，`ParamWrite::validate` 会拒写 0/33 等常见功能值，修好 pdef 前真机功能分配不可用 | 数据修复低 |
 | 5.13 | PX4 component metadata 在线下发 | QGC 会解析缓存 | 🔴 未做（老板子才需要） |
 | 5.14 | macOS / iOS 客户端 | QGC 全平台 | 🔴 明确不做 macOS；iOS 无 |
 
@@ -134,7 +134,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 
 这些不是「没做好」，是产品边界。要完全对标就得推翻这些决定：
 
-1. 冷门配置面板、SITL 启动管理、视频流、多机编队（README 硬边界）
+1. 冷门配置面板、SITL 启动管理、多机编队（README 硬边界；视频已从硬边界中移除，见 5.3）
 2. MP 插件机制（扩展性 vs 可审计，有意取舍）
 3. AI 不接管控制回路、不做「AI 自动飞」、不做多机 agent（AGENT-MCP §11）
 4. 恢复出厂等无回滚路径的操作
@@ -159,10 +159,10 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 9. ✅ Log Viewer 的参数变化 tab + GPS 轨迹视图（4.1）
 
 **第三梯队（高难度 / 需外部条件）**
-10. ⬜ Survey / 走廊 / 结构扫描生成（3.3）—— 模板里的「区域测绘蛇形」覆盖了简单矩形，走廊/结构扫描仍未做
+10. ✅ Survey / 走廊 / 结构扫描生成（3.3）—— `mission::template` 的 `copter_grid` 支持任意朝向（`angle_deg`），并新增 `copter_corridor`（走廊扫描）与 `copter_structure`（结构立面环绕）
 11. ⬜ 地形剖面图（3.4）—— 需高程数据源
 12. ⬜ 固件长尾（第 6 节）、GeoTAG、NMEA 输出、语音播报
-13. ⬜ 视频流 / 多机 / SITL 管理 / 插件机制 —— 这些要推翻既有产品边界，先做决策（DECISIONS）再动手
+13. ⬜ 多机 / SITL 管理 / 插件机制 —— 这些要推翻既有产品边界，先做决策（DECISIONS）再动手（视频基础链路已补，见 5.3；HUD 叠加/音频/录制仍待做）
 
 **需要外部条件、写代码解决不了的**（按 HANDOFF §6）：位标签交叉验证需 4.x pdef；
 与 MP 零差异需 MP 导出样本；校准/电机/云台需硬件；航线与 MP 客户端互传需外部实测。

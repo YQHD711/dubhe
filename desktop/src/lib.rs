@@ -464,7 +464,10 @@ pub fn run() {
                     reconnect_delay: 3.0,
                     log_dir: Some(data_dir.join("logs")),
                     record_tlog: None,
+                    // 仅拓展版（domain-recorder 域）存在这两个字段；core/standard 档整个字段不参与初始化。
+                    #[cfg(feature = "domain-recorder")]
                     record: None,
+                    #[cfg(feature = "domain-recorder")]
                     foxglove_listen: None,
                     // pdef 在移动端需要有地方放；先允许缺失（遥测不受影响）
                     no_params: std::env::var("RGCS_NO_PARAMS").is_ok(),

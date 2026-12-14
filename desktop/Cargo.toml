@@ -29,10 +29,23 @@ serde_json = "1"
 [features]
 # Tauri 2 的默认 custom-protocol 特性用于生产构建
 custom-protocol = ["tauri/custom-protocol"]
+# 三档发行版（与仓库根 editions.json 对齐；默认 extended 与 gcsd 的默认档一致）。
+# gcsd 只挂在移动端 target 下，且声明为 optional：下面对 gcsd 的强转发会“启用”该可选依赖，
+# 但 target cfg 不匹配时（Windows/Linux 桌面壳，走 sidecar 独立进程）Cargo 不会编译它；
+# 而在 Android/iOS 上 gcsd 被启用，`gcsd/edition-*` 真正打开对应的 edition feature。
+# 曾试过 `gcsd?/edition-*` 弱转发：cargo 报错要求依赖必须是 optional，故这里保留了 optional。
+# gcsd 依赖必须 default-features = false：否则它的默认 edition-extended 会与 core/standard 取并集，裁剪失效。
+edition-core = ["gcsd/edition-core"]
+edition-standard = ["edition-core", "gcsd/edition-standard"]
+edition-extended = ["edition-standard", "gcsd/edition-extended", "domain-recorder"]
+# 壳自身的 cfg 开关：只有 gcsd 的 domain-recorder 域开启时 RunConfig 才有 record / foxglove_listen。
+# src/lib.rs 用 `#[cfg(feature = "domain-recorder")]` 对齐；extended 默认开启，core/standard 关闭。
+domain-recorder = ["gcsd/domain-recorder"]
+default = ["edition-extended"]
 # 内嵌后端：**只在移动端**需要（Android 不允许 exec 随包二进制）。
 # 桌面端走 sidecar 进程，不需要这条依赖——用 target 条件避免"unused dependency"。
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-gcsd = { path = "../crates/gcsd" }
+gcsd = { path = "../crates/gcsd", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # 移动端没有 web/ 目录树，前端产物必须编进 .so 再释放到磁盘（见 src/lib.rs 的 web_assets）
 include_dir = "0.7"

@@ -24,25 +24,77 @@ pub fn parse_items(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
         .get("items")
         .and_then(|x| x.as_array())
         .ok_or("缺 items 数组")?;
+    // 与 mission::io 的任务文件上限保持一致：没有上限时 seq 的 u16 会回绕，
+    // 也会让一次统计/变换把服务端内存拖垮。
+    if arr.len() > mission::io::MAX_ITEMS {
+        return Err(format!(
+            "航点太多：{} 条，上限 {} 条",
+            arr.len(),
+            mission::io::MAX_ITEMS
+        ));
+    }
     let mut out = Vec::with_capacity(arr.len());
     for (i, it) in arr.iter().enumerate() {
-        let n = |k: &str| -> Option<f64> { it.get(k).and_then(|x| x.as_f64()) };
-        let lat = n("lat").ok_or_else(|| format!("items[{i}] 缺 lat"))?;
-        let lon = n("lon").ok_or_else(|| format!("items[{i}] 缺 lon"))?;
+        // as_f64 对缺失/字符串/布尔返回 None（按缺省处理）；给的是数字但不是有限值时报错，
+        // 不能把 NaN/Inf 悄悄当默认值传给后续几何计算。
+        let n = |k: &str| -> Result<Option<f64>, String> {
+            match it.get(k).and_then(|x| x.as_f64()) {
+                Some(x) if !x.is_finite() => Err(format!("items[{i}].{k} 不是有限数字：{x}")),
+                other => Ok(other),
+            }
+        };
+        let lat = n("lat")?.ok_or_else(|| format!("items[{i}] 缺 lat"))?;
+        let lon = n("lon")?.ok_or_else(|| format!("items[{i}] 缺 lon"))?;
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
             return Err(format!("items[{i}] 经纬度越界：{lat},{lon}"));
         }
+        // command/frame 缺失时才用默认值；给了就必须落在 u16/u8 内，不静默截断。
+        let opt_u64 = |k: &str| -> Result<Option<u64>, String> {
+            match it.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(x) => x
+                    .as_u64()
+                    .map(Some)
+                    .ok_or_else(|| format!("items[{i}].{k} 必须是非负整数")),
+            }
+        };
+        let command = match opt_u64("command")? {
+            Some(x) => u16::try_from(x)
+                .map_err(|_| format!("items[{i}].command 越界：{x}（应在 0..=65535）"))?,
+            None => 16,
+        };
+        let frame = match opt_u64("frame")? {
+            Some(x) => u8::try_from(x)
+                .map_err(|_| format!("items[{i}].frame 越界：{x}（应在 0..=255）"))?,
+            None => 6,
+        };
+        // f32 参数：有限 f64 但超出 f32 范围会变成 Inf，同样要拒绝。
+        let param = |k: &str| -> Result<f32, String> {
+            let Some(x) = n(k)? else {
+                return Ok(0.0);
+            };
+            let f = x as f32;
+            if !f.is_finite() {
+                return Err(format!("items[{i}].{k} 超出 f32 可表示范围：{x}"));
+            }
+            Ok(f)
+        };
+        let alt = n("alt")?.unwrap_or(0.0);
+        if !(alt as f32).is_finite() {
+            return Err(format!("items[{i}].alt 超出可表示范围：{alt}"));
+        }
         out.push(mission::Waypoint {
+            // 上限已卡在 MAX_ITEMS(10000) < u16::MAX，i as u16 不会回绕。
             seq: i as u16,
-            command: it.get("command").and_then(|x| x.as_u64()).unwrap_or(16) as u16,
-            frame: it.get("frame").and_then(|x| x.as_u64()).unwrap_or(6) as u8,
+            command,
+            frame,
             lat,
             lon,
-            alt: n("alt").unwrap_or(0.0),
-            param1: n("param1").unwrap_or(0.0) as f32,
-            param2: n("param2").unwrap_or(0.0) as f32,
-            param3: n("param3").unwrap_or(0.0) as f32,
-            param4: n("param4").unwrap_or(0.0) as f32,
+            alt,
+            param1: param("param1")?,
+            param2: param("param2")?,
+            param3: param("param3")?,
+            param4: param("param4")?,
             current: it.get("current").and_then(|x| x.as_bool()).unwrap_or(false),
             autocontinue: it
                 .get("autocontinue")
@@ -240,6 +292,79 @@ mod tests {
     #[test]
     fn rejects_missing_items() {
         assert!(parse_items(&json!({})).is_err());
+    }
+
+    #[test]
+    fn rejects_more_than_max_items() {
+        let items: Vec<Value> = (0..=mission::io::MAX_ITEMS)
+            .map(|_| json!({"lat": 47.0, "lon": 8.0, "alt": 50.0}))
+            .collect();
+        let err = parse_items(&json!({"items": items})).unwrap_err();
+        assert!(err.contains(&mission::io::MAX_ITEMS.to_string()), "{err}");
+        assert!(
+            err.contains(&(mission::io::MAX_ITEMS + 1).to_string()),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn accepts_exactly_max_items_and_renumbers_seq() {
+        let items: Vec<Value> = (0..mission::io::MAX_ITEMS)
+            .map(|_| json!({"lat": 47.0, "lon": 8.0, "alt": 50.0}))
+            .collect();
+        let out = parse_items(&json!({"items": items})).unwrap();
+        assert_eq!(out.len(), mission::io::MAX_ITEMS);
+        assert_eq!(out.first().map(|w| w.seq), Some(0));
+        assert_eq!(
+            out.last().map(|w| w.seq),
+            Some((mission::io::MAX_ITEMS - 1) as u16)
+        );
+    }
+
+    #[test]
+    fn renumbers_seq_by_position() {
+        let v = json!({"items": [
+            {"seq": 99, "lat": 47.0, "lon": 8.0},
+            {"seq": 5, "lat": 47.1, "lon": 8.1},
+            {"lat": 47.2, "lon": 8.2}
+        ]});
+        let out = parse_items(&v).unwrap();
+        let seqs: Vec<u16> = out.iter().map(|w| w.seq).collect();
+        assert_eq!(seqs, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn rejects_out_of_range_command_frame_and_altitude() {
+        let base = |extra: Value| {
+            let mut w = json!({"lat": 47.0, "lon": 8.0});
+            if let (Some(obj), Some(extra)) = (w.as_object_mut(), extra.as_object()) {
+                for (k, val) in extra {
+                    obj.insert(k.clone(), val.clone());
+                }
+            }
+            json!({"items": [w]})
+        };
+        // command 超过 u16
+        assert!(parse_items(&base(json!({"command": 65536}))).is_err());
+        // command 在上限内可通过（不截断）
+        assert_eq!(
+            parse_items(&base(json!({"command": 65535}))).unwrap()[0].command,
+            65535
+        );
+        // frame 超过 u8
+        assert!(parse_items(&base(json!({"frame": 256}))).is_err());
+        assert_eq!(
+            parse_items(&base(json!({"frame": 255}))).unwrap()[0].frame,
+            255
+        );
+        // command/frame 给了非整数要报错，而不是悄悄换成默认值
+        assert!(parse_items(&base(json!({"command": -1}))).is_err());
+        assert!(parse_items(&base(json!({"frame": 1.5}))).is_err());
+        // alt 超出 f32 可表示范围
+        assert!(parse_items(&base(json!({"alt": 1e300}))).is_err());
+        // param 同样不允许溢出成 Inf
+        assert!(parse_items(&base(json!({"param1": -1e300}))).is_err());
+        assert!(parse_items(&base(json!({"param2": 1e300}))).is_err());
     }
 
     #[test]

@@ -28,8 +28,12 @@
     paramsState,
     requestList,
     requestSearch,
+    fullTableRows,
+    isBaseTableReady,
+    isListSyncing,
     type ParamEntry
   } from '../paramsFeed';
+  import { createParamFavoritesStore, listFavorites, normalizeParamName } from '../../lib/paramFavorites';
   import { AUTOPILOT_UNKNOWN, autopilotName, isPx4, readAutopilot } from '../../lib/vehicleMode';
   import { currentVehicleInfo } from '../../lib/vehicleInfo';
   import { metaUpdateState, requestMetaUpdate } from '../paramsFeed';
@@ -57,6 +61,19 @@
   /** 非空表示 groupFilter 是二级分组名 */
   let subFilter = $state('');
   let keyword = $state('');
+
+  // ---- 收藏（Favorites）：按参数名全局保存在 localStorage，面板只镜像一份 $state ----
+  const favStore = createParamFavoritesStore();
+  /** 已收藏的参数名（统一大写规范化）；每次 toggle 换新集合以触发响应式更新 */
+  let favoriteNames = $state<ReadonlySet<string>>(new Set());
+  /** 当前是否处于「收藏视图」：只显示收藏参数，独立于搜索/高级/有值筛选 */
+  let showFavorites = $state(false);
+  /** 收藏视图下完整参数表尚未就绪（正在接收 params.list 全量流或等待重拉） */
+  let favLoading = $state(false);
+  /** 当前固件参数表里实际存在的收藏条数（不受收藏内关键词/分组筛选影响） */
+  let favFoundCount = $state(0);
+  /** 收藏了、但当前固件参数表里不存在的参数名（视图里忽略并提示） */
+  let favMissing = $state<string[]>([]);
 
   // 行数据：每次刷新从 paramsFeed 取当前列表，再按开关过滤
   let rows = $state<ParamEntry[]>([]);
@@ -169,6 +186,14 @@
    */
   let localCov = { matched: 0, missing: 0, stale: 0, missingSamples: [] as string[], staleSamples: [] as string[] };
 
+  /** 收藏视图内的本地关键词匹配：参数名或本地化说明（大小写不敏感） */
+  function matchesFavoriteKeyword(e: ParamEntry, kw: string): boolean {
+    if (kw === '') return true;
+    if (e.name.toLowerCase().includes(kw)) return true;
+    if (e.meta === null) return false;
+    return paramText(e.meta).toLowerCase().includes(kw);
+  }
+
   function rebuild(): void {
     //
     // `paramsState` 是普通对象（不是 `$state`），直接读它不会触发重渲染。
@@ -185,7 +210,11 @@
       error: metaUpdateState.error,
       backup: metaUpdateState.backup
     };
-    const all = currentRows();
+    const favoriteMode = showFavorites;
+    const baseReady = isBaseTableReady();
+    // 收藏视图用忽略搜索替换的全量基表；只有全量流收完才过滤，避免把分页半成品当全集
+    const all = favoriteMode ? (baseReady ? fullTableRows() : []) : currentRows();
+    const kw = keyword.trim().toLowerCase();
     const out: ParamEntry[] = [];
     // 原生 Map：这是每次刷新重建的临时聚合表，不需要任何响应式语义
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -199,6 +228,10 @@
     let covStale = 0;
     const covMissingSamples: string[] = [];
     const covStaleSamples: string[] = [];
+    // 原生 Set：只是一次 rebuild 内的临时去重表，不需要响应式语义
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const favoriteFound = new Set<string>();
+    let favoriteFoundCount = 0;
 
     for (let i = 0; i < all.length; i++) {
       const e = all[i];
@@ -218,6 +251,30 @@
       } else if (e.meta !== null) {
         covStale++;
         if (covStaleSamples.length < 5) covStaleSamples.push(e.name);
+      }
+      if (favoriteMode) {
+        if (!baseReady) continue;
+        const favKey = normalizeParamName(e.name);
+        if (!favoriteNames.has(favKey)) continue;
+        if (!favoriteFound.has(favKey)) {
+          favoriteFound.add(favKey);
+          favoriteFoundCount++;
+        }
+        // 收藏视图的分组树只统计收藏参数；高级/有值开关不参与（收藏必须完整可见）
+        let fg = groupMap.get(e.group);
+        if (fg === undefined) {
+          fg = { count: 0, withValue: 0, subs: new Map() };
+          groupMap.set(e.group, fg);
+        }
+        fg.count++;
+        if (hasVal) fg.withValue++;
+        fg.subs.set(e.sub, (fg.subs.get(e.sub) ?? 0) + 1);
+        // 分组与关键词是「收藏内的进一步筛选」：默认全空时显示全部收藏
+        if (groupFilter !== '' && e.group !== groupFilter) continue;
+        if (subFilter !== '' && e.sub !== subFilter) continue;
+        if (!matchesFavoriteKeyword(e, kw)) continue;
+        out.push(e);
+        continue;
       }
       // 分组统计要基于未过滤的全集，否则点了分组之后其他组会消失
       let g = groupMap.get(e.group);
@@ -241,6 +298,12 @@
     }
 
     rows = out;
+    if (favoriteMode) {
+      favLoading = !baseReady;
+      favFoundCount = baseReady ? favoriteFoundCount : 0;
+      // 缺失名单始终按完整基表核对，不受收藏内关键词/分组筛选影响
+      favMissing = baseReady ? listFavorites(favoriteNames).filter((n) => !favoriteFound.has(n)) : [];
+    }
     totalWithValue = withValue;
     totalWithMeta = withMeta;
     totalAll = counted;
@@ -272,6 +335,9 @@
   }
 
   function refresh(): void {
+    // 收藏视图依赖完整基表：若上一轮全量流已结束但快照不完整（例如加载中途被搜索打断），
+    // 在这里补拉一次；requestList 会立刻置 listSyncing，不会每 100 ms 重复发。
+    if (showFavorites && !isBaseTableReady() && !isListSyncing()) requestList();
     const s = paramsState;
     stat = {
       stage: s.stage,
@@ -428,6 +494,8 @@
   }
 
   onMount(() => {
+    // localStorage 不可用/内容损坏时 load 返回空集合，之后 toggle 自动退化为内存集合
+    favoriteNames = favStore.load();
     const release = acquireParams();
     // Ctrl+F（macOS 上 Cmd+F）切高级参数，与 MP 一致。
     // preventDefault 是必要的：否则浏览器打开自己的查找框。
@@ -463,6 +531,13 @@
   function onKeyword(v: string): void {
     keyword = v;
     window.clearTimeout(debounceTimer);
+    if (showFavorites) {
+      // 收藏视图：不发服务端搜索，只在已加载的收藏集合里本地筛选（保留 200 ms 防抖）
+      debounceTimer = window.setTimeout(() => {
+        if (showFavorites) refresh();
+      }, 200);
+      return;
+    }
     debounceTimer = window.setTimeout(() => {
       if (v.trim() === '') {
         requestSearch('');
@@ -488,6 +563,56 @@
   function toggleOnlyValue(): void {
     onlyWithValue = !onlyWithValue;
     rebuild();
+  }
+
+  /** 某参数当前是否已收藏（按规范化名字比较） */
+  function favoriteOf(name: string): boolean {
+    return favoriteNames.has(normalizeParamName(name));
+  }
+
+  /**
+   * 点星标：纯本地切换收藏，不选中行、不进编辑态、不提交写入。
+   * mousedown 的 preventDefault 还会阻止正在编辑的输入框失焦，
+   * 因此即便这一行正开着编辑器，点收藏也不会触发 onblur → commitEdit → submitWrite。
+   */
+  function onToggleFavorite(name: string, ev: MouseEvent): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    favoriteNames = favStore.toggle(name);
+    if (showFavorites) {
+      // 最后一个收藏被取消后，收藏内的分组筛选不再有意义
+      if (favoriteNames.size === 0) {
+        groupFilter = '';
+        subFilter = '';
+      }
+      refresh();
+    }
+  }
+
+  /**
+   * 切换收藏视图。
+   *   * 进入：清空服务端搜索与分组，确保先看到**全部**收藏；全量基表尚未就绪且没有在拉时补拉一次。
+   *   * 退出：恢复正常视图；收藏内输入的关键词变成普通服务端搜索词重新下发。
+   */
+  function toggleFavoritesView(): void {
+    showFavorites = !showFavorites;
+    window.clearTimeout(debounceTimer);
+    if (showFavorites) {
+      keyword = '';
+      groupFilter = '';
+      subFilter = '';
+      requestSearch('');
+      if (!isBaseTableReady() && !isListSyncing()) requestList();
+      refresh();
+      return;
+    }
+    favLoading = false;
+    if (keyword.trim() !== '') {
+      requestSearch(keyword, 200);
+      window.setTimeout(refresh, 0);
+      window.setTimeout(refresh, 20);
+    }
+    refresh();
   }
 
   /** 阶段 1 只读：不请求写入，只给一句明确的话 */
@@ -661,11 +786,27 @@
     <input
       class="kw"
       type="search"
-      placeholder="服务端搜索（如 ATC_RAT / BATT_）"
+      placeholder={showFavorites ? '在收藏中筛选（参数名 / 说明，本地）' : '服务端搜索（如 ATC_RAT / BATT_）'}
       value={keyword}
       oninput={(e) => onKeyword((e.currentTarget as HTMLInputElement).value)}
     />
-    <button class="tb" class:on={onlyWithValue} onclick={toggleOnlyValue}>只显示有值</button>
+    <button
+      class="tb favsw"
+      class:on={showFavorites}
+      aria-pressed={showFavorites}
+      title={showFavorites ? '返回普通参数列表' : '只显示收藏的参数（收藏名单按参数名全局保存在本机浏览器）'}
+      onclick={toggleFavoritesView}
+    >
+      {showFavorites ? '★ 收藏视图' : '☆ 收藏'}（{favoriteNames.size}）
+    </button>
+    <button
+      class="tb"
+      class:on={onlyWithValue}
+      title={showFavorites ? '收藏视图下不生效：没有值的收藏参数也会显示' : '只显示当前有值的参数'}
+      onclick={toggleOnlyValue}
+    >
+      只显示有值
+    </button>
     <!--
       手动兜底：飞控重启后元数据还在缓存里、值却是空的，自动重拉只在
       「链路状态变化」时触发；链路一直连着（gcsd 的 udpin 不会断）时它不会触发，
@@ -689,6 +830,11 @@
     >
       {showAdvanced ? '高级参数：显示中' : '高级参数：隐藏'}
     </button>
+    {#if showFavorites}
+      <span class="tag favtag" title="收藏视图：只显示收藏的参数，不按高级开关与是否有值隐藏">
+        收藏视图 · 显示 {rows.length} / 收藏 {favoriteNames.size}
+      </span>
+    {/if}
     {#if isSearchActive()}
       <span class="tag">搜索结果{stat.searchPages > 1 ? '（共 ' + stat.searchPages + ' 页）' : ''}</span>
       <button
@@ -872,7 +1018,7 @@
   {:else}
     <div class="body">
       <div class="groups">
-        <div class="gh">分组（{groups.length}）</div>
+        <div class="gh">{showFavorites ? '收藏分组' : '分组'}（{groups.length}）</div>
         {#each groups as g (g.name)}
           <!-- 一级：点名字过滤整组，点箭头展开子模块 -->
           <div class="grow1">
@@ -916,7 +1062,21 @@
             {#if readOnlyHint !== ''}<span class="err">{readOnlyHint}</span>{/if}
           </div>
         {/if}
+        {#if showFavorites && favoriteNames.size > 0}
+          {#if favLoading}
+            <div class="favinfo">
+              收藏视图：正在加载完整参数表以核对全部收藏（{progressText()}）…
+            </div>
+          {:else if favMissing.length > 0}
+            <div class="favinfo warn">
+              收藏视图：有 {favMissing.length} 个收藏参数不在当前参数表中，已忽略（{sampleText(
+                favMissing.slice(0, 5)
+              )}）
+            </div>
+          {/if}
+        {/if}
         <div class="thead">
+          <span class="c-fav-h" aria-hidden="true"></span>
           <span class="c-name">参数名</span>
           <span class="c-val">值</span>
           <span class="c-unit">单位</span>
@@ -925,7 +1085,22 @@
         <div class="list" bind:this={listEl} onscroll={onScroll}>
           {#if rows.length === 0}
             <div class="empty">
-              {#if stat.stage === 'idle' || stat.stage === 'fetching'}
+              {#if showFavorites}
+                {#if favoriteNames.size === 0}
+                  还没有收藏参数：点参数行前的 ☆ 收藏
+                {:else if favLoading}
+                  收藏视图：正在加载完整参数表（{progressText()}）…
+                {:else if favFoundCount === 0}
+                  收藏视图：收藏的参数都不在当前参数表中（共 {favoriteNames.size} 个）
+                {:else if keyword.trim() !== ''}
+                  收藏视图下没有匹配「{keyword.trim()}」的收藏参数{#if groupFilter !== ''}（分组 {groupFilter}）{/if}
+                {:else if groupFilter !== ''}
+                  收藏视图下分组 {groupFilter}{#if subFilter !== ''}
+                    / {subFilter}{/if} 里没有收藏参数
+                {:else}
+                  收藏视图下没有可显示的收藏参数
+                {/if}
+              {:else if stat.stage === 'idle' || stat.stage === 'fetching'}
                 {#if stat.stage === 'idle'}当前没有飞控可拉参数（合成源与回放都没有；接真机或 SITL 才有）{:else}正在拉取参数…{/if}
               {:else if isSearchActive()}
                 没有匹配「{paramsState.searchQuery}」的参数
@@ -937,7 +1112,19 @@
             <div style="height:{startIndex * ROW_H}px"></div>
             {#each visible as e (e.name)}
               {@const opts = selectOptions(e)}
+              {@const fav = favoriteOf(e.name)}
               <div class="row" class:sel={selected?.name === e.name} style="height:{ROW_H}px">
+                <button
+                  class="fav"
+                  class:on={fav}
+                  title={fav ? '取消收藏' : '收藏参数'}
+                  aria-label={fav ? '取消收藏' : '收藏参数'}
+                  aria-pressed={fav}
+                  onmousedown={(ev) => ev.preventDefault()}
+                  onclick={(ev) => onToggleFavorite(e.name, ev)}
+                >
+                  {fav ? '★' : '☆'}
+                </button>
                 <!-- title 给完整名：列宽有限，长参数名（ATC_RAT_PIT_FLTD 之类）会被截断，
              hover 至少要能看到全名，否则无从判断是哪个参数 -->
                 <button class="c-name" title={e.name} onclick={() => (selected = e)}>{e.name}</button>
@@ -1380,7 +1567,7 @@
       总最小宽约 600px；面板比这还窄时整体横向滚动，而不是把每列都挤扁。
       **不能靠 ellipsis 解决问题**——截断的说明文字和没有说明等价。
     */
-    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(180px, 1fr);
+    grid-template-columns: 18px minmax(200px, 260px) 90px 46px minmax(180px, 1fr);
     gap: 6px;
     padding: 2px 6px;
     color: #4d6373;
@@ -1397,7 +1584,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(200px, 260px) 90px 46px minmax(180px, 1fr);
+    grid-template-columns: 18px minmax(200px, 260px) 90px 46px minmax(180px, 1fr);
     gap: 6px;
     align-items: center;
     padding: 0 6px;
@@ -1408,6 +1595,25 @@
   }
   .row.sel {
     background: #10202c;
+  }
+  .c-fav-h {
+    width: 18px;
+  }
+  /* 收藏星标：纯本地状态，按钮永远可点（不受读写/只读模式影响） */
+  .fav {
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    color: #4d6373;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: center;
+    cursor: pointer;
+  }
+  .fav:hover,
+  .fav.on {
+    color: #ffb020;
   }
   .c-name {
     font: inherit;
@@ -1475,6 +1681,19 @@
     color: #ff9b9b;
     margin-left: 8px;
   }
+  .favinfo {
+    padding: 3px 8px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: #8aa4bb;
+    background: #0d1822;
+    border-bottom: 1px solid #101a24;
+  }
+  .favinfo.warn {
+    color: #ffb020;
+    background: #2a2113;
+    border-bottom-color: #4a3a1d;
+  }
 
   .c-val {
     font: inherit;
@@ -1504,7 +1723,7 @@
   @container paramspanel (max-width: 640px) {
     .thead,
     .row {
-      grid-template-columns: minmax(0, 1fr) 72px;
+      grid-template-columns: 18px minmax(0, 1fr) 72px;
       gap: 8px;
     }
     .c-unit,

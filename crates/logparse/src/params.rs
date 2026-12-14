@@ -57,7 +57,13 @@ pub fn history(lf: &LogFile) -> Vec<ParamHistory> {
 }
 
 fn push_sample(map: &mut BTreeMap<String, Vec<(u64, f64)>>, s: &ParamSample) {
+    // NaN / ±inf 不是有效读数：直接丢弃，不建条目也不参与去重比较
+    // （NaN 与自身不相等，若留在历史里会让相邻去重失效）。
+    if !s.value.is_finite() {
+        return;
+    }
     let pts = map.entry(s.name.clone()).or_default();
+    // 有限值的相邻相等去重；0.0 == -0.0 按相等处理。
     if pts.last().is_some_and(|(_, last)| *last == s.value) {
         return;
     }
@@ -138,5 +144,52 @@ mod tests {
     fn empty_log_yields_no_history() {
         let lf = LogFile::with_kind(FileKind::Tlog);
         assert!(history(&lf).is_empty());
+    }
+
+    #[test]
+    fn adjacent_non_finite_samples_are_dropped() {
+        let mut lf = LogFile::with_kind(FileKind::Tlog);
+        lf.param_history = vec![
+            sample(10, "PITCH", f64::NAN),
+            sample(20, "PITCH", f64::NAN),
+            sample(30, "ROLL", f64::INFINITY),
+            sample(40, "ROLL", f64::NEG_INFINITY),
+        ];
+        let h = history(&lf);
+        assert!(h.is_empty(), "非有限样本不应产生任何条目：{h:?}");
+    }
+
+    #[test]
+    fn nan_between_finite_values_is_ignored_without_breaking_dedup() {
+        let mut lf = LogFile::with_kind(FileKind::Tlog);
+        lf.param_history = vec![
+            sample(10, "P", 1.0),
+            sample(20, "P", f64::NAN),
+            sample(30, "P", 1.0),
+            sample(40, "P", 2.0),
+            sample(50, "P", f64::NAN),
+            sample(60, "P", 2.0),
+        ];
+        let h = history(&lf);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].name, "P");
+        assert_eq!(h[0].points, vec![(10, 1.0), (40, 2.0)]);
+        assert!(h[0].changed());
+        assert_eq!(h[0].change_times().collect::<Vec<_>>(), vec![40]);
+    }
+
+    #[test]
+    fn finite_dedup_treats_signed_zero_as_equal() {
+        let mut lf = LogFile::with_kind(FileKind::Tlog);
+        lf.param_history = vec![
+            sample(10, "P", 0.0),
+            sample(20, "P", -0.0),
+            sample(30, "P", f64::NAN),
+            sample(40, "P", -0.0),
+        ];
+        let h = history(&lf);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].points.len(), 1, "相邻相等（含 ±0）只留第一条");
+        assert!(!h[0].changed());
     }
 }

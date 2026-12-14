@@ -9,6 +9,12 @@ license.workspace = true
 name = "gcsd"
 path = "src/main.rs"
 
+# MCAP 检查工具依赖 mcap crate，只随 domain-recorder（拓展版）构建；
+# core/standard 的 --all-targets 不会再去编译它。
+[[example]]
+name = "mcap_info"
+required-features = ["domain-recorder"]
+
 [lints]
 workspace = true
 
@@ -20,11 +26,13 @@ mission = { workspace = true }
 num-traits = { workspace = true }
 transport = { workspace = true }
 telemetry = { workspace = true }
-server = { workspace = true }
+# server 的默认 feature 是 edition-extended；由本包的 edition-*/domain-* 显式透传，
+# 否则 --no-default-features --features edition-core 仍会被 server 的默认 feature 带入可选域。
+server = { workspace = true, default-features = false }
 # MCP 工具层 + 站内 AI：这里把 Hub 接成它的 Backend
-agent = { workspace = true }
-tuning = { workspace = true }
-recorder = { workspace = true }
+agent = { workspace = true, optional = true }
+tuning = { workspace = true, optional = true }
+recorder = { workspace = true, optional = true }
 tokio = { workspace = true }
 # 只为一件事：`FutureExt::catch_unwind` —— 链路任务 panic 不能连带杀死重连循环
 futures = { workspace = true }
@@ -34,9 +42,36 @@ tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 # 回放 MCAP（proto/replay 对应的数据源）；写入用的是 foxglove SDK 内的 mcap
-mcap = { version = "0.26.0", default-features = false }
+mcap = { version = "0.26.0", default-features = false, optional = true }
 # 参数通道（T1-002 状态机 + ParamsHandle）
 params = { workspace = true }
-firmware = { workspace = true }
+firmware = { workspace = true, optional = true }
 # 参数元数据的软件内更新（下载 parameters.xml / apm.pdef.xml）
 ureq = { workspace = true }
+
+[features]
+default = ["edition-extended"]
+
+# 三档发行版元 feature（与仓库根 editions.json 对齐）。
+edition-core = []
+edition-standard = [
+    "edition-core",
+    "domain-firmware",
+    "domain-logtools",
+    "domain-tuning",
+    # server 的默认 feature 已关闭；发行版身份也需要显式透传，hello.edition 读它。
+    "server/edition-standard",
+]
+edition-extended = [
+    "edition-standard",
+    "domain-ai",
+    "domain-recorder",
+    "server/edition-extended",
+]
+
+# 独立域：每个域只打开自己需要的可选依赖与 server 侧路由/模块。
+domain-ai = ["dep:agent", "domain-tuning", "server/domain-ai"]
+domain-recorder = ["dep:recorder", "dep:mcap", "server/domain-recorder"]
+domain-firmware = ["dep:firmware", "server/domain-firmware"]
+domain-tuning = ["dep:tuning"]
+domain-logtools = ["server/domain-logtools"]

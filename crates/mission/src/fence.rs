@@ -160,6 +160,10 @@ impl Uploader {
     }
 
     /// 取下一个要推的点；推完返回 None 并置 Done。
+    ///
+    /// **最后一个点返回时仍留在 `Sending`**：调用方先把这条消息真正交给发送队列，
+    /// 下一次调用（下一个 tick）发现没有剩余点才置 `Done`，避免「最后一点刚入队
+    /// 就广播完成」。`Done` 只表示全部点已交给发送队列，不代表飞控已确认。
     pub fn next_point(&mut self) -> Option<FenceTx> {
         if self.state != State::Sending {
             return None;
@@ -183,9 +187,6 @@ impl Uploader {
             point,
         };
         self.next = self.next.saturating_add(1);
-        if self.next as usize > self.fence.vertices.len() + 1 {
-            self.state = State::Done;
-        }
         Some(tx)
     }
 
@@ -381,6 +382,31 @@ mod tests {
             }
             other => panic!("期望 Point，得到 {other:?}"),
         }
+    }
+
+    /// 最后一个点（闭合点）返回时仍要留在 Sending：只交给调用方去发送，
+    /// 下一次调用发现已无剩余点才置 Done。
+    #[test]
+    fn last_point_stays_sending_until_next_call() {
+        let mut u = Uploader::new(poly(3));
+        u.start().unwrap();
+        u.on_param_total(5).unwrap();
+        for _ in 0..4 {
+            let tx = u.next_point().expect("前 4 个点（idx 0..=3）都应返回");
+            assert!(matches!(tx, FenceTx::Point { .. }));
+            assert_eq!(u.state(), State::Sending);
+        }
+        assert!(matches!(
+            u.next_point(),
+            Some(FenceTx::Point { idx: 4, .. })
+        ));
+        assert_eq!(
+            u.state(),
+            State::Sending,
+            "最后一点刚交给调用方时不能同一次调用置 Done"
+        );
+        assert_eq!(u.next_point(), None);
+        assert_eq!(u.state(), State::Done);
     }
 
     #[test]

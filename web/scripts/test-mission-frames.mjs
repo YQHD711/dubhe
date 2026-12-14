@@ -1,13 +1,14 @@
 /**
- * missionFeed.ts 的任务统计/变换帧单测（node --test，直接吃 .ts）。
+ * missionFeed.ts 的任务统计/变换/模板/导入导出帧单测（node --test，直接吃 .ts）。
  *
- * 为什么需要：统计与变换的计算在 Rust（mission crate 有单测），但**答复帧的解析**
- * 在前端。这一层错了的症状是「服务端明明算出来了，界面一直显示 —」或
- * 「变换后所有航点错位一格」——都是静默错误，不会抛异常。
+ * 为什么需要：统计与变换的计算在 Rust（mission crate 有单测），但**答复帧的解析与关联**
+ * 在前端。这一层错了的症状是「服务端明明算出来了，界面一直显示 —」、「变换后所有航点错位一格」
+ * 或者「旧请求的迟到答复把用户刚编辑的草稿覆盖掉」——都是静默错误，不会抛异常。
  *
- * 盯三件事：
- *   * stats.result 的 null 字段保持 null（不拿 0 冒充真值）
- *   * transform.result 的 seq 从 0 基还原成 1 基（seq=0 是 home 占位）
+ * 盯这些事：
+ *   * stats.result 的 null 字段保持 null（不拿 0 冒充真值），且只认最新 req_id
+ *   * transform / template / import 的结果只在 req_id 匹配且草稿未被改动时才写回
+ *   * mission.error 带 req_id 时只拒绝对应请求，不牵连并发的其它请求
  *   * 未知帧类型返回 false（App 的 onControl 靠它决定要不要放行给下一个消费者）
  */
 
@@ -17,11 +18,15 @@ import assert from 'node:assert/strict';
 import {
   ingestMissionFrame,
   missionState,
+  moveWaypoint,
   onMissionResult,
   requestMissionExport,
   requestMissionImport,
+  requestMissionStats,
   requestMissionTemplateApply,
   requestMissionTemplates,
+  requestMissionTransform,
+  resetMissionFeedForTest,
   setMissionTransport
 } from '../src/studio/missionFeed.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
@@ -43,9 +48,41 @@ function item(seq, lat, lon, command = 16) {
   };
 }
 
+/** 每个用例前显式重置 missionState 与模块内 pending/定时器，绝不依赖上一个用例的遗留状态 */
+test.beforeEach(() => {
+  resetMissionFeedForTest();
+});
+test.afterEach(() => {
+  resetMissionFeedForTest();
+});
+
+/** 记录前端发出的帧；返回数组供断言 req_id 等字段 */
+function useTransport() {
+  const sent = [];
+  setMissionTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
+  return sent;
+}
+
+const STATS_OPTS = {
+  cruise_mps: 15,
+  climb_mps: 5,
+  descend_mps: 5,
+  capacity_mah: 5000,
+  cruise_a: 0
+};
+
 test('stats.result：数字字段写入状态，null 保持 null', () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0), item(2, 47.001, 8.0), item(3, 47.002, 8.0)];
+  assert.equal(requestMissionStats(STATS_OPTS), true);
+  assert.equal(sent[0].type, 'mission.stats');
+  assert.equal(typeof sent[0].req_id, 'number', '每次请求必须带 req_id');
   const ok = ingestMissionFrame({
     type: 'mission.stats.result',
+    req_id: sent[0].req_id,
     waypoints: 3,
     distance_m: 1234.5,
     max_home_m: null,
@@ -65,8 +102,12 @@ test('stats.result：数字字段写入状态，null 保持 null', () => {
 });
 
 test('stats.result：非数字字段当成缺失，不污染状态', () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0), item(2, 47.001, 8.0)];
+  assert.equal(requestMissionStats(STATS_OPTS), true);
   ingestMissionFrame({
     type: 'mission.stats.result',
+    req_id: sent[0].req_id,
     waypoints: 2,
     distance_m: 'oops',
     max_home_m: Number.NaN,
@@ -82,10 +123,71 @@ test('stats.result：非数字字段当成缺失，不污染状态', () => {
   assert.equal(missionState.stats.time_s, null);
 });
 
-test('transform.result：seq 从 0 基还原成 1 基，并标记未上传', () => {
+test('stats.result：旧请求的答复被忽略，只有最新 req_id 才写入', () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
+  assert.equal(requestMissionStats(STATS_OPTS), true);
+  const firstId = sent[0].req_id;
+  assert.equal(requestMissionStats(STATS_OPTS), true);
+  const secondId = sent[1].req_id;
+  assert.notEqual(firstId, secondId, '每次请求的 req_id 必须唯一');
+  assert.equal(typeof firstId === 'number' && firstId < secondId, true);
+  ingestMissionFrame({
+    type: 'mission.stats.result',
+    req_id: firstId,
+    waypoints: 1,
+    distance_m: 111,
+    climb_m: 0,
+    descend_m: 0,
+    note: '旧结果'
+  });
+  assert.equal(missionState.stats, null, '旧 req_id 的统计不能写入');
+  ingestMissionFrame({
+    type: 'mission.stats.result',
+    req_id: secondId,
+    waypoints: 1,
+    distance_m: 222,
+    climb_m: 0,
+    descend_m: 0,
+    note: '新结果'
+  });
+  assert.equal(missionState.stats.distance_m, 222);
+  // 已消费的请求：再来一个同 req_id 的迟到帧也不写
+  ingestMissionFrame({
+    type: 'mission.stats.result',
+    req_id: secondId,
+    waypoints: 1,
+    distance_m: 333,
+    climb_m: 0,
+    descend_m: 0,
+    note: '重复迟到'
+  });
+  assert.equal(missionState.stats.distance_m, 222);
+});
+
+test('stats.result：没有 pending（如请求已超时）时直接忽略', () => {
+  ingestMissionFrame({
+    type: 'mission.stats.result',
+    req_id: 12345,
+    waypoints: 1,
+    distance_m: 999,
+    climb_m: 0,
+    descend_m: 0,
+    note: ''
+  });
+  assert.equal(missionState.stats, null);
+});
+
+test('transform.result：req_id 匹配且草稿未变时写回（seq 0 基还原成 1 基，touched=true）', () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0), item(2, 47.001, 8.0)];
   missionState.touched = false;
+  assert.equal(requestMissionTransform({ kind: 'translate', north_m: 10, east_m: 0 }), true);
+  assert.equal(sent[0].type, 'mission.transform');
+  assert.equal(typeof sent[0].req_id, 'number');
   const ok = ingestMissionFrame({
     type: 'mission.transform.result',
+    req_id: sent[0].req_id,
     items: [item(0, 47.0, 8.0), item(1, 47.001, 8.0), item(2, 0, 0, 93)]
   });
   assert.equal(ok, true);
@@ -95,16 +197,60 @@ test('transform.result：seq 从 0 基还原成 1 基，并标记未上传', () 
     '服务端 parse_items 重编成 0..N-1，本地草稿必须 1..N'
   );
   assert.equal(missionState.local[0].lat, 47.0);
-  assert.equal(missionState.touched, true, '变换过就是未上传改动');
+  assert.equal(missionState.local[2].command, 93);
+  assert.equal(missionState.touched, true, '变换成功写入后必须标记未上传改动');
+});
+
+test('transform.result：req_id 不匹配或没有 pending 时不写草稿', () => {
+  const sent = useTransport();
+  const original = [item(1, 47.0, 8.0)];
+  missionState.local = original.map((x) => ({ ...x }));
+  missionState.touched = false;
+  // 没有 pending：孤立/迟到结果帧
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: 9999, items: [item(0, 10.0, 20.0)] });
+  assert.deepEqual(missionState.local, original, '没有 pending 的结果帧绝不写 local');
+  assert.equal(missionState.touched, false);
+
+  assert.equal(requestMissionTransform({ kind: 'scale', factor: 2 }), true);
+  const reqId = sent[0].req_id;
+  // req_id 不匹配：旧请求/无关请求
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: reqId + 1, items: [item(0, 11.0, 21.0)] });
+  assert.deepEqual(missionState.local, original, 'req_id 不匹配不能写 local');
+  assert.equal(missionState.touched, false);
+  // 匹配的才写
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: reqId, items: [item(0, 12.0, 22.0)] });
+  assert.equal(missionState.local[0].lat, 12.0);
+  assert.equal(missionState.touched, true);
+});
+
+test('transform.result：等待期间草稿被改动，匹配 req_id 的迟到结果也被丢弃', () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
+  missionState.touched = false;
+  assert.equal(requestMissionTransform({ kind: 'translate', north_m: 10 }), true);
+  const reqId = sent[0].req_id;
+  // 用户在等待期间移动了航点
+  moveWaypoint(1, 48.0, 9.0);
+  const edited = missionState.local.map((x) => ({ ...x }));
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: reqId, items: [item(0, 10.0, 10.0)] });
+  assert.deepEqual(missionState.local, edited, '草稿已变更，结果必须丢弃，不能覆盖用户的新编辑');
+  assert.equal(missionState.local[0].lat, 48.0);
+  // 旧 pending 已失效：之后同一 req_id 再来也不能写
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: reqId, items: [item(0, 11.0, 11.0)] });
+  assert.equal(missionState.local[0].lat, 48.0);
 });
 
 test('transform.result：通知订阅者，且退订后再不触发', () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
   let hits = 0;
   const off = onMissionResult(() => hits++);
-  ingestMissionFrame({ type: 'mission.transform.result', items: [item(0, 47.0, 8.0)] });
+  assert.equal(requestMissionTransform({ kind: 'translate', north_m: 1 }), true);
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: sent[0].req_id, items: [item(0, 47.0, 8.0)] });
   assert.equal(hits, 1);
   off();
-  ingestMissionFrame({ type: 'mission.transform.result', items: [item(0, 47.0, 8.0)] });
+  assert.equal(requestMissionTransform({ kind: 'translate', north_m: 1 }), true);
+  ingestMissionFrame({ type: 'mission.transform.result', req_id: sent[1].req_id, items: [item(0, 47.0, 8.0)] });
   assert.equal(hits, 1, '退订后不该再收到通知（面板销毁后不能回调已卸载组件）');
 });
 
@@ -112,37 +258,75 @@ test('未知帧返回 false，交给 onControl 的下一个消费者', () => {
   assert.equal(ingestMissionFrame({ type: 'totally.unrelated' }), false);
 });
 
-test('export：本地 1..N 发成 0..N-1，结果按 Promise 返回', async () => {
-  let sent = null;
-  setMissionTransport((text) => {
-    sent = JSON.parse(text);
-    return true;
-  });
+test('export：本地 1..N 发成 0..N-1，只有匹配 req_id 的结果才按 Promise 返回', async () => {
+  const sent = useTransport();
   missionState.local = [item(1, 47.0, 8.0), item(2, 47.001, 8.001)];
   const p = requestMissionExport('kml');
-  assert.equal(sent.type, 'mission.export');
-  assert.equal(sent.format, 'kml');
+  assert.equal(sent[0].type, 'mission.export');
+  assert.equal(sent[0].format, 'kml');
+  assert.equal(typeof sent[0].req_id, 'number');
   assert.deepEqual(
-    sent.items.map((x) => x.seq),
+    sent[0].items.map((x) => x.seq),
     [0, 1],
     '服务端 parse_items 会重编，前端要先把 seq 降成 0 基'
   );
-  ingestMissionFrame({ type: 'mission.export.result', format: 'kml', text: '<kml/>' });
+  // 错误 req_id 的导出结果不能 resolve 当前请求
+  let settled = false;
+  p.then(() => {
+    settled = true;
+  });
+  ingestMissionFrame({ type: 'mission.export.result', req_id: sent[0].req_id + 1, format: 'kml', text: '<wrong/>' });
+  await Promise.resolve();
+  assert.equal(settled, false, 'req_id 不匹配的 export.result 必须忽略');
+  ingestMissionFrame({ type: 'mission.export.result', req_id: sent[0].req_id, format: 'kml', text: '<kml/>' });
   assert.equal(await p, '<kml/>');
-  setMissionTransport(null);
 });
 
-test('import：items 的 seq 还原成 1..N，并标记未上传改动', async () => {
-  let sent = null;
-  setMissionTransport((text) => {
-    sent = JSON.parse(text);
-    return true;
-  });
+test('export：超时后清 pending，迟到的结果帧被丢弃', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
+  const p = requestMissionExport('json');
+  const reqId = sent[0].req_id;
+  const rejected = assert.rejects(p, /导出超时/);
+  t.mock.timers.tick(8000);
+  await rejected;
+  // 超时之后的迟到帧：不抛异常、不重新 settle
+  assert.equal(
+    ingestMissionFrame({ type: 'mission.export.result', req_id: reqId, format: 'json', text: '{"late":true}' }),
+    true
+  );
+  assert.equal(missionState.local.length, 1);
+});
+
+test('import：req_id 匹配且草稿未变时写入 local（seq 还原 1..N，touched=true）', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 30.0, 120.0)];
+  missionState.touched = false;
   const p = requestMissionImport('json', '{"format":"rgcs-mission"}');
-  assert.equal(sent.type, 'mission.import');
-  assert.equal(sent.format, 'json');
+  assert.equal(sent[0].type, 'mission.import');
+  assert.equal(sent[0].format, 'json');
+  assert.equal(typeof sent[0].req_id, 'number');
+  missionState.touched = false; // 发送本身不应改草稿；这里明确验证结果到达前的状态
+  let settled = false;
+  p.then(() => {
+    settled = true;
+  });
+  // req_id 不匹配：不写草稿、不 resolve
   ingestMissionFrame({
     type: 'mission.import.result',
+    req_id: sent[0].req_id + 1,
+    format: 'json',
+    items: [item(0, 1.0, 2.0)],
+    note: '错误请求'
+  });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  assert.equal(missionState.local.length, 1);
+  assert.equal(missionState.local[0].lat, 30.0);
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: sent[0].req_id,
     format: 'json',
     items: [item(0, 47.0, 8.0), item(1, 47.001, 8.001)],
     note: '已导入 2 个航点'
@@ -155,19 +339,138 @@ test('import：items 的 seq 还原成 1..N，并标记未上传改动', async (
     [1, 2],
     '本地草稿必须 1 基（seq=0 是 home 占位）'
   );
-  assert.equal(missionState.touched, true);
-  setMissionTransport(null);
+  assert.equal(missionState.local[0].lat, 47.0);
+  assert.equal(missionState.touched, true, '导入成功写入 local 后必须标记未上传改动');
 });
 
-test('import：服务端错误会 reject，不会悬到超时', async () => {
-  setMissionTransport(() => true);
+test('import：没有 pending 的结果帧绝不写 local', () => {
+  missionState.local = [item(1, 30.0, 120.0)];
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: 777,
+    format: 'json',
+    items: [item(0, 1.0, 2.0)],
+    note: '迟到'
+  });
+  assert.equal(missionState.local.length, 1);
+  assert.equal(missionState.local[0].lat, 30.0);
+});
+
+test('import：等待期间草稿被改动，匹配 req_id 的结果被丢弃并 reject', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 30.0, 120.0)];
   const p = requestMissionImport('json', '{}');
-  ingestMissionFrame({ type: 'mission.error', code: 'bad_request', message: '不是 RGCS 任务文件' });
-  await assert.rejects(p, /不是 RGCS 任务文件/);
-  setMissionTransport(null);
+  const reqId = sent[0].req_id;
+  moveWaypoint(1, 31.0, 121.0);
+  const rejected = assert.rejects(p, /草稿已变更，结果已丢弃/);
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: reqId,
+    format: 'json',
+    items: [item(0, 1.0, 2.0)],
+    note: '迟到'
+  });
+  await rejected;
+  assert.equal(missionState.local.length, 1);
+  assert.equal(missionState.local[0].lat, 31.0, '不能覆盖用户在等待期间的新编辑');
 });
 
-test('parseControlFrame 透传 mission.*.result（回归：switch 漏 case 时会掉成 unknown）', () => {
+test('import：服务端错误（不带 req_id）会 reject，不会悬到超时且不把传输 stage 置 failed', async () => {
+  useTransport();
+  const p = requestMissionImport('json', '{}');
+  const rejected = assert.rejects(p, /不是 RGCS 任务文件/);
+  ingestMissionFrame({ type: 'mission.error', code: 'bad_request', message: '不是 RGCS 任务文件' });
+  await rejected;
+  assert.notEqual(missionState.stage, 'failed', '请求类错误不该影响上传/下载状态');
+});
+
+test('mission.error：带 req_id 只 reject 对应请求，并发的 export 与 template.apply 互不牵连', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
+  const pExport = requestMissionExport('json');
+  const pApply = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
+  assert.equal(sent[0].type, 'mission.export');
+  assert.equal(sent[1].type, 'mission.template.apply');
+  assert.notEqual(sent[0].req_id, sent[1].req_id);
+  assert.equal(typeof sent[1].req_id, 'number');
+  const exportRejected = assert.rejects(pExport, /导出失败/);
+  let applyDone = false;
+  pApply.then(() => {
+    applyDone = true;
+  });
+  // 导出报错：只拒绝导出，模板生成仍在等
+  ingestMissionFrame({ type: 'mission.error', req_id: sent[0].req_id, code: 'export_failed', message: '导出失败' });
+  await exportRejected;
+  await Promise.resolve();
+  assert.equal(applyDone, false, '导出的错误不能误伤并发的模板生成请求');
+  assert.notEqual(missionState.stage, 'failed');
+  // 模板生成仍可在自己的 req_id 下成功完成
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: sent[1].req_id,
+    id: 'copter_loop',
+    items: [item(0, 47.0, 8.0)]
+  });
+  const applied = await pApply;
+  assert.equal(applied.items.length, 1);
+  assert.equal(missionState.touched, true);
+});
+
+test('mission.error：模板生成自己的 req_id 报错只拒绝它，并发的导出仍能成功', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
+  const pExport = requestMissionExport('json');
+  const pApply = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
+  const applyRejected = assert.rejects(pApply, /模板参数无效/);
+  let exportText = null;
+  pExport.then((v) => {
+    exportText = v;
+  });
+  ingestMissionFrame({ type: 'mission.error', req_id: sent[1].req_id, code: 'bad_param', message: '模板参数无效' });
+  await applyRejected;
+  await Promise.resolve();
+  assert.equal(exportText, null, '模板的错误不能误伤并发的导出请求');
+  ingestMissionFrame({ type: 'mission.export.result', req_id: sent[0].req_id, format: 'json', text: '{"ok":true}' });
+  assert.equal(await pExport, '{"ok":true}');
+  assert.equal(missionState.touched, false, '模板失败不应写草稿');
+});
+
+test('mission.error：带 req_id 但无匹配时不拒绝任何 pending', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0)];
+  const pExport = requestMissionExport('json');
+  const pApply = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
+  let exportDone = false;
+  let applyDone = false;
+  pExport.then(() => {
+    exportDone = true;
+  });
+  pApply.then(() => {
+    applyDone = true;
+  });
+  ingestMissionFrame({ type: 'mission.error', req_id: 987654321, code: 'stale', message: '过期的错误' });
+  await Promise.resolve();
+  assert.equal(exportDone, false);
+  assert.equal(applyDone, false);
+  // 两个 pending 仍能各自完成
+  ingestMissionFrame({ type: 'mission.export.result', req_id: sent[0].req_id, format: 'json', text: '{}' });
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: sent[1].req_id,
+    id: 'copter_loop',
+    items: [item(0, 47.0, 8.0)]
+  });
+  assert.equal(await pExport, '{}');
+  assert.equal((await pApply).items.length, 1);
+});
+
+test('mission.error：非请求类错误（无 req_id 且无 pending）维持旧行为 stage=failed', () => {
+  ingestMissionFrame({ type: 'mission.error', code: 'upload_failed', message: '飞控拒绝' });
+  assert.equal(missionState.error, '飞控拒绝');
+  assert.equal(missionState.stage, 'failed');
+});
+
+test('parseControlFrame 透传 mission.*.result 并保留 req_id', () => {
   const types = [
     'mission.stats.result',
     'mission.transform.result',
@@ -176,18 +479,54 @@ test('parseControlFrame 透传 mission.*.result（回归：switch 漏 case 时�
     'mission.template.result'
   ];
   for (const type of types) {
-    const f = parseControlFrame(JSON.stringify({ type, items: [{ seq: 0 }], note: '' }));
+    const f = parseControlFrame(JSON.stringify({ type, req_id: 17, items: [{ seq: 0 }], note: '' }));
     assert.equal(f.type, type, type + ' 必须原样透传，不能被降级成 unknown');
+    assert.equal(f.req_id, 17, type + ' 的 req_id 必须保留');
   }
 });
 
-test('mission.templates.result 裁剪模板目录，并结束 loading', () => {
-  setMissionTransport(() => true);
+test('parseControlFrame 保留 mission.templates.result 与 mission.error 的 req_id', () => {
+  const templates = parseControlFrame(
+    JSON.stringify({ type: 'mission.templates.result', req_id: 'req-abc', vehicle: 'copter', templates: [] })
+  );
+  assert.equal(templates.type, 'mission.templates.result');
+  assert.equal(templates.req_id, 'req-abc');
+  assert.equal(templates.vehicle, 'copter');
+
+  const errNum = parseControlFrame(JSON.stringify({ type: 'mission.error', req_id: 42, code: 'x', message: '出错' }));
+  assert.equal(errNum.type, 'mission.error');
+  assert.equal(errNum.req_id, 42);
+  assert.equal(errNum.message, '出错');
+
+  const errStr = parseControlFrame(JSON.stringify({ type: 'mission.error', req_id: 'r1', message: '出错2' }));
+  assert.equal(errStr.req_id, 'r1');
+
+  const legacy = parseControlFrame(JSON.stringify({ type: 'mission.error', code: 'x', message: '无关联号' }));
+  assert.equal('req_id' in legacy, false, '没有 req_id 时不要凭空加字段');
+});
+
+test('mission.templates.result：裁剪模板目录、结束 loading，并只认匹配 req_id 的答复', () => {
+  const sent = useTransport();
   assert.equal(requestMissionTemplates('copter'), true);
   assert.equal(missionState.templates.loading, true);
+  assert.equal(sent[0].type, 'mission.templates');
+  assert.equal(typeof sent[0].req_id, 'number');
+  const reqId = sent[0].req_id;
+  const bad = parseControlFrame(
+    JSON.stringify({
+      type: 'mission.templates.result',
+      req_id: reqId + 1,
+      vehicle: 'copter',
+      templates: [{ id: 'wrong', name: '不应生效', summary: '', vehicles: ['copter'], params: [] }]
+    })
+  );
+  assert.equal(ingestMissionFrame(bad), true);
+  assert.equal(missionState.templates.loading, true, 'req_id 不匹配的目录结果要被忽略，loading 保持');
+  assert.equal(missionState.templates.list.length, 0);
   const f = parseControlFrame(
     JSON.stringify({
       type: 'mission.templates.result',
+      req_id: reqId,
       vehicle: 'copter',
       templates: [
         {
@@ -206,16 +545,99 @@ test('mission.templates.result 裁剪模板目录，并结束 loading', () => {
   assert.equal(missionState.templates.vehicle, 'copter');
   assert.equal(missionState.templates.list.length, 1, '缺 id 的条目要跳过');
   assert.equal(missionState.templates.list[0].params[0].key, 'radius');
-  setMissionTransport(null);
 });
 
-test('template.apply：结果写回本地草稿（1 基 seq）并 resolve items', async () => {
-  setMissionTransport(() => true);
+test('mission.templates.result：兼容旧服务端（无 req_id 时按当前请求的 vehicle 匹配）', () => {
+  const sent = useTransport();
+  assert.equal(requestMissionTemplates('plane'), true);
+  // 旧服务端：不带 req_id，但机型对不上 -> 忽略
+  ingestMissionFrame({
+    type: 'mission.templates.result',
+    vehicle: 'copter',
+    templates: [{ id: 'copter_loop', name: '多旋翼', summary: '', vehicles: ['copter'], params: [] }]
+  });
+  assert.equal(missionState.templates.loading, true);
+  assert.equal(missionState.templates.list.length, 0);
+  // 机型匹配 -> 采纳
+  ingestMissionFrame({
+    type: 'mission.templates.result',
+    vehicle: 'plane',
+    templates: [{ id: 'plane_path', name: '航线', summary: '', vehicles: ['plane'], params: [] }]
+  });
+  assert.equal(missionState.templates.loading, false);
+  assert.equal(missionState.templates.vehicle, 'plane');
+  assert.equal(missionState.templates.list[0].id, 'plane_path');
+  assert.equal(sent.length, 1);
+});
+
+test('mission.error：模板目录请求失败时收尾 loading 并写 templates.error，不影响 stage', () => {
+  const sent = useTransport();
+  missionState.stage = 'idle';
+  assert.equal(requestMissionTemplates('rover'), true);
+  assert.equal(missionState.templates.loading, true);
+  ingestMissionFrame({
+    type: 'mission.error',
+    req_id: sent[0].req_id,
+    code: 'template_failed',
+    message: '读取模板目录失败'
+  });
+  assert.equal(missionState.templates.loading, false, 'loading 必须收尾，否则弹层永远停在读取中');
+  assert.equal(missionState.templates.error, '读取模板目录失败');
+  assert.notEqual(missionState.stage, 'failed');
+  // 迟到的目录结果：pending 已清，不能再写
+  ingestMissionFrame({
+    type: 'mission.templates.result',
+    req_id: sent[0].req_id,
+    vehicle: 'rover',
+    templates: [{ id: 'late', name: '迟到', summary: '', vehicles: ['rover'], params: [] }]
+  });
+  assert.equal(missionState.templates.list.length, 0);
+});
+
+test('mission.error：旧服务端不带 req_id 的模板错误也要收尾 templates.loading/error', () => {
+  useTransport();
+  assert.equal(requestMissionTemplates('sub'), true);
+  ingestMissionFrame({ type: 'mission.error', code: 'template_failed', message: '目录不可用' });
+  assert.equal(missionState.templates.loading, false);
+  assert.equal(missionState.templates.error, '目录不可用');
+});
+
+test('template.apply：结果写回本地草稿（1 基 seq、touched=true）并 resolve items', async () => {
+  const sent = useTransport();
   const p = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
-  assert.equal(missionState.touched, true, '前面的导入用例已经把草稿标脏，这里不重置');
+  assert.equal(sent[0].type, 'mission.template.apply');
+  assert.equal(sent[0].id, 'copter_loop');
+  assert.equal(typeof sent[0].req_id, 'number');
+  assert.equal(missionState.local.length, 0, '每个用例重置后本地草稿应为空');
+  assert.equal(missionState.touched, false, '发送请求本身不应把草稿标脏');
+  let settled = false;
+  p.then(() => {
+    settled = true;
+  });
+  // 无 pending 的孤立结果帧（用另一个 req_id 模拟）：不写 local、不 resolve
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: sent[0].req_id + 1,
+    id: 'copter_loop',
+    items: [item(0, 1.0, 2.0)]
+  });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  assert.equal(missionState.local.length, 0);
+  // 模板 id 对不上：继续等待本次请求
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: sent[0].req_id,
+    id: 'other_template',
+    items: [item(0, 1.0, 2.0)]
+  });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  assert.equal(missionState.local.length, 0);
   const f = parseControlFrame(
     JSON.stringify({
       type: 'mission.template.result',
+      req_id: sent[0].req_id,
       id: 'copter_loop',
       items: [item(0, 47.0, 8.0, 22), item(1, 47.001, 8.0), item(2, 47.0, 8.001)]
     })
@@ -228,6 +650,54 @@ test('template.apply：结果写回本地草稿（1 基 seq）并 resolve items'
     [1, 2, 3],
     '本地草稿必须 1 基（seq=0 是 home 占位）'
   );
-  assert.equal(missionState.touched, true);
-  setMissionTransport(null);
+  assert.equal(missionState.local[0].command, 22);
+  assert.equal(missionState.touched, true, '模板生成成功写入 local 后必须标记未上传改动');
+});
+
+test('template.apply：没有 pending 的结果帧绝不写 local', () => {
+  missionState.local = [item(1, 30.0, 120.0)];
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: 555,
+    id: 'copter_loop',
+    items: [item(0, 1.0, 2.0)]
+  });
+  assert.equal(missionState.local.length, 1);
+  assert.equal(missionState.local[0].lat, 30.0);
+});
+
+test('template.apply：等待期间草稿被改动，匹配 req_id 的结果被丢弃并 reject', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 30.0, 120.0)];
+  missionState.touched = false;
+  const p = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
+  const reqId = sent[0].req_id;
+  moveWaypoint(1, 32.0, 122.0);
+  const rejected = assert.rejects(p, /草稿已变更，结果已丢弃/);
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: reqId,
+    id: 'copter_loop',
+    items: [item(0, 1.0, 2.0)]
+  });
+  await rejected;
+  assert.equal(missionState.local.length, 1);
+  assert.equal(missionState.local[0].lat, 32.0);
+});
+
+test('超时后迟到的 template.result 被丢弃，不写草稿也不 resolve', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = useTransport();
+  const p = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
+  const reqId = sent[0].req_id;
+  const rejected = assert.rejects(p, /生成超时/);
+  t.mock.timers.tick(8000);
+  await rejected;
+  ingestMissionFrame({
+    type: 'mission.template.result',
+    req_id: reqId,
+    id: 'copter_loop',
+    items: [item(0, 47.0, 8.0)]
+  });
+  assert.equal(missionState.local.length, 0, '超时后的迟到结果不能写 local');
 });

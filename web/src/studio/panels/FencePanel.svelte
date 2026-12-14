@@ -47,6 +47,11 @@
   let polyDirty = $state(false);
   let polyForm = $state({ lat: '', lon: '' });
   let polyNote = $state('');
+  /**
+   * 已发出、等待飞控确认的围栏操作（空串 = 没有）。
+   * 请求被接受后草稿保留到 stage=done；失败/断线时继续保留并给出原因。
+   */
+  let pending = $state<'' | 'upload' | 'clear'>('');
 
   function refreshPoly(): void {
     const s: FencePolygonState = fencePolyState;
@@ -60,14 +65,60 @@
       error: s.error,
       available: s.available
     };
-    if (!polyDirty) polyDraft = s.vertices.map((p) => ({ ...p }));
+    if (pending === 'upload') {
+      if (poly.stage === 'failed' || poly.error !== '') {
+        // 失败：保留草稿并保持 dirty，轮询不能拿飞控旧顶点盖掉它
+        pending = '';
+        polyDirty = true;
+        polyNote = '上传失败：' + (poly.error || '飞控未确认写入') + '，草稿已保留';
+      } else if (poly.stage === 'done' && poly.dir === 'upload') {
+        // 完成：服务端先广播 fence.polygon 再发 progress done，这里才用飞控回读覆盖草稿
+        pending = '';
+        polyDirty = false;
+        polyDraft = s.vertices.map((p) => ({ ...p }));
+        polyNote = '上传完成：飞控已回读 ' + polyDraft.length + ' 个顶点';
+      } else if (poly.stage === 'idle' && !poly.available) {
+        // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
+        pending = '';
+        polyDirty = true;
+        polyNote = '连接已断开：上传结果未确认，草稿已保留，请重连后重新读取飞控';
+      }
+    } else if (pending === 'clear') {
+      if (poly.stage === 'failed' || poly.error !== '') {
+        pending = '';
+        polyDirty = true;
+        polyNote = '清空失败：' + (poly.error || '飞控未确认清空') + '，草稿已保留';
+      } else if (poly.stage === 'done' && poly.dir === 'upload') {
+        // 服务端清空完成的 progress 也是 dir=upload；只有 pending=clear 才走这里
+        pending = '';
+        polyDirty = false;
+        polyDraft = [];
+        polyNote = '已清空飞控上的多边形围栏';
+      } else if (poly.stage === 'idle' && !poly.available) {
+        pending = '';
+        polyDirty = true;
+        polyNote = '连接已断开：清空结果未确认，草稿已保留，请重连后重新读取飞控';
+      }
+    }
+    // 等待确认期间草稿不被 400ms 轮询覆盖；只有上传完成（pending 清空且 polyDirty=false）才跟飞控同步
+    if (!polyDirty && pending === '') polyDraft = s.vertices.map((p) => ({ ...p }));
   }
 
   function addVertex(): void {
-    const lat = Number(polyForm.lat);
-    const lon = Number(polyForm.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-      polyNote = '经纬度不合法';
+    if (pending !== '') {
+      polyNote = '飞控确认前不能修改草稿';
+      return;
+    }
+    const latRaw = polyForm.lat.trim();
+    const lonRaw = polyForm.lon.trim();
+    if (latRaw === '' || lonRaw === '') {
+      polyNote = '经纬度不能为空';
+      return;
+    }
+    const lat = Number(latRaw);
+    const lon = Number(lonRaw);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      polyNote = '经纬度不合法（纬度 -90–90，经度 -180–180）';
       return;
     }
     polyDraft = [...polyDraft, { lat, lon }];
@@ -76,30 +127,54 @@
   }
 
   function removeVertex(i: number): void {
+    if (pending !== '') {
+      polyNote = '飞控确认前不能修改草稿';
+      return;
+    }
     polyDraft = polyDraft.filter((_, k) => k !== i);
     polyDirty = true;
   }
 
   function uploadPoly(): void {
+    if (pending !== '' || fencePolyState.stage === 'running') return;
     if (polyDraft.length < 3) {
       polyNote = '多边形至少 3 个顶点';
       return;
     }
-    if (requestFenceSet(polyDraft.map((p) => ({ ...p })))) {
-      polyDirty = false;
-      polyNote = `将写入 ${polyDraft.length + 2} 条 FENCE_POINT（含 return point 与闭合点）`;
+    const vertices = polyDraft.map((p) => ({ ...p }));
+    const ok = requestFenceSet(vertices);
+    if (!ok) {
+      // 未发出：草稿仍在，标成未上传修改，避免轮询把本地改动覆盖掉
+      polyDirty = true;
       refreshPoly();
+      polyNote = '发送失败：' + (fencePolyState.error || '连接不可用：命令未发送') + '，草稿已保留';
+      return;
     }
+    pending = 'upload';
+    // 请求被接受后草稿继续保留（polyDirty=true），等飞控确认完成才同步/清理
+    polyDirty = true;
+    polyNote = `已发送，等待完成：将写入 ${vertices.length + 2} 条 FENCE_POINT（含 return point 与闭合点）`;
+    refreshPoly();
   }
 
   function clearPolyOnFc(): void {
+    if (pending !== '' || fencePolyState.stage === 'running') return;
     if (!window.confirm('清空飞控上的多边形围栏（FENCE_TOTAL=0）？')) return;
     if (requestFenceClear()) {
-      polyDraft = [];
-      polyDirty = false;
-      polyNote = '已请求清空（FENCE_TOTAL=0）';
+      // 成功确认（progress done）前保留草稿，失败时还能重试/找回
+      pending = 'clear';
+      polyNote = '已请求清空（FENCE_TOTAL=0），等待飞控确认';
       refreshPoly();
+    } else {
+      refreshPoly();
+      polyNote = '发送失败：' + (fencePolyState.error || '连接不可用：命令未发送') + '，草稿已保留';
     }
+  }
+
+  /** 读取飞控：失败时 feed 不置 running，界面不会误显示进度；错误由 poly.error 展示 */
+  function readPoly(): void {
+    requestFenceGet();
+    refreshPoly();
   }
 
   const REFRESH_MS = 400;
@@ -185,7 +260,10 @@
   }
 
   function commit(row: Row, raw: string): void {
-    const v = Number(raw);
+    const s = raw.trim();
+    // 空串 Number('') === 0，会把清空的输入框当成写 0
+    if (s === '') return;
+    const v = Number(s);
     if (!Number.isFinite(v)) return;
     submitWrite(row.param, v);
   }
@@ -333,10 +411,18 @@
         {#if poly.stage === 'running'}<span class="st">
             {poly.dir === 'upload' ? '上传' : '读取'}中 {poly.received}/{poly.total || '?'}
           </span>{/if}
-        <button class="tb" onclick={() => requestFenceGet()}>读取飞控</button>
+        <button class="tb" onclick={readPoly} disabled={poly.stage === 'running'}>读取飞控</button>
       </div>
       {#if poly.error}<div class="hint bad">{poly.error}</div>{/if}
-      {#if polyNote}<div class="hint">{polyNote}</div>{/if}
+      {#if polyNote}<div
+          class="hint"
+          class:bad={polyNote.startsWith('上传失败') ||
+            polyNote.startsWith('清空失败') ||
+            polyNote.startsWith('发送失败') ||
+            polyNote.startsWith('连接已断开')}
+        >
+          {polyNote}
+        </div>{/if}
 
       <div class="cur">
         飞控当前：{poly.vertices.length} 个顶点
@@ -351,7 +437,9 @@
               <span class="pn">#{i + 1}</span>
               <span class="pn">{p.lat.toFixed(6)}, {p.lon.toFixed(6)}</span>
               <span class="grow"></span>
-              <button class="tb" onclick={() => removeVertex(i)}>删</button>
+              <button class="tb" onclick={() => removeVertex(i)} disabled={poly.stage === 'running' || pending !== ''}>
+                删
+              </button>
             </div>
           {/each}
         </div>
@@ -360,13 +448,21 @@
       <div class="numrow">
         <input placeholder="纬度" bind:value={polyForm.lat} />
         <input placeholder="经度" bind:value={polyForm.lon} />
-        <button class="tb" onclick={addVertex}>加顶点</button>
+        <button class="tb" onclick={addVertex} disabled={poly.stage === 'running' || pending !== ''}>加顶点</button>
       </div>
       <div class="numrow">
-        <button class="tb" onclick={uploadPoly} disabled={poly.stage === 'running' || !poly.available}>
+        <button
+          class="tb"
+          onclick={uploadPoly}
+          disabled={poly.stage === 'running' || pending !== '' || !poly.available}
+        >
           上传多边形
         </button>
-        <button class="tb" onclick={clearPolyOnFc} disabled={poly.stage === 'running' || !poly.available}>
+        <button
+          class="tb"
+          onclick={clearPolyOnFc}
+          disabled={poly.stage === 'running' || pending !== '' || !poly.available}
+        >
           清空多边形
         </button>
         {#if polyDirty}<span class="hint">有未上传修改</span>{/if}

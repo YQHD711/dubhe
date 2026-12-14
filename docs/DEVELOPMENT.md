@@ -80,7 +80,7 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 | `desktop/` | Tauri 2 外壳（sidecar + 原生窗口） |
 | `web/src/render` | 地图 / HUD / 曲线 / 3D，全部 Canvas2D 自绘 |
 | `web/src/studio` | 面板工作台：布局、预设、注册表、各类 Feed |
-| `web/src/studio/panels` | 42 个面板（含 `defs/*.json` 声明式面板） |
+| `web/src/studio/panels` | 45 个面板（含 `defs/*.json` 声明式面板） |
 | `proto/` | **前后端契约**（frames/params/raw/mission/command/log/firmware） |
 | `scripts/` | 门禁、探针、回归、打包 |
 | `docs/` | 本文件 + 验收/坑/决策/进度 |
@@ -96,7 +96,7 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 | `studio/rawFeed.ts` | 任意消息订阅（有缓冲上限） |
 | `studio/guidedFeed.ts` | GUIDED 位置目标（ack / error / cancelled） |
 | `studio/registry.ts` | 面板注册表（`type` → 组件/配置） |
-| `studio/presets.ts` | 17 套预设布局 |
+| `studio/presets.ts` | 18 套预设布局 |
 | `studio/layout.ts` / `storage.ts` | 布局树校验、localStorage 存取 |
 | `studio/panelMigration.ts` | 旧面板类型迁移（别名替换或直接摘掉） |
 | `studio/fancySelect.ts` | 把原生 `<select>` 换成自绘下拉（全局增强器） |
@@ -142,16 +142,20 @@ web/package.json      version
 desktop/package.json  version
 ```
 
-### 打安装包
+
+
+### 打安装包（三档发行版）
 
 ```powershell
-pnpm -C web build                          # 前端产物（build-desktop 不会替你构建前端）
-powershell -File scripts/build-desktop.ps1             # NSIS（默认，够用）
-powershell -File scripts/build-desktop.ps1 -Targets nsis,msi   # 连 MSI 一起
+# -Edition core | standard | extended（默认 extended）；前端 VITE_EDITION、gcsd sidecar、Tauri 壳同档构建
+powershell -File scripts/build-desktop.ps1 -Edition core                  # NSIS
+powershell -File scripts/build-desktop.ps1 -Edition standard -Targets nsis,msi
+powershell -File scripts/build-desktop.ps1                                # 默认 extended（nsis）
 ```
 
-产物：`desktop/target/release/bundle/{nsis,msi}/`。
-脚本干三件事：`cargo build -p gcsd --release` → 复制成 `desktop/binaries/gcsd-<triple>.exe`（sidecar）→ `tauri build`。
+产物：Tauri 原始输出在 `desktop/target/release/bundle/{nsis,msi}/`（三档共用同名文件 `RGCS_<ver>_x64-setup.exe` / `RGCS_<ver>_x64_en-US.msi`）；脚本最后按本次 `-Targets` 把它复制为 `dist/desktop/<Core|Standard|Extended>/RGCS-<English>_<ver>_x64-setup.exe`（或 `..._x64_en-US.msi` 等），分发以这份按档归档为准，三档互不覆盖。
+脚本四步：前端 `VITE_EDITION=<id> pnpm build` → `cargo build -p gcsd --release --no-default-features --features edition-<id>` → 复制成 `desktop/binaries/gcsd-<triple>.exe`（sidecar）→ `tauri build --features edition-<id> -- --no-default-features`（Tauri CLI 2.13 自身不认 `--no-default-features`，必须放在 `--` 后交给 cargo）。
+`-SkipFrontend` / `-SkipBackend` 可复用现有 `web/dist` / `target/release/gcsd.exe`，但须自行确认与 `-Edition` 同档。Tauri CLI 取 desktop 的本地依赖，首次使用先在 `desktop/` 执行 `pnpm install`。
 
 **MSI 需要 WiX 3.14**，Tauri 会去 `%LOCALAPPDATA%\tauri\WixTools-3.14.1` 找 `candle.exe`/`light.exe`；
 目录不对它就会联网下 41 MB 的 `wix314-binaries.zip`（国内经常"卡住"）。离线准备：
@@ -160,29 +164,37 @@ powershell -File scripts/build-desktop.ps1 -Targets nsis,msi   # 连 MSI 一起
 
 ### 发版
 
+三档自动化发版由 `.github/workflows/release.yml` 负责：推送 `vX.Y.Z` tag（或手动 `workflow_dispatch`，`edition` 可选 `all|core|standard|extended`）后，先跑全量门禁（Rust fmt/clippy/test、前端 tsc/check/test/lint/format/build、契约脚本），再按 `edition × windows-latest / ubuntu-latest / ubuntu-24.04-arm` 构建 `gcsd`，并单独构建三份前端 `web-dist-<id>.tar.gz`。`v*` tag 上的 release job（`contents: write`）用 `softprops/action-gh-release@v2` 创建/更新 GitHub Release 并上传全部 artifacts；`workflow_dispatch` 在分支上只跑门禁+构建并保存 artifacts。
+
+同一 tag 同一版本产出三档（tag `v0.3.0` → version `0.3.0`）：`RGCS-Core_0.3.0_windows-x64.zip`（内含 `RGCS-Core_0.3.0_windows-x64/gcsd.exe`）、`RGCS-Core_0.3.0_linux-x64.tar.gz`、`RGCS-Core_0.3.0_linux-arm64.tar.gz`（内含同名目录/gcsd）、`web-dist-core.tar.gz`；Standard / Extended 同理。
+
 ```powershell
-git add -A; git commit -s -m 'chore(release): vX.Y.Z'; git push origin main
-gh release create vX.Y.Z --title '...' --notes-file notes.md `
-  desktop/target/release/bundle/nsis/RGCS_X.Y.Z_x64-setup.exe `
-  dist/RGCS_X.Y.Z_arm64-v8a.apk
+# 推荐：打 tag 推送，由 release.yml 自动构建三档并上传 GitHub Release（先按上文完成发布提交）
+git tag vX.Y.Z; git push origin vX.Y.Z
+# 桌面安装包 / Android APK 需具备工具链的机器本地构建（见下），再补传到本次 Release
+powershell -File scripts/build-desktop.ps1 -Edition core
+powershell -File scripts/build-android.ps1 -Edition core -Release
+gh release upload vX.Y.Z dist/desktop/Core/RGCS-Core_X.Y.Z_x64-setup.exe `
+  dist/android/Core/RGCS-Core_X.Y.Z_arm64-v8a.apk
 ```
 
 ### 三端产物：各自在哪台机器上编
 
 | 端 | 谁编 | 说明 |
 |---|---|---|
-| Windows | 本机 `scripts/build-desktop.ps1` | NSIS（默认）或加 `-Targets nsis,msi` |
-| Android | 本机 `scripts/build-android.ps1 -Release` | 产物在 `desktop/gen/android/app/build/outputs/apk/universal/release/`，脚本会 zipalign + 签名，复制到 `dist/` 再发 |
-| Linux x64 / arm64 | **CI**（`ci.yml`） | `rust` 矩阵的 ubuntu job 与 `linux arm64` job 各上传一份 gcsd artifact，`gh run download <run-id> -n <name>` 取出来再 `gh release upload` |
+| Windows | 本机 `scripts/build-desktop.ps1 -Edition <id>` | NSIS（默认）或加 `-Targets nsis,msi`；脚本自动按档构建前端与 sidecar，产物归档到 `dist/desktop/<Core\|Standard\|Extended>/` |
+| Android | 本机 `scripts/build-android.ps1 -Edition <id> -Release` | 前端 `VITE_EDITION=<id>`；内嵌 `gcsd` 按 `edition-<id>` 裁剪（`--features edition-<id> -- --no-default-features` 经 Tauri 传给 cargo）；在 `desktop/gen/android/app/build/outputs/apk/universal/release/` 生成并用本机 debug keystore 签名（仅自测，正式分发换自己的 keystore），归档到 `dist/android/<Core\|Standard\|Extended>/RGCS-<English>_<ver>_arm64-v8a.apk`（debug 为 `..._arm64-v8a-debug.apk`） |
+| Linux x64 / arm64 | **CI**（`release.yml` 的 `build-gcsd` 矩阵；`ci.yml` 仍保留日常构建） | 三档 × 两架构分别打包为 `RGCS-<English>_<ver>_linux-{x64,arm64}.tar.gz`，tag 触发时自动上传到 Release；手动触发只保存 artifacts |
+| Web（三档） | **CI**（`release.yml` 的 `build-web` 矩阵） | `VITE_EDITION=<id> vite build` → `web-dist-<id>.tar.gz`；tag 触发时自动上传，手动触发只保存 artifacts |
 
 **Windows 上交叉编译不出 Linux 二进制**：`serialport → libudev-sys` 的 `build.rs` 要求目标平台 sysroot（`PKG_CONFIG_SYSROOT_DIR`），cargo 与 cargo-zigbuild 都会在这里失败。别在本机折腾，交给 CI。
 
-补传 Linux 产物（artifact 下载在国内可能只有 10 KB/s，留足时间）：
+如流水线失败需手工补传（`ci.yml` 仍上传 `gcsd-x86_64-unknown-linux-gnu`；`release.yml` 的 artifacts 名为 `gcsd-<edition>-<platform>` / `web-dist-<edition>`，下载后取其中的归档文件上传。artifact 下载在国内可能只有 10 KB/s，留足时间）：
 
 ```powershell
 gh run list --limit 1
 gh run download <run-id> -n gcsd-x86_64-unknown-linux-gnu -D dist/ci
-gh release upload vX.Y.Z dist/gcsd-x86_64-unknown-linux-gnu --clobber
+gh release upload vX.Y.Z dist/ci/gcsd-x86_64-unknown-linux-gnu --clobber
 ```
 
 ## 8. 调试手段

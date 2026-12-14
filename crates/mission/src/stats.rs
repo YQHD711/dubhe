@@ -17,13 +17,14 @@ const M_PER_DEG_LON_EQ: f64 = 111_320.0;
 
 /// 一个动作是否带**可导航的经纬度**。
 ///
-/// 与前端 `missionFeed.ts::coordsUsed(command).lat` 必须一致：
-/// RTL(20)/LAND(21)/JUMP(177) 和 DO_ 系（93/112/178/181/183/200/206）都不读坐标，
-/// TAKEOFF(22) 用当前位置。把这些点算进距离会得到"飞到大西洋"的荒谬结果。
+/// 与前端 `missionFeed.ts::coordsUsed(command)` 的“是否参与航线几何”口径一致：
+/// RTL(20)/LAND(21)/JUMP(177)、DO_SET_ROI(201) 和 DO_ 系（93/112/178/181/183/200/206）
+/// 都不是可导航航点，TAKEOFF(22) 用当前位置。把这些点算进距离/爬升/变换，
+/// 会得到"飞到大西洋"的荒谬结果；ROI 只是兴趣点坐标，不参与航线几何与统计。
 pub fn has_position(command: u16) -> bool {
     !matches!(
         command,
-        20 | 21 | 177 | 93 | 112 | 178 | 181 | 183 | 200 | 206 | 22
+        20 | 21 | 177 | 201 | 93 | 112 | 178 | 181 | 183 | 200 | 206 | 22
     )
 }
 
@@ -46,23 +47,65 @@ fn bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     (y.atan2(x).to_degrees() + 360.0) % 360.0
 }
 
+/// 把经度归一化到 `[-180, 180)`。
+fn wrap_lon_deg(lon: f64) -> f64 {
+    let w = (lon + 180.0).rem_euclid(360.0) - 180.0;
+    // 浮点舍入可能让结果恰好落在 180.0，归一到 -180.0。
+    if w >= 180.0 { w - 360.0 } else { w }
+}
+
+/// 校验一个经纬度点：必须有限且在合法范围内。
+fn check_coord(lat: f64, lon: f64, what: &str) -> Result<(), String> {
+    if !lat.is_finite()
+        || !lon.is_finite()
+        || !(-90.0..=90.0).contains(&lat)
+        || !(-180.0..=180.0).contains(&lon)
+    {
+        return Err(format!(
+            "{what}越界：lat={lat}, lon={lon}（纬度需在 [-90,90]、经度需在 [-180,180] 且有限）"
+        ));
+    }
+    Ok(())
+}
+
 /// 大圆目标点：从 (lat,lon) 沿 bearing 走 distance 米。旋转/缩放都靠它。
-pub(crate) fn destination(lat: f64, lon: f64, bearing: f64, distance_m: f64) -> (f64, f64) {
+///
+/// asin 的参数先 clamp 到 [-1,1]（浮点误差可能让它略超出），再校验输出。
+pub(crate) fn destination(
+    lat: f64,
+    lon: f64,
+    bearing: f64,
+    distance_m: f64,
+) -> Result<(f64, f64), String> {
     let la1 = lat.to_radians();
     let lo1 = lon.to_radians();
     let br = bearing.to_radians();
     let d = distance_m / EARTH_R;
-    let la2 = (la1.sin() * d.cos() + la1.cos() * d.sin() * br.cos()).asin();
+    let sin_la2 = (la1.sin() * d.cos() + la1.cos() * d.sin() * br.cos()).clamp(-1.0, 1.0);
+    let la2 = sin_la2.asin();
     let lo2 = lo1 + (br.sin() * d.sin() * la1.cos()).atan2(d.cos() - la1.sin() * la2.sin());
-    (la2.to_degrees(), (lo2.to_degrees() + 540.0) % 360.0 - 180.0)
+    let out_lat = la2.to_degrees();
+    let out_lon = wrap_lon_deg(lo2.to_degrees());
+    check_coord(out_lat, out_lon, "目标点")?;
+    Ok((out_lat, out_lon))
 }
 
 /// 局部平面平移（米 → 度）。任务尺度（几公里）下误差远小于接受半径，够用。
-pub(crate) fn offset_m(lat: f64, lon: f64, north_m: f64, east_m: f64) -> (f64, f64) {
+/// 纬度越界或结果非有限时返回 None；经度 wrap 到 [-180,180)。
+pub(crate) fn offset_m(lat: f64, lon: f64, north_m: f64, east_m: f64) -> Option<(f64, f64)> {
     let d_lat = north_m / M_PER_DEG_LAT;
     let cos_lat = (lat.to_radians()).cos().max(1e-6);
     let d_lon = east_m / (M_PER_DEG_LON_EQ * cos_lat);
-    (lat + d_lat, lon + d_lon)
+    let new_lat = lat + d_lat;
+    let new_lon = lon + d_lon;
+    if !new_lat.is_finite() || !(-90.0..=90.0).contains(&new_lat) || !new_lon.is_finite() {
+        return None;
+    }
+    let wrapped = wrap_lon_deg(new_lon);
+    if !wrapped.is_finite() {
+        return None;
+    }
+    Some((new_lat, wrapped))
 }
 
 // ---------------------------------------------------------------------------
@@ -154,17 +197,26 @@ pub fn mission_stats(
     let mut prev_lat = start_lat;
     let mut prev_lon = start_lon;
     let mut prev_alt = pos[0].alt;
+    let mut prev_frame = pos[0].frame;
+    let mut frame_mismatch = false;
     for w in &pos {
         out.distance_m += haversine_m(prev_lat, prev_lon, w.lat, w.lon);
-        let dh = w.alt - prev_alt;
-        if dh > 0.0 {
-            out.climb_m += dh;
+        // 只有相邻两点的高度基准（frame）相同，高度差才有意义；
+        // 不同基准直接相减会把「相对高度 100」和「海拔 120」混算。
+        if w.frame == prev_frame {
+            let dh = w.alt - prev_alt;
+            if dh > 0.0 {
+                out.climb_m += dh;
+            } else {
+                out.descend_m -= dh;
+            }
         } else {
-            out.descend_m -= dh;
+            frame_mismatch = true;
         }
         prev_lat = w.lat;
         prev_lon = w.lon;
         prev_alt = w.alt;
+        prev_frame = w.frame;
     }
 
     if let Some((hlat, hlon)) = home {
@@ -176,6 +228,9 @@ pub fn mission_stats(
     }
 
     let mut notes: Vec<String> = Vec::new();
+    if frame_mismatch {
+        notes.push("有航段的高度基准不一致，未计入爬升/下降估算".to_string());
+    }
     let cruise = if input.cruise_mps > 0.0 {
         input.cruise_mps
     } else {
@@ -225,7 +280,11 @@ pub enum TransformOp {
     Altitude { mode: AltMode, value: f64 },
 }
 
-/// 变换中心：显式给出，否则用 home，再否则用带坐标航点的质心。
+/// 变换中心：显式给出，否则用 home，再否则用带坐标航点的球面向量平均。
+///
+/// 经度不能直接算术平均：跨 ±180° 的任务（如 179.9° 与 -179.9°）
+/// 算术平均会落到 0°，把中心拉到地球另一侧。改用单位球面向量求和再转回经纬度；
+/// 点太少/正反抵消导致向量长度 < 1e-6 时视为退化，返回 None。
 fn center_of(
     items: &[Waypoint],
     explicit: Option<(f64, f64)>,
@@ -237,66 +296,109 @@ fn center_of(
     if let Some(h) = home {
         return Some(h);
     }
-    let pos: Vec<&Waypoint> = items.iter().filter(|w| has_position(w.command)).collect();
-    if pos.is_empty() {
+    let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+    for w in items.iter().filter(|w| has_position(w.command)) {
+        let lat = w.lat.to_radians();
+        let lon = w.lon.to_radians();
+        let cos_lat = lat.cos();
+        x += cos_lat * lon.cos();
+        y += cos_lat * lon.sin();
+        z += lat.sin();
+    }
+    let len = (x * x + y * y + z * z).sqrt();
+    if !len.is_finite() || len < 1e-6 {
         return None;
     }
-    let n = pos.len() as f64;
-    Some((
-        pos.iter().map(|w| w.lat).sum::<f64>() / n,
-        pos.iter().map(|w| w.lon).sum::<f64>() / n,
-    ))
+    let lat = z.atan2((x * x + y * y).sqrt()).to_degrees();
+    let lon = y.atan2(x).to_degrees();
+    Some((lat, lon))
 }
 
 /// 对整条任务做几何变换。返回新 Vec，不修改入参。
-/// 无坐标的动作（DO_ 系/RTL/LAND/JUMP）坐标保持原样（它们在飞控里本来就是 0）。
+/// 无坐标的动作（DO_ 系/RTL/LAND/JUMP）不参与坐标变换（它们在飞控里本来就是 0）；
+/// 高度变换对全部条目生效，但同样校验结果必须是有限数。
+///
+/// 平移：纬度越界/非有限 → Err（经度由 offset_m wrap 到 [-180,180)）。
+/// 旋转/缩放：需要中心；没有显式中心/home 且带坐标点的球面平均退化 → Err。
+/// 任何被修改的带坐标点都必须落在合法经纬度范围内，否则整体 Err。
 pub fn transform(
     items: &[Waypoint],
     op: TransformOp,
     center: Option<(f64, f64)>,
     home: Option<(f64, f64)>,
-) -> Vec<Waypoint> {
-    let c = center_of(items, center, home);
-    items
-        .iter()
-        .map(|w| {
-            let mut n = w.clone();
-            match op {
-                TransformOp::Translate { north_m, east_m } => {
-                    if has_position(w.command) {
-                        let (la, lo) = offset_m(w.lat, w.lon, north_m, east_m);
-                        n.lat = la;
-                        n.lon = lo;
-                    }
-                }
-                TransformOp::Rotate { deg } => {
-                    if let (Some((clat, clon)), true) = (c, has_position(w.command)) {
-                        let b = bearing_deg(clat, clon, w.lat, w.lon);
-                        let d = haversine_m(clat, clon, w.lat, w.lon);
-                        let (la, lo) = destination(clat, clon, b + deg, d);
-                        n.lat = la;
-                        n.lon = lo;
-                    }
-                }
-                TransformOp::Scale { factor } => {
-                    if let (Some((clat, clon)), true) = (c, has_position(w.command)) {
-                        let b = bearing_deg(clat, clon, w.lat, w.lon);
-                        let d = haversine_m(clat, clon, w.lat, w.lon);
-                        let (la, lo) = destination(clat, clon, b, d * factor);
-                        n.lat = la;
-                        n.lon = lo;
-                    }
-                }
-                TransformOp::Altitude { mode, value } => {
-                    n.alt = match mode {
-                        AltMode::Set => value,
-                        AltMode::Offset => w.alt + value,
-                    };
+) -> Result<Vec<Waypoint>, String> {
+    let needs_center = matches!(op, TransformOp::Rotate { .. } | TransformOp::Scale { .. });
+    let c = if needs_center {
+        match center_of(items, center, home) {
+            Some(c) => Some(c),
+            None => {
+                return Err(
+                    "旋转/缩放需要变换中心，但无法由航点算出有效中心；请显式提供中心".to_string(),
+                );
+            }
+        }
+    } else {
+        None
+    };
+    if let TransformOp::Altitude { value, .. } = op {
+        if !value.is_finite() {
+            return Err(format!("高度变换值不是有限数：{value}"));
+        }
+    }
+
+    let mut out: Vec<Waypoint> = Vec::with_capacity(items.len());
+    for (i, w) in items.iter().enumerate() {
+        let mut n = w.clone();
+        match op {
+            TransformOp::Translate { north_m, east_m } => {
+                if has_position(w.command) {
+                    let (la, lo) = offset_m(w.lat, w.lon, north_m, east_m).ok_or_else(|| {
+                        format!(
+                            "平移后航点（items[{i}]）坐标越界或不是有限数：lat={}, lon={}，偏移 north={north_m} m, east={east_m} m",
+                            w.lat, w.lon
+                        )
+                    })?;
+                    check_coord(la, lo, &format!("平移后航点（items[{i}]）坐标"))?;
+                    n.lat = la;
+                    n.lon = lo;
                 }
             }
-            n
-        })
-        .collect()
+            TransformOp::Rotate { deg } => {
+                if let (Some((clat, clon)), true) = (c, has_position(w.command)) {
+                    let b = bearing_deg(clat, clon, w.lat, w.lon);
+                    let d = haversine_m(clat, clon, w.lat, w.lon);
+                    let (la, lo) = destination(clat, clon, b + deg, d)
+                        .map_err(|e| format!("旋转后航点（items[{i}]）{e}"))?;
+                    check_coord(la, lo, &format!("旋转后航点（items[{i}]）坐标"))?;
+                    n.lat = la;
+                    n.lon = lo;
+                }
+            }
+            TransformOp::Scale { factor } => {
+                if let (Some((clat, clon)), true) = (c, has_position(w.command)) {
+                    let b = bearing_deg(clat, clon, w.lat, w.lon);
+                    let d = haversine_m(clat, clon, w.lat, w.lon);
+                    let (la, lo) = destination(clat, clon, b, d * factor)
+                        .map_err(|e| format!("缩放后航点（items[{i}]）{e}"))?;
+                    check_coord(la, lo, &format!("缩放后航点（items[{i}]）坐标"))?;
+                    n.lat = la;
+                    n.lon = lo;
+                }
+            }
+            TransformOp::Altitude { mode, value } => {
+                let alt = match mode {
+                    AltMode::Set => value,
+                    AltMode::Offset => w.alt + value,
+                };
+                if !alt.is_finite() {
+                    return Err(format!("高度变换后航点（items[{i}]）高度不是有限数：{alt}"));
+                }
+                n.alt = alt;
+            }
+        }
+        out.push(n);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -343,6 +445,33 @@ mod tests {
             "距离 {} m",
             st.distance_m
         );
+    }
+
+    #[test]
+    fn roi_is_not_a_navigable_waypoint() {
+        // DO_SET_ROI(201) 带坐标但只是兴趣点：不计入航点数/距离/爬升，也不被几何变换挪动。
+        assert!(!has_position(201));
+        let items = vec![
+            wp(0, 16, 47.0, 8.0, 50.0),
+            wp(1, 201, 0.0, 0.0, 0.0), // 故意给非法坐标：若被当成航点会暴露
+            wp(2, 16, 47.001, 8.0, 60.0),
+        ];
+        let st = mission_stats(&items, None, StatsInput::default());
+        assert_eq!(st.waypoints, 2, "ROI 不算导航航点");
+        assert!((st.distance_m - 110.6).abs() < 1.0);
+        let moved = transform(
+            &items,
+            TransformOp::Translate {
+                north_m: 100.0,
+                east_m: 100.0,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(moved[1].lat, 0.0, "ROI 不参与坐标平移");
+        assert_eq!(moved[1].lon, 0.0);
+        assert_ne!(moved[0].lat, items[0].lat);
     }
 
     #[test]
@@ -402,7 +531,8 @@ mod tests {
             },
             None,
             None,
-        );
+        )
+        .unwrap();
         assert!((out[0].lat - 47.001).abs() < 1e-9, "lat {}", out[0].lat);
         assert!((out[1].lat - 0.0).abs() < 1e-9, "无坐标动作不动");
     }
@@ -417,7 +547,8 @@ mod tests {
             TransformOp::Rotate { deg: 90.0 },
             Some(center),
             None,
-        );
+        )
+        .unwrap();
         let after = haversine_m(center.0, center.1, out[0].lat, out[0].lon);
         assert!(
             (before - after).abs() < 0.01,
@@ -438,7 +569,8 @@ mod tests {
             TransformOp::Scale { factor: 2.0 },
             Some(center),
             None,
-        );
+        )
+        .unwrap();
         let after = haversine_m(center.0, center.1, out[0].lat, out[0].lon);
         assert!(
             (after - before * 2.0).abs() < 0.01,
@@ -457,7 +589,8 @@ mod tests {
             },
             None,
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(set[0].alt, 80.0);
         assert_eq!(set[1].alt, 80.0, "统一改高度也作用于降落点");
         let off = transform(
@@ -468,7 +601,302 @@ mod tests {
             },
             None,
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(off[0].alt, 40.0);
+    }
+
+    #[test]
+    fn offset_m_validates_latitude_and_wraps_longitude() {
+        // 89.995° 向北 1000 m 会超过 90° → None
+        assert!(offset_m(89.995, 0.0, 1000.0, 0.0).is_none());
+        assert!(offset_m(0.0, 0.0, f64::NAN, 0.0).is_none());
+        assert!(offset_m(0.0, 0.0, 0.0, f64::INFINITY).is_none());
+        // (10,179.995) 向东 1000 m 跨过 180°，wrap 回 -179.9959 附近
+        let (lat, lon) = offset_m(10.0, 179.995, 0.0, 1000.0).expect("合法平移应成功");
+        assert!((lat - 10.0).abs() < 1e-12, "lat {lat}");
+        assert!((-180.0..180.0).contains(&lon), "lon {lon}");
+        assert!((lon - (-179.995878)).abs() < 1e-4, "lon {lon}");
+        // 恰好 180° 归一到 -180°（半开区间）
+        let (_, lon) = offset_m(0.0, 180.0, 0.0, 0.0).unwrap();
+        assert_eq!(lon, -180.0);
+        // 从 -179.995 向西 1000 m 也 wrap 到 +179.9959 附近
+        let (_, lon) = offset_m(10.0, -179.995, 0.0, -1000.0).unwrap();
+        assert!((-180.0..180.0).contains(&lon), "lon {lon}");
+        assert!((lon - 179.995878).abs() < 1e-4, "lon {lon}");
+    }
+
+    #[test]
+    fn translate_rejects_out_of_range_latitude() {
+        let items = vec![wp(0, 16, 89.995, 0.0, 50.0)];
+        let err = transform(
+            &items,
+            TransformOp::Translate {
+                north_m: 1000.0,
+                east_m: 1000.0,
+            },
+            None,
+            None,
+        )
+        .expect_err("平移后纬度 90.004 必须报错");
+        assert!(err.contains("越界"), "{err}");
+        assert!(err.contains("items[0]"), "{err}");
+    }
+
+    #[test]
+    fn translate_wraps_longitude_into_half_open_range() {
+        let items = vec![wp(0, 16, 10.0, 179.995, 50.0)];
+        let out = transform(
+            &items,
+            TransformOp::Translate {
+                north_m: 0.0,
+                east_m: 1000.0,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let lon = out[0].lon;
+        assert!((-180.0..180.0).contains(&lon), "lon {lon}");
+        assert!((lon - (-179.995878)).abs() < 1e-4, "lon {lon}");
+    }
+
+    #[test]
+    fn rotate_uses_spherical_center_across_antimeridian() {
+        // 两点在日期线两侧，球面中心应为 (0, 180)，而非经度算术平均的 (0, 0)。
+        let items = vec![wp(0, 16, 0.0, 179.9, 50.0), wp(1, 16, 0.0, -179.9, 50.0)];
+        let out = transform(&items, TransformOp::Rotate { deg: 90.0 }, None, None).unwrap();
+        // 绕 (0,180) 顺时针 90°：原来的西侧点转到北侧，东侧点转到南侧。
+        assert!(out[0].lat > 0.0, "lat {}", out[0].lat);
+        assert!(out[1].lat < 0.0, "lat {}", out[1].lat);
+        assert!(
+            (out[0].lat + out[1].lat).abs() < 1e-9,
+            "应关于赤道南北对称：{} vs {}",
+            out[0].lat,
+            out[1].lat
+        );
+        assert!((out[0].lat.abs() - 0.1).abs() < 0.005, "lat {}", out[0].lat);
+        for w in &out {
+            assert!((-180.0..=180.0).contains(&w.lon), "lon {}", w.lon);
+            assert!(
+                (w.lon.abs() - 180.0).abs() < 1e-6,
+                "应落在 ±180 附近：{}",
+                w.lon
+            );
+        }
+    }
+
+    #[test]
+    fn scale_uses_spherical_center_across_antimeridian() {
+        let items = vec![wp(0, 16, 0.0, 179.9, 50.0), wp(1, 16, 0.0, -179.9, 50.0)];
+        let out = transform(&items, TransformOp::Scale { factor: 2.0 }, None, None).unwrap();
+        // 中心 (0,180)：西侧 0.1° 放大到西侧 0.2°（lon≈179.8），
+        // 东侧 0.1° 放大到东侧 0.2°（lon≈-179.8），两侧关于 ±180 对称。
+        let west_gap = 180.0 - out[0].lon;
+        let east_gap = out[1].lon + 180.0;
+        assert!(out[0].lon > 0.0 && out[0].lon < 180.0, "lon {}", out[0].lon);
+        assert!(
+            out[1].lon < 0.0 && out[1].lon >= -180.0,
+            "lon {}",
+            out[1].lon
+        );
+        assert!(
+            (west_gap - east_gap).abs() < 1e-6,
+            "两侧应对称：{west_gap} vs {east_gap}"
+        );
+        assert!((west_gap - 0.2).abs() < 0.005, "west_gap {west_gap}");
+        assert!((out[0].lat - out[1].lat).abs() < 1e-9, "赤道两点仍在赤道");
+    }
+
+    #[test]
+    fn rotate_scale_require_non_degenerate_center() {
+        // 只有无坐标动作：算不出中心 → 要求显式提供中心。
+        let do_only = vec![wp(0, 93, 0.0, 0.0, 0.0)];
+        for op in [
+            TransformOp::Rotate { deg: 90.0 },
+            TransformOp::Scale { factor: 2.0 },
+        ] {
+            let err = transform(&do_only, op, None, None).expect_err("没有中心必须报错");
+            assert!(err.contains("显式提供中心"), "{err}");
+            // 显式中心优先，可用。
+            assert!(transform(&do_only, op, Some((47.0, 8.0)), None).is_ok());
+        }
+        // 对跖点：球面向量之和为 0，退化 → Err。
+        let antipodal = vec![wp(0, 16, 0.0, 0.0, 10.0), wp(1, 16, 0.0, 180.0, 10.0)];
+        let err = transform(&antipodal, TransformOp::Scale { factor: 2.0 }, None, None)
+            .expect_err("退化中心必须报错");
+        assert!(err.contains("显式提供中心"), "{err}");
+        // 平移 / 高度不依赖中心，没有中心也能算。
+        assert!(
+            transform(
+                &do_only,
+                TransformOp::Translate {
+                    north_m: 10.0,
+                    east_m: 10.0,
+                },
+                None,
+                None,
+            )
+            .is_ok()
+        );
+        assert!(
+            transform(
+                &do_only,
+                TransformOp::Altitude {
+                    mode: AltMode::Set,
+                    value: 80.0,
+                },
+                None,
+                None,
+            )
+            .is_ok()
+        );
+        // 正常区域不显式给中心也应可算。
+        let normal = vec![wp(0, 16, 47.0, 8.0, 10.0), wp(1, 16, 47.02, 8.0, 10.0)];
+        assert!(transform(&normal, TransformOp::Rotate { deg: 90.0 }, None, None).is_ok());
+    }
+
+    #[test]
+    fn altitude_rejects_non_finite_values_and_results() {
+        let items = vec![wp(0, 16, 47.0, 8.0, 50.0)];
+        let err = transform(
+            &items,
+            TransformOp::Altitude {
+                mode: AltMode::Set,
+                value: f64::NAN,
+            },
+            None,
+            None,
+        )
+        .expect_err("Set 非有限值必须报错");
+        assert!(err.contains("有限"), "{err}");
+        let err = transform(
+            &items,
+            TransformOp::Altitude {
+                mode: AltMode::Offset,
+                value: f64::INFINITY,
+            },
+            None,
+            None,
+        )
+        .expect_err("Offset 非有限值必须报错");
+        assert!(err.contains("有限"), "{err}");
+        let huge = vec![wp(0, 16, 47.0, 8.0, f64::MAX)];
+        assert!(
+            transform(
+                &huge,
+                TransformOp::Altitude {
+                    mode: AltMode::Offset,
+                    value: f64::MAX,
+                },
+                None,
+                None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn altitude_still_applies_to_do_items_but_checks_finite() {
+        let items = vec![wp(0, 93, 0.0, 0.0, 50.0)];
+        let off = transform(
+            &items,
+            TransformOp::Altitude {
+                mode: AltMode::Offset,
+                value: 10.0,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(off[0].alt, 60.0, "DO 系无坐标项的高度仍随 Offset 变化");
+        let huge = vec![wp(0, 93, 0.0, 0.0, f64::MAX)];
+        let err = transform(
+            &huge,
+            TransformOp::Altitude {
+                mode: AltMode::Offset,
+                value: f64::MAX,
+            },
+            None,
+            None,
+        )
+        .expect_err("DO 系高度溢出为 inf 也必须报错");
+        assert!(err.contains("有限"), "{err}");
+    }
+
+    #[test]
+    fn stats_skip_altitude_diff_when_frames_differ() {
+        let mut hi = vec![wp(0, 16, 47.0, 8.0, 100.0), wp(0, 16, 47.001, 8.0, 120.0)];
+        hi[0].frame = 6;
+        hi[1].frame = 0;
+        let input = StatsInput {
+            cruise_mps: 10.0,
+            climb_mps: 5.0,
+            descend_mps: 3.0,
+            capacity_mah: 5000.0,
+            cruise_a: 10.0,
+        };
+        let st = mission_stats(&hi, None, input);
+        assert_eq!(st.climb_m, 0.0, "不同 frame 的高度差不能计为爬升");
+        assert_eq!(st.descend_m, 0.0);
+        assert!(st.note.contains("高度基准不一致"), "{}", st.note);
+        // 距离不受影响，时间/耗电只按修正后的爬升下降估算。
+        assert!((st.distance_m - 110.6).abs() < 1.0, "{}", st.distance_m);
+        let expect_t = st.distance_m / 10.0;
+        assert!(
+            (st.time_s.unwrap() - expect_t).abs() < 1e-9,
+            "{} vs {expect_t}",
+            st.time_s.unwrap()
+        );
+        let expect_mah = expect_t / 3600.0 * 10.0 * 1000.0;
+        assert!((st.energy_mah.unwrap() - expect_mah).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stats_climb_descend_with_same_frame_still_work() {
+        let mut items = vec![
+            wp(0, 16, 47.0, 8.0, 100.0),
+            wp(0, 16, 47.001, 8.0, 120.0),
+            wp(0, 16, 47.002, 8.0, 90.0),
+        ];
+        for w in items.iter_mut() {
+            w.frame = 0;
+        }
+        let st = mission_stats(&items, None, StatsInput::default());
+        assert_eq!(st.climb_m, 20.0);
+        assert_eq!(st.descend_m, 30.0);
+        assert!(!st.note.contains("高度基准不一致"), "{}", st.note);
+    }
+
+    #[test]
+    fn stats_mixed_frames_only_skip_mismatched_segments() {
+        let mut items = vec![
+            wp(0, 16, 47.0, 8.0, 100.0),
+            wp(0, 16, 47.001, 8.0, 130.0),
+            wp(0, 16, 47.002, 8.0, 120.0),
+            wp(0, 16, 47.003, 8.0, 100.0),
+            wp(0, 16, 47.004, 8.0, 90.0),
+        ];
+        for (w, f) in items.iter_mut().zip([6u8, 6, 0, 0, 3]) {
+            w.frame = f;
+        }
+        let st = mission_stats(&items, None, StatsInput::default());
+        // 6→6: 100→130 爬升 30；6→0 跳过；0→0: 120→100 下降 20；0→3 跳过。
+        assert!((st.climb_m - 30.0).abs() < 1e-9, "climb {}", st.climb_m);
+        assert!(
+            (st.descend_m - 20.0).abs() < 1e-9,
+            "descend {}",
+            st.descend_m
+        );
+        assert!(st.note.contains("高度基准不一致"), "{}", st.note);
+        let expect_dist: f64 = items
+            .windows(2)
+            .map(|p| haversine_m(p[0].lat, p[0].lon, p[1].lat, p[1].lon))
+            .sum();
+        assert!(
+            (st.distance_m - expect_dist).abs() < 1e-9,
+            "距离仍应正常累计"
+        );
+        assert!(st.distance_m > 400.0, "distance {}", st.distance_m);
     }
 }

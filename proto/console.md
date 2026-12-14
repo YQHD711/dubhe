@@ -1,21 +1,23 @@
 # MAVLink Console 协议
 
-> 状态：全链路已接线（`gcsd::console_link` 守门 + `SERIAL_CONTROL` 收发 + `ConsolePanel`）。
+> 状态：全链路已接线（`gcsd::console_link` 透传 + `SERIAL_CONTROL` 收发 + `ConsolePanel`）。
 
-## 1. 为什么不是「原样透传」
+## 1. 透传终端：不做命令白名单
 
 `SERIAL_CONTROL`（#126）直通飞控 nsh/shell，没有语义、没有回执、没有撤销。
-一条 `param set` 能改掉解锁检查，一条 `reboot` 能让飞机在空中重启。
-所以服务端做**三档判定**（`console_link::classify`），不存在第四种路径：
+控制台与 QGC / Mission Planner 的 MAVLink Console 一样**不做命令白名单/黑名单**：
+用户输入什么，就原样分片发给飞控。
 
-| 判定 | 典型命令 | 处理 |
-|---|---|---|
-| 放行 | `status` / `param show` / `mission` / `rally` / `fence` / `dmesg` | 立即发 |
-| 需二次确认 | `param set` / `reboot` / `erase` / `format` / `update` / `rm ` / `lua` | 回 `console.need_confirm`，前端确认后带 `confirm: true` 重发 |
-| 拒绝 | 空命令 / 含 `; \| & > < $` 等元字符 / 控制字符 / 超长（>120） | 回 `console.denied`，原因原文展示 |
+* 只读诊断（`status` / `param show ...` / `dmesg` / `help` ...）放行；
+* 改状态命令（`param set ...` / `reboot` / `format` / `erase` / `lua` / `script` ...）放行，**不需要二次确认**；
+* 未知命令、带 `;` `|` `>` `$` 等 shell 元字符的组合命令、多行输入同样放行；
+* 唯一会被拒绝的两种情况及命令内容无关：
+  * 空命令（`trim()` 后为空）；
+  * 待发送队列超过 `MAX_PENDING`（4096 字节）—— 回 `console.denied`，等飞控回显消化队列后可再发。
+* 旧客户端在 `console.exec` 里附带的 `confirm` 字段被忽略（不再有 `console.need_confirm` 帧）。
 
-元字符拒绝不是洁癖：nsh 用 `;` 串联，`status; param set ARMING_CHECK 0` 会绕过按前缀的白名单判定。
-白名单是 allowlist（未知命令一律拒绝）。
+> 风险提示：`param set` 会改飞控参数，`reboot` 会让飞控（可能在空中）重启，
+> `format` / `erase` 会抹掉存储里的日志。这些命令一经发送立即下发，没有撤销。
 
 ## 2. 传输
 
@@ -24,26 +26,26 @@
   `flags = RESPOND | EXCLUSIVE`，`timeout = 0`。
 * 飞控回显同样是 `SERIAL_CONTROL`，`data[0..count]` 喂给 `Console::on_rx`，
   剥掉 `\r` 与 ANSI 转义序列（跨帧状态机）后作为 `console.output` 推给前端。
-* 输出环形缓冲上限 32 KB（保留尾部，丢弃字节数由 `dropped` 记账）。
+* 输出缓冲上限 32 KB（保留尾部，丢弃字节数由 `dropped` 记账）。
 
 ## 3. 线协议（WS 控制帧）
 
 | 帧 | 方向 | 说明 |
 |---|---|---|
-| `console.exec` | C→S | `cmd`、`confirm`（默认 false） |
+| `console.exec` | C→S | `cmd`（任意字符串，原样透传，无白名单） |
 | `console.clear` | C→S | 清空服务端输出缓冲 |
 | `console.output` | S→C | 本次新增的可打印文本（增量） |
 | `console.sent` | S→C | 命令已入队发送 |
-| `console.need_confirm` | S→C | 需二次确认：带 `cmd` 与 `reason` |
-| `console.denied` | S→C | 拒绝：带 `cmd` 与 `reason`（原文展示） |
+| `console.denied` | S→C | 未发送：带 `cmd` 与 `reason`（仅空命令 / 队列已满） |
 | `console.cleared` | S→C | 缓冲已清空 |
 | `console.error` | S→C | `code`、`message`（busy / not_supported） |
 
 ```json
-{ "type": "console.exec", "cmd": "status", "confirm": false }
+{ "type": "console.exec", "cmd": "status" }
 ```
 
 ## 4. 已知限制
 
 * 不解析 nsh 提示符，输出是纯文本流。
+* 输出只保留可打印 ASCII 与换行（CR 与 ANSI 转义序列被剥掉）。
 * 只面向 ArduPilot（nsh）；PX4 的 shell 不保证可用。

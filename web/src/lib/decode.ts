@@ -515,6 +515,8 @@ export interface MissionErrorFrame {
   type: 'mission.error';
   code: string;
   message: string;
+  /** 由某个一次性 mission.* 请求引起的错误会原样回显 req_id；上传/下载等通道错误通常没有 */
+  req_id?: number | string;
 }
 
 /**
@@ -531,6 +533,8 @@ export interface MissionPassthroughFrame {
     | 'mission.export.result'
     | 'mission.import.result'
     | 'mission.template.result';
+  /** 请求关联号：原样透传，missionFeed 靠它丢弃过期/无关答复 */
+  req_id?: number | string;
   [k: string]: unknown;
 }
 
@@ -557,6 +561,7 @@ export interface MissionTemplatesFrame {
   /** 请求里筛选的机型；空串 = 全部 */
   vehicle: string;
   templates: MissionTemplateInfo[];
+  req_id?: number | string;
 }
 
 // ---------------------------------------------------------------------------
@@ -625,12 +630,6 @@ export interface ConsoleOutputFrame {
   text: string;
 }
 
-export interface ConsoleNeedConfirmFrame {
-  type: 'console.need_confirm';
-  cmd: string;
-  reason: string;
-}
-
 export interface ConsoleDeniedFrame {
   type: 'console.denied';
   cmd: string;
@@ -650,6 +649,24 @@ export interface ConsoleErrorFrame {
   type: 'console.error';
   code: string;
   message: string;
+}
+
+// ---------------------------------------------------------------------------
+// 视频控制面状态（proto/video.md）：服务端广播的 video.state
+// ---------------------------------------------------------------------------
+
+/** 视频链路状态；未知值降级为 idle（与服务端枚举保持同一组字面量） */
+export type VideoLinkStateValue = 'idle' | 'connecting' | 'streaming' | 'error' | 'unsupported';
+
+export interface VideoStateFrame {
+  type: 'video.state';
+  state: VideoLinkStateValue;
+  /** 状态说明/错误 detail（后端已对 URL 凭据脱敏） */
+  detail: string;
+  /** avc1.xxxxxx；未知为空串 */
+  codec: string;
+  width: number;
+  height: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1229,11 +1246,11 @@ export type ControlFrame =
   | FenceProgressFrame
   | FenceErrorFrame
   | ConsoleOutputFrame
-  | ConsoleNeedConfirmFrame
   | ConsoleDeniedFrame
   | ConsoleSentFrame
   | ConsoleClearedFrame
   | ConsoleErrorFrame
+  | VideoStateFrame
   | LogFilesFrame
   | SerialPortsFrame
   | ParamsMetaSourceFrame
@@ -1269,6 +1286,14 @@ function num(o: Record<string, unknown>, k: string, dflt: number): number {
 function str(o: Record<string, unknown>, k: string, dflt: string): string {
   const v = o[k];
   return typeof v === 'string' ? v : dflt;
+}
+
+/** 取请求关联号：只接受有限数字或字符串，其余（缺失/null/对象）视为没有 */
+function reqIdOf(o: Record<string, unknown>): number | string | undefined {
+  const v = o.req_id;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return undefined;
 }
 
 /**
@@ -1904,9 +1929,12 @@ export function parseControlFrame(text: string): ControlFrame | null {
         if (Array.isArray(r.points)) {
           for (const p of r.points) {
             if (!Array.isArray(p) || p.length < 2) continue;
-            const t = Number(p[0]);
-            const v = Number(p[1]);
-            if (Number.isFinite(t) && Number.isFinite(v)) pts.push([t, v]);
+            // 严格按数字判定：Number(null)/Number('')/Number([])/Number(false) 都是 0，不能把坏点当成真实采样
+            const t = p[0];
+            const v = p[1];
+            if (typeof t === 'number' && Number.isFinite(t) && typeof v === 'number' && Number.isFinite(v)) {
+              pts.push([t, v]);
+            }
           }
         }
         params.push({ name: str(r, 'name', ''), changed: r.changed === true, points: pts });
@@ -2023,10 +2051,25 @@ export function parseControlFrame(text: string): ControlFrame | null {
         const d = def(t);
         if (d !== null) templates.push(d);
       }
-      return { type: 'mission.templates.result', vehicle: str(o, 'vehicle', ''), templates };
+      const frame: MissionTemplatesFrame = {
+        type: 'mission.templates.result',
+        vehicle: str(o, 'vehicle', ''),
+        templates
+      };
+      const reqId = reqIdOf(o);
+      if (reqId !== undefined) frame.req_id = reqId;
+      return frame;
     }
-    case 'mission.error':
-      return { type: 'mission.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'mission.error': {
+      const frame: MissionErrorFrame = {
+        type: 'mission.error',
+        code: str(o, 'code', 'unknown'),
+        message: str(o, 'message', '')
+      };
+      const reqId = reqIdOf(o);
+      if (reqId !== undefined) frame.req_id = reqId;
+      return frame;
+    }
     case 'params.ack': {
       const st = str(o, 'status', 'failed');
       const ok: ParamAckStatus[] = ['queued', 'pending', 'done', 'failed'];
@@ -2166,8 +2209,6 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'fence.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'console.output':
       return { type: 'console.output', text: str(o, 'text', '') };
-    case 'console.need_confirm':
-      return { type: 'console.need_confirm', cmd: str(o, 'cmd', ''), reason: str(o, 'reason', '') };
     case 'console.denied':
       return { type: 'console.denied', cmd: str(o, 'cmd', ''), reason: str(o, 'reason', '') };
     case 'console.sent':
@@ -2176,6 +2217,21 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return { type: 'console.cleared' };
     case 'console.error':
       return { type: 'console.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
+    case 'video.state': {
+      const rawState = str(o, 'state', 'idle');
+      const state: VideoLinkStateValue =
+        rawState === 'connecting' || rawState === 'streaming' || rawState === 'error' || rawState === 'unsupported'
+          ? rawState
+          : 'idle';
+      return {
+        type: 'video.state',
+        state,
+        detail: str(o, 'detail', ''),
+        codec: str(o, 'codec', ''),
+        width: num(o, 'width', 0),
+        height: num(o, 'height', 0)
+      };
+    }
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
       return { type: 'unknown', unknownType: type };

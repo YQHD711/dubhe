@@ -203,6 +203,7 @@ pub struct LogEntry {
 
 impl Frame {
     /// logparse 的飞行概要 -> log.analysis.data 帧。
+    #[cfg(feature = "domain-logtools")]
     pub fn log_analysis(a: &logparse::Analysis) -> Self {
         Frame::LogAnalysis {
             kind: a.kind.as_str().to_string(),
@@ -351,6 +352,7 @@ mod tests {
     }
 
     /// log.analysis.data 的字段集合是跨进程契约：前端 LogAnalysisFrame 一个不能少。
+    #[cfg(feature = "domain-logtools")]
     #[test]
     fn log_analysis_shape_matches_frontend_interface() {
         let a = logparse::analysis::Analysis {

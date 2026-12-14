@@ -15,6 +15,7 @@
 //! 3. 把消息喂给 `telemetry` 聚合，再交给 `server` 推给浏览器
 //! 4. 断线重连
 
+#[cfg(feature = "domain-ai")]
 pub mod agent_bridge;
 pub mod command_link;
 pub mod console_link;
@@ -25,6 +26,7 @@ pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
 pub mod rally_link;
+#[cfg(feature = "domain-recorder")]
 pub mod replay;
 pub mod site_link;
 pub mod tlog_rec;
@@ -38,8 +40,27 @@ use std::time::Duration;
 use mav_core::MavMessage;
 use server::ServerConfig;
 use server::hub::Hub;
-use tracing::{debug, error, info, warn};
+#[cfg(feature = "domain-recorder")]
+use tracing::error;
+use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
+
+/// 当前二进制的发行版标识（编译期裁剪结果）。
+///
+/// 与 server::EDITION 同逻辑；正常构建下两者一致，并随 /ws hello 的 edition 字段上报。
+pub const EDITION: &str = if cfg!(feature = "edition-extended") {
+    "extended"
+} else if cfg!(feature = "edition-standard") {
+    "standard"
+} else {
+    "core"
+};
+
+/// 标准版起启用的调校算法域（FFT / 频响）。gcsd 内部目前只有 AI 桥接层用到
+/// `tuning::Firmware`；这里把该 crate 作为库 API 对外暴露，使 standard 档启用
+/// domain-tuning 时既真实链接 tuning，也不产生 unused dependency 警告。
+#[cfg(feature = "domain-tuning")]
+pub use tuning;
 
 /// 启动参数（与 CLI 一一对应）。
 ///
@@ -55,7 +76,11 @@ pub struct RunConfig {
     pub reconnect_delay: f64,
     pub log_dir: Option<PathBuf>,
     pub record_tlog: Option<PathBuf>,
+    /// 仅拓展版（domain-recorder）：MCAP 录制输出路径。
+    #[cfg(feature = "domain-recorder")]
     pub record: Option<PathBuf>,
+    /// 仅拓展版（domain-recorder）：Foxglove 实时数据源监听地址。
+    #[cfg(feature = "domain-recorder")]
     pub foxglove_listen: Option<SocketAddr>,
     pub no_params: bool,
     ///
@@ -293,6 +318,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     // ---- 录制 / Foxglove 实时数据源（可选）----
     // 必须在链路任务之前建好：链路一起来就会广播 status 控制帧，
     // 录制方要能收到第一条 "connecting"。
+    #[cfg(feature = "domain-recorder")]
     let recorder = start_recorder(&args, hub.clone()).await?;
 
     // ---- tlog 录制（地面站视角的原始帧，给 logparse::tlog 一个真实样本来源）----
@@ -311,31 +337,48 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     };
 
     // ---- 链路任务 ----
-    if let Some(path) = args.source.strip_prefix("mcap:") {
+    // MCAP 回放属于 domain-recorder；关闭该域时对 mcap: 端点显式报错，其余端点照常。
+    #[cfg(feature = "domain-recorder")]
+    let replay_path = args.source.strip_prefix("mcap:");
+    #[cfg(not(feature = "domain-recorder"))]
+    let replay_path: Option<&str> = if args.source.starts_with("mcap:") {
+        anyhow::bail!("当前 gcsd 发行版未包含 recorder 域，不支持 mcap: 回放；请使用拓展版");
+    } else {
+        None
+    };
+    if let Some(path) = replay_path {
         // 回放：数据源换了，但推给前端的帧格式与 live 完全一样（docs/STUDIO.md §3）。
         // 前端不知道自己在看回放 —— 这就是"录 → 回放"闭环成立的原因。
-        let clip = replay::load(std::path::Path::new(path))?;
-        let duration_s = clip.duration.as_secs_f64();
-        let frames = clip.frames.len();
-        let ctl =
-            server::replay_ctl::ReplayCtl::new(clip.duration.as_nanos() as u64, clip.frames.len());
-        hub.set_replay(ctl.clone());
-        hub.broadcast_control(
-            serde_json::json!({
-                "type": "replay.info",
-                "source": path,
-                "duration_s": duration_s,
-                "frames": frames,
-            })
-            .to_string(),
-        );
-        hub.broadcast_control(
+        #[cfg(feature = "domain-recorder")]
+        {
+            let clip = replay::load(std::path::Path::new(path))?;
+            let duration_s = clip.duration.as_secs_f64();
+            let frames = clip.frames.len();
+            let ctl = server::replay_ctl::ReplayCtl::new(
+                clip.duration.as_nanos() as u64,
+                clip.frames.len(),
+            );
+            hub.set_replay(ctl.clone());
+            hub.broadcast_control(
+                serde_json::json!({
+                    "type": "replay.info",
+                    "source": path,
+                    "duration_s": duration_s,
+                    "frames": frames,
+                })
+                .to_string(),
+            );
+            hub.broadcast_control(
             serde_json::json!({"type":"status","link":"connected","endpoint":format!("mcap:{path}")})
                 .to_string(),
         );
-        let hub = hub.clone();
-        let ctl2 = ctl.clone();
-        tokio::spawn(async move { replay::run(clip, hub, ctl2).await });
+            let hub = hub.clone();
+            let ctl2 = ctl.clone();
+            tokio::spawn(async move { replay::run(clip, hub, ctl2).await });
+        }
+        // 关闭 domain-recorder 时 replay_path 恒为 None（mcap: 已在上方报错），这里只为类型检查。
+        #[cfg(not(feature = "domain-recorder"))]
+        let _ = path;
     } else {
         let mut ep = transport::Endpoint::from_str(&args.source)?;
         info!(endpoint = %ep, "链路端点");
@@ -508,6 +551,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     // 用相对 cwd 的 "firmware/" 会让原生 App 每次都重新下载一遍固件。
     //
     // 索引（manifest）失败不影响刷本地文件，所以这里不因为「没有索引」而禁用功能。
+    #[cfg(feature = "domain-firmware")]
     let firmware_state = {
         let cache = data_dir.join("firmware");
         let cfg_path = data_dir.join("firmware.json");
@@ -566,6 +610,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         settings_path: Some(data_dir.join("settings.json")),
         // MCP + 站内 AI：把 Hub 接成 agent::Backend（缓存 100 ms 刷新）。
         // 挂了 /mcp 与 /ai/* 才需要它；没挂时工具调用会返回 404。
+        #[cfg(feature = "domain-ai")]
         agent: Some(crate::agent_bridge::make(
             hub.clone(),
             params.clone(),
@@ -577,6 +622,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         // POST /shutdown 的通知：原生壳退出前用它请我们收尾，
         // 而不是直接 kill（那会丢掉正在写的 mcap/tlog 最后一段）
         shutdown: Some(shutdown_notify.clone()),
+        #[cfg(feature = "domain-firmware")]
         firmware: firmware_state,
     };
     if let Some(t) = &args.token {
@@ -584,6 +630,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     }
     // Ctrl+C 必须先把录制收尾：McapWriter 的 finish 才会写 footer，
     // 少了它文件是坏的（Foxglove 打不开）。
+    #[cfg(feature = "domain-recorder")]
     if let Some(rec) = recorder {
         let notify = shutdown_notify.clone();
         tokio::spawn(async move {
@@ -617,6 +664,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
 ///
 /// Windows 上 `tokio::signal::ctrl_c()` 只监听 CTRL_C_EVENT，
 /// 而终端里 Ctrl+Break（以及不少自动化脚本）发的是 CTRL_BREAK_EVENT。
+#[cfg(feature = "domain-recorder")]
 async fn wait_shutdown_signal() {
     #[cfg(windows)]
     {
@@ -645,6 +693,7 @@ async fn wait_shutdown_signal() {
 /// * MCAP 是拿来回放/画曲线的，10 Hz 足以还原所有飞行曲线形态；
 /// * 比 server 的 20 Hz 推送低一档，消息数与体积直接减半；
 /// * 想更细就调这里，recorder 的接口（给一条写一条）不用变。
+#[cfg(feature = "domain-recorder")]
 async fn start_recorder(
     args: &RunConfig,
     hub: Arc<Hub>,
@@ -807,15 +856,28 @@ fn broadcast_mission_items(hub: &Arc<Hub>, m: &mission::Mission) {
 }
 
 /// 执行集结点/围栏协调器产出的动作：发 MAVLink 或广播控制帧。
-fn apply_site_actions(
+///
+/// 用 `send().await` 把消息交给会话的发送队列（不再 `try_send` 静默丢包）。
+/// 发送端已关闭（send 返回 Err）时中止后续动作、复位 SiteLink 的在途状态，
+/// 并广播对应的 `rally.error` / `fence.error`（code = disconnected）。
+async fn apply_site_actions(
     session: &mav_core::MavSession,
     hub: &Arc<Hub>,
+    site: &mut site_link::SiteLink,
     actions: Vec<site_link::Action>,
 ) {
     for a in actions {
         match a {
             site_link::Action::Send(msg) => {
-                let _ = session.sender().try_send(msg);
+                if session.sender().send(msg).await.is_err() {
+                    // 发送端已关闭：清理在途状态并广播断链错误，剩余动作不再执行
+                    for a in site.on_send_failed(std::time::Instant::now()) {
+                        if let site_link::Action::Broadcast(s) = a {
+                            hub.broadcast_control(s);
+                        }
+                    }
+                    break;
+                }
             }
             site_link::Action::Broadcast(s) => hub.broadcast_control(s),
         }
@@ -1287,7 +1349,7 @@ async fn pump(
     hub.set_fence(fn_tx);
     let mut site = site_link::SiteLink::new();
 
-    // ---- MAVLink Console：守门在 console_link，这里只做队列与 SERIAL_CONTROL 收发 ----
+    // ---- MAVLink Console：console_link 负责排队与分片，这里只做 SERIAL_CONTROL 收发（不做命令筛选）----
     let (console_tx, mut console_rx) =
         tokio::sync::mpsc::channel::<server::console_cmd::ConsoleCmd>(8);
     hub.set_console(console_tx);
@@ -1340,7 +1402,7 @@ async fn pump(
     log_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     log_tick.tick().await;
 
-    loop {
+    let exit = loop {
         tokio::select! {
             frame = rx.recv() => {
                 match frame {
@@ -1354,8 +1416,8 @@ async fn pump(
                             let now = std::time::Instant::now();
                             if let mav_core::MavMessage::PARAM_VALUE(d) = &f.msg {
                                 let (name, val) = rally_link::param_value_int(d);
-                                let acts = site.on_param(&name, val, now);
-                                apply_site_actions(&session, &hub, acts);
+                                let acts = site.on_param(&name, val, f.header.system_id as u8, now);
+                                apply_site_actions(&session, &hub, &mut site, acts).await;
                             }
                             if matches!(
                                 &f.msg,
@@ -1364,7 +1426,7 @@ async fn pump(
                                     | mav_core::MavMessage::STATUSTEXT(_)
                             ) {
                                 let acts = site.on_mav(&f.msg, now);
-                                apply_site_actions(&session, &hub, acts);
+                                apply_site_actions(&session, &hub, &mut site, acts).await;
                             }
                         }
                         // tlog：记录**收到的**每一帧（地面站视角）
@@ -1451,7 +1513,9 @@ async fn pump(
                         }
                         // ---- 机载日志传输（LOG_ENTRY / LOG_DATA）----
                         // 状态机自己判断这条消息属不属于它（不认识的直接返回 false）。
-                        log_transfer.on_message(&f.msg).await;
+                        log_transfer
+                            .on_message(&f.msg, f.header.system_id as u8, f.header.component_id)
+                            .await;
                         // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
                         if matches!(f.msg, MavMessage::HEARTBEAT(_)) {
                             log_transfer.set_sysid(f.header.system_id as u8);
@@ -1598,7 +1662,7 @@ async fn pump(
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         warn!(skipped = n, "聚合跟不上，丢弃旧帧");
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break PumpExit::Closed,
                 }
             }
             // ---- 手动控制（虚拟摇杆）----
@@ -1718,13 +1782,13 @@ async fn pump(
             cmd = rl_rx.recv() => {
                 let Some(cmd) = cmd else { continue };
                 let acts = site.submit_rally(cmd, std::time::Instant::now());
-                apply_site_actions(&session, &hub, acts);
+                apply_site_actions(&session, &hub, &mut site, acts).await;
             }
             // ---- 多边形围栏命令 ----
             cmd = fn_rx.recv() => {
                 let Some(cmd) = cmd else { continue };
                 let acts = site.submit_fence(cmd, std::time::Instant::now());
-                apply_site_actions(&session, &hub, acts);
+                apply_site_actions(&session, &hub, &mut site, acts).await;
             }
             // ---- MAVLink Console 命令 ----
             cmd = console_rx.recv() => {
@@ -1736,31 +1800,19 @@ async fn pump(
                             serde_json::json!({"type":"console.cleared"}).to_string(),
                         );
                     }
-                    server::console_cmd::ConsoleCmd::Exec { cmd, confirm } => {
-                        let d = console_link::classify(&cmd, confirm);
-                        match d.verdict {
-                            console_link::Verdict::Deny => {
+                    server::console_cmd::ConsoleCmd::Exec { cmd } => {
+                        // 不做任何命令筛选：原样排队发给飞控（仅空命令 / 队列已满会被拒绝）
+                        match console.submit(&cmd) {
+                            Ok(_) => {
                                 hub.broadcast_control(
-                                    serde_json::json!({"type":"console.denied","cmd":cmd,"reason":d.reason}).to_string(),
+                                    serde_json::json!({"type":"console.sent","cmd":cmd}).to_string(),
                                 );
                             }
-                            console_link::Verdict::NeedConfirm => {
+                            Err(reason) => {
                                 hub.broadcast_control(
-                                    serde_json::json!({"type":"console.need_confirm","cmd":cmd,"reason":d.reason}).to_string(),
+                                    serde_json::json!({"type":"console.denied","cmd":cmd,"reason":reason}).to_string(),
                                 );
                             }
-                            console_link::Verdict::Allow => match console.submit(&cmd, true) {
-                                Ok(_) => {
-                                    hub.broadcast_control(
-                                        serde_json::json!({"type":"console.sent","cmd":cmd}).to_string(),
-                                    );
-                                }
-                                Err(reason) => {
-                                    hub.broadcast_control(
-                                        serde_json::json!({"type":"console.denied","cmd":cmd,"reason":reason}).to_string(),
-                                    );
-                                }
-                            },
                         }
                     }
                 }
@@ -1863,11 +1915,11 @@ async fn pump(
                 match cmd {
                     server::hub::LinkCmd::Connect(src) => {
                         info!(source = %src, "收到切换请求，断开当前链路");
-                        return Ok(PumpExit::Switch(src));
+                        break PumpExit::Switch(src);
                     }
                     server::hub::LinkCmd::Disconnect => {
                         info!("收到断开请求，断开当前链路");
-                        return Ok(PumpExit::Disconnect);
+                        break PumpExit::Disconnect;
                     }
                 }
             }
@@ -1875,7 +1927,8 @@ async fn pump(
                 // 机载日志下载：打开超时 / 分段重传 / 列表静默（协议细节在 log_link.rs）
                 log_transfer.tick().await;
                 // 集结点/围栏：逐条推点节奏与握手超时重试
-                apply_site_actions(&session, &hub, site.tick(std::time::Instant::now()));
+                let acts = site.tick(std::time::Instant::now());
+                apply_site_actions(&session, &hub, &mut site, acts).await;
                 // MAVLink Console：每 100 ms 发一片（SERIAL_CONTROL 单帧最多 70 字节）
                 if let Some((chunk, count)) = console.next_chunk() {
                     use mav_core::mavlink::dialects::ardupilotmega as apm;
@@ -1987,11 +2040,30 @@ async fn pump(
                 let past_grace = established.elapsed() > Duration::from_secs(10);
                 if (hb_seen || past_grace) && hb_age > 5.0 {
                     warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
-                    break;
+                    break PumpExit::Closed;
                 }
             }
         }
+    };
+    // 链路结束（心跳超时 / 接收通道关闭 / 主动切换或断开）：给所有在途操作发终止帧并清空状态，
+    // 下一次 pump 从干净状态开始（site / console / log_transfer 都是本次链路独占的局部状态）。
+    for a in site.on_link_down(std::time::Instant::now()) {
+        if let site_link::Action::Broadcast(s) = a {
+            hub.broadcast_control(s);
+        }
     }
+    let had_pending_console = console.has_pending();
+    console.on_link_down();
+    if had_pending_console {
+        hub.broadcast_control(
+            serde_json::json!({
+                "type":"console.error","code":"disconnected",
+                "message":"链路已断开，未发送的命令已丢弃"
+            })
+            .to_string(),
+        );
+    }
+    log_transfer.on_link_down();
     // 链路结束：把 tlog 缓冲刷到磁盘（tokio::fs::File 有内部缓冲）
     if let Some(t) = tlog.as_ref() {
         t.flush().await;
@@ -2000,7 +2072,7 @@ async fn pump(
             "tlog 已收尾"
         );
     }
-    Ok(PumpExit::Closed)
+    Ok(exit)
 }
 
 /// 把状态机的进度搬进共享句柄（server 的 1 Hz `params.progress` 就读它）。
@@ -2682,8 +2754,10 @@ mod guided_ws_tests {
                 params: None,
                 log_dir: None,
                 shutdown: None,
+                #[cfg(feature = "domain-firmware")]
                 firmware: None,
                 // 测试只关心 WS/参数，这两项留空（agent 会让 serve 尝试启动 MCP）
+                #[cfg(feature = "domain-ai")]
                 agent: None,
                 settings_path: None,
             };
@@ -3137,8 +3211,10 @@ mod vehicle_info_link_tests {
                 params: None,
                 log_dir: None,
                 shutdown: None,
+                #[cfg(feature = "domain-firmware")]
                 firmware: None,
                 // 测试只关心 WS/参数，这两项留空（agent 会让 serve 尝试启动 MCP）
+                #[cfg(feature = "domain-ai")]
                 agent: None,
                 settings_path: None,
             };
@@ -3216,8 +3292,10 @@ mod params_coverage_ws_tests {
                 params: Some(handle),
                 log_dir: None,
                 shutdown: None,
+                #[cfg(feature = "domain-firmware")]
                 firmware: None,
                 // 测试只关心 WS/参数，这两项留空（agent 会让 serve 尝试启动 MCP）
+                #[cfg(feature = "domain-ai")]
                 agent: None,
                 settings_path: None,
             };

@@ -174,16 +174,35 @@ fn parse_float(s: &str) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
+/// 推入一个已解析的坐标；在推入前检查上限，超限立即报错而不是先分配上百万个航点。
+fn push_coord(out: &mut Vec<(f64, f64, f64)>, p: (f64, f64, f64)) -> Result<(), String> {
+    if out.len() >= MAX_ITEMS {
+        return Err(format!(
+            "KML 航点太多：已超过上限 {} 条（第 {} 条不再接受）",
+            MAX_ITEMS,
+            out.len() + 1
+        ));
+    }
+    out.push(p);
+    Ok(())
+}
+
 /// 解析一段坐标文本，返回合法元组。坏元组只计数，不整体失败——
 /// 真实 KML 里经常混着 `0,0,0` 或空行，整份拒掉会让用户没法用。
-fn parse_coords(text: &str, kind: CoordKind, out: &mut Vec<(f64, f64, f64)>, skipped: &mut usize) {
+/// 有效坐标超过 MAX_ITEMS 时立即返回 Err。
+fn parse_coords(
+    text: &str,
+    kind: CoordKind,
+    out: &mut Vec<(f64, f64, f64)>,
+    skipped: &mut usize,
+) -> Result<(), String> {
     match kind {
         CoordKind::None => {}
         CoordKind::Space => {
             let parts: Vec<&str> = text.split_whitespace().collect();
             if parts.len() < 2 {
                 *skipped += 1;
-                return;
+                return Ok(());
             }
             let lon = parse_float(parts[0]);
             let lat = parse_float(parts[1]);
@@ -192,7 +211,7 @@ fn parse_coords(text: &str, kind: CoordKind, out: &mut Vec<(f64, f64, f64)>, ski
                 (Some(lon), Some(lat))
                     if (-180.0..=180.0).contains(&lon) && (-90.0..=90.0).contains(&lat) =>
                 {
-                    out.push((lon, lat, alt));
+                    push_coord(out, (lon, lat, alt))?;
                 }
                 _ => *skipped += 1,
             }
@@ -211,19 +230,41 @@ fn parse_coords(text: &str, kind: CoordKind, out: &mut Vec<(f64, f64, f64)>, ski
                     (Some(lon), Some(lat))
                         if (-180.0..=180.0).contains(&lon) && (-90.0..=90.0).contains(&lat) =>
                     {
-                        out.push((lon, lat, alt));
+                        push_coord(out, (lon, lat, alt))?;
                     }
                     _ => *skipped += 1,
                 }
             }
         }
     }
+    Ok(())
+}
+
+/// 坐标读取目标：由最近的已知容器决定；Polygon/LinearRing/未知容器里不设目标。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CoordTarget {
+    Points,
+    Line,
+    Track,
+}
+
+/// 会决定坐标语义的 KML 容器；其它元素统一压成 Other。
+/// 用栈维护嵌套上下文，结束标签出栈后自动回到外层，不会串台。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CoordScope {
+    Point,
+    LineString,
+    Track,
+    Other,
 }
 
 /// 解析 KML。支持：
 ///   * 普通 `<Placemark><Point><coordinates>lon,lat,alt</coordinates>`
 ///   * 没有 Placemark、只有 `<LineString><coordinates>...` 的航线文件
 ///   * `<gx:Track><gx:coord>lon lat alt</gx:coord>`（Google Earth 轨迹）
+///
+/// 只接受 Point 内的 coordinates（点）、LineString 内的 coordinates（航线）、
+/// Track 内的 coord（gx:Track）；Polygon / LinearRing / 其它未知容器里的坐标忽略。
 ///
 /// 优先级：Placemark 点 > LineString > gx:Track。这样读自己导出的文件时
 /// 不会把「点 + 航线」读成两份。
@@ -234,10 +275,9 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
     reader.config_mut().trim_text(false);
     reader.config_mut().expand_empty_elements = false;
 
-    let mut in_point = false;
-    let mut in_line = false;
-    let mut in_gx_track = false;
+    let mut stack: Vec<CoordScope> = Vec::new();
     let mut reading = CoordKind::None;
+    let mut target: Option<CoordTarget> = None;
     let mut buf = String::new();
 
     let mut points: Vec<(f64, f64, f64)> = Vec::new();
@@ -248,43 +288,72 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
     loop {
         match reader.read_event() {
             Ok(Event::Eof) => break,
-            Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                "Point" => in_point = true,
-                "LineString" => in_line = true,
-                "Track" => in_gx_track = true,
-                "coordinates" => {
-                    reading = CoordKind::Comma;
-                    buf.clear();
-                }
-                "coord" => {
-                    reading = CoordKind::Space;
-                    buf.clear();
-                }
-                _ => {}
-            },
-            Ok(Event::End(e)) => match e.local_name().as_ref() {
-                "Point" => in_point = false,
-                "LineString" => in_line = false,
-                "Track" => in_gx_track = false,
-                "coordinates" | "coord" => {
-                    if reading != CoordKind::None {
-                        let target = if in_point {
-                            &mut points
-                        } else if in_line {
-                            &mut line
-                        } else if in_gx_track {
-                            &mut track
-                        } else {
-                            // 没有上下文的 <coordinates>：按点处理，总比丢掉好。
-                            &mut points
-                        };
-                        parse_coords(&buf, reading, target, &mut skipped);
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                match name.as_ref() {
+                    "Point" => stack.push(CoordScope::Point),
+                    "LineString" => stack.push(CoordScope::LineString),
+                    "Track" => stack.push(CoordScope::Track),
+                    "coordinates" => {
+                        reading = CoordKind::None;
+                        target = None;
+                        match stack.last() {
+                            Some(CoordScope::Point) => {
+                                reading = CoordKind::Comma;
+                                target = Some(CoordTarget::Points);
+                                buf.clear();
+                            }
+                            Some(CoordScope::LineString) => {
+                                reading = CoordKind::Comma;
+                                target = Some(CoordTarget::Line);
+                                buf.clear();
+                            }
+                            _ => {
+                                // Polygon / LinearRing / Track 内以及没有上下文的
+                                // <coordinates> 都不属于点或航线，直接忽略。
+                                skipped += 1;
+                            }
+                        }
                     }
-                    reading = CoordKind::None;
-                    buf.clear();
+                    "coord" => {
+                        reading = CoordKind::None;
+                        target = None;
+                        if stack.last() == Some(&CoordScope::Track) {
+                            reading = CoordKind::Space;
+                            target = Some(CoordTarget::Track);
+                            buf.clear();
+                        } else {
+                            // 只接受 gx:Track 内的 <gx:coord>。
+                            skipped += 1;
+                        }
+                    }
+                    _ => stack.push(CoordScope::Other),
                 }
-                _ => {}
-            },
+            }
+            Ok(Event::End(e)) => {
+                let name = e.local_name();
+                match name.as_ref() {
+                    "coordinates" | "coord" => {
+                        if reading != CoordKind::None {
+                            if let Some(t) = target {
+                                let dst = match t {
+                                    CoordTarget::Points => &mut points,
+                                    CoordTarget::Line => &mut line,
+                                    CoordTarget::Track => &mut track,
+                                };
+                                parse_coords(&buf, reading, dst, &mut skipped)?;
+                            }
+                        }
+                        reading = CoordKind::None;
+                        target = None;
+                        buf.clear();
+                    }
+                    _ => {
+                        // coordinates / coord 入栈时不压栈，因此这里只弹出真正的容器。
+                        stack.pop();
+                    }
+                }
+            }
             Ok(Event::Text(t)) => {
                 if reading != CoordKind::None {
                     let raw = t.into_inner();
@@ -319,10 +388,10 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
     };
 
     let items: Vec<Waypoint> = coords
-        .iter()
-        .enumerate()
-        .map(|(i, &(lon, lat, alt))| Waypoint {
-            seq: i as u16,
+        .into_iter()
+        .map(|(lon, lat, alt)| Waypoint {
+            // seq 先占位，下面 normalize 统一校验并重编号（0..n-1）。
+            seq: 0,
             command: 16,
             // 相对 home 高度，与本项目上传默认一致；KML 没有 frame 概念。
             frame: 6,
@@ -337,6 +406,8 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
             autocontinue: true,
         })
         .collect();
+    // 与 import_json 同一口径：校验有限性/经纬度范围，seq 连续重编不回绕。
+    let items = normalize(items)?;
 
     let mut note = format!("从 {source} 导入 {} 个航点", items.len());
     if skipped > 0 {
@@ -476,5 +547,133 @@ mod tests {
             .map(|i| wp(i as u16, 16, 47.0, 8.0, 50.0))
             .collect();
         assert!(normalize(items).is_err());
+    }
+
+    #[test]
+    fn kml_import_accepts_exactly_max_items_with_contiguous_seq() {
+        let mut text = String::from("<kml><Document>");
+        for i in 0..MAX_ITEMS {
+            let lon = 8.0 + (i % 1000) as f64 * 1e-5;
+            let lat = 47.0 + (i / 1000) as f64 * 1e-5;
+            text.push_str(&format!(
+                "<Placemark><Point><coordinates>{lon:.7},{lat:.7},50</coordinates></Point></Placemark>"
+            ));
+        }
+        text.push_str("</Document></kml>");
+        let out = import_kml(&text).expect("恰好 MAX_ITEMS 个点应成功");
+        assert_eq!(out.items.len(), MAX_ITEMS);
+        for (i, w) in out.items.iter().enumerate() {
+            assert_eq!(w.seq, i as u16, "seq 应从 0 连续编号且不回绕");
+            assert_eq!(w.command, 16);
+            assert!(w.lat.is_finite() && (-90.0..=90.0).contains(&w.lat));
+            assert!(w.lon.is_finite() && (-180.0..=180.0).contains(&w.lon));
+        }
+        assert_eq!(out.items[0].seq, 0);
+        assert_eq!(out.items[MAX_ITEMS - 1].seq, (MAX_ITEMS - 1) as u16);
+    }
+
+    #[test]
+    fn kml_import_rejects_more_than_max_items() {
+        let mut text = String::from("<kml><Document>");
+        for _ in 0..=MAX_ITEMS {
+            text.push_str(
+                "<Placemark><Point><coordinates>8.0,47.0,50</coordinates></Point></Placemark>",
+            );
+        }
+        text.push_str("</Document></kml>");
+        let err = import_kml(&text).expect_err("超过上限必须报错");
+        assert!(err.contains(&MAX_ITEMS.to_string()), "{err}");
+        assert!(err.contains(&(MAX_ITEMS + 1).to_string()), "{err}");
+    }
+
+    #[test]
+    fn kml_export_import_roundtrip_at_max_items() {
+        // 自己导出的文件包含「点 + 一条重复的 LineString」，各列表分别计上限，
+        // 恰好 10000 个航点仍应能读回，且只取 Placemark 点。
+        let items: Vec<Waypoint> = (0..MAX_ITEMS)
+            .map(|i| {
+                let lon = 8.0 + (i % 1000) as f64 * 1e-5;
+                let lat = 47.0 + (i / 1000) as f64 * 1e-5;
+                wp(i as u16, 16, lat, lon, 50.0)
+            })
+            .collect();
+        let kml = export_kml(&items).unwrap();
+        let out = import_kml(&kml).expect("MAX_ITEMS 个航点的导出自导入应成功");
+        assert_eq!(out.items.len(), MAX_ITEMS);
+        for (i, w) in out.items.iter().enumerate() {
+            assert_eq!(w.seq, i as u16, "seq 连续且不回绕");
+        }
+        assert!(out.note.contains("LineString 已忽略"), "{}", out.note);
+    }
+
+    #[test]
+    fn kml_import_ignores_polygon_linearring_and_unknown_containers() {
+        let polygon_only = r#"<kml><Document><Placemark><Polygon>
+          <outerBoundaryIs><LinearRing>
+            <coordinates>8.0,47.0,0 8.1,47.0,0 8.1,47.1,0 8.0,47.0,0</coordinates>
+          </LinearRing></outerBoundaryIs>
+        </Polygon></Placemark></Document></kml>"#;
+        assert!(import_kml(polygon_only).is_err(), "Polygon 不能当航点导入");
+
+        let unknown_only = r#"<kml><Document><Placemark><Unknown>
+          <coordinates>8.0,47.0,0</coordinates>
+        </Unknown></Placemark></Document></kml>"#;
+        assert!(
+            import_kml(unknown_only).is_err(),
+            "未知容器里的 coordinates 不能当航点导入"
+        );
+
+        // 同一次导入里有合法 LineString 时，Polygon / LinearRing / 未知容器
+        // 里的坐标既不能进 points，也不能混进 line。
+        let mixed = r#"<kml><Document>
+          <Placemark><Polygon><outerBoundaryIs><LinearRing>
+            <coordinates>1.0,1.0,0 2.0,2.0,0</coordinates>
+          </LinearRing></outerBoundaryIs></Polygon></Placemark>
+          <Placemark><Unknown><coordinates>3.0,3.0,0</coordinates></Unknown></Placemark>
+          <Placemark><LinearRing><coordinates>4.0,4.0,0</coordinates></LinearRing></Placemark>
+          <Placemark><LineString><coordinates>10.0,49.0,10 10.1,49.1,20</coordinates></LineString></Placemark>
+        </Document></kml>"#;
+        let out = import_kml(mixed).unwrap();
+        assert_eq!(out.items.len(), 2, "只应读到 LineString 的两个点");
+        assert!((out.items[0].lon - 10.0).abs() < 1e-9);
+        assert!((out.items[0].lat - 49.0).abs() < 1e-9);
+        assert!((out.items[1].lon - 10.1).abs() < 1e-9);
+        assert!((out.items[1].lat - 49.1).abs() < 1e-9);
+        assert_eq!(out.items[1].alt, 20.0);
+        assert!(out.note.contains("LineString"), "{}", out.note);
+
+        // 同一个 Placemark 里 Point 后面的 Polygon 不能因为「曾经在 Point 内」被误收。
+        let point_then_polygon = r#"<kml><Document><Placemark>
+          <Point><coordinates>9.0,48.0,100</coordinates></Point>
+          <Polygon><outerBoundaryIs><LinearRing>
+            <coordinates>1.0,1.0,0 2.0,2.0,0</coordinates>
+          </LinearRing></outerBoundaryIs></Polygon>
+        </Placemark></Document></kml>"#;
+        let out = import_kml(point_then_polygon).unwrap();
+        assert_eq!(out.items.len(), 1, "Polygon 不能混入 Placemark 点");
+        assert!((out.items[0].lon - 9.0).abs() < 1e-9);
+        assert!((out.items[0].lat - 48.0).abs() < 1e-9);
+        assert_eq!(out.items[0].alt, 100.0);
+    }
+
+    #[test]
+    fn kml_import_still_supports_gx_track() {
+        let text = r#"<kml xmlns:gx="http://www.google.com/kml/ext/2.2"><Document><Placemark>
+          <gx:Track>
+            <when>2024-01-01T00:00:00Z</when>
+            <gx:coord>8.0 47.0 50</gx:coord>
+            <gx:coord>8.001 47.001 60</gx:coord>
+          </gx:Track>
+        </Placemark></Document></kml>"#;
+        let out = import_kml(text).unwrap();
+        assert_eq!(out.items.len(), 2);
+        assert!((out.items[0].lon - 8.0).abs() < 1e-9);
+        assert!((out.items[0].lat - 47.0).abs() < 1e-9);
+        assert_eq!(out.items[0].alt, 50.0);
+        assert!((out.items[1].lon - 8.001).abs() < 1e-9);
+        assert!((out.items[1].lat - 47.001).abs() < 1e-9);
+        assert_eq!(out.items[1].alt, 60.0);
+        assert_eq!(out.items[1].seq, 1);
+        assert!(out.note.contains("gx:Track"), "{}", out.note);
     }
 }

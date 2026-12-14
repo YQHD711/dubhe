@@ -1,0 +1,86 @@
+{
+  "default": "extended",
+  "editions": [
+    {
+      "id": "core",
+      "name": "核心版",
+      "english": "Core",
+      "description": "最基础的飞行监控、参数、任务与动作能力；RTK 为全系标配",
+      "panels": [
+        "hud",
+        "map",
+        "plot",
+        "status",
+        "messages",
+        "params",
+        "actions",
+        "table",
+        "raw",
+        "rtk"
+      ]
+    },
+    {
+      "id": "standard",
+      "name": "标准版",
+      "english": "Standard",
+      "description": "核心版 + 日常作业、校准、日志分析与固件刷写",
+      "panels": [
+        "camera",
+        "fence",
+        "rally",
+        "accelcal",
+        "compasscal",
+        "calib",
+        "rc",
+        "airframe",
+        "actuators",
+        "preflight",
+        "wizard",
+        "backup",
+        "log",
+        "scene3d",
+        "firmware",
+        "def-flight-modes",
+        "def-failsafe",
+        "def-rc-input",
+        "def-fence",
+        "def-serial",
+        "def-stream-rates",
+        "def-logging",
+        "def-ekf",
+        "def-notify",
+        "def-rtl",
+        "def-motor",
+        "def-land",
+        "video"
+      ]
+    },
+    {
+      "id": "extended",
+      "name": "拓展版",
+      "english": "Extended",
+      "description": "标准版 + 专业调校、MAVLink 控制台、舵机与继电器全量配置；包含全部能力",
+      "panels": [
+        "pid",
+        "spectrum",
+        "streamrates",
+        "joystick",
+        "console",
+        "def-servo",
+        "def-relay"
+      ]
+    }
+  ],
+  "domains": {
+    "core": [],
+    "standard": [
+      "domain-firmware",
+      "domain-logtools",
+      "domain-tuning"
+    ],
+    "extended": [
+      "domain-ai",
+      "domain-recorder"
+    ]
+  }
+}

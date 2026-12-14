@@ -8,11 +8,13 @@ pub mod actuator_cmd;
 pub mod command_cmd;
 pub mod console_cmd;
 pub mod fence_cmd;
+#[cfg(feature = "domain-firmware")]
 pub mod firmware_api;
 pub mod frames;
 pub mod guided_cmd;
 pub mod hub;
 pub mod log_remote;
+#[cfg(feature = "domain-logtools")]
 pub mod log_ws;
 pub mod manual_cmd;
 pub mod mission_cmd;
@@ -25,6 +27,10 @@ pub mod rtcm;
 pub mod rtk;
 pub mod tiles;
 pub mod vehicle_info;
+// 视频链路（proto/video.md）：不做 feature 门控，core / standard / extended 都可用。
+pub mod video;
+pub mod video_rtsp;
+pub mod video_ws;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,6 +58,19 @@ use params::ParamsHandle;
 /// **版本必须从 Cargo 取**：写死成 gcsd/0.1.0 之后，0.2.0 的安装包启动了
 /// 还在报 0.1.0（用户在界面右上角看到的就是它），而没有任何测试会去比对这个字符串。
 pub const SERVER_ID: &str = concat!("gcsd/", env!("CARGO_PKG_VERSION"));
+
+/// 当前 server 编译进来的发行版标识。
+///
+/// 由 gcsd 的 edition-* feature 透传到本包的 edition-* feature；gcsd 依赖本包时
+/// 关闭了默认 feature，所以三档构建里这个值与 gcsd::EDITION 一致。
+/// hello 帧带上它，客户端据此知道自己连到的是哪种裁剪版本。
+pub const EDITION: &str = if cfg!(feature = "edition-extended") {
+    "extended"
+} else if cfg!(feature = "edition-standard") {
+    "standard"
+} else {
+    "core"
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -92,6 +111,7 @@ pub struct ServerConfig {
     /// 固件子系统（proto/firmware.md）；`None` = 不提供 /firmware/*（功能关闭）。
     ///
     /// 由 gcsd 构造：它知道 data_dir，也持有链路（刷写前要断开链路）。
+    #[cfg(feature = "domain-firmware")]
     pub firmware: Option<Arc<firmware::FirmwareState>>,
     /// 运行期设置文件路径（GET/POST /settings）。`None` = 用 data/settings.json。
     pub settings_path: Option<PathBuf>,
@@ -99,6 +119,7 @@ pub struct ServerConfig {
     ///
     /// 由 gcsd 构造：它实现了 agent::Backend（持有 Hub），server 只负责把
     /// HTTP 请求转成一行 JSON-RPC。这样协议层不碰飞控，飞控也不碰 HTTP。
+    #[cfg(feature = "domain-ai")]
     pub agent: Option<Arc<agent::Ctx>>,
 }
 
@@ -108,6 +129,7 @@ pub(crate) struct AppState {
     token: Option<String>,
     params: Option<ParamsHandle>,
     /// 日志分析状态（proto/log.md）。目录固定为 `data/logs`（相对进程 cwd）。
+    #[cfg(feature = "domain-logtools")]
     log: Arc<crate::log_ws::LogState>,
     /// 退出通知（POST /shutdown）
     shutdown: Option<Arc<tokio::sync::Notify>>,
@@ -116,12 +138,16 @@ pub(crate) struct AppState {
     /// RTK / NTRIP 注入服务
     rtk: Option<Arc<crate::rtk::RtkService>>,
     /// 固件刷写（proto/firmware.md）
+    #[cfg(feature = "domain-firmware")]
     fw: Option<Arc<firmware::FirmwareState>>,
     /// MCP + 站内 AI（agent crate）
+    #[cfg(feature = "domain-ai")]
     agent: Option<Arc<agent::Ctx>>,
     /// 运行期设置（内存里一份，写盘一份）
     settings: Arc<std::sync::Mutex<settings::AppSettings>>,
     settings_path: PathBuf,
+    /// 视频管理器（proto/video.md）：一路 RTSP 上游 + `/video/ws` 二进制分发。
+    video: crate::video::VideoManager,
 }
 
 /// POST /logs/import?name=<文件名>（proto/log.md §3）。
@@ -134,6 +160,7 @@ pub(crate) struct AppState {
 /// 这是唯一一个会**写**日志目录的 HTTP 端点。规则与 POST /shutdown 一致：
 /// 只接受回环来源，或者带对 token 的请求（--listen 0.0.0.0 时局域网里的
 /// 浏览器要能导入日志，但那必须凭 token，不能靠"能连上"）。
+#[cfg(feature = "domain-logtools")]
 async fn log_import_handler(
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     axum::extract::State(state): axum::extract::State<AppState>,
@@ -168,6 +195,7 @@ async fn log_import_handler(
 }
 
 /// POST /logs/import 的查询参数。
+#[cfg(feature = "domain-logtools")]
 #[derive(serde::Deserialize)]
 pub(crate) struct ImportQuery {
     /// 文件名（只取最后一段，扩展名白名单）
@@ -194,6 +222,7 @@ fn agent_auth(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
 /// POST /mcp：一行 JSON-RPC 进，一行 JSON-RPC 出。
 ///
 /// 通知（没有 id）返回 202 + 空体 —— 规范里通知本来就没有响应。
+#[cfg(feature = "domain-ai")]
 async fn mcp_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
@@ -244,6 +273,7 @@ async fn mcp_handler(
 }
 
 /// GET /ai/status：模型是否可用。**不返回 key**，只返回有没有。
+#[cfg(feature = "domain-ai")]
 async fn ai_status_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> (axum::http::StatusCode, String) {
@@ -275,6 +305,7 @@ async fn ai_status_handler(
 /// 返回：{ "answer": "...", "model": "...", "context": {...} }
 ///
 /// context 原样返回是**故意的**：飞手要能看到模型到底看了什么才敢信它。
+#[cfg(feature = "domain-ai")]
 async fn ai_ask_handler(
     axum::extract::State(state): axum::extract::State<AppState>,
     headers: axum::http::HeaderMap,
@@ -344,12 +375,30 @@ async fn ai_ask_handler(
 /// **不返回任何密钥**：AI key 只从环境变量读，这里只说有没有。
 async fn settings_get(
     axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
 ) -> (axum::http::StatusCode, String) {
     let st = state.settings.lock().map(|g| g.clone()).unwrap_or_default();
     let mut v = serde_json::to_value(&st).unwrap_or_else(|_| json!({}));
-    v["agent_present"] = json!(state.agent.is_some());
-    v["tool_count"] = json!(agent::tool_defs().as_array().map(|a| a.len()).unwrap_or(0));
-    v["ai_key_present"] = json!(agent::llm::LlmCfg::from_env().is_some());
+    // video_url 可能内嵌 RTSP 凭据（user:pass@）：只对已鉴权调用方（或未设 token 的本机模式）返回原值，
+    // 其余情况脱敏为空串 + video_url_redacted=true。POST /settings 的响应同样处理。
+    let can_see_video_credential = state.token.is_none() || agent_auth(&state, &headers);
+    if !can_see_video_credential && let Some(o) = v.as_object_mut() {
+        o.insert("video_url".into(), json!(""));
+        o.insert("video_url_redacted".into(), json!(true));
+    }
+    #[cfg(feature = "domain-ai")]
+    {
+        v["agent_present"] = json!(state.agent.is_some());
+        v["tool_count"] = json!(agent::tool_defs().as_array().map(|a| a.len()).unwrap_or(0));
+        v["ai_key_present"] = json!(agent::llm::LlmCfg::from_env().is_some());
+    }
+    // 关闭 domain-ai 时仍返回同名字段（全为 false/0），保持 /settings 的响应形状稳定。
+    #[cfg(not(feature = "domain-ai"))]
+    {
+        v["agent_present"] = json!(false);
+        v["tool_count"] = json!(0);
+        v["ai_key_present"] = json!(false);
+    }
     v["settings_path"] = json!(state.settings_path.display().to_string());
     (axum::http::StatusCode::OK, v.to_string())
 }
@@ -378,6 +427,18 @@ async fn settings_post(
             );
         }
     };
+    // 日志保留天数：0 = 关闭自动清理（默认），只接受 0..=3650 的整数。
+    // 先校验再改任何字段：非法值按上面的 400 `{"error":...}` 约定拒绝，
+    // 不能 and_then 静默忽略后照样回 ok；normalize 里的 clamp 仍保留作保险。
+    let log_retention_days = match crate::settings::parse_log_retention_patch(&patch) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                json!({"error": e}).to_string(),
+            );
+        }
+    };
     let mut g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(v) = patch.get("mcp_enabled").and_then(|x| x.as_bool()) {
         g.mcp_enabled = v;
@@ -394,9 +455,8 @@ async fn settings_post(
     if let Some(v) = patch.get("push_hz").and_then(|x| x.as_f64()) {
         g.push_hz = v as f32;
     }
-    // 日志保留天数：0 = 关闭自动清理（默认）。normalize 会夹到 0..=3650。
-    if let Some(v) = patch.get("log_retention_days").and_then(|x| x.as_u64()) {
-        g.log_retention_days = v.min(u64::from(u32::MAX)) as u32;
+    if let Some(v) = log_retention_days {
+        g.log_retention_days = v;
     }
     // 自动连接的候选端点：给数组就整表替换（空数组 = 回到内置默认表）。
     // 只接受字符串数组；解析与去重在 AppSettings::normalize 里做。
@@ -406,11 +466,22 @@ async fn settings_post(
             .filter_map(|x| x.as_str().map(str::to_owned))
             .collect();
     }
+    // 视频上游 URL（proto/video.md）：局部补丁，trim 由 normalize 做；格式校验在视频管理器连接时做。
+    let video_url_patched = patch.get("video_url").and_then(|x| x.as_str()).is_some();
+    if let Some(v) = patch.get("video_url").and_then(|x| x.as_str()) {
+        g.video_url = v.to_string();
+    }
     g.normalize();
     let snapshot = g.clone();
     drop(g);
 
     let saved = snapshot.save(&state.settings_path);
+    // 通过 POST /settings 改了视频地址：同步通知视频管理器切换（与 /ws 的 video.configure 等效，
+    // 但落盘已由上面的 snapshot.save 完成，不重复写）。
+    if video_url_patched {
+        state.video.apply_settings_url(&snapshot.video_url);
+    }
+    #[cfg(feature = "domain-ai")]
     if let Some(a) = &state.agent {
         a.policy.set_dangerous_allowed(snapshot.dangerous_allowed());
         a.audit.record(
@@ -424,10 +495,15 @@ async fn settings_post(
         );
     }
     match saved {
-        Ok(()) => (
-            axum::http::StatusCode::OK,
-            json!({"ok": true, "settings": snapshot}).to_string(),
-        ),
+        Ok(()) => {
+            let can_see_video_credential = state.token.is_none() || agent_auth(&state, &headers);
+            let mut body = json!({"ok": true, "settings": snapshot});
+            if !can_see_video_credential && let Some(o) = body["settings"].as_object_mut() {
+                o.insert("video_url".into(), json!(""));
+                o.insert("video_url_redacted".into(), json!(true));
+            }
+            (axum::http::StatusCode::OK, body.to_string())
+        }
         Err(e) => (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": e}).to_string(),
@@ -481,10 +557,12 @@ pub async fn serve_on(
     listener: tokio::net::TcpListener,
 ) -> Result<(), ServerError> {
     hub.spawn_pusher(cfg.push_hz);
+    #[cfg(feature = "domain-logtools")]
     let log_dir = cfg
         .log_dir
         .clone()
         .unwrap_or_else(|| PathBuf::from("data/logs"));
+    #[cfg(feature = "domain-logtools")]
     if log_dir.is_dir() {
         info!(dir = %log_dir.display(), "日志分析目录");
     } else {
@@ -516,32 +594,39 @@ pub async fn serve_on(
     // 用户填完参数点「连接」就能用。
     let rtk = Some(crate::rtk::RtkService::new(hub.clone()));
 
+    let settings_path = cfg
+        .settings_path
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("data/settings.json"));
+    let settings = {
+        let st = settings::AppSettings::load(&settings_path);
+        // 把自主级别应用到 agent 策略上：设置面板改的就是这个
+        #[cfg(feature = "domain-ai")]
+        if let Some(a) = &cfg.agent {
+            a.policy.set_dangerous_allowed(st.dangerous_allowed());
+        }
+        Arc::new(std::sync::Mutex::new(st))
+    };
+    // 视频管理器（proto/video.md）：settings.json 里已有 video_url 时启动即自动连接；
+    // 为空则保持 idle、不发起任何网络连接。supervisor 任务只持 Weak，随服务生命周期回收。
+    let video =
+        crate::video::VideoManager::spawn(hub.clone(), settings.clone(), settings_path.clone());
     let state = AppState {
         hub: hub.clone(),
         token: cfg.token.clone(),
         params: cfg.params.clone(),
+        #[cfg(feature = "domain-logtools")]
         log: Arc::new(crate::log_ws::LogState::new(log_dir)),
         shutdown: cfg.shutdown.clone(),
         tiles,
         rtk,
+        #[cfg(feature = "domain-firmware")]
         fw: cfg.firmware.clone(),
+        #[cfg(feature = "domain-ai")]
         agent: cfg.agent.clone(),
-        settings: {
-            let sp = cfg
-                .settings_path
-                .clone()
-                .unwrap_or_else(|| PathBuf::from("data/settings.json"));
-            let st = settings::AppSettings::load(&sp);
-            // 把自主级别应用到 agent 策略上：设置面板改的就是这个
-            if let Some(a) = &cfg.agent {
-                a.policy.set_dangerous_allowed(st.dangerous_allowed());
-            }
-            Arc::new(std::sync::Mutex::new(st))
-        },
-        settings_path: cfg
-            .settings_path
-            .clone()
-            .unwrap_or_else(|| PathBuf::from("data/settings.json")),
+        settings,
+        settings_path,
+        video,
     };
 
     // ---- 日志自动清理（proto/log.md）----
@@ -549,10 +634,12 @@ pub async fn serve_on(
     // 默认 0 = 关闭。开启后：启动时清一次，之后每 24h 检查一次。
     // 删除本身是阻塞 I/O，统一丢 spawn_blocking；清理范围与手动删除共用
     // `log_ws::clean_older_than` 的白名单与路径校验。
+    #[cfg(feature = "domain-logtools")]
     let retention = {
         let g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         g.log_retention_days
     };
+    #[cfg(feature = "domain-logtools")]
     if retention > 0 {
         let log = state.log.clone();
         if let Ok(v) = tokio::task::spawn_blocking(move || {
@@ -566,6 +653,7 @@ pub async fn serve_on(
             }
         }
     }
+    #[cfg(feature = "domain-logtools")]
     {
         let log_daily = state.log.clone();
         let settings_daily = state.settings.clone();
@@ -596,6 +684,7 @@ pub async fn serve_on(
     //
     // 用 broadcast 而不是让 handler 直接写 hub：一次刷写只应有一条事件流，
     // 而 handler 可能有多个（下载 / 刷写 / 取消），谁都不该拥有它。
+    #[cfg(feature = "domain-firmware")]
     if let Some(fw) = &cfg.firmware {
         let hub2 = hub.clone();
         let mut rx = fw.service.subscribe();
@@ -615,8 +704,12 @@ pub async fn serve_on(
         info!("固件刷写已启用（/firmware/*）");
     }
 
+    // core 下没有可选路由追加，mut 只在启用 domain-* 时才用得上。
+    #[allow(unused_mut)]
     let mut app = Router::new()
         .route("/ws", get(ws_handler))
+        // ---- 视频数据面（proto/video.md）：独立 WebSocket，二进制 DV 帧 ----
+        .route("/video/ws", get(video_ws::handler))
         .route("/healthz", get(|| async { "ok" }))
         // ---- 瓦片代理（proto/tiles.md）----
         .route("/tile/{provider}/{z}/{x}/{y}", get(tiles::tile_handler))
@@ -635,59 +728,74 @@ pub async fn serve_on(
         .route("/rtk/stop", axum::routing::post(rtk::stop_handler))
         .route("/rtk/status", get(rtk::status_handler))
         .route("/rtk/gga", axum::routing::post(rtk::gga_point_handler))
-        // 日志导入（proto/log.md §3）：原始字节进日志目录。
-        // 默认 body 上限是 2 MB，日志动辄几十 MB，必须显式放宽。
-        .route(
-            "/logs/import",
-            axum::routing::post(log_import_handler)
-                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
-        )
-        // ---- 固件刷写（proto/firmware.md）----
-        // 全部是**写**操作或读硬件状态，鉴权规则与 /logs/import 一致（回环或 token）。
-        .route("/firmware/status", get(firmware_api::status_handler))
-        .route("/firmware/ports", get(firmware_api::ports_handler))
-        .route(
-            "/firmware/download",
-            axum::routing::post(firmware_api::download_handler),
-        )
-        .route(
-            "/firmware/flash",
-            axum::routing::post(firmware_api::flash_handler),
-        )
-        // 只读识别：问 bootloader 板子是谁，不写 flash（Android 刷写通道的自检入口）
-        .route(
-            "/firmware/identify",
-            axum::routing::post(firmware_api::identify_handler),
-        )
-        .route(
-            "/firmware/cancel",
-            axum::routing::post(firmware_api::cancel_handler),
-        )
-        // 本机选的 .apj：浏览器只能给字节，不能给路径（proto/firmware.md §1）
-        .route(
-            "/firmware/upload",
-            axum::routing::post(firmware_api::upload_handler)
-                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
-        )
-        .route("/firmware/manifest", get(firmware_api::manifest_handler))
-        // PX4 官方版本（GitHub Releases）：与 ArduPilot 的 manifest 同一层，只列版本
-        .route("/firmware/px4", get(firmware_api::px4_handler))
-        .route(
-            "/firmware/manifest/refresh",
-            axum::routing::post(firmware_api::manifest_refresh_handler),
-        )
         .route("/shutdown", axum::routing::post(shutdown_handler))
-        // ---- MCP + 站内 AI（agent crate）----
-        // /mcp 必须**显式注册**：下面还有 ServeDir 兜底，未注册的 POST 会拿到 index.html。
-        .route("/mcp", axum::routing::post(mcp_handler))
-        .route("/ai/status", axum::routing::get(ai_status_handler))
-        .route("/ai/ask", axum::routing::post(ai_ask_handler))
         // ---- 运行期设置 ----
         .route(
             "/settings",
             axum::routing::get(settings_get).post(settings_post),
-        )
-        .with_state(state);
+        );
+
+    // ---- 日志导入（proto/log.md §3）· domain-logtools ----
+    // 原始字节进日志目录；默认 body 上限是 2 MB，日志动辄几十 MB，必须显式放宽。
+    #[cfg(feature = "domain-logtools")]
+    {
+        app = app.route(
+            "/logs/import",
+            axum::routing::post(log_import_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+        );
+    }
+
+    // ---- 固件刷写（proto/firmware.md）· domain-firmware ----
+    // 全部是**写**操作或读硬件状态，鉴权规则与 /logs/import 一致（回环或 token）。
+    #[cfg(feature = "domain-firmware")]
+    {
+        app = app
+            .route("/firmware/status", get(firmware_api::status_handler))
+            .route("/firmware/ports", get(firmware_api::ports_handler))
+            .route(
+                "/firmware/download",
+                axum::routing::post(firmware_api::download_handler),
+            )
+            .route(
+                "/firmware/flash",
+                axum::routing::post(firmware_api::flash_handler),
+            )
+            // 只读识别：问 bootloader 板子是谁，不写 flash（Android 刷写通道的自检入口）
+            .route(
+                "/firmware/identify",
+                axum::routing::post(firmware_api::identify_handler),
+            )
+            .route(
+                "/firmware/cancel",
+                axum::routing::post(firmware_api::cancel_handler),
+            )
+            // 本机选的 .apj：浏览器只能给字节，不能给路径（proto/firmware.md §1）
+            .route(
+                "/firmware/upload",
+                axum::routing::post(firmware_api::upload_handler)
+                    .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+            )
+            .route("/firmware/manifest", get(firmware_api::manifest_handler))
+            // PX4 官方版本（GitHub Releases）：与 ArduPilot 的 manifest 同一层，只列版本
+            .route("/firmware/px4", get(firmware_api::px4_handler))
+            .route(
+                "/firmware/manifest/refresh",
+                axum::routing::post(firmware_api::manifest_refresh_handler),
+            );
+    }
+
+    // ---- MCP + 站内 AI（agent crate）· domain-ai ----
+    // /mcp 必须**显式注册**：下面还有 ServeDir 兜底，未注册的 POST 会拿到 index.html。
+    #[cfg(feature = "domain-ai")]
+    {
+        app = app
+            .route("/mcp", axum::routing::post(mcp_handler))
+            .route("/ai/status", axum::routing::get(ai_status_handler))
+            .route("/ai/ask", axum::routing::post(ai_ask_handler));
+    }
+
+    let mut app = app.with_state(state);
 
     if let Some(dir) = &cfg.web_dir {
         if dir.is_dir() {
@@ -1297,6 +1405,20 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 日志分析（阶段 4，proto/log.md）----
+                            // 关闭 domain-logtools 时没有 logparse/log_ws：明确回 not_supported，
+                            // 而不是静默丢帧让前端一直等。机载日志下载（log.remote.*）不受影响。
+                            #[cfg(not(feature = "domain-logtools"))]
+                            "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series"
+                            | "log.track" | "log.params" | "log.close" | "log.analysis" => {
+                                if !authed { continue }
+                                let out = json!({
+                                    "type": "log.error",
+                                    "code": "not_supported",
+                                    "message": "此发行版未包含日志分析功能（domain-logtools）",
+                                });
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            #[cfg(feature = "domain-logtools")]
                             "log.list" => {
                                 if !authed { continue }
                                 let out = crate::log_ws::list_files(&st.log);
@@ -1305,6 +1427,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // 删除日志文件。**这是唯一会真的删用户文件的帧**，
                             // 所以参数校验与扩展名白名单都在 log_ws::delete_files 里写死。
                             // 删除本身是 i/o，放阻塞线程（和 open 一样，别卡住遥测推送）。
+                            #[cfg(feature = "domain-logtools")]
                             "log.delete" => {
                                 if !authed { continue }
                                 let names: Vec<String> = v
@@ -1328,6 +1451,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // 按保留天数清理旧日志。`dry_run` 只列候选，让前端先确认。
+                            #[cfg(feature = "domain-logtools")]
                             "log.clean" => {
                                 if !authed { continue }
                                 let days = v
@@ -1349,6 +1473,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 });
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            #[cfg(feature = "domain-logtools")]
                             "log.open" => {
                                 if !authed { continue }
                                 let path = v.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -1362,6 +1487,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 };
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            #[cfg(feature = "domain-logtools")]
                             "log.series" => {
                                 if !authed { continue }
                                 let msg = v.get("msg").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -1387,6 +1513,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // 日志航迹（给地图用）：抽稀后的 [{lat,lon,alt,t}]
+                            #[cfg(feature = "domain-logtools")]
                             "log.track" => {
                                 if !authed { continue }
                                 let max_points = v.get("max_points").and_then(|x| x.as_u64()).unwrap_or(2000) as usize;
@@ -1407,6 +1534,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // 日志参数变化历史（Log Viewer 的「参数」页签）
+                            #[cfg(feature = "domain-logtools")]
                             "log.params" => {
                                 if !authed { continue }
                                 let log = st.log.clone();
@@ -1418,6 +1546,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 };
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            #[cfg(feature = "domain-logtools")]
                             "log.close" => {
                                 if !authed { continue }
                                 let out = crate::log_ws::close(&st.log);
@@ -1425,6 +1554,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             }
                             // 飞行概要（proto/log.md §2 log.analysis.data）。
                             // 要遍历几万条记录，放阻塞线程；事件最多 1000 条，帧不大。
+                            #[cfg(feature = "domain-logtools")]
                             "log.analysis" => {
                                 if !authed { continue }
                                 let log = st.log.clone();
@@ -1480,72 +1610,51 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // 别的客户端正在编辑自己的草稿，收到别人的变换结果会串台）。
                             "mission.stats" => {
                                 if !authed { continue }
-                                let items = match crate::mission_cmd::parse_items_field(&v) {
-                                    Ok(x) => x,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
-                                    }
-                                };
-                                let home = v.get("home").and_then(|h| {
-                                    let la = h.get("lat")?.as_f64()?;
-                                    let lo = h.get("lon")?.as_f64()?;
-                                    if (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo) {
-                                        Some((la, lo))
-                                    } else { None }
-                                });
-                                let st = mission::stats::mission_stats(&items, home, crate::mission_cmd::stats_input(&v));
-                                let out = json!({
-                                    "type":"mission.stats.result",
-                                    "waypoints": st.waypoints,
-                                    "distance_m": st.distance_m,
-                                    "max_home_m": st.max_home_m,
-                                    "climb_m": st.climb_m,
-                                    "descend_m": st.descend_m,
-                                    "time_s": st.time_s,
-                                    "energy_mah": st.energy_mah,
-                                    "batteries": st.batteries,
-                                    "note": st.note,
-                                });
+                                let req_id = v.get("req_id").cloned();
+                                let v = v.clone();
+                                // 解析 + CPU 计算整体在阻塞线程里完成，闭包只捕获 owned 数据（含 req_id）。
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    let items = match crate::mission_cmd::parse_items_field(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let home = mission_home(&v);
+                                    let st = mission::stats::mission_stats(&items, home, crate::mission_cmd::stats_input(&v));
+                                    json!({
+                                        "type":"mission.stats.result",
+                                        "waypoints": st.waypoints,
+                                        "distance_m": st.distance_m,
+                                        "max_home_m": st.max_home_m,
+                                        "climb_m": st.climb_m,
+                                        "descend_m": st.descend_m,
+                                        "time_s": st.time_s,
+                                        "energy_mah": st.energy_mah,
+                                        "batteries": st.batteries,
+                                        "note": st.note,
+                                    })
+                                }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             "mission.transform" => {
                                 if !authed { continue }
-                                let items = match crate::mission_cmd::parse_items_field(&v) {
-                                    Ok(x) => x,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
+                                let req_id = v.get("req_id").cloned();
+                                let v = v.clone();
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    let items = match crate::mission_cmd::parse_items_field(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let (op, center) = match crate::mission_cmd::parse_transform(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let home = mission_home(&v);
+                                    // transform 返回 Result：越界等业务错误回 bad_request（req_id 由外层统一回显）。
+                                    match mission::stats::transform(&items, op, center, home) {
+                                        Ok(items) => json!({"type":"mission.transform.result","items": crate::mission_cmd::items_json(&items)}),
+                                        Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
                                     }
-                                };
-                                let (op, center) = match crate::mission_cmd::parse_transform(&v) {
-                                    Ok(x) => x,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
-                                    }
-                                };
-                                let home = v.get("home").and_then(|h| {
-                                    let la = h.get("lat")?.as_f64()?;
-                                    let lo = h.get("lon")?.as_f64()?;
-                                    if (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo) {
-                                        Some((la, lo))
-                                    } else { None }
-                                });
-                                let out_items: Vec<serde_json::Value> = mission::stats::transform(&items, op, center, home)
-                                    .iter()
-                                    .map(|w| json!({
-                                        "seq": w.seq, "command": w.command, "frame": w.frame,
-                                        "lat": w.lat, "lon": w.lon, "alt": w.alt,
-                                        "param1": w.param1, "param2": w.param2,
-                                        "param3": w.param3, "param4": w.param4,
-                                        "current": w.current, "autocontinue": w.autocontinue,
-                                    }))
-                                    .collect();
-                                let out = json!({"type":"mission.transform.result","items": out_items});
+                                }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 任务模板（GAP 3.7）：目录与参数化生成，纯计算 ----
@@ -1554,46 +1663,50 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // mission::template（按机型筛选、大圆几何、越界报错）。
                             "mission.templates" => {
                                 if !authed { continue }
-                                let vehicle = match crate::mission_cmd::parse_vehicle(&v) {
-                                    Ok(x) => x,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
-                                    }
-                                };
-                                let list = mission::template::list(vehicle);
-                                let out = json!({
-                                    "type": "mission.templates.result",
-                                    "vehicle": vehicle.map(|x| x.as_str()),
-                                    "templates": list,
-                                });
+                                let req_id = v.get("req_id").cloned();
+                                let v = v.clone();
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    let vehicle = match crate::mission_cmd::parse_vehicle(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let list = mission::template::list(vehicle);
+                                    json!({
+                                        "type": "mission.templates.result",
+                                        "vehicle": vehicle.map(|x| x.as_str()),
+                                        "templates": list,
+                                    })
+                                }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             "mission.template.apply" => {
                                 if !authed { continue }
+                                let req_id = v.get("req_id").cloned();
                                 let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                                let out = match (
-                                    crate::mission_cmd::parse_vehicle(&v),
-                                    crate::mission_cmd::parse_center(&v),
-                                    crate::mission_cmd::parse_template_values(&v),
-                                ) {
-                                    (Ok(Some(vehicle)), Ok(center), Ok(values)) => {
-                                        match mission::template::instantiate(&id, vehicle, center, &values) {
-                                            Ok(items) => json!({
-                                                "type": "mission.template.result",
-                                                "id": id,
-                                                "items": crate::mission_cmd::items_json(&items),
-                                            }),
-                                            Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
+                                let v = v.clone();
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    match (
+                                        crate::mission_cmd::parse_vehicle(&v),
+                                        crate::mission_cmd::parse_center(&v),
+                                        crate::mission_cmd::parse_template_values(&v),
+                                    ) {
+                                        (Ok(Some(vehicle)), Ok(center), Ok(values)) => {
+                                            match mission::template::instantiate(&id, vehicle, center, &values) {
+                                                Ok(items) => json!({
+                                                    "type": "mission.template.result",
+                                                    "id": id,
+                                                    "items": crate::mission_cmd::items_json(&items),
+                                                }),
+                                                Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
+                                            }
+                                        }
+                                        (Ok(None), _, _) => json!({"type":"mission.error","code":"bad_request",
+                                            "message":"缺 vehicle（copter / plane / rover / sub）"}),
+                                        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                                            json!({"type":"mission.error","code":"bad_request","message":e})
                                         }
                                     }
-                                    (Ok(None), _, _) => json!({"type":"mission.error","code":"bad_request",
-                                        "message":"缺 vehicle（copter / plane / rover / sub）"}),
-                                    (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
-                                        json!({"type":"mission.error","code":"bad_request","message":e})
-                                    }
-                                };
+                                }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 任务文件 / KML（纯计算，不碰飞控）----
@@ -1602,78 +1715,69 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // 解析与生成在 mission::io（crates/mission/src/io.rs）。
                             "mission.export" => {
                                 if !authed { continue }
-                                let format = match crate::mission_cmd::parse_io_format(&v) {
-                                    Ok(f) => f,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
+                                let req_id = v.get("req_id").cloned();
+                                let v = v.clone();
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    let format = match crate::mission_cmd::parse_io_format(&v) {
+                                        Ok(f) => f,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let items = match crate::mission_cmd::parse_items_field(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let text = match format {
+                                        "kml" => mission::io::export_kml(&items),
+                                        _ => mission::io::export_json(&items),
+                                    };
+                                    match text {
+                                        Ok(text) => json!({
+                                            "type":"mission.export.result",
+                                            "format": format,
+                                            "text": text,
+                                        }),
+                                        Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
                                     }
-                                };
-                                let items = match crate::mission_cmd::parse_items_field(&v) {
-                                    Ok(x) => x,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
-                                    }
-                                };
-                                let text = match format {
-                                    "kml" => mission::io::export_kml(&items),
-                                    _ => mission::io::export_json(&items),
-                                };
-                                let out = match text {
-                                    Ok(text) => json!({
-                                        "type":"mission.export.result",
-                                        "format": format,
-                                        "text": text,
-                                    }),
-                                    Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
-                                };
+                                }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             "mission.import" => {
                                 if !authed { continue }
-                                let format = match crate::mission_cmd::parse_io_format(&v) {
-                                    Ok(f) => f,
-                                    Err(e) => {
-                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
+                                let req_id = v.get("req_id").cloned();
+                                let v = v.clone();
+                                let out = run_mission_compute(req_id, move || -> Value {
+                                    let format = match crate::mission_cmd::parse_io_format(&v) {
+                                        Ok(f) => f,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
+                                    let text = match v.get("text").and_then(|x| x.as_str()) {
+                                        Some(x) => x.to_string(),
+                                        None => return json!({"type":"mission.error","code":"bad_request",
+                                            "message":"缺 text（文件内容）"}),
+                                    };
+                                    // 任务文件是用户给的，先卡大小：10 MB 足够放下 1 万条航点，
+                                    // 再大就不是任务文件了。
+                                    if text.len() > 10 * 1024 * 1024 {
+                                        return json!({"type":"mission.error","code":"bad_request",
+                                            "message":"任务文件超过 10 MB 上限"});
                                     }
-                                };
-                                let text = match v.get("text").and_then(|x| x.as_str()) {
-                                    Some(x) => x,
-                                    None => {
-                                        let out = json!({"type":"mission.error","code":"bad_request",
-                                            "message":"缺 text（文件内容）"});
-                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                        continue;
+                                    // KML 超量 / 多边形等由 import_kml 返回 Err，统一回 bad_request（外层回显 req_id）。
+                                    let parsed = match format {
+                                        "kml" => mission::io::import_kml(&text)
+                                            .map(|r| (r.items, r.note)),
+                                        _ => mission::io::import_json(&text)
+                                            .map(|items| (items, String::new())),
+                                    };
+                                    match parsed {
+                                        Ok((items, note)) => json!({
+                                            "type":"mission.import.result",
+                                            "format": format,
+                                            "items": crate::mission_cmd::items_json(&items),
+                                            "note": note,
+                                        }),
+                                        Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
                                     }
-                                };
-                                // 任务文件是用户给的，先卡大小：10 MB 足够放下 1 万条航点，
-                                // 再大就不是任务文件了。
-                                if text.len() > 10 * 1024 * 1024 {
-                                    let out = json!({"type":"mission.error","code":"bad_request",
-                                        "message":"任务文件超过 10 MB 上限"});
-                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
-                                    continue;
-                                }
-                                let parsed = match format {
-                                    "kml" => mission::io::import_kml(text)
-                                        .map(|r| (r.items, r.note)),
-                                    _ => mission::io::import_json(text)
-                                        .map(|items| (items, String::new())),
-                                };
-                                let out = match parsed {
-                                    Ok((items, note)) => json!({
-                                        "type":"mission.import.result",
-                                        "format": format,
-                                        "items": crate::mission_cmd::items_json(&items),
-                                        "note": note,
-                                    }),
-                                    Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
-                                };
+                                }).await;
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 任务（阶段 3）----
@@ -1763,9 +1867,9 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 let cmd = if kind == "console.clear" {
                                     crate::console_cmd::ConsoleCmd::Clear
                                 } else {
+                                    // 原样透传：不分类、不拦截（旧客户端附带的 confirm 字段直接忽略）
                                     let text = v.get("cmd").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                                    let confirm = v.get("confirm").and_then(|x| x.as_bool()).unwrap_or(false);
-                                    crate::console_cmd::ConsoleCmd::Exec { cmd: text, confirm }
+                                    crate::console_cmd::ConsoleCmd::Exec { cmd: text }
                                 };
                                 if let Err(code) = st.hub.submit_console(cmd) {
                                     let msg = match code.as_str() {
@@ -1776,6 +1880,30 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     let out = json!({"type":"console.error","code":code,"message":msg});
                                     if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                 }
+                            }
+                            // ---- 视频控制面（proto/video.md）：/ws JSON 帧，数据面走独立的 /video/ws ----
+                            "video.configure" => {
+                                if !authed { continue }
+                                match v.get("url").and_then(|x| x.as_str()) {
+                                    Some(url) => {
+                                        // 空字符串 = 停止并断开；更新设置并落盘在 VideoManager 里完成。
+                                        // 状态变化经 hub.broadcast_control 广播 video.state（已脱敏）。
+                                        st.video.configure(url);
+                                    }
+                                    None => {
+                                        let err = crate::frames::Frame::Error {
+                                            code: "bad_request",
+                                            message: Some("video.configure 需要字符串字段 url".to_string()),
+                                        };
+                                        if send_text(&mut socket, &err.to_text()).await.is_err() { break }
+                                    }
+                                }
+                            }
+                            // video.get：只回给请求者当前状态（不广播、不触发上游动作）
+                            "video.get" => {
+                                if !authed { continue }
+                                let out = st.video.state_json();
+                                if send_text(&mut socket, &out).await.is_err() { break }
                             }
                             "snapshot" => {
                                 if !authed { continue }
@@ -1960,6 +2088,7 @@ async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
         "type": "hello",
         "proto": 1,
         "server": SERVER_ID,
+        "edition": EDITION,
         "fields": hub.field_meta(),
         "streams": streams,
     });
@@ -1981,6 +2110,42 @@ async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
     }
     let snap = hub.snapshot().await;
     send_binary(socket, snap).await.is_ok()
+}
+
+fn mission_with_req_id(mut frame: Value, req_id: &Option<Value>) -> Value {
+    if let (Some(id), Some(obj)) = (req_id, frame.as_object_mut()) {
+        obj.insert("req_id".to_string(), id.clone());
+    }
+    frame
+}
+
+/// 把一条 mission.* 纯计算请求整段（解析 + 计算 + 组帧）丢到阻塞线程池，
+/// 不在 async runtime 的工作线程上跑 CPU 重的统计/变换/导入导出。
+/// 业务错误也由闭包返回成帧；JoinError（panic/cancel）回 internal 错误帧（同样回显 req_id）。
+async fn run_mission_compute<F>(req_id: Option<Value>, f: F) -> Value
+where
+    F: FnOnce() -> Value + Send + 'static,
+{
+    let echo = req_id.clone();
+    match tokio::task::spawn_blocking(move || mission_with_req_id(f(), &req_id)).await {
+        Ok(frame) => frame,
+        Err(_) => mission_with_req_id(
+            json!({"type":"mission.error","code":"internal","message":"计算任务异常"}),
+            &echo,
+        ),
+    }
+}
+
+/// mission.stats / mission.transform 的可选 home：只有经纬度都在范围内才认。
+fn mission_home(v: &Value) -> Option<(f64, f64)> {
+    let h = v.get("home")?;
+    let la = h.get("lat")?.as_f64()?;
+    let lo = h.get("lon")?.as_f64()?;
+    if (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo) {
+        Some((la, lo))
+    } else {
+        None
+    }
 }
 
 async fn send_text(socket: &mut WebSocket, s: &str) -> Result<(), axum::Error> {

@@ -37,6 +37,14 @@ export function setFenceTransport(fn: ((text: string) => boolean) | null): void 
 
 export function setFenceAvailable(v: boolean): void {
   fencePolyState.available = v;
+  // 链路断开/回放：进行中的操作不会再有结果，复位到初始 idle，避免界面永久 running
+  if (!v && fencePolyState.stage === 'running') {
+    fencePolyState.dir = '';
+    fencePolyState.stage = 'idle';
+    fencePolyState.received = 0;
+    fencePolyState.total = 0;
+    fencePolyState.error = '';
+  }
 }
 
 export function ingestFenceFrame(frame: { type: string } & Record<string, unknown>): boolean {
@@ -72,7 +80,18 @@ export function ingestFenceFrame(frame: { type: string } & Record<string, unknow
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    fencePolyState.error = '未连接：无法下发围栏命令';
+    fencePolyState.error = '连接不可用：命令未发送';
+    return false;
+  }
+  let ok = false;
+  try {
+    ok = transport(JSON.stringify(obj));
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    // 没发出去：保留原状态（不能先置 running 再返回 false），只记原因
+    fencePolyState.error = '连接不可用：命令未发送';
     return false;
   }
   fencePolyState.error = '';
@@ -80,7 +99,7 @@ function send(obj: Record<string, unknown>): boolean {
   fencePolyState.stage = 'running';
   fencePolyState.received = 0;
   fencePolyState.total = 0;
-  return transport(JSON.stringify(obj));
+  return true;
 }
 
 export function requestFenceGet(): boolean {

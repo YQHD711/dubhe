@@ -7,12 +7,20 @@ use clap::Parser;
 
 use gcsd::{RunConfig, init_tracing, run};
 
+/// --version 同时给出编译期裁剪出的发行版，避免三档二进制只靠版本号分不清。
+#[cfg(feature = "edition-extended")]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (edition: extended)");
+#[cfg(all(not(feature = "edition-extended"), feature = "edition-standard"))]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (edition: standard)");
+#[cfg(all(not(feature = "edition-extended"), not(feature = "edition-standard")))]
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (edition: core)");
+
 /// gcsd 命令行参数。
 ///
 /// 真正的实现在 lib.rs 的 `run()` —— 桌面壳和 Android 复用同一份后端。
 /// 这个文件只负责把命令行参数翻译成 [`RunConfig`]。
 #[derive(Parser, Debug)]
-#[command(name = "gcsd", version, about = "rgcs 后端守护进程（只读监控器）")]
+#[command(name = "gcsd", version = VERSION, about = "rgcs 后端守护进程（只读监控器）")]
 struct Args {
     /// 链路端点：tcp:HOST:PORT / udpin:ADDR / udpout:ADDR / serial:PORT:BAUD / file:path.tlog
     //
@@ -61,10 +69,12 @@ struct Args {
     record_tlog: Option<PathBuf>,
 
     /// MCAP 录制输出路径（.mcap）。给了就录：10 Hz 落一帧遥测全量快照 + 链路状态。
+    #[cfg(feature = "domain-recorder")]
     #[arg(long, value_name = "PATH")]
     record: Option<PathBuf>,
 
     /// 起 Foxglove Studio 的实时数据源（默认关闭）。例：127.0.0.1:8765
+    #[cfg(feature = "domain-recorder")]
     #[arg(long, value_name = "ADDR")]
     foxglove_listen: Option<SocketAddr>,
 
@@ -124,7 +134,9 @@ async fn main() -> anyhow::Result<()> {
         reconnect_delay: args.reconnect_delay,
         log_dir: args.log_dir,
         record_tlog: args.record_tlog,
+        #[cfg(feature = "domain-recorder")]
         record: args.record,
+        #[cfg(feature = "domain-recorder")]
         foxglove_listen: args.foxglove_listen,
         no_params: args.no_params,
         data_dir: args.data_dir,

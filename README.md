@@ -19,12 +19,12 @@
 |---|---|
 | 0 | 只读监控器：HUD / 地图（GCJ-02）/ 3D 场景 / 曲线 / 原始消息 / 数值表 |
 | 1 | 参数只读：pdef 索引 4691 条（ArduPilot）/ PX4 `parameters.xml` 3092 条（1.18）；参数说明与短名全量中文 |
-| 2 | 参数写入 + **12 个声明式面板**（一份 JSON 驱动，7 种字段类型） |
+| 2 | 参数写入 + **14 个声明式面板**（一份 JSON 驱动，7 种字段类型） |
 | 3 | 任务规划（上下传、地图编辑）+ 控制动作（命令白名单 + ACK） |
 | 4 | 日志分析：DataFlash `.bin` / `.tlog` / MCAP 回放 + 曲线 |
 | 5 | **固件刷写**：ArduPilot 索引 / **PX4 官方版本（可选 stable/beta）** / URL / 本机文件 → bootloader 擦写 + CRC 校验；AP ↔ PX4 可互刷（见下） |
 
-**42 个面板**（含 12 个声明式项；新增「机架」页；罗盘 / 空速计 / 电池监控已并入「传感器校准」，电机测试已并入「执行器」，通用「可选定义」面板已删除），17 套预设布局：
+**45 个面板**（含 14 个声明式项；新增「机架」页；罗盘 / 空速计 / 电池监控已并入「传感器校准」，电机测试已并入「执行器」，通用「可选定义」面板已删除），18 套预设布局：
 飞行 / 调试分析 / 传感器调校 / 规划 / 日志分析 / 参数调校 / 安全设置 / 装机检查。
 覆盖监控、参数、任务、日志、传感器调校、围栏、载荷控制、装机引导。
 
@@ -128,6 +128,7 @@ node scripts/soak.mjs 60 3
 * [docs/DECISIONS.md](docs/DECISIONS.md) —— 架构决策记录（D-001..D-014，其中 D-014 是固件刷写）
 * [docs/STUDIO.md](docs/STUDIO.md) —— 面板工作台设计
 * [docs/PANEL_DSL.md](docs/PANEL_DSL.md) —— 声明式面板的 7 种字段类型
+* [docs/EDITIONS.md](docs/EDITIONS.md) —— 三档发行版（Core / Standard / Extended）：能力边界、构建、命名与发布流水线
 * [docs/PROVIDERS.md](docs/PROVIDERS.md) —— 地图 provider 坐标系实测表
 * [docs/REVIEW.md](docs/REVIEW.md) / [PLAN](docs/PLAN.md) / [TASKS](docs/TASKS.md) —— 原始规划与审阅
 * [CONTRIBUTING.md](CONTRIBUTING.md) / [SECURITY.md](SECURITY.md) —— 怎么贡献（DCO 签名）/ 怎么报漏洞（别开公开 issue）

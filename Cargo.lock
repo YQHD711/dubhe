@@ -1683,6 +1683,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "media"
+version = "0.2.1"
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2518,12 +2522,14 @@ version = "0.2.1"
 dependencies = [
  "agent",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "criterion",
  "firmware",
  "image",
  "logparse",
  "mav-core",
+ "media",
  "mission",
  "num-traits",
  "params",

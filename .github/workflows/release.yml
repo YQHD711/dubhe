@@ -1,0 +1,299 @@
+# 三档发行版发布流水线（命名约定见 docs/EDITIONS.md §5）。
+#
+# 触发：push tag v*，或手动 workflow_dispatch（edition=all|core|standard|extended）。
+# 同一 tag（vX.Y.Z）同一版本产出三档 gcsd 与三份前端包，文件名都带发行版英文名：
+#   gcsd：RGCS-<Core|Standard|Extended>_<version>_windows-x64.zip（内含同名目录/gcsd.exe）
+#         RGCS-<Core|Standard|Extended>_<version>_linux-x64.tar.gz（内含同名目录/gcsd）
+#         RGCS-<Core|Standard|Extended>_<version>_linux-arm64.tar.gz
+#   web ：web-dist-<core|standard|extended>.tar.gz（web/dist 的内容打包）
+#
+# 只有 ref 是 v* tag 时 release job 才创建 / 更新 GitHub Release 并上传全部 artifacts；
+# 手动 workflow_dispatch 在分支上只跑门禁 + 构建并保存 artifacts。
+#
+# 桌面安装包（NSIS/MSI，scripts/build-desktop.ps1 -Edition <id>）与 Android APK
+# （scripts/build-android.ps1 -Edition <id>）需要 Windows 桌面工具链 / Android SDK·NDK·JDK17，
+# 不在本 workflow 里强行构建：本地构建完成后用 `gh release upload <tag> <file>` 手动上传到本次 Release。
+# 桌面脚本已按三档把产物归档为 dist/desktop/<Core|Standard|Extended>/RGCS-<English>_<ver>_x64-*.exe|msi；
+# Android 脚本归档为 dist/android/<Core|Standard|Extended>/RGCS-<English>_<ver>_arm64-v8a[-debug].apk。
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: '要构建的发行版（all = 三档全量）'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - core
+          - standard
+          - extended
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  # 计算版本号与要构建的发行版列表（供后续矩阵 fromJSON 使用）。
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      editions: ${{ steps.plan.outputs.editions }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 计算版本与发行版列表
+        id: plan
+        shell: bash
+        env:
+          EDITION_INPUT: ${{ inputs.edition || 'all' }}
+        run: |
+          set -euo pipefail
+          # tag v* 触发：版本取 tag 去掉前缀 v；分支上手动触发：取 workspace 版本作产物标记。
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          fi
+          if [[ -z "${version}" ]]; then
+            echo '::error::无法确定版本号（tag 不是 v* 且 Cargo.toml 无 workspace.package.version）'
+            exit 1
+          fi
+          case "${EDITION_INPUT:-all}" in
+            all) editions='["core","standard","extended"]' ;;
+            core|standard|extended) editions="[\"${EDITION_INPUT}\"]" ;;
+            *) echo "::error::未知发行版 ${EDITION_INPUT}"; exit 1 ;;
+          esac
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "editions=${editions}" >> "$GITHUB_OUTPUT"
+          echo "版本：${version}；发行版：${editions}"
+
+  # ---- 全量门禁（与 ci.yml 对齐）：rust fmt / clippy / test；web check / test / lint / format / build；契约脚本 ----
+  gate-rust:
+    name: gate rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      # 串口后端（serialport → libudev-sys）在 Linux 上要系统头文件；缺了会在编译期直接失败。
+      - name: 系统依赖（libudev + dbus）
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+      # 默认 extended 已在 workspace 测试里覆盖；这里再确认裁剪档 core / standard 可编译。
+      - name: edition checks (core / standard)
+        # 两行 cargo check 用 bash -e 执行：任一行失败都让该步骤失败（pwsh 只会看最后一行退出码）。
+        shell: bash
+        run: |
+          cargo check -p gcsd --no-default-features --features edition-core --all-targets
+          cargo check -p gcsd --no-default-features --features edition-standard --all-targets
+
+  gate-web:
+    name: gate web + contracts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm build
+      # 契约检查：文档 / 前端 / 后端三方一致性（ci.yml 的 rust job 也跑同一组）。
+      - name: contract checks
+        working-directory: ${{ github.workspace }}
+        run: |
+          node scripts/check-dsl-types.mjs
+          node scripts/check-proto-types.mjs
+          node scripts/check-frame-fields.mjs
+          node scripts/check-i18n.mjs
+          node scripts/check-cmd-numbers.mjs
+          node scripts/check-panel-aliases.mjs
+          node scripts/check-doc-counts.mjs
+
+  # ---- 后端二进制：edition × 平台，各自按 --no-default-features --features edition-<id> 构建 ----
+  build-gcsd:
+    name: gcsd (${{ matrix.edition }}, ${{ matrix.platform }})
+    needs: [plan, gate-rust, gate-web]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(needs.plan.outputs.editions) }}
+        platform: [windows-x64, linux-x64, linux-arm64]
+        include:
+          - platform: windows-x64
+            os: windows-latest
+          - platform: linux-x64
+            os: ubuntu-latest
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: 系统依赖（libudev + dbus）
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build gcsd（edition-${{ matrix.edition }}）
+        run: cargo build -p gcsd --release --no-default-features --features edition-${{ matrix.edition }}
+      - name: 打包（Windows x64）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          EDITION: ${{ matrix.edition }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = @{ core = 'Core'; standard = 'Standard'; extended = 'Extended' }
+          $title = $names[$env:EDITION]
+          if (-not $title) { throw "unknown edition: $env:EDITION" }
+          $stage = "RGCS-${title}_$($env:VERSION)_$($env:PLATFORM)"
+          $dir = Join-Path 'release' $stage
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item 'target/release/gcsd.exe' (Join-Path $dir 'gcsd.exe') -Force
+          $zip = Join-Path 'release' "$stage.zip"
+          if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+          Compress-Archive -Path $dir -DestinationPath $zip -Force
+          Get-ChildItem 'release' -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: 打包（Linux x64 / arm64）
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          EDITION: ${{ matrix.edition }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          case "$EDITION" in
+            core) title=Core ;;
+            standard) title=Standard ;;
+            extended) title=Extended ;;
+            *) echo "::error::unknown edition: $EDITION"; exit 1 ;;
+          esac
+          stage="RGCS-${title}_${VERSION}_${PLATFORM}"
+          rm -rf "release/${stage}" "release/${stage}.tar.gz"
+          mkdir -p "release/${stage}"
+          cp target/release/gcsd "release/${stage}/gcsd"
+          chmod +x "release/${stage}/gcsd"
+          tar -czf "release/${stage}.tar.gz" -C release "${stage}"
+          ls -l release
+      - name: 上传 gcsd 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: gcsd-${{ matrix.edition }}-${{ matrix.platform }}
+          path: |
+            release/RGCS-*_${{ matrix.platform }}.zip
+            release/RGCS-*_${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---- 前端产物：VITE_EDITION=<id> 构建 web/dist，打成 web-dist-<id>.tar.gz ----
+  build-web:
+    name: web-dist (${{ matrix.edition }})
+    needs: [plan, gate-web]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(needs.plan.outputs.editions) }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: vite build（VITE_EDITION=${{ matrix.edition }}）
+        env:
+          VITE_EDITION: ${{ matrix.edition }}
+        run: pnpm exec vite build
+      - name: 打成 web-dist-<edition>.tar.gz
+        working-directory: ${{ github.workspace }}
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          set -euo pipefail
+          test -f web/dist/index.html
+          tar -czf "web-dist-${EDITION}.tar.gz" -C web/dist .
+          ls -l "web-dist-${EDITION}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-${{ matrix.edition }}
+          path: web-dist-${{ matrix.edition }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---- 发布：仅在 v* tag 上运行，把上面全部 artifacts 上传到 GitHub Release ----
+  release:
+    name: GitHub Release（仅 v* tag）
+    needs: [plan, gate-rust, gate-web, build-gcsd, build-web]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 下载全部 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: 收集发布文件（平铺到 release-assets/）
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -print -exec cp -v {} release-assets/ \;
+          count="$(find release-assets -type f | wc -l)"
+          echo "待发布文件数：${count}"
+          test "${count}" -gt 0
+          ls -l release-assets
+      - name: 创建 / 更新 GitHub Release 并上传全部文件
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: RGCS ${{ needs.plan.outputs.version }}
+          generate_release_notes: true
+          files: release-assets/*
+          fail_on_unmatched_files: true

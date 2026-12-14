@@ -315,7 +315,11 @@ impl Uploader {
         Ok(())
     }
 
-    /// 取下一條要推的点；全部推完后返回 None 并置 Done。
+    /// 取下一条要推的点；全部推完后返回 None 并置 Done。
+    ///
+    /// **最后一个点返回时仍留在 `Sending`**：调用方先把这条消息真正交给发送队列，
+    /// 下一次调用（下一个 tick）发现没有剩余点才置 `Done`，避免「最后一点刚入队
+    /// 就广播完成」。`Done` 只表示全部点已交给发送队列，不代表飞控已确认。
     pub fn next_point(&mut self) -> Option<RallyTx> {
         if self.state != State::Sending {
             return None;
@@ -330,9 +334,6 @@ impl Uploader {
             point: self.points[self.next as usize],
         };
         self.next = self.next.saturating_add(1);
-        if self.next as usize >= self.points.len() {
-            self.state = State::Done;
-        }
         Some(tx)
     }
 
@@ -499,6 +500,11 @@ mod tests {
             RallyTx::Point { idx, .. } => assert_eq!(idx, 1),
             other => panic!("期望 Point，得到 {other:?}"),
         }
+        assert_eq!(
+            u.state(),
+            State::Sending,
+            "最后一个点刚交给调用方时还在 Sending：要等下一次 next_point 确认无剩余点"
+        );
         assert_eq!(u.next_point(), None);
         assert_eq!(u.state(), State::Done);
     }

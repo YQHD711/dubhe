@@ -35,6 +35,14 @@ export function setRallyTransport(fn: ((text: string) => boolean) | null): void 
 
 export function setRallyAvailable(v: boolean): void {
   rallyState.available = v;
+  // 链路断开/回放：进行中的操作不会再有结果，复位到初始 idle，避免界面永久 running
+  if (!v && rallyState.stage === 'running') {
+    rallyState.dir = '';
+    rallyState.stage = 'idle';
+    rallyState.received = 0;
+    rallyState.total = 0;
+    rallyState.error = '';
+  }
 }
 
 export function ingestRallyFrame(frame: { type: string } & Record<string, unknown>): boolean {
@@ -74,7 +82,18 @@ export function ingestRallyFrame(frame: { type: string } & Record<string, unknow
 
 function send(obj: Record<string, unknown>): boolean {
   if (transport === null) {
-    rallyState.error = '未连接：无法下发集结点命令';
+    rallyState.error = '连接不可用：命令未发送';
+    return false;
+  }
+  let ok = false;
+  try {
+    ok = transport(JSON.stringify(obj));
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    // 没发出去：保留原状态（不能先置 running 再返回 false），只记原因
+    rallyState.error = '连接不可用：命令未发送';
     return false;
   }
   rallyState.error = '';
@@ -84,7 +103,7 @@ function send(obj: Record<string, unknown>): boolean {
     rallyState.received = 0;
     rallyState.total = 0;
   }
-  return transport(JSON.stringify(obj));
+  return true;
 }
 
 export function requestRallyGet(): boolean {

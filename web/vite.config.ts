@@ -9,6 +9,12 @@ const proxy = {
     target: 'ws://127.0.0.1:8080',
     ws: true,
     changeOrigin: true
+  },
+  // 视频独立 WebSocket（Rust 媒体网关推二进制帧）；dev/preview 代理必须单独配。
+  '/video/ws': {
+    target: 'ws://127.0.0.1:8080',
+    ws: true,
+    changeOrigin: true
   }
 };
 

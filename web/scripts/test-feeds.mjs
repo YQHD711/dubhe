@@ -1,0 +1,564 @@
+/**
+ * 前端通道状态机单测（node --test，直接 import .ts）。
+ *
+ * 覆盖三块容易「界面看起来正常、实际状态已经错了」的路径：
+ *   1. logFeed 的按保留天数清理：预览上下文、迟到/错配应答、部分失败；
+ *   2. logFeed 在 log.error / 断线 / 重连时的一次性 loading/erasing 复位；
+ *   3. rallyFeed / fenceFeed：发送失败不置 running，链路不可用时复位 running。
+ *
+ * 这三个模块导出的是模块级单例，所以下面的用例按文件内顺序串行执行。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parseControlFrame } from '../src/lib/decode.ts';
+import {
+  ingestLogFrame,
+  invalidateCleanPreview,
+  logState,
+  onLogLinkReady,
+  openFile,
+  requestClean,
+  requestParams,
+  requestRemoteErase,
+  requestRemoteList,
+  setLogTransport
+} from '../src/studio/logFeed.ts';
+import {
+  ingestRallyFrame,
+  rallyState,
+  requestRallyClear,
+  requestRallyGet,
+  requestRallyUpload,
+  setRallyAvailable,
+  setRallyTransport
+} from '../src/studio/rallyFeed.ts';
+import {
+  fencePolyState,
+  ingestFenceFrame,
+  requestFenceClear,
+  requestFenceGet,
+  requestFenceSet,
+  setFenceAvailable,
+  setFenceTransport
+} from '../src/studio/fenceFeed.ts';
+
+/** 装一个假链路：记录发出去的 JSON，返回值由 reply 决定 */
+function wire(reply = true) {
+  const sent = [];
+  setLogTransport((text) => {
+    sent.push(JSON.parse(text));
+    return reply;
+  });
+  return sent;
+}
+
+/** 编成 JSON 再走真正的 parseControlFrame，模拟服务端来的控制帧 */
+function frame(obj) {
+  const f = parseControlFrame(JSON.stringify(obj));
+  assert.ok(f !== null);
+  return f;
+}
+
+function cleaned(obj) {
+  return frame({
+    type: 'log.cleaned',
+    days: 30,
+    dry_run: true,
+    candidates: [],
+    removed: [],
+    failed: [],
+    freed_bytes: 0,
+    ...obj
+  });
+}
+
+const candidate = (name, size = 100) => ({ name, size, mtime: 1700000000 });
+
+// ---------------------------------------------------------------------------
+// logFeed：按保留天数清理的预览上下文
+// ---------------------------------------------------------------------------
+
+test('log.clean：请求记录上下文，天数或模式对不上的应答不算本次结果', () => {
+  const sent = wire(true);
+  requestClean(30, true);
+  assert.deepEqual(sent.at(-1), { type: 'log.clean', days: 30, dry_run: true });
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.clean.requestedDays, 30);
+  assert.equal(logState.clean.requestedDryRun, true);
+
+  // 天数是旧的：标错、不采用候选，当前请求上下文保留
+  ingestLogFrame(cleaned({ days: 7, dry_run: true, candidates: [candidate('old.bin')] }));
+  assert.equal(logState.clean.requestedDays, 30, '错配应答不能消耗当前请求');
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.clean.candidates.length, 0);
+  assert.match(logState.clean.error, /不一致/);
+
+  // 模式对不上（预览等到的却是真删除回包）：同样不采用
+  ingestLogFrame(cleaned({ days: 30, dry_run: false, removed: ['a.bin'], freed_bytes: 100 }));
+  assert.equal(logState.clean.requestedDays, 30);
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.clean.removed, 0);
+  assert.equal(logState.clean.freed, 0);
+  assert.match(logState.clean.error, /不一致/);
+
+  // 匹配的应答才落下，并清掉前面的错配标错
+  ingestLogFrame(cleaned({ days: 30, dry_run: true, candidates: [candidate('a.bin')] }));
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.error, '');
+  assert.equal(logState.clean.days, 30);
+  assert.equal(logState.clean.dryRun, true);
+  assert.equal(logState.clean.requestedDays, null);
+  assert.deepEqual(
+    logState.clean.candidates.map((c) => c.name),
+    ['a.bin']
+  );
+  assert.equal(sent.filter((x) => x.type === 'log.list').length, 0, 'dry-run 不该刷新文件列表');
+});
+
+test('log.clean：修改天数即作废旧预览，迟到的旧应答不能再把候选塞回来', () => {
+  wire(true);
+  requestClean(30, true);
+  invalidateCleanPreview();
+  assert.equal(logState.clean.requestedDays, null);
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.days, 0, '作废后不再声称预览过任何天数');
+  assert.equal(logState.clean.candidates.length, 0);
+
+  // 旧请求（30 天）的应答迟到：没有等待中的匹配上下文，整条忽略
+  ingestLogFrame(cleaned({ days: 30, dry_run: true, candidates: [candidate('stale.bin')] }));
+  assert.equal(logState.clean.candidates.length, 0);
+  assert.equal(logState.clean.days, 0);
+
+  // 重新按 7 天预览；此时 30 天的旧应答又迟到，仍不能污染 7 天的预览
+  requestClean(7, true);
+  ingestLogFrame(cleaned({ days: 30, dry_run: true, candidates: [candidate('stale.bin')] }));
+  assert.equal(logState.clean.requestedDays, 7);
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.clean.candidates.length, 0);
+  assert.match(logState.clean.error, /不一致/);
+
+  ingestLogFrame(cleaned({ days: 7, dry_run: true, candidates: [candidate('new.bin')] }));
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.days, 7);
+  assert.equal(logState.clean.error, '');
+  assert.deepEqual(
+    logState.clean.candidates.map((c) => c.name),
+    ['new.bin']
+  );
+});
+
+test('log.clean：真正删除使用请求里的已预览天数；部分失败保留 failed 明细并给出失败摘要', () => {
+  const sent = wire(true);
+  requestClean(7, true);
+  ingestLogFrame(
+    cleaned({
+      days: 7,
+      dry_run: true,
+      candidates: [candidate('a.bin'), candidate('b.bin'), candidate('c.bin')]
+    })
+  );
+  assert.equal(logState.clean.days, 7);
+
+  requestClean(logState.clean.days, false);
+  assert.deepEqual(sent.at(-1), { type: 'log.clean', days: 7, dry_run: false });
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.clean.requestedDays, 7);
+  assert.equal(logState.clean.requestedDryRun, false);
+  assert.equal(logState.clean.dryRun, false);
+  assert.equal(logState.clean.candidates.length, 0, '真实删除请求开始就清掉预览候选');
+
+  ingestLogFrame(
+    cleaned({
+      days: 7,
+      dry_run: false,
+      removed: ['a.bin', 'b.bin'],
+      failed: [{ name: 'c.bin', reason: '权限不足' }],
+      freed_bytes: 2048
+    })
+  );
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.dryRun, false);
+  assert.equal(logState.clean.removed, 2);
+  assert.equal(logState.clean.freed, 2048);
+  assert.deepEqual(logState.clean.failed, [{ name: 'c.bin', reason: '权限不足' }]);
+  assert.equal(logState.clean.error, '删了 2 个，失败 1 个：c.bin（权限不足）');
+  assert.equal(sent.at(-1).type, 'log.list', '真删完要刷新文件列表');
+});
+
+test('log.clean：全部成功时 error 为空，失败列表清空', () => {
+  wire(true);
+  requestClean(7, false);
+  ingestLogFrame(
+    cleaned({
+      days: 7,
+      dry_run: false,
+      removed: ['a.bin'],
+      failed: [],
+      freed_bytes: 512
+    })
+  );
+  assert.equal(logState.clean.removed, 1);
+  assert.equal(logState.clean.freed, 512);
+  assert.deepEqual(logState.clean.failed, []);
+  assert.equal(logState.clean.error, '');
+});
+
+test('log.clean：发送失败清掉上下文并停 loading；非法天数不发送', () => {
+  const sent = wire(false);
+  requestClean(30, true);
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.requestedDays, null);
+  assert.equal(logState.clean.error, '控制帧发送失败');
+
+  const before = sent.length;
+  requestClean(0, true);
+  requestClean(30.5, true);
+  requestClean(3651, true);
+  requestClean(Number.NaN, false);
+  assert.equal(sent.length, before, '非法天数不发 log.clean');
+  assert.equal(logState.clean.loading, false);
+  assert.match(logState.clean.error, /1–3650/);
+});
+
+// ---------------------------------------------------------------------------
+// logFeed：错误与断线复位
+// ---------------------------------------------------------------------------
+
+function paramsData(params) {
+  return frame({ type: 'log.params.data', params, total: params.length, changed: 0, note: '' });
+}
+
+test('log.error：参数记录读取失败时停掉 loading、写 note，并保留已加载列表', () => {
+  wire(true);
+  logState.params = {
+    list: [{ name: 'OLD', changed: false, points: [[0, 1]] }],
+    total: 1,
+    changed: 0,
+    note: '',
+    loading: false
+  };
+  requestParams();
+  assert.equal(logState.params.loading, true);
+  assert.equal(logState.params.note, '');
+
+  ingestLogFrame(frame({ type: 'log.error', code: 'timeout', message: '参数历史读取超时' }));
+  assert.equal(logState.params.loading, false, '失败后不能永久停在「读取参数记录…」');
+  assert.equal(logState.params.list.length, 1, '已加载的旧列表不能被错误清空');
+  assert.equal(logState.params.list[0].name, 'OLD');
+  assert.match(logState.params.note, /读取参数记录失败/);
+  assert.match(logState.params.note, /参数历史读取超时/);
+  assert.match(logState.error, /参数历史读取超时/);
+});
+
+test('log.error：空列表时 note 就是错误文案；发送失败同样停 loading', () => {
+  wire(true);
+  logState.params = { list: [], total: 0, changed: 0, note: '', loading: false };
+  requestParams();
+  ingestLogFrame(frame({ type: 'log.error', code: 'not_found', message: '没有参数记录' }));
+  assert.equal(logState.params.loading, false);
+  assert.equal(logState.params.list.length, 0);
+  assert.match(logState.params.note, /not_found/);
+  assert.match(logState.params.note, /没有参数记录/);
+
+  wire(false);
+  requestParams();
+  assert.equal(logState.params.loading, false);
+  assert.match(logState.params.note, /读取参数记录失败/);
+  ingestLogFrame(paramsData([{ name: 'NEW', changed: false, points: [[0, 2]] }]));
+  assert.equal(logState.params.note, '', '正常回包清掉上一次错误 note');
+  assert.equal(logState.params.list[0].name, 'NEW');
+});
+
+test('断线 setLogTransport(null)：复位全部一次性状态、保留列表并写可读中断说明', () => {
+  const sent = wire(true);
+  // openFile 本身会清空旧参数历史，先发起它，再放一份「已加载的参数列表」
+  openFile('inflight.bin');
+  logState.remote.entries = [{ id: 1, size: 100, time_utc: 0, last: true }];
+  logState.files = [{ name: 'keep.bin', size: 10, mtime: 1 }];
+  logState.params = {
+    list: [{ name: 'KEEP_PARAM', changed: false, points: [[0, 1]] }],
+    total: 1,
+    changed: 0,
+    note: '',
+    loading: false
+  };
+  requestParams();
+  requestClean(30, true);
+  requestRemoteList();
+  requestRemoteErase(1);
+  assert.equal(logState.loading, true);
+  assert.equal(logState.params.loading, true);
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.remote.loading, true);
+  assert.equal(logState.remote.erasing, 1);
+  assert.ok(sent.length >= 5);
+
+  setLogTransport(null);
+  assert.equal(logState.loading, false);
+  assert.equal(logState.params.loading, false);
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.requestedDays, null);
+  assert.equal(logState.remote.loading, false);
+  assert.equal(logState.remote.erasing, -1, '删除按钮不能永久 disabled');
+  assert.match(logState.error, /连接已断开/);
+  assert.match(logState.params.note, /中断/);
+  assert.match(logState.clean.error, /连接已断开/);
+  assert.match(logState.remote.error, /连接已断开/);
+  assert.equal(logState.params.list.length, 1, '断线保留已加载的参数列表');
+  assert.equal(logState.params.list[0].name, 'KEEP_PARAM');
+  assert.equal(logState.remote.entries.length, 1, '断线保留已加载的机载日志列表');
+  assert.equal(logState.files.length, 1, '断线保留日志文件列表');
+
+  // 断线后才到的旧应答/进度不再被当作有效结果
+  ingestLogFrame(cleaned({ days: 30, dry_run: true, candidates: [candidate('ghost.bin')] }));
+  assert.equal(logState.clean.candidates.length, 0);
+  assert.equal(logState.params.loading, false);
+});
+
+test('重连：setLogTransport(fn) 与 onLogLinkReady 复位被中断的状态并补发 log.list', () => {
+  let sent = wire(true);
+  logState.files = [];
+  logState.remote.entries = [{ id: 4, size: 64, time_utc: 0, last: true }];
+  logState.params = { list: [], total: 0, changed: 0, note: '', loading: false };
+  requestParams();
+  requestClean(15, true);
+  requestRemoteList();
+  requestRemoteErase(4);
+  assert.equal(logState.params.loading, true);
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.remote.loading, true);
+  assert.equal(logState.remote.erasing, 4);
+
+  onLogLinkReady();
+  assert.equal(logState.params.loading, false);
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.requestedDays, null);
+  assert.equal(logState.remote.loading, false);
+  assert.equal(logState.remote.erasing, -1);
+  assert.match(logState.params.note, /连接已重建/);
+  assert.match(logState.clean.error, /连接已重建/);
+  assert.match(logState.remote.error, /连接已重建/);
+  assert.equal(logState.remote.entries.length, 1);
+  assert.ok(
+    sent.some((x) => x.type === 'log.list'),
+    '重连后补发列表请求'
+  );
+  assert.equal(logState.error, '', '补发 log.list 时清掉过期的断线提示');
+
+  // 再建一次链路：setLogTransport(fn) 本身也要复位旧链路上在途的请求
+  sent = wire(true);
+  requestClean(20, true);
+  requestRemoteList();
+  assert.equal(logState.clean.loading, true);
+  assert.equal(logState.remote.loading, true);
+  sent = wire(true);
+  assert.equal(logState.clean.loading, false);
+  assert.equal(logState.clean.requestedDays, null);
+  assert.match(logState.clean.error, /连接已重建/);
+  assert.equal(logState.remote.loading, false);
+  assert.match(logState.remote.error, /连接已重建/);
+});
+
+// ---------------------------------------------------------------------------
+// rallyFeed：发送失败不置 running；链路不可用复位
+// ---------------------------------------------------------------------------
+
+const sampleRally = { lat: 30.1, lng: 120.2, alt: 80, break_alt: 40, land_dir: 9000, flags: 1 };
+
+function resetRally(available = true) {
+  rallyState.points = [];
+  rallyState.dir = '';
+  rallyState.stage = 'idle';
+  rallyState.received = 0;
+  rallyState.total = 0;
+  rallyState.error = '';
+  rallyState.available = available;
+}
+
+test('rallyFeed：transport 为 null / 返回 false 时不进入 running，保留原状态并写 error', () => {
+  resetRally();
+  setRallyTransport(null);
+  for (const req of [requestRallyGet, () => requestRallyUpload([sampleRally]), requestRallyClear]) {
+    assert.equal(req(), false);
+    assert.equal(rallyState.stage, 'idle');
+    assert.equal(rallyState.dir, '');
+    assert.equal(rallyState.received, 0);
+    assert.equal(rallyState.total, 0);
+    assert.equal(rallyState.error, '连接不可用：命令未发送');
+  }
+
+  // 上一次操作已经 done：发送失败不能把它改回 running，也不能丢已有的进度计数
+  resetRallyStageDone();
+  setRallyTransport(() => false);
+  assert.equal(requestRallyUpload([sampleRally]), false);
+  assert.equal(rallyState.stage, 'done');
+  assert.equal(rallyState.dir, 'download');
+  assert.equal(rallyState.received, 3);
+  assert.equal(rallyState.total, 3);
+  assert.equal(rallyState.error, '连接不可用：命令未发送');
+
+  // transport 抛异常同样保留原状态
+  setRallyTransport(() => {
+    throw new Error('socket closed');
+  });
+  assert.equal(requestRallyGet(), false);
+  assert.equal(rallyState.stage, 'done');
+  assert.equal(rallyState.error, '连接不可用：命令未发送');
+});
+
+/** 通过状态机本身造出「上一次下载已完成」的现场 */
+function resetRallyStageDone() {
+  rallyState.dir = '';
+  rallyState.stage = 'idle';
+  rallyState.received = 0;
+  rallyState.total = 0;
+  rallyState.error = '';
+  ingestRallyFrame({ type: 'rally.progress', dir: 'download', stage: 'done', received: 3, total: 3 });
+}
+
+test('rallyFeed：transport 返回 true 才置 running；available=false 复位 running，不动 done', () => {
+  resetRally();
+  const sent = [];
+  setRallyTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
+  rallyState.error = '旧错误';
+  assert.equal(requestRallyGet(), true);
+  assert.equal(rallyState.stage, 'running');
+  assert.equal(rallyState.dir, 'download');
+  assert.equal(rallyState.received, 0);
+  assert.equal(rallyState.total, 0);
+  assert.equal(rallyState.error, '');
+  assert.deepEqual(sent.at(-1), { type: 'rally.get' });
+
+  // available=true 不影响正在进行的 running
+  setRallyAvailable(true);
+  assert.equal(rallyState.stage, 'running');
+
+  // 下载进行中变回放/断线：复位到初始 idle，清 received/total
+  ingestRallyFrame({ type: 'rally.progress', dir: 'download', stage: 'running', received: 2, total: 5 });
+  assert.equal(rallyState.received, 2);
+  assert.equal(rallyState.total, 5);
+  setRallyAvailable(false);
+  assert.equal(rallyState.available, false);
+  assert.equal(rallyState.stage, 'idle');
+  assert.equal(rallyState.dir, '');
+  assert.equal(rallyState.received, 0);
+  assert.equal(rallyState.total, 0);
+  assert.equal(rallyState.error, '');
+
+  // 上传请求成功才置 running/upload；随后的 done 即使 available=false 也不该被抹掉
+  setRallyAvailable(true);
+  assert.equal(requestRallyUpload([sampleRally]), true);
+  assert.equal(rallyState.stage, 'running');
+  assert.equal(rallyState.dir, 'upload');
+  assert.equal(sent.at(-1).type, 'rally.upload');
+  ingestRallyFrame({ type: 'rally.progress', dir: 'upload', stage: 'done', received: 1, total: 1 });
+  setRallyAvailable(false);
+  assert.equal(rallyState.stage, 'done');
+  assert.equal(rallyState.dir, 'upload');
+  assert.equal(rallyState.received, 1);
+  assert.equal(rallyState.total, 1);
+});
+
+// ---------------------------------------------------------------------------
+// fenceFeed：发送失败不置 running；链路不可用复位
+// ---------------------------------------------------------------------------
+
+const samplePoly = [
+  { lat: 30.0, lon: 120.0 },
+  { lat: 30.0, lon: 120.1 },
+  { lat: 30.1, lon: 120.1 }
+];
+
+function resetFence(available = true) {
+  fencePolyState.returnPoint = null;
+  fencePolyState.vertices = [];
+  fencePolyState.dir = '';
+  fencePolyState.stage = 'idle';
+  fencePolyState.received = 0;
+  fencePolyState.total = 0;
+  fencePolyState.error = '';
+  fencePolyState.available = available;
+}
+
+test('fenceFeed：transport 为 null / 返回 false 时不进入 running，保留原状态并写 error', () => {
+  resetFence();
+  setFenceTransport(null);
+  for (const req of [requestFenceGet, () => requestFenceSet(samplePoly), requestFenceClear]) {
+    assert.equal(req(), false);
+    assert.equal(fencePolyState.stage, 'idle');
+    assert.equal(fencePolyState.dir, '');
+    assert.equal(fencePolyState.received, 0);
+    assert.equal(fencePolyState.total, 0);
+    assert.equal(fencePolyState.error, '连接不可用：命令未发送');
+  }
+
+  resetFence();
+  ingestFenceFrame({ type: 'fence.progress', dir: 'download', stage: 'done', received: 2, total: 2 });
+  setFenceTransport(() => false);
+  assert.equal(requestFenceSet(samplePoly), false);
+  assert.equal(fencePolyState.stage, 'done');
+  assert.equal(fencePolyState.dir, 'download');
+  assert.equal(fencePolyState.received, 2);
+  assert.equal(fencePolyState.total, 2);
+  assert.equal(fencePolyState.error, '连接不可用：命令未发送');
+
+  setFenceTransport(() => {
+    throw new Error('socket closed');
+  });
+  assert.equal(requestFenceClear(), false);
+  assert.equal(fencePolyState.stage, 'done');
+  assert.equal(fencePolyState.dir, 'download');
+  assert.equal(fencePolyState.error, '连接不可用：命令未发送');
+});
+
+test('fenceFeed：transport 返回 true 才置 running；available=false 复位 running，不动 done', () => {
+  resetFence();
+  const sent = [];
+  setFenceTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
+  fencePolyState.error = '旧错误';
+  assert.equal(requestFenceSet(samplePoly), true);
+  assert.equal(fencePolyState.stage, 'running');
+  assert.equal(fencePolyState.dir, 'upload');
+  assert.equal(fencePolyState.received, 0);
+  assert.equal(fencePolyState.total, 0);
+  assert.equal(fencePolyState.error, '');
+  assert.equal(sent.at(-1).type, 'fence.polygon.set');
+  assert.equal(sent.at(-1).vertices.length, 3);
+
+  // available=true 不影响正在进行的 running
+  setFenceAvailable(true);
+  assert.equal(fencePolyState.stage, 'running');
+
+  // 上传进行中断线/切回放：复位到初始 idle，清 received/total
+  ingestFenceFrame({ type: 'fence.progress', dir: 'upload', stage: 'running', received: 1, total: 5 });
+  assert.equal(fencePolyState.received, 1);
+  assert.equal(fencePolyState.total, 5);
+  setFenceAvailable(false);
+  assert.equal(fencePolyState.available, false);
+  assert.equal(fencePolyState.stage, 'idle');
+  assert.equal(fencePolyState.dir, '');
+  assert.equal(fencePolyState.received, 0);
+  assert.equal(fencePolyState.total, 0);
+  assert.equal(fencePolyState.error, '');
+
+  // 读取请求成功才置 running/download；随后的 done 即使 available=false 也不该被抹掉
+  setFenceAvailable(true);
+  assert.equal(requestFenceGet(), true);
+  assert.equal(fencePolyState.stage, 'running');
+  assert.equal(fencePolyState.dir, 'download');
+  assert.equal(sent.at(-1).type, 'fence.polygon.get');
+  ingestFenceFrame({ type: 'fence.progress', dir: 'download', stage: 'done', received: 2, total: 2 });
+  setFenceAvailable(false);
+  assert.equal(fencePolyState.stage, 'done');
+  assert.equal(fencePolyState.dir, 'download');
+  assert.equal(fencePolyState.received, 2);
+  assert.equal(fencePolyState.total, 2);
+});

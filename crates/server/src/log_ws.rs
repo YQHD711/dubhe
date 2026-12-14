@@ -39,6 +39,16 @@ impl LogState {
     }
 }
 
+/// 正在解析的文件名是否就是磁盘上的这个条目。
+///
+/// `open` 记录的是用户传入的相对路径（可能形如 `.\old.bin`、`sub/OLD.BIN` 或 `OLD.BIN`），
+/// 磁盘条目名只是 `old.bin`。统一取最后一段文件名后按 ASCII 大小写不敏感比较，
+/// 避免 Windows 上因写法/大小写不同把正在解析的文件误删。
+fn same_open_file(open_rel: &str, disk_name: &str) -> bool {
+    let base = open_rel.rsplit(['/', '\\']).next().unwrap_or(open_rel);
+    !base.is_empty() && base.eq_ignore_ascii_case(disk_name)
+}
+
 /// 把用户给的相对路径解析成真实路径，并确认它在日志目录内。
 fn resolve(dir: &Path, rel: &str) -> Result<PathBuf, String> {
     // 绝对路径直接拒（连 canonicalize 都不做，避免暴露"存在性"信息）
@@ -139,7 +149,10 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
                 continue;
             }
         }
-        if open_name.as_deref() == Some(name.as_str()) {
+        if open_name
+            .as_deref()
+            .is_some_and(|open| same_open_file(open, name))
+        {
             failed.push(json!({"name":name,"reason":"文件正在被解析，先关掉它再删"}));
             continue;
         }
@@ -212,7 +225,10 @@ fn clean_before(state: &LogState, cutoff: SystemTime, dry_run: bool, days: u32) 
         if modified > cutoff {
             continue;
         }
-        if open_name.as_deref() == Some(name.as_str()) {
+        if open_name
+            .as_deref()
+            .is_some_and(|open| same_open_file(open, &name))
+        {
             // 正在解析的不能删；列出来让用户知道为什么它没被清掉。
             candidates.push(
                 json!({"name":name,"size":md.len(),"mtime":mtime,"reason":"正在被解析，跳过"}),
@@ -688,7 +704,10 @@ pub fn close(state: &LogState) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{LogState, clean_before, clean_older_than, downsample, slice_window};
+    use super::{
+        Loaded, LogState, clean_before, clean_older_than, delete_files, downsample, same_open_file,
+        slice_window,
+    };
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -793,6 +812,61 @@ mod tests {
         assert_eq!(out.len(), raw.len());
         for w in out.windows(2) {
             assert!(w[0].0 < w[1].0);
+        }
+    }
+
+    #[test]
+    fn same_open_file_matches_basename_case_insensitively() {
+        assert!(same_open_file(".\\old.bin", "old.bin"));
+        assert!(same_open_file("OLD.BIN", "old.bin"));
+        assert!(same_open_file("sub/old.BIN", "old.bin"));
+        assert!(same_open_file("sub\\old.bin", "old.bin"));
+        assert!(!same_open_file("other.bin", "old.bin"));
+        assert!(!same_open_file("", "old.bin"));
+    }
+
+    /// 正在解析的文件用规范化文件名比较：open 记录 `\.\old.bin` / `OLD.BIN` 时，
+    /// 磁盘上的 old.bin 必须判为「正在被解析」：dry-run 列入候选并带 reason，真实清理不删除。
+    #[test]
+    fn clean_before_protects_open_file_with_normalized_name() {
+        for recorded in [".\\old.bin", "OLD.BIN", "old.bin"] {
+            let dir = temp_dir("clean-open");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("old.bin"), b"old").unwrap();
+            let state = LogState::new(dir.clone());
+            *state.current.lock().expect("current lock") = Some(Loaded {
+                log: logparse::LogFile::default(),
+                name: recorded.to_string(),
+            });
+
+            let cutoff = SystemTime::now() + Duration::from_secs(3600);
+            // dry-run：列入候选，带「正在被解析」原因
+            let out = clean_before(&state, cutoff, true, 30);
+            let cand = out["candidates"].as_array().unwrap();
+            assert_eq!(cand.len(), 1, "{recorded}: 应列入候选");
+            assert_eq!(cand[0]["name"], "old.bin");
+            assert_eq!(cand[0]["reason"], "正在被解析，跳过");
+            assert!(dir.join("old.bin").exists());
+
+            // 真实清理：不得删除正在解析的文件
+            let out = clean_before(&state, cutoff, false, 30);
+            assert_eq!(
+                out["removed"].as_array().unwrap().len(),
+                0,
+                "{recorded}: 不能删正在解析的文件"
+            );
+            assert!(dir.join("old.bin").exists());
+            let cand = out["candidates"].as_array().unwrap();
+            assert_eq!(cand.len(), 1);
+            assert_eq!(cand[0]["reason"], "正在被解析，跳过");
+
+            // 手动删除同样拒绝并说明原因
+            let del = delete_files(&state, &["old.bin".to_string()]);
+            assert_eq!(del["removed"].as_array().unwrap().len(), 0);
+            assert_eq!(del["failed"][0]["reason"], "文件正在被解析，先关掉它再删");
+            assert!(dir.join("old.bin").exists());
+
+            std::fs::remove_dir_all(&dir).ok();
         }
     }
 }

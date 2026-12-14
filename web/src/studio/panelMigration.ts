@@ -18,7 +18,8 @@
  */
 
 import type { LayoutDoc, LayoutNode } from './types';
-import { PANELS } from './registry';
+import { getPanel, PANELS } from './registry';
+import { newId, normalizeSizes } from './layout';
 
 /**
  * 旧 type -> 候选新 type（按优先级）。
@@ -100,7 +101,52 @@ export function migrateLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolea
   };
 
   const root = walk(doc.root);
-  // 整份布局都被摘空（极端情况）：保持原样，让上层回退到预设
-  if (root === null) return { doc, changed: false };
+  const migrated = changed && root !== null ? { ...doc, root } : doc;
+  // 旧类型迁移之后再做一次发行版可用性净化：禁用面板 / 未知类型不允许进入渲染层。
+  const clean = sanitizeLayout(migrated);
+  return { doc: clean.doc, changed: changed || clean.changed };
+}
+
+/**
+ * 按当前发行版净化布局（纯函数式返回新 doc，changed 表示是否动过）：
+ *   - getPanel(type) 查不到（禁用面板、未注册的旧类型）的 panel 节点剔除；
+ *     别名链能落到启用面板的旧类型仍然可用（getPanel 内部走 resolveAlias）。
+ *   - split 去掉空子节点；只剩一个孩子时折叠；多孩子按原份额重新归一化。
+ *   - 整份布局都被裁空时替换成 PANELS[0] 的安全单面板（core/standard/extended 都是 hud），
+ *     绝不留一个空 root 或白屏。
+ */
+export function sanitizeLayout(doc: LayoutDoc): { doc: LayoutDoc; changed: boolean } {
+  let changed = false;
+  const clean = (node: LayoutNode): LayoutNode | null => {
+    if (node.kind === 'panel') {
+      if (getPanel(node.type) !== undefined) return node;
+      changed = true;
+      return null;
+    }
+    const kept: LayoutNode[] = [];
+    const sizes: number[] = [];
+    node.children.forEach((child, i) => {
+      const next = clean(child);
+      if (next === null) return;
+      kept.push(next);
+      sizes.push(node.sizes[i] ?? 1 / node.children.length);
+    });
+    if (kept.length === 0) {
+      changed = true;
+      return null;
+    }
+    if (kept.length === node.children.length && kept.every((c, i) => c === node.children[i])) return node;
+    changed = true;
+    if (kept.length === 1) return kept[0]!;
+    normalizeSizes(sizes);
+    return { ...node, children: kept, sizes };
+  };
+  let root = clean(doc.root);
+  if (root === null) {
+    changed = true;
+    const fallback = PANELS[0];
+    if (fallback === undefined) throw new Error('当前发行版没有可用面板');
+    root = { kind: 'panel', id: newId('p'), type: fallback.type, config: { ...fallback.defaultConfig } };
+  }
   return { doc: changed ? { ...doc, root } : doc, changed };
 }

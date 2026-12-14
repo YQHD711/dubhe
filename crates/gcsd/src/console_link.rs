@@ -1,167 +1,37 @@
-//! MAVLink Console：受控的命令入口（`SERIAL_CONTROL` #126）。
+//! MAVLink Console：`SERIAL_CONTROL` (#126) 的透传终端。
 //!
-//! ## 为什么要有白名单
+//! ## 定位
+//!
+//! 控制台不做命令白名单，也不做黑名单：用户输入什么，就原样分片发给飞控的
+//! nsh/shell —— 与 QGC / Mission Planner 的 MAVLink Console 一样。只读诊断命令、
+//! `param set`、`reboot`、`format`、带 `;` `|` `>` 的组合命令、多行输入都放行。
+//!
+//! 仅有的两条限制与“命令是什么”无关：
+//!   * 空命令不发；
+//!   * 待发送队列有字节上限（[`MAX_PENDING`]），避免单连接堆积无界数据。
+//!
+//! ## 风险提示
 //!
 //! `SERIAL_CONTROL` 是**直通飞控 nsh/shell 的原始通道**，没有语义、没有回执、
 //! 没有撤销。一条 `param set` 能改掉解锁检查，一条 `reboot` 能让飞机在空中重启，
-//! 一条 `format` 能抹掉存储里的全部日志。它比参数写入危险得多 —— 参数写入至少
-//! 有元数据能校验范围，这里什么都拦不住。
-//!
-//! 所以这个模块的定位是**守门人**，不是终端模拟器：命令先分类，只有三类判定
-//! —— 直接放行 / 需要二次确认 / 直接拒绝 —— 而不存在「原样透传」的路径。
-//!
-//! ## 三档判定
-//!
-//! | 判定 | 典型命令 | 处理 |
-//! |---|---|---|
-//! | `Allow` | `status` / `param show` / `mission` / `dmesg` / `free` | 直接发 |
-//! | `NeedConfirm` | `param set` / `reboot` / `erase` / `format` / `update` | 前端二次确认后带 `confirm` 再发 |
-//! | `Deny` | 空命令 / 含 `;` `|` `&&` `>` `$(` / 超长 / 含控制字符 | 拒绝，说清原因 |
-//!
-//! 拒绝元字符不是洁癖：nsh 支持 `;` 串联，一条 `status; param set ARMING_CHECK 0`
-//! 会绕过「按前缀判定」的整条逻辑。前缀判定 + 元字符拒绝必须同时成立才有意义。
+//! 一条 `format` 能抹掉存储里的全部日志。界面会提示这些风险，但服务端不再拦截。
 //!
 //! ## 分片
 //!
 //! `SERIAL_CONTROL` 每帧最多 70 字节，且要求**每帧带 `count`**（本帧有效字节数）。
-//! 一条命令通常一帧就够，但 `param show *` 的输出是反方向，不在这里处理 ——
-//! 输出按到达分片累积，`Console::on_rx` 负责拼回去。
+//! 输出按到达分片累积，`Console::on_rx` 负责拼回去并剥离 ANSI 转义序列。
 
 use std::collections::VecDeque;
 
 /// `SERIAL_CONTROL` 的 data 字段长度
 pub const CHUNK: usize = 70;
 
-/// 命令最大长度。nsh 的行缓冲是 128 字节左右，超了会被截断成半条命令 ——
-/// 半条命令比没有命令更危险（`param set` 截断后可能变成别的参数名）。
-pub const MAX_CMD: usize = 120;
+/// 待发送队列的字节上限。只限制积压量（发送节奏是每 100 ms 一片），
+/// 与命令内容无关；超限时拒绝新命令，等队列消化后即可再发。
+pub const MAX_PENDING: usize = 4096;
 
 /// 保留的输出字节数。够看几百行，又不至于把内存吃满。
 pub const MAX_OUTPUT: usize = 32 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    Allow,
-    NeedConfirm,
-    Deny,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decision {
-    pub verdict: Verdict,
-    /// 拒绝或需要确认时的原因，直接展示给用户
-    pub reason: &'static str,
-}
-
-const OK: Decision = Decision {
-    verdict: Verdict::Allow,
-    reason: "",
-};
-
-fn deny(reason: &'static str) -> Decision {
-    Decision {
-        verdict: Verdict::Deny,
-        reason,
-    }
-}
-
-fn need_confirm(reason: &'static str) -> Decision {
-    Decision {
-        verdict: Verdict::NeedConfirm,
-        reason,
-    }
-}
-
-/// 只读、诊断类命令的前缀。**白名单而不是黑名单**：
-/// 未知命令一律拒绝，新固件多出来的命令不会自动获得放行。
-const ALLOW_PREFIX: &[&str] = &[
-    "help",
-    "status",
-    "version",
-    "param show",
-    "param get",
-    "param diff",
-    "param list",
-    "mission",
-    "rally",
-    "fence",
-    "log",
-    "dmesg",
-    "free",
-    "tasks",
-    "top",
-    "perf",
-    "show",
-    "ins",
-    "ahrs",
-    "ekf",
-    "vibration",
-    "battery",
-    "gps",
-    "motortest", // 需要 ! 参数，但飞控自身有解锁检查兜底；列在这里是因为排障离不开它
-];
-
-/// 会改状态、但属于常规操作的命令：要二次确认。
-const CONFIRM_PREFIX: &[&str] = &[
-    "param set",
-    "param load",
-    "param save",
-    "param reset",
-    "reboot",
-    "bootloader",
-    "erase",
-    "format",
-    "update",
-    "fw_",
-    "storage",
-    "rm ",
-    "cp ",
-    "mv ",
-    "mkdir",
-    "script",
-    "lua",
-];
-
-/// shell 元字符。nsh 用 `;` 串联命令，用 `>` 重定向到文件 ——
-/// 任何一条都足以绕过前缀判定。
-const META: &[&str] = &[";", "|", "&&", "||", ">", "<", "`", "$(", "${", "\n", "\r"];
-
-/// 判定一条命令。`confirm` 为 true 表示用户已经在界面上确认过。
-pub fn classify(cmd: &str, confirm: bool) -> Decision {
-    let t = cmd.trim();
-    if t.is_empty() {
-        return deny("空命令");
-    }
-    if t.len() > MAX_CMD {
-        return deny("命令过长，可能被 nsh 截断成半条");
-    }
-    // 控制字符（含 Tab）一律拒：Tab 在某些 shell 里是补全，会改变实际执行的命令。
-    if t.chars().any(|c| c.is_control()) {
-        return deny("命令含控制字符");
-    }
-    if META.iter().any(|m| t.contains(m)) {
-        return deny("命令含 shell 元字符（; | > 等），不允许串联或重定向");
-    }
-    // 前缀判定前先归一化空白：`param   set` 与 `param set` 必须是同一个判定。
-    let norm = t.split_whitespace().collect::<Vec<_>>().join(" ");
-
-    // 危险命令优先判定：`param set` 同时命中 ALLOW 里的 `param show`？
-    // 不会（前缀不同），但顺序上仍先查危险表，避免将来加白名单时踩到。
-    if CONFIRM_PREFIX.iter().any(|p| norm.starts_with(p)) {
-        return if confirm {
-            OK
-        } else {
-            need_confirm("该命令会改变飞控状态，需要二次确认")
-        };
-    }
-    if ALLOW_PREFIX
-        .iter()
-        .any(|p| norm == *p || norm.starts_with(&format!("{p} ")))
-    {
-        return OK;
-    }
-    deny("命令不在白名单内（本控制台只放行只读诊断命令）")
-}
 
 /// 一条待发送的命令被切成若干帧
 pub fn chunks(cmd: &str) -> Vec<Vec<u8>> {
@@ -170,7 +40,7 @@ pub fn chunks(cmd: &str) -> Vec<Vec<u8>> {
     bytes.chunks(CHUNK).map(|c| c.to_vec()).collect()
 }
 
-/// 控制台会话：发送队列 + 输出环形缓冲。
+/// 控制台会话：发送队列 + 输出缓冲。
 pub struct Console {
     /// 待发送字节（可能跨多条命令）
     pending: VecDeque<u8>,
@@ -196,16 +66,19 @@ impl Console {
         }
     }
 
-    /// 提交一条命令。判定在 `classify`，这里只做排队。
-    pub fn submit(&mut self, cmd: &str, confirm: bool) -> Result<usize, &'static str> {
-        let d = classify(cmd, confirm);
-        if d.verdict == Verdict::Deny {
-            return Err(d.reason);
+    /// 提交一条命令：不分类、不筛选，原样排队。
+    ///
+    /// 只拒绝两种与命令内容无关的情况：空命令、待发送队列已满。
+    pub fn submit(&mut self, cmd: &str) -> Result<usize, &'static str> {
+        let t = cmd.trim();
+        if t.is_empty() {
+            return Err("空命令");
         }
-        if d.verdict == Verdict::NeedConfirm {
-            return Err(d.reason);
+        let parts = chunks(t);
+        let add: usize = parts.iter().map(Vec::len).sum();
+        if self.pending.len() + add > MAX_PENDING {
+            return Err("待发送队列已满，等飞控回显后再发");
         }
-        let parts = chunks(cmd);
         for b in parts.iter().flatten() {
             self.pending.push_back(*b);
         }
@@ -314,70 +187,61 @@ impl Default for Console {
 mod tests {
     use super::*;
 
-    #[test]
-    fn read_only_commands_pass() {
-        assert_eq!(classify("status", false).verdict, Verdict::Allow);
-        assert_eq!(
-            classify("param show ARMING_CHECK", false).verdict,
-            Verdict::Allow
-        );
-        assert_eq!(classify("  dmesg  ", false).verdict, Verdict::Allow);
-        assert_eq!(classify("mission", false).verdict, Verdict::Allow);
+    /// 把队列里所有分片拼回一条完整字节流（含末尾的换行）。
+    fn drain(c: &mut Console) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Some((data, n)) = c.next_chunk() {
+            assert_eq!(data.len(), usize::from(n));
+            assert!(data.len() <= CHUNK);
+            out.extend_from_slice(&data);
+        }
+        out
     }
 
     #[test]
-    fn state_changing_commands_need_confirm() {
-        let d = classify("param set ARMING_CHECK 0", false);
-        assert_eq!(d.verdict, Verdict::NeedConfirm);
-        assert!(d.reason.contains("确认"));
-        // 确认过之后放行
-        assert_eq!(
-            classify("param set ARMING_CHECK 0", true).verdict,
-            Verdict::Allow
-        );
-        assert_eq!(classify("reboot", false).verdict, Verdict::NeedConfirm);
-    }
-
-    #[test]
-    fn metacharacters_are_denied_even_with_confirm() {
-        // 关键用例：`status` 本身是白名单，串上一条危险命令必须整体拒绝，
-        // 否则前缀判定形同虚设。
-        for cmd in [
+    fn every_command_is_passed_through_verbatim() {
+        // 不做白名单：只读诊断、改状态、未知命令、元字符组合、多行输入都放行。
+        let cases = [
+            "status",
+            "param set ARMING_CHECK 0",
+            "reboot",
+            "format",
+            "erase",
+            "script foo.lua",
+            "nsh",
+            "foo bar",
             "status; param set ARMING_CHECK 0",
             "status && reboot",
             "param show * > /fs/microsd/x",
             "`reboot`",
-            "echo $(reboot)",
-        ] {
-            assert_eq!(classify(cmd, true).verdict, Verdict::Deny, "{cmd} 应被拒绝");
+            "echo $(reboot) | grep x",
+            "param set A 1\nparam set B 2",
+        ];
+        for cmd in cases {
+            let mut c = Console::new();
+            assert_eq!(c.submit(cmd).unwrap(), chunks(cmd).len(), "{cmd}");
+            assert_eq!(
+                drain(&mut c),
+                format!("{}\n", cmd.trim()).into_bytes(),
+                "{cmd}"
+            );
+            assert_eq!(c.sent(), 1);
+            assert!(!c.has_pending());
         }
     }
 
     #[test]
-    fn unknown_commands_are_denied() {
-        // 白名单是 allowlist：新固件多出来的命令不会自动获得放行
-        assert_eq!(classify("nsh", false).verdict, Verdict::Deny);
-        assert_eq!(classify("foo bar", true).verdict, Verdict::Deny);
-        assert_eq!(classify("", false).verdict, Verdict::Deny);
-    }
-
-    #[test]
-    fn overlong_command_is_denied() {
-        let long = "param show ".to_string() + &"A".repeat(MAX_CMD);
-        assert_eq!(classify(&long, false).verdict, Verdict::Deny);
-    }
-
-    #[test]
-    fn prefix_must_be_a_whole_word() {
-        // `show ` 与 `status` 都是白名单，但 `statusX` 不是
-        assert_eq!(classify("statusX", false).verdict, Verdict::Deny);
-        assert_eq!(classify("show tasks", false).verdict, Verdict::Allow);
-        assert_eq!(classify("showtasks", false).verdict, Verdict::Deny);
+    fn empty_command_is_rejected_without_queuing() {
+        let mut c = Console::new();
+        assert!(c.submit("").is_err());
+        assert!(c.submit("   \t\r\n ").is_err());
+        assert!(!c.has_pending());
+        assert_eq!(c.sent(), 0);
     }
 
     #[test]
     fn chunks_split_at_70_bytes_and_keep_count() {
-        let long = "param show ".to_string() + &"A".repeat(100);
+        let long = "param set LONG_NAME ".to_string() + &"A".repeat(150);
         let parts = chunks(&long);
         assert!(parts.len() >= 2);
         assert!(parts[0].len() <= CHUNK);
@@ -389,7 +253,7 @@ mod tests {
     #[test]
     fn console_queues_and_drains() {
         let mut c = Console::new();
-        assert_eq!(c.submit("status", false).unwrap(), 1);
+        assert_eq!(c.submit("status").unwrap(), 1);
         assert!(c.has_pending());
         let (data, n) = c.next_chunk().unwrap();
         assert_eq!(data, b"status\n");
@@ -399,11 +263,18 @@ mod tests {
     }
 
     #[test]
-    fn console_rejects_denied_command_without_queuing() {
+    fn pending_queue_is_bounded_but_not_by_command_kind() {
         let mut c = Console::new();
-        assert!(c.submit("status; reboot", true).is_err());
-        assert!(!c.has_pending(), "被拒的命令不能留在队列里");
-        assert_eq!(c.sent(), 0);
+        // 恰好填满队列：允许
+        let full = "x".repeat(MAX_PENDING - 1);
+        assert!(c.submit(&full).is_ok());
+        // 队列已满：再发任意命令都被拒，且不影响已排队的内容
+        assert!(c.submit("status").is_err());
+        let queued = drain(&mut c);
+        assert_eq!(queued.len(), MAX_PENDING);
+        // 队列消化后恢复
+        assert!(c.submit("reboot").is_ok());
+        assert_eq!(drain(&mut c), b"reboot\n");
     }
 
     #[test]
@@ -429,7 +300,7 @@ mod tests {
     fn link_down_drops_queue_but_keeps_output() {
         let mut c = Console::new();
         c.on_rx(b"boot ok\n");
-        c.submit("status", false).unwrap();
+        c.submit("status").unwrap();
         c.on_link_down();
         assert!(!c.has_pending(), "断链后未发送的命令应丢弃");
         assert_eq!(c.output(), "boot ok\n", "输出是排障线索，断链后仍要保留");

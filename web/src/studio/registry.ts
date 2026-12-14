@@ -8,37 +8,19 @@
  */
 
 import type { Component } from 'svelte';
+// core 面板保持静态 import（首屏/HUD 等高频路径零额外往返）。
+// 非 core 面板改为按发行版分档的动态 import，见下方 PANEL_LOADERS。
 import HudPanel from './panels/HudPanel.svelte';
 import MapPanel from './panels/MapPanel.svelte';
 import PlotPanel from './panels/PlotPanel.svelte';
 import RawPanel from './panels/RawPanel.svelte';
 import TablePanel from './panels/TablePanel.svelte';
 import ParamsPanel from './panels/ParamsPanel.svelte';
-import Scene3DPanel from './panels/Scene3DPanel.svelte';
-import PanelEditor from './panels/dsl/PanelEditor.svelte';
-import LogPanel from './panels/LogPanel.svelte';
-import ParamBackupPanel from './panels/ParamBackupPanel.svelte';
 import ActionsPanel from './panels/ActionsPanel.svelte';
 import StatusPanel from './panels/StatusPanel.svelte';
-import RcPanel from './panels/RcPanel.svelte';
-import PidPanel from './panels/PidPanel.svelte';
-import CalibPanel from './panels/CalibPanel.svelte';
-import FencePanel from './panels/FencePanel.svelte';
-import RallyPanel from './panels/RallyPanel.svelte';
-import ConsolePanel from './panels/ConsolePanel.svelte';
-import CameraPanel from './panels/CameraPanel.svelte';
-import WizardPanel from './panels/WizardPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
-import ActuatorsPanel from './panels/ActuatorsPanel.svelte';
-import AirframePanel from './panels/AirframePanel.svelte';
-import PreflightPanel from './panels/PreflightPanel.svelte';
-import AccelCalibPanel from './panels/AccelCalibPanel.svelte';
-import CompassCalibPanel from './panels/CompassCalibPanel.svelte';
-import JoystickPanel from './panels/JoystickPanel.svelte';
-import StreamRatesPanel from './panels/StreamRatesPanel.svelte';
 import RtkPanel from './panels/RtkPanel.svelte';
-import SpectrumPanel from './panels/SpectrumPanel.svelte';
-import FirmwarePanel from './panels/FirmwarePanel.svelte';
+import { isPanelEnabled } from './edition';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
 export interface PanelProps {
@@ -65,7 +47,13 @@ export interface PanelSpec {
   type: string;
   title: string;
   defaultConfig: Record<string, unknown>;
-  component: Component<PanelProps>;
+  /**
+   * 静态组件（core 面板）。非 core 面板不在定义里携带组件，改由 `loader` 按需加载；
+   * 所以渲染面板必须同时接受 `component` 与 `loader`（见 PanelFrame / LazyPanel）。
+   */
+  component?: Component<PanelProps>;
+  /** 按需加载器（非 core 面板；与 component 二选一，PANELS 中每个启用项恰有其一） */
+  loader?: PanelLoader;
   /** true = 高频绘制，走 rAF + Float32Array，不进响应式状态 */
   highFrequency: boolean;
   /** 还没实现的占位面板用这个标记，UI 上显示"未实现"而不是空白 */
@@ -90,8 +78,8 @@ export interface PanelSpec {
 export type PanelGroup =
   '飞行操作' | '规划与导航' | '数据与日志' | '调校' | '传感器与执行器' | '参数与机型配置' | '声明式面板';
 
-/** 分组的显示顺序（数组顺序 = 下拉里的顺序） */
-export const PANEL_GROUPS: readonly PanelGroup[] = [
+/** 全部分组的固定显示顺序（数组顺序 = 下拉里的顺序） */
+const ALL_PANEL_GROUPS: readonly PanelGroup[] = [
   '飞行操作',
   '规划与导航',
   '数据与日志',
@@ -135,7 +123,95 @@ export const PANEL_ALIASES: Record<string, string> = {
   motortest: 'actuators'
 };
 
-export const PANELS: readonly PanelSpec[] = [
+/**
+ * 懒加载模块的 loader 类型。Svelte 编译产物以 `default` 导出组件。
+ *
+ * 每个面板的真实 props 类型各不相同（有的甚至不接收 props），与下面静态面板历史上的
+ * `as unknown as Component<PanelProps>` 同理：Svelte 运行时会忽略外壳多传的 props，
+ * 契约由面板自己的 `$props()` 声明。断言集中在 lazyPanel 这一处，不在 35 个 loader 里重复。
+ */
+export type PanelLoader = () => Promise<{ default: Component<PanelProps> }>;
+
+function lazyPanel(loader: () => Promise<{ default: unknown }>): PanelLoader {
+  return loader as unknown as PanelLoader;
+}
+
+/**
+ * 组件打包门控（只管哪些动态 import 进入这次构建，不管面板是否启用）。
+ *
+ * 这里直接读 `import.meta.env.VITE_EDITION` 而不是运行期的 EDITION_ID：Vite 构建时
+ * 把这一处整个替换成字符串字面量，下面的条件因此能在打包阶段折叠，死分支里的动态
+ * import 被整段摇掉。core 产物里没有 standard/extended 面板的 chunk；standard 产物里
+ * 没有 extended-only 面板的 chunk。
+ *
+ * 回退语义与 edition.ts 的 resolveEdition 一致：未设置 / 非法 id 都按 default=extended
+ * 全量打包。哪些面板属于哪一档以 editions.json 为唯一真源，由 test-edition 校验本表。
+ */
+const BUILD_EDITION: string | undefined = import.meta.env.VITE_EDITION;
+const INCLUDE_STANDARD_PANELS = BUILD_EDITION !== 'core';
+const INCLUDE_EXTENDED_PANELS = BUILD_EDITION !== 'core' && BUILD_EDITION !== 'standard';
+
+/** standard 相对 core 新增的面板：core 构建不保留这些动态 import */
+const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_STANDARD_PANELS
+  ? {
+      camera: lazyPanel(() => import('./panels/CameraPanel.svelte')),
+      fence: lazyPanel(() => import('./panels/FencePanel.svelte')),
+      rally: lazyPanel(() => import('./panels/RallyPanel.svelte')),
+      accelcal: lazyPanel(() => import('./panels/AccelCalibPanel.svelte')),
+      compasscal: lazyPanel(() => import('./panels/CompassCalibPanel.svelte')),
+      calib: lazyPanel(() => import('./panels/CalibPanel.svelte')),
+      rc: lazyPanel(() => import('./panels/RcPanel.svelte')),
+      airframe: lazyPanel(() => import('./panels/AirframePanel.svelte')),
+      actuators: lazyPanel(() => import('./panels/ActuatorsPanel.svelte')),
+      preflight: lazyPanel(() => import('./panels/PreflightPanel.svelte')),
+      wizard: lazyPanel(() => import('./panels/WizardPanel.svelte')),
+      backup: lazyPanel(() => import('./panels/ParamBackupPanel.svelte')),
+      log: lazyPanel(() => import('./panels/LogPanel.svelte')),
+      scene3d: lazyPanel(() => import('./panels/Scene3DPanel.svelte')),
+      firmware: lazyPanel(() => import('./panels/FirmwarePanel.svelte')),
+      // 声明式面板共用同一个渲染器（PanelEditor），差异只在 defs/*.json；按面板粒度保留 loader
+      'def-flight-modes': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-failsafe': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-rc-input': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-fence': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-serial': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-stream-rates': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-logging': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-ekf': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-notify': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-rtl': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-motor': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-land': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      video: lazyPanel(() => import('./panels/VideoPanel.svelte'))
+    }
+  : {};
+
+/** extended 相对 standard 新增的面板：core / standard 构建不保留这些动态 import */
+const EXTENDED_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_EXTENDED_PANELS
+  ? {
+      pid: lazyPanel(() => import('./panels/PidPanel.svelte')),
+      spectrum: lazyPanel(() => import('./panels/SpectrumPanel.svelte')),
+      streamrates: lazyPanel(() => import('./panels/StreamRatesPanel.svelte')),
+      joystick: lazyPanel(() => import('./panels/JoystickPanel.svelte')),
+      console: lazyPanel(() => import('./panels/ConsolePanel.svelte')),
+      'def-servo': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte')),
+      'def-relay': lazyPanel(() => import('./panels/dsl/PanelEditor.svelte'))
+    }
+  : {};
+
+/** 面板 type → 按需加载器（键集合必须等于 editions.json 的 standard + extended 增量并集） */
+const PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = {
+  ...STANDARD_PANEL_LOADERS,
+  ...EXTENDED_PANEL_LOADERS
+};
+
+/**
+ * 全部面板的元数据定义（extended 全量，45 项）。发行版裁剪发生在下面导出的 PANELS 视图上。
+ *
+ * core 面板在这里携带静态 component；其余面板的组件不进入本模块的依赖图，
+ * 而是在 PANELS 中按所属档位挂上 loader（core 构建里两者都没有，因为该项不在 PANELS 中）。
+ */
+export const ALL_PANELS: readonly PanelSpec[] = [
   {
     type: 'hud',
     title: 'HUD',
@@ -149,7 +225,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'camera',
     title: '相机 / 云台',
     defaultConfig: {},
-    component: CameraPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
     description: '按角度控制云台并触发拍照；相机参数只读，避免误改'
@@ -167,7 +242,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'fence',
     title: '地理围栏',
     defaultConfig: {},
-    component: FencePanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
     description: '围栏开关、形状、越界动作、半径与最大高度'
@@ -176,7 +250,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'rally',
     title: '集结点',
     defaultConfig: {},
-    component: RallyPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '规划与导航',
     description: 'Rally 集结点：读取/编辑/上传/清空；上传先写 RALLY_TOTAL 再逐条推点'
@@ -185,16 +258,14 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'console',
     title: 'MAVLink 控制台',
     defaultConfig: {},
-    component: ConsolePanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '数据与日志',
-    description: '受控 nsh 终端：白名单放行只读诊断，改状态命令需二次确认，元字符拒绝'
+    description: 'nsh 终端：SERIAL_CONTROL 直通飞控，支持全部命令，不做白名单'
   },
   {
     type: 'accelcal',
     title: '加速度计校准',
     defaultConfig: {},
-    component: AccelCalibPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '传感器与执行器',
     description: '逐面引导加速度计校准：立方体显示当前姿态，飞控点名哪一面就摆哪一面'
@@ -203,7 +274,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'compasscal',
     title: '罗盘校准',
     defaultConfig: {},
-    component: CompassCalibPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '传感器与执行器',
     description: '罗盘校准引导：半球轨迹与方向覆盖度，并显示飞控报的进度'
@@ -212,7 +282,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'calib',
     title: '传感器校准',
     defaultConfig: {},
-    component: CalibPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
     description: '传感器校准与参数一体化：安装方向、加速度计、罗盘、水平、陀螺、空速计、电池'
@@ -221,7 +290,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'spectrum',
     title: '振动频谱',
     defaultConfig: {},
-    component: SpectrumPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '调校',
     description: '振动频谱分析：区分「增益过高」与「机架共振」'
@@ -230,7 +298,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'streamrates',
     title: '流速率（目标/实际）',
     defaultConfig: {},
-    component: StreamRatesPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '调校',
     description: '消息频率：请求的频率与实际收到的频率并排，一眼看出链路是否打满'
@@ -239,7 +306,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'pid',
     title: 'PID 调参',
     defaultConfig: {},
-    component: PidPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '调校',
     description: '姿态环增益：横滚/俯仰/偏航的 P、I、D、前馈与滤波，拖完才写入飞控'
@@ -248,7 +314,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'rc',
     title: '遥控通道',
     defaultConfig: {},
-    component: RcPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
     description: '遥控通道实时值：8 个通道的脉宽与中位偏移'
@@ -257,7 +322,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'joystick',
     title: '虚拟摇杆',
     defaultConfig: {},
-    component: JoystickPanel as unknown as Component<PanelProps>,
     // 不是 highFrequency：面板不上报 fps，标 true 会让标题栏一直显示 —
     highFrequency: false,
     group: '飞行操作',
@@ -267,7 +331,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'airframe',
     title: '机架',
     defaultConfig: {},
-    component: AirframePanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
     description: '选择机架类型与布局；右侧示意图按当前值画出电机排布'
@@ -278,7 +341,6 @@ export const PANELS: readonly PanelSpec[] = [
     // 再逐个转电机确认编号与转向、再校舵盘，三件事本来就是一串动作。
     title: '执行器（电机 / 舵机）',
     defaultConfig: {},
-    component: ActuatorsPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '传感器与执行器',
     description: '电机与舵机在同一页：分配输出功能、按编号或顺序转电机、校舵盘与继电器'
@@ -309,7 +371,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'preflight',
     title: '起飞前检查',
     defaultConfig: {},
-    component: PreflightPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '飞行操作',
     description: '起飞前检查：自动检查 9 项，并与飞控自己报的拒绝解锁原因对照'
@@ -318,7 +379,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'wizard',
     title: '装机检查',
     defaultConfig: {},
-    component: WizardPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '参数与机型配置',
     description: '装机向导：机架、加速度计、罗盘、失效保护、飞行模式、围栏，逐项检查是否配好'
@@ -376,7 +436,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'backup',
     title: '参数备份',
     defaultConfig: {},
-    component: ParamBackupPanel as unknown as Component<PanelProps>,
     highFrequency: false,
     group: '参数与机型配置',
     description: '参数备份：导出/导入整套参数，写入前先看差异'
@@ -385,7 +444,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'log',
     title: '日志分析',
     defaultConfig: {},
-    component: LogPanel as unknown as Component<PanelProps>,
     // 打开一次 3.7 MB 日志只解析 38 ms，之后是静态数据，低频
     highFrequency: false,
     group: '数据与日志',
@@ -403,7 +461,6 @@ export const PANELS: readonly PanelSpec[] = [
     title: '飞行模式',
     defaultConfig: { def: 'flight-modes' },
     // 全部走同一个声明式渲染器：差异只在 defs/flight-modes.json
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '六档飞行模式的映射与简单/超级简单模式'
@@ -413,7 +470,6 @@ export const PANELS: readonly PanelSpec[] = [
     title: '失效保护',
     defaultConfig: { def: 'failsafe' },
     // 全部走同一个声明式渲染器：差异只在 defs/failsafe.json
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '失控保护：遥控丢失、地面站丢失、电池低、地理围栏触发后的动作'
@@ -423,7 +479,6 @@ export const PANELS: readonly PanelSpec[] = [
     title: '遥控输入',
     defaultConfig: { def: 'rc-input' },
     // 全部走同一个声明式渲染器：差异只在 defs/rc-input.json
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '遥控通道映射与行程校准（横滚/俯仰/油门/偏航与开关）'
@@ -437,7 +492,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'def-fence',
     title: '围栏（参数）',
     defaultConfig: { def: 'fence' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '围栏参数：形状开关、越界动作、半径与高度，配置矛盾时写入前会拦下'
@@ -454,7 +508,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'def-serial',
     title: '串口与协议',
     defaultConfig: { def: 'serial' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '串口与协议：每个端口的用途与波特率；改协议会断开当前连接'
@@ -465,7 +518,6 @@ export const PANELS: readonly PanelSpec[] = [
     // 逐条下发并看实测 Hz，这一个写飞控参数（SRx_ / MAVn_），只在开机时预置。
     title: '消息速率（参数）',
     defaultConfig: { def: 'stream-rates' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '用参数设定各链路的消息频率（SRx_* / MAVn_*），重启飞控后生效'
@@ -474,7 +526,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'def-logging',
     title: '日志记录',
     defaultConfig: { def: 'logging' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '机载日志：存到 SD 卡还是串口、记录哪些内容、缓冲区大小'
@@ -485,7 +536,6 @@ export const PANELS: readonly PanelSpec[] = [
     // （见 PanelEditor 的 px4Title），这里写死哪一个都会在另一边误导。
     title: 'EKF 状态估计',
     defaultConfig: { def: 'ekf' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: 'EKF 状态估计：核心开关、位置与高度来源、GPS 置信、误差门限、航向融合'
@@ -494,7 +544,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'def-notify',
     title: '通知（LED/蜂鸣器）',
     defaultConfig: { def: 'notify' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: 'LED 与蜂鸣器提示：哪些事件发声/亮灯；多数机型没有这些硬件'
@@ -506,7 +555,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'def-rtl',
     title: '返航行为',
     defaultConfig: { def: 'rtl' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '返航高度、路径类型与速度（高度单位是厘米）'
@@ -515,16 +563,30 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'def-motor',
     title: '电机与桨',
     defaultConfig: { def: 'motor' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '电机输出：PWM 行程、起转门限、推力曲线；改前必须拆桨'
   },
   {
+    type: 'def-servo',
+    title: '舵机配置',
+    defaultConfig: { def: 'servo' },
+    highFrequency: false,
+    group: '声明式面板',
+    description: '舵机与 PWM 输出：SERVO1–32 的功能、行程端点与方向，以及刷新率和 BLHeli/DShot 电调协议'
+  },
+  {
+    type: 'def-relay',
+    title: '继电器配置',
+    defaultConfig: { def: 'relay' },
+    highFrequency: false,
+    group: '声明式面板',
+    description: '继电器：RELAY1–16 的 GPIO 引脚与上电默认状态（引脚号 -1 = 禁用）'
+  },
+  {
     type: 'def-land',
     title: '降落',
     defaultConfig: { def: 'land' },
-    component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
     description: '降落速度与低空切换高度（cm / cm·s⁻¹）'
@@ -543,7 +605,6 @@ export const PANELS: readonly PanelSpec[] = [
     type: 'scene3d',
     title: '3D 场景',
     defaultConfig: {},
-    component: Scene3DPanel as unknown as Component<PanelProps>,
     highFrequency: true,
     group: '规划与导航',
     description: '三维视图：飞机姿态、轨迹与航点'
@@ -565,7 +626,6 @@ export const PANELS: readonly PanelSpec[] = [
     title: '固件刷写',
     defaultConfig: {},
     // 数据在 studio/firmwareFeed 单例里；组件不消费 props（同 params/table）
-    component: FirmwarePanel as unknown as Component<PanelProps>,
     // 150 ms 轮询的是「任务进度」，不是遥测：低频面板，但必须实时反应
     highFrequency: false,
     group: '参数与机型配置',
@@ -584,9 +644,38 @@ export const PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '数据与日志',
     description: '实时数值表：所有遥测字段的当前值'
+  },
+  {
+    type: 'video',
+    title: '视频',
+    defaultConfig: {},
+    // VideoPanel 不消费 config（数据在 studio/videoFeed + 独立 /video/ws 单例里），同 table/params 一样断言。
+    // Canvas 自绘且每帧变化（frame→drawImage），不走遥测 Float32Array；fps/分辨率每 500ms 才镜像进 UI，
+    // 解码帧率经 fpsBus 上报给外壳标题栏。不向 $state 写每帧数据。
+    highFrequency: true,
+    group: '数据与日志',
+    description: 'RTSP 视频流：Rust 拉流 H.264 → WebCodecs 解码 → Canvas 显示，支持截图/全屏'
   }
 ];
 
+/**
+ * 给启用的非 core 面板挂上本档位保留的 loader。
+ * 正常情况下每个启用项恰有 component / loader 之一；两者皆无只可能来自 loader 表漏项
+ * （test-edition 会按 editions.json 的增量分档逐档校验），此时 PanelFrame 显示不可用提示。
+ */
+function withPanelLoader(spec: PanelSpec): PanelSpec {
+  if (spec.component !== undefined) return spec;
+  const loader = PANEL_LOADERS[spec.type];
+  return loader === undefined ? spec : { ...spec, loader };
+}
+
+/** 当前发行版启用的面板（按清单累计集合过滤；未设置 VITE_EDITION 时为 extended 全量） */
+export const PANELS: readonly PanelSpec[] = ALL_PANELS.filter((p) => isPanelEnabled(p.type)).map(withPanelLoader);
+
+/** 分组顺序保持固定，但只保留实际有启用面板的组（裁剪版不出现空分组） */
+export const PANEL_GROUPS: readonly PanelGroup[] = ALL_PANEL_GROUPS.filter((g) => PANELS.some((p) => p.group === g));
+
+/** 只有启用面板进入索引；禁用类型查不到，别名也不会把它接回来 */
 const BY_TYPE = new Map<string, PanelSpec>(PANELS.map((p) => [p.type, p]));
 
 /**

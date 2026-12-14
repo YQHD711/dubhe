@@ -104,9 +104,14 @@ export const logState = {
   clean: {
     days: 30,
     dryRun: false,
+    /** 已发出、正在等应答的请求上下文；null = 当前没有等待中的清理/预览请求 */
+    requestedDays: null as number | null,
+    requestedDryRun: false,
     candidates: [] as { name: string; size: number; mtime: number; reason?: string }[],
     removed: 0,
     freed: 0,
+    /** 清理/预览回包里的失败明细（部分失败不能报成全部成功） */
+    failed: [] as { name: string; reason: string }[],
     loading: false,
     error: ''
   },
@@ -207,11 +212,61 @@ if (typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__rgcsLog = logState;
 }
 
+/** 断线时写进状态的原因：重连后据此清掉过期的断线提示 */
+const DISCONNECT_NOTE = '连接已断开：进行中的日志请求已中断，请重连后重试';
+
+/**
+ * 复位被断线/重连打断的一次性请求状态。
+ *
+ * 只停在 loading / erasing 的界面会永远转圈、按钮永久禁用；已加载的列表保留，
+ * 只有确实有请求在途时才写中断说明，不把旧的错误硬塞给正常状态。
+ */
+function resetInterrupted(reason: string): boolean {
+  let hit = false;
+  if (logState.loading) {
+    logState.loading = false;
+    hit = true;
+  }
+  if (logState.params.loading) {
+    logState.params.loading = false;
+    logState.params.note = '参数记录读取已中断：' + reason;
+    hit = true;
+  }
+  if (logState.clean.loading) {
+    logState.clean = {
+      ...logState.clean,
+      loading: false,
+      requestedDays: null,
+      requestedDryRun: false,
+      error: reason
+    };
+    hit = true;
+  }
+  if (logState.remote.loading) {
+    logState.remote.loading = false;
+    logState.remote.error = reason;
+    hit = true;
+  }
+  if (logState.remote.erasing !== -1) {
+    logState.remote.erasing = -1;
+    logState.remote.error = reason;
+    hit = true;
+  }
+  if (hit) logState.error = reason;
+  return hit;
+}
+
 export function setLogTransport(fn: ((text: string) => boolean) | null): void {
+  if (fn === null) {
+    transport = null;
+    resetInterrupted(DISCONNECT_NOTE);
+    return;
+  }
+  // 新链路建立：旧链路上在途的一次性请求不会再有应答，先复位再补发
+  resetInterrupted('连接已重建：之前进行中的日志请求已中断，请重试');
   transport = fn;
   // 面板的 onMount 比 App 的 onMount 早（Svelte 子先于父），所以首次 requestList()
   // 往往发生在 transport 还没设好之前。这里补发一次，否则界面永远显示"没有可用的连接"。
-  if (fn === null) return;
   // 恢复现场优先：先试着把上次打开的日志打开
   tryRestore();
   if (pendingList) {
@@ -248,6 +303,9 @@ export function requestList(): void {
 /** 连接建立后补一次 list：面板首次请求时链路还没 connected，sendControl 会返回 false */
 export function onLogLinkReady(): void {
   if (transport === null) return;
+  // 重连时同样复位旧链路上被中断的一次性状态，否则 loading/erasing 会永久卡住
+  resetInterrupted('连接已重建：之前进行中的日志请求已中断，请重试');
+  if (logState.error === DISCONNECT_NOTE) logState.error = '';
   // 刷新页面后第一件事是恢复上次的日志与字段，而不是只补一次文件列表
   if (pendingRestore !== null) {
     tryRestore();
@@ -313,7 +371,11 @@ export function requestTrack(): void {
 /** 请求已打开日志的参数变化历史（log.params.data） */
 export function requestParams(): void {
   logState.params.loading = true;
-  if (!send(encodeLogParams())) logState.params.loading = false;
+  logState.params.note = '';
+  if (!send(encodeLogParams())) {
+    logState.params.loading = false;
+    logState.params.note = '读取参数记录失败：' + (logState.error || '没有可用的连接');
+  }
 }
 
 /** 请求机载日志列表（走 LOG_REQUEST_LIST，必须有链路） */
@@ -420,26 +482,63 @@ export function requestDelete(names: string[]): void {
 export function requestClean(days: number, dryRun: boolean): void {
   if (!Number.isInteger(days) || days < 1 || days > 3650) {
     logState.clean = {
-      ...logState.clean,
       days,
       dryRun,
+      requestedDays: null,
+      requestedDryRun: false,
+      candidates: [],
+      removed: 0,
+      freed: 0,
+      failed: [],
       loading: false,
       error: '保留天数必须是 1–3650 的整数'
     };
     return;
   }
+  // 记下这次请求的上下文：迟到的旧应答（天数/模式对不上）不能当作本次结果
   logState.clean = {
     days,
     dryRun,
+    requestedDays: days,
+    requestedDryRun: dryRun,
     candidates: [],
     removed: 0,
     freed: 0,
+    failed: [],
     loading: true,
     error: ''
   };
   if (!send(JSON.stringify({ type: 'log.clean', days, dry_run: dryRun }))) {
-    logState.clean = { ...logState.clean, loading: false, error: '没有可用的连接' };
+    logState.clean = {
+      ...logState.clean,
+      loading: false,
+      requestedDays: null,
+      requestedDryRun: false,
+      error: logState.error || '没有可用的连接'
+    };
   }
+}
+
+/**
+ * 保留天数输入变化：作废旧预览（含在途的 dry-run 应答），清掉旧候选。
+ * 真正的删除在途时不动：那不是预览，结果必须照常落到弹层里。
+ */
+export function invalidateCleanPreview(): void {
+  const c = logState.clean;
+  if (!c.dryRun) return;
+  logState.clean = {
+    ...c,
+    days: 0,
+    dryRun: true,
+    requestedDays: null,
+    requestedDryRun: false,
+    candidates: [],
+    removed: 0,
+    freed: 0,
+    failed: [],
+    loading: false,
+    error: ''
+  };
 }
 
 /**
@@ -819,22 +918,51 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
     }
     case 'log.cleaned': {
       const f = frame as LogCleanedFrame;
+      const expectedDays = logState.clean.requestedDays;
+      const expectedDry = logState.clean.requestedDryRun;
+      // 没有等待中的请求：迟到的重复应答/主动推送不覆盖当前状态
+      if (expectedDays === null) return true;
+      if (f.days !== expectedDays || f.dry_run !== expectedDry) {
+        // 旧请求的应答（例如改了天数才回来）：标错但不消耗当前请求上下文，
+        // 继续等匹配的那一条；候选/结果一律不采用。
+        logState.clean = {
+          ...logState.clean,
+          error:
+            '清理应答与当前请求不一致（期望保留 ' +
+            expectedDays +
+            ' 天' +
+            (expectedDry ? '预览' : '清理') +
+            '，收到 ' +
+            f.days +
+            ' 天' +
+            (f.dry_run ? '预览' : '清理') +
+            '），已忽略，请重新预览'
+        };
+        return true;
+      }
+      const failed = f.failed.map((x) => ({ ...x }));
       const failedText =
-        f.failed.length === 0
+        failed.length === 0
           ? ''
-          : '有 ' +
-            f.failed.length +
-            ' 个没清掉：' +
-            f.failed
+          : '删了 ' +
+            f.removed.length +
+            ' 个，失败 ' +
+            failed.length +
+            ' 个：' +
+            failed
               .slice(0, 3)
               .map((x) => x.name + '（' + x.reason + '）')
-              .join('；');
+              .join('；') +
+            (failed.length > 3 ? ' 等' : '');
       logState.clean = {
         days: f.days,
         dryRun: f.dry_run,
+        requestedDays: null,
+        requestedDryRun: false,
         candidates: f.candidates,
         removed: f.removed.length,
         freed: f.freed_bytes,
+        failed,
         loading: false,
         error: failedText
       };
@@ -1007,26 +1135,40 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       }
       return true;
     }
-    case 'log.error':
+    case 'log.error': {
+      const reason = frame.code + (frame.message ? '：' + frame.message : '');
       logState.loading = false;
       // 机载列表超时/未支持也是走 log.error 回来的，别让界面一直转圈。
+      if (logState.remote.loading) logState.remote.error = reason;
       logState.remote.loading = false;
       // 删除被服务端预先拒绝（busy / not_found / denied）也是走 log.error：
       // 不停掉 erasing，确认按钮会一直转圈。
       if (logState.remote.erasing !== -1) {
         logState.remote.erasing = -1;
-        logState.remote.error = frame.code + (frame.message ? '：' + frame.message : '');
+        logState.remote.error = reason;
+      }
+      // 参数变化历史读取失败：保留已加载的旧列表（没有就为空），停掉 loading 并说明原因，
+      // 否则页签会永久停在「读取参数记录…」。
+      if (logState.params.loading) {
+        logState.params = {
+          ...logState.params,
+          loading: false,
+          note: '读取参数记录失败：' + reason
+        };
       }
       // 清理请求也可能失败：不停掉 loading，弹层会一直显示「正在检查」。
       if (logState.clean.loading) {
         logState.clean = {
           ...logState.clean,
           loading: false,
-          error: frame.code + (frame.message ? '：' + frame.message : '')
+          requestedDays: null,
+          requestedDryRun: false,
+          error: reason
         };
       }
-      logState.error = frame.code + (frame.message ? '：' + frame.message : '');
+      logState.error = reason;
       return true;
+    }
     default:
       return false;
   }

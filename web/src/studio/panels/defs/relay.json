@@ -1,0 +1,297 @@
+{
+  "id": "relay",
+  "title": "继电器配置",
+  "vehicle": "ArduCopter",
+  "danger": "RELAYx_PIN 指向实际 GPIO 引脚，**接错引脚可能让不该动作的负载（相机电源、信号开关等）在触发时通电**；改引脚前先断开负载并确认该引脚未被其它功能占用。RELAYx_DEFAULT 设为 On 时上电即生效。",
+  "note": "仅适用于 ArduPilot，覆盖 data/apm.pdef.xml 中实际存在的 RELAY1–RELAY16 的引脚与上电默认状态（x=1..16）；不同板卡实际引出的 GPIO 数量不同，飞控上没有的参数会显示「该固件无此参数」，属正常。引脚号 -1 表示禁用；常见板载引脚标签由参数元数据（pdef）提供，其它板卡请查 ArduPilot GPIO 文档。引脚配置通常需重启飞控后生效。写入走既有 params 安全链路：每项单独提交并等待飞控回执，发送中/成功/失败显示在对应行；只读提示项不会写入，本面板不做批量提交。",
+  "groups": [
+    {
+      "title": "继电器 1（RELAY1）",
+      "items": [
+        {
+          "param": "RELAY1_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY1_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 2（RELAY2）",
+      "items": [
+        {
+          "param": "RELAY2_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY2_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 3（RELAY3）",
+      "items": [
+        {
+          "param": "RELAY3_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY3_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 4（RELAY4）",
+      "items": [
+        {
+          "param": "RELAY4_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY4_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 5（RELAY5）",
+      "items": [
+        {
+          "param": "RELAY5_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY5_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 6（RELAY6）",
+      "items": [
+        {
+          "param": "RELAY6_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY6_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 7（RELAY7）",
+      "items": [
+        {
+          "param": "RELAY7_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY7_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 8（RELAY8）",
+      "items": [
+        {
+          "param": "RELAY8_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY8_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 9（RELAY9）",
+      "items": [
+        {
+          "param": "RELAY9_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY9_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 10（RELAY10）",
+      "items": [
+        {
+          "param": "RELAY10_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY10_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 11（RELAY11）",
+      "items": [
+        {
+          "param": "RELAY11_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY11_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 12（RELAY12）",
+      "items": [
+        {
+          "param": "RELAY12_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY12_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 13（RELAY13）",
+      "items": [
+        {
+          "param": "RELAY13_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY13_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 14（RELAY14）",
+      "items": [
+        {
+          "param": "RELAY14_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY14_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 15（RELAY15）",
+      "items": [
+        {
+          "param": "RELAY15_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY15_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    },
+    {
+      "title": "继电器 16（RELAY16）",
+      "items": [
+        {
+          "param": "RELAY16_PIN",
+          "type": "number",
+          "min": -1,
+          "max": 1015,
+          "step": 1,
+          "help": "该继电器的 GPIO 引脚号；-1=禁用。常见板载值如 AUXOUT1=50、AUXOUT2=51…（参数元数据里还有更完整的常见取值标签）；引脚需由板卡引出且未被占用。"
+        },
+        {
+          "param": "RELAY16_DEFAULT",
+          "type": "enum",
+          "help": "上电时该继电器的默认状态（0=Off 关，1=On 开，2=NoChange 保持不变）；仅对普通 Relay 功能生效，详见参数元数据。"
+        }
+      ]
+    }
+  ]
+}

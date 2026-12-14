@@ -15,6 +15,7 @@
  */
 
 import type { MissionTemplateInfo } from '../lib/decode.ts';
+import { ROI_COMMAND, isRoiItem } from './roi.ts';
 
 export interface MissionItem {
   seq: number;
@@ -62,8 +63,6 @@ export const missionState = {
   selected: 0,
   /** 任务统计（由 Rust mission::stats 计算，null = 还没算/没有航点） */
   stats: null as MissionStatsResult | null,
-  /** 统计请求的版本号：每次编辑 +1，用来丢弃过期答复 */
-  statsRev: 0,
   /** 任务模板目录（mission.templates.result）与筛选状态 */
   templates: {
     list: [] as MissionTemplateInfo[],
@@ -88,8 +87,6 @@ export interface MissionStatsResult {
   energy_mah: number | null;
   batteries: number | null;
   note: string;
-  /** 这份统计对应的航点数，用来判断是不是过期答复 */
-  forCount?: number;
 }
 
 export function setMissionAvailable(v: boolean): void {
@@ -109,6 +106,9 @@ export const CMD_NAMES: Record<number, string> = {
   22: '起飞',
   82: '样条航点',
   177: '跳转',
+  // ROI（兴趣点）：任务执行到这里时把相机/机头指向给定坐标。命令号是 201，
+  // 不是 205（205 是 DO_MOUNT_CONTROL 云台控制）。
+  [ROI_COMMAND]: '◎ ROI 兴趣点',
   // ---- 以下是不带坐标的动作（DO_ 系）----
   // 它们与航点共用同一份 mission item 列表，飞控按顺序执行。
   93: '延时',
@@ -158,7 +158,9 @@ export const PARAM_LABELS: Record<number, [string, string, string, string]> = {
   181: ['Relay 号(0 基)', '通断(0/1)', '', ''],
   183: ['通道号(1 基)', 'PWM(800-2200)', '', ''],
   200: ['', '', '', ''],
-  206: ['相机模式', '', '', '']
+  206: ['相机模式', '', '', ''],
+  // ROI 坐标仍写在 lat/lon/alt（x/y/z），param1 只表示 ROI 模式。
+  [ROI_COMMAND]: ['ROI 模式(3=固定坐标)', '', '', '']
 };
 
 export function paramLabels(command: number): [string, string, string, string] {
@@ -203,11 +205,15 @@ export const ACTION_GROUPS: { label: string; commands: number[] }[] = [
  *   home     RTL：用 home 点
  *   here     LAND：在当前位置降落
  *   takeoff  TAKEOFF：用当前位置起飞，只读高度
+ *   roi      DO_SET_ROI：兴趣点目标，读取 x/y/z，但不是要飞过去的航点
  */
-export type CoordRole = 'nav' | 'after' | 'flow' | 'home' | 'here' | 'takeoff';
+export type CoordRole = 'nav' | 'after' | 'flow' | 'home' | 'here' | 'takeoff' | 'roi';
 
 export function coordRole(command: number): CoordRole {
   switch (command) {
+    // ROI 读取 x/y/z，但它是兴趣点目标，不是要飞过去的航点，不能参与航线连线。
+    case ROI_COMMAND:
+      return 'roi';
     case 20:
       return 'home';
     case 21:
@@ -250,6 +256,10 @@ export function coordsUsed(command: number): { lat: boolean; lon: boolean; alt: 
     }
     case 22:
       return { lat: false, lon: false, alt: true };
+    // ROI 的坐标同样有效（x/y/z），只是它表示兴趣点而非导航航点；
+    // 地图绘制由 coordRole='roi' 单独区分。
+    case ROI_COMMAND:
+      return { lat: true, lon: true, alt: true };
     default:
       return { lat: true, lon: true, alt: true };
   }
@@ -287,42 +297,153 @@ function notifyResult(): void {
 // 调用方需要拿到文本后立刻落盘。放进全局状态反而要额外处理「上一次的旧结果」。
 const IO_TIMEOUT_MS = 8000;
 
+/** 一次性请求的关联号：每次请求自增，服务端在对应 result / mission.error 顶层原样回显 */
+let reqSeq = 0;
+const nextReqId = (): number => ++reqSeq;
+
 interface PendingIo<T> {
+  reqId: number;
   format: MissionIoFormat;
   resolve: (v: T) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
-let pendingExport: PendingIo<string> | null = null;
-let pendingImport: PendingIo<{ items: MissionItem[]; note: string }> | null = null;
-/** 模板生成（mission.template.apply）的一次性等待，与导出/导入同一套超时与拒绝口径 */
-let pendingApply: PendingIo<{ items: MissionItem[] }> | null = null;
+interface PendingImport extends PendingIo<{ items: MissionItem[]; note: string }> {
+  /** 发送时的草稿指纹：等待期间用户改了草稿就丢弃结果，避免覆盖新编辑 */
+  base: string;
+}
 
-function rejectPendingIo(reason: string): void {
+interface PendingApply {
+  reqId: number;
+  id: string;
+  base: string;
+  resolve: (v: { items: MissionItem[] }) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface PendingTransform {
+  reqId: number;
+  base: string;
+  /** 目前变换走 fire-and-forget（返回 boolean）；保留可选的 reject 以统一旧请求失效口径 */
+  reject?: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+let pendingStatsId: number | null = null;
+let pendingStatsTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingTransform: PendingTransform | null = null;
+let pendingExport: PendingIo<string> | null = null;
+let pendingImport: PendingImport | null = null;
+/** 模板生成（mission.template.apply）的一次性等待，与导出/导入同一套超时与拒绝口径 */
+let pendingApply: PendingApply | null = null;
+/** 模板目录请求：只认最新一次请求的 req_id（兼容旧服务端：无 req_id 时按 vehicle 核对） */
+let pendingTemplatesId: number | null = null;
+let pendingTemplatesVehicle: string | null = null;
+
+/** 草稿指纹：包含会影响服务端计算/生成结果的全部航点字段 */
+function draftFingerprint(): string {
+  return JSON.stringify(
+    missionState.local.map((it) => [
+      it.seq,
+      it.command,
+      it.frame,
+      it.lat,
+      it.lon,
+      it.alt,
+      it.param1,
+      it.param2,
+      it.param3,
+      it.param4,
+      it.current,
+      it.autocontinue
+    ])
+  );
+}
+
+function frameReqId(frame: Record<string, unknown>): number | string | undefined {
+  const v = frame.req_id;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return undefined;
+}
+
+function clearPendingStats(): void {
+  if (pendingStatsTimer !== null) {
+    clearTimeout(pendingStatsTimer);
+    pendingStatsTimer = null;
+  }
+  pendingStatsId = null;
+}
+
+function clearPendingTransform(): void {
+  if (pendingTransform !== null) {
+    clearTimeout(pendingTransform.timer);
+    pendingTransform = null;
+  }
+}
+
+function clearPendingExport(): void {
   if (pendingExport !== null) {
-    const p = pendingExport;
+    clearTimeout(pendingExport.timer);
     pendingExport = null;
-    clearTimeout(p.timer);
-    p.reject(new Error(reason));
   }
+}
+
+function clearPendingImport(): void {
   if (pendingImport !== null) {
-    const p = pendingImport;
+    clearTimeout(pendingImport.timer);
     pendingImport = null;
-    clearTimeout(p.timer);
-    p.reject(new Error(reason));
   }
+}
+
+function clearPendingApply(): void {
   if (pendingApply !== null) {
-    const p = pendingApply;
+    clearTimeout(pendingApply.timer);
     pendingApply = null;
-    clearTimeout(p.timer);
-    p.reject(new Error(reason));
   }
+}
+
+function clearPendingTemplates(): void {
+  pendingTemplatesId = null;
+  pendingTemplatesVehicle = null;
 }
 
 function send(obj: unknown): boolean {
   if (transport === null) return false;
   return transport(JSON.stringify(obj));
+}
+
+/**
+ * 测试专用：清空模块内所有 pending 与定时器，并把 missionState 恢复到初始状态。
+ * 避免上一个用例遗留的 touched/local/transport 或尚未收尾的请求污染下一个用例。
+ */
+export function resetMissionFeedForTest(): void {
+  clearPendingStats();
+  clearPendingTransform();
+  clearPendingExport();
+  clearPendingImport();
+  clearPendingApply();
+  clearPendingTemplates();
+  transport = null;
+  resultListeners.clear();
+  missionState.remote = [];
+  missionState.remoteHome = null;
+  missionState.local = [];
+  missionState.dir = '';
+  missionState.stage = 'idle';
+  missionState.received = 0;
+  missionState.total = 0;
+  missionState.error = '';
+  missionState.downloadedOnce = false;
+  missionState.lastDownloadAt = 0;
+  missionState.lastUploadAt = 0;
+  missionState.touched = false;
+  missionState.available = false;
+  missionState.selected = 0;
+  missionState.stats = null;
+  missionState.templates = { list: [], vehicle: '', loading: false, error: '' };
 }
 
 export function requestDownload(): boolean {
@@ -356,10 +477,25 @@ export function requestMissionStats(opts: {
   capacity_mah: number;
   cruise_a: number;
 }): boolean {
-  const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
+  // ROI 是兴趣点目标，不是要飞的航点。服务端 mission::stats 目前按 has_position(command)
+  // 判断，还不认识 201；在请求前剔掉 ROI，避免把它算进航点数/距离/爬升。
+  const items = missionState.local.filter((it) => !isRoiItem(it)).map((it) => ({ ...it, seq: it.seq - 1 }));
   const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
-  missionState.statsRev++;
-  return send({ type: 'mission.stats', items, home, ...opts });
+  clearPendingStats();
+  const reqId = nextReqId();
+  pendingStatsId = reqId;
+  pendingStatsTimer = setTimeout(() => {
+    if (pendingStatsId === reqId) {
+      pendingStatsId = null;
+      pendingStatsTimer = null;
+    }
+  }, IO_TIMEOUT_MS);
+  const ok = send({ type: 'mission.stats', items, home, ...opts, req_id: reqId });
+  if (!ok) {
+    clearPendingStats();
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -376,19 +512,45 @@ export function requestMissionTransform(op: {
   value?: number;
 }): boolean {
   if (missionState.local.length === 0) return false;
+  // 再次变换：旧请求立即失效（若旧请求带 Promise 则一并拒绝）
+  if (pendingTransform !== null) {
+    const old = pendingTransform;
+    pendingTransform = null;
+    clearTimeout(old.timer);
+    old.reject?.(new Error('已被新的变换请求取代'));
+  }
   const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
   const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
-  return send({ type: 'mission.transform', items, op, home });
+  const reqId = nextReqId();
+  const base = draftFingerprint();
+  const timer = setTimeout(() => {
+    if (pendingTransform !== null && pendingTransform.reqId === reqId) pendingTransform = null;
+  }, IO_TIMEOUT_MS);
+  pendingTransform = { reqId, base, timer };
+  if (!send({ type: 'mission.transform', items, op, home, req_id: reqId })) {
+    if (pendingTransform !== null && pendingTransform.reqId === reqId) {
+      clearTimeout(timer);
+      pendingTransform = null;
+    }
+    return false;
+  }
+  return true;
 }
 
 /** 请求某个机型可用的任务模板目录（vehicle 为空串 = 全部） */
 export function requestMissionTemplates(vehicle: string): boolean {
+  const reqId = nextReqId();
+  pendingTemplatesId = reqId;
+  pendingTemplatesVehicle = vehicle;
   missionState.templates.loading = true;
   missionState.templates.error = '';
-  const ok = send({ type: 'mission.templates', vehicle });
+  const ok = send({ type: 'mission.templates', vehicle, req_id: reqId });
   if (!ok) {
-    missionState.templates.loading = false;
-    missionState.templates.error = '没有可用的连接';
+    if (pendingTemplatesId === reqId) {
+      clearPendingTemplates();
+      missionState.templates.loading = false;
+      missionState.templates.error = '没有可用的连接';
+    }
   }
   return ok;
 }
@@ -409,16 +571,20 @@ export function requestMissionTemplateApply(
       reject(new Error('上一次生成还没结束'));
       return;
     }
+    const reqId = nextReqId();
+    const base = draftFingerprint();
     const timer = setTimeout(() => {
-      if (pendingApply !== null && pendingApply.timer === timer) {
+      if (pendingApply !== null && pendingApply.reqId === reqId) {
         pendingApply = null;
         reject(new Error('生成超时（服务端没有答复）'));
       }
     }, IO_TIMEOUT_MS);
-    pendingApply = { format: 'json', resolve, reject, timer };
-    if (!send({ type: 'mission.template.apply', id, vehicle, center, values })) {
-      clearTimeout(timer);
-      pendingApply = null;
+    pendingApply = { reqId, id, base, resolve, reject, timer };
+    if (!send({ type: 'mission.template.apply', id, vehicle, center, values, req_id: reqId })) {
+      if (pendingApply !== null && pendingApply.reqId === reqId) {
+        clearTimeout(timer);
+        pendingApply = null;
+      }
       reject(new Error('没有可用的连接'));
     }
   });
@@ -432,20 +598,25 @@ export function requestMissionExport(format: MissionIoFormat): Promise<string> {
       return;
     }
     if (pendingExport !== null) {
-      rejectPendingIo('上一次导出还没结束');
+      const old = pendingExport;
+      pendingExport = null;
+      clearTimeout(old.timer);
+      old.reject(new Error('上一次导出还没结束'));
     }
+    const reqId = nextReqId();
     const timer = setTimeout(() => {
-      if (pendingExport !== null && pendingExport.timer === timer) {
-        const p = pendingExport;
+      if (pendingExport !== null && pendingExport.reqId === reqId) {
         pendingExport = null;
-        p.reject(new Error('导出超时（服务端没有答复）'));
+        reject(new Error('导出超时（服务端没有答复）'));
       }
     }, IO_TIMEOUT_MS);
-    pendingExport = { format, resolve, reject, timer };
+    pendingExport = { reqId, format, resolve, reject, timer };
     const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
-    if (!send({ type: 'mission.export', format, items })) {
-      clearTimeout(timer);
-      pendingExport = null;
+    if (!send({ type: 'mission.export', format, items, req_id: reqId })) {
+      if (pendingExport !== null && pendingExport.reqId === reqId) {
+        clearTimeout(timer);
+        pendingExport = null;
+      }
       reject(new Error('没有可用的连接'));
     }
   });
@@ -462,19 +633,25 @@ export function requestMissionImport(
       return;
     }
     if (pendingImport !== null) {
-      rejectPendingIo('上一次导入还没结束');
+      const old = pendingImport;
+      pendingImport = null;
+      clearTimeout(old.timer);
+      old.reject(new Error('上一次导入还没结束'));
     }
+    const reqId = nextReqId();
+    const base = draftFingerprint();
     const timer = setTimeout(() => {
-      if (pendingImport !== null && pendingImport.timer === timer) {
-        const p = pendingImport;
+      if (pendingImport !== null && pendingImport.reqId === reqId) {
         pendingImport = null;
-        p.reject(new Error('导入超时（服务端没有答复）'));
+        reject(new Error('导入超时（服务端没有答复）'));
       }
     }, IO_TIMEOUT_MS);
-    pendingImport = { format, resolve, reject, timer };
-    if (!send({ type: 'mission.import', format, text })) {
-      clearTimeout(timer);
-      pendingImport = null;
+    pendingImport = { reqId, format, base, resolve, reject, timer };
+    if (!send({ type: 'mission.import', format, text, req_id: reqId })) {
+      if (pendingImport !== null && pendingImport.reqId === reqId) {
+        clearTimeout(timer);
+        pendingImport = null;
+      }
       reject(new Error('没有可用的连接'));
     }
   });
@@ -560,7 +737,21 @@ function adoptDownloaded(raw: MissionItem[], home: MissionHome | null): void {
   missionState.touched = false;
 }
 
-export function ingestMissionFrame(frame: { type: string } & Record<string, unknown>): boolean {
+/** 解析服务端返回的航点数组（0 基 seq；无效条目跳过） */
+function parseItemList(raw: unknown): MissionItem[] {
+  const items: MissionItem[] = [];
+  if (!Array.isArray(raw)) return items;
+  for (const it of raw) {
+    if (it === null || typeof it !== 'object') continue;
+    const parsed = parseItem(it as Record<string, unknown>);
+    if (parsed !== null) items.push(parsed);
+  }
+  return items;
+}
+
+export function ingestMissionFrame(
+  frame: { type: string; req_id?: number | string } & Record<string, unknown>
+): boolean {
   switch (frame.type) {
     case 'mission.progress': {
       const st = String(frame.stage ?? 'idle');
@@ -579,13 +770,7 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       return true;
     }
     case 'mission.items': {
-      const raw = Array.isArray(frame.items) ? frame.items : [];
-      const items: MissionItem[] = [];
-      for (const it of raw) {
-        if (it === null || typeof it !== 'object') continue;
-        const parsed = parseItem(it as Record<string, unknown>);
-        if (parsed !== null) items.push(parsed);
-      }
+      const items = parseItemList(frame.items);
       let home: MissionHome | null = null;
       const h = frame.home;
       if (h !== null && typeof h === 'object') {
@@ -598,6 +783,9 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       return true;
     }
     case 'mission.stats.result': {
+      // 只认最新一次 stats 请求的答复；不匹配或没有 pending（超时/迟到）直接忽略
+      if (pendingStatsId === null || frameReqId(frame) !== pendingStatsId) return true;
+      clearPendingStats();
       const r = frame as unknown as MissionStatsResult;
       // 只认数字字段；缺的按"未知"(null)处理，不拿 0 冒充真值
       const f = (k: string): number | null => {
@@ -619,13 +807,17 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       return true;
     }
     case 'mission.transform.result': {
-      const raw = Array.isArray(frame.items) ? frame.items : [];
-      const items: MissionItem[] = [];
-      for (const it of raw) {
-        if (it === null || typeof it !== 'object') continue;
-        const parsed = parseItem(it as Record<string, unknown>);
-        if (parsed !== null) items.push(parsed);
+      // 先核对 reqId；迟到/无 pending 的结果绝不写草稿
+      if (pendingTransform === null || frameReqId(frame) !== pendingTransform.reqId) return true;
+      const p = pendingTransform;
+      pendingTransform = null;
+      clearTimeout(p.timer);
+      if (draftFingerprint() !== p.base) {
+        // 等待期间草稿被用户改过：结果已过期，丢弃并通知等待方
+        p.reject?.(new Error('草稿已变更，结果已丢弃'));
+        return true;
       }
+      const items = parseItemList(frame.items);
       // parse_items 把 seq 重编成 0..N-1；本地草稿是 1..N（seq=0 是 home 占位）。
       // 这里 +1 还原，否则选中/编辑会全部错位一格。
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
@@ -634,9 +826,19 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       return true;
     }
     case 'mission.templates.result': {
+      if (pendingTemplatesId === null) return true;
+      const rid = frameReqId(frame);
+      const vehicle = typeof frame.vehicle === 'string' ? frame.vehicle : '';
+      // 新服务端按 req_id 关联；旧服务端不带 req_id 时按当前请求的机型核对
+      const matched =
+        rid !== undefined
+          ? rid === pendingTemplatesId
+          : pendingTemplatesVehicle !== null && vehicle === pendingTemplatesVehicle;
+      if (!matched) return true;
+      clearPendingTemplates();
       missionState.templates = {
         list: Array.isArray(frame.templates) ? (frame.templates as MissionTemplateInfo[]) : [],
-        vehicle: typeof frame.vehicle === 'string' ? frame.vehicle : '',
+        vehicle,
         loading: false,
         error: ''
       };
@@ -644,29 +846,30 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       return true;
     }
     case 'mission.template.result': {
-      const raw = Array.isArray(frame.items) ? frame.items : [];
-      const items: MissionItem[] = [];
-      for (const it of raw) {
-        if (it === null || typeof it !== 'object') continue;
-        const parsed = parseItem(it as Record<string, unknown>);
-        if (parsed !== null) items.push(parsed);
+      // 没有 pending 或 reqId 不匹配的结果帧绝不写 local
+      if (pendingApply === null || frameReqId(frame) !== pendingApply.reqId) return true;
+      const p = pendingApply;
+      // 模板 id 对不上：不是这次生成的结果，继续等本次请求
+      if (typeof frame.id === 'string' && frame.id !== p.id) return true;
+      pendingApply = null;
+      clearTimeout(p.timer);
+      if (draftFingerprint() !== p.base) {
+        p.reject(new Error('草稿已变更，结果已丢弃'));
+        return true;
       }
+      const items = parseItemList(frame.items);
       // 服务端 seq 是 0..N-1；本地草稿是 1..N（与 transform/import 同一条规则）
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
       missionState.touched = true;
-      if (pendingApply !== null) {
-        const p = pendingApply;
-        pendingApply = null;
-        clearTimeout(p.timer);
-        p.resolve({ items: missionState.local.map((it) => ({ ...it })) });
-      }
+      p.resolve({ items: missionState.local.map((it) => ({ ...it })) });
       notifyResult();
       return true;
     }
     case 'mission.export.result': {
       const format = frame.format === 'kml' ? 'kml' : 'json';
       const text = typeof frame.text === 'string' ? frame.text : '';
-      if (pendingExport !== null && pendingExport.format === format) {
+      // 仅当 reqId（与格式）匹配当前 pending 才 resolve；超时后的迟到帧丢弃
+      if (pendingExport !== null && frameReqId(frame) === pendingExport.reqId && pendingExport.format === format) {
         const p = pendingExport;
         pendingExport = null;
         clearTimeout(p.timer);
@@ -675,32 +878,110 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       return true;
     }
     case 'mission.import.result': {
-      const raw = Array.isArray(frame.items) ? frame.items : [];
-      const items: MissionItem[] = [];
-      for (const it of raw) {
-        if (it === null || typeof it !== 'object') continue;
-        const parsed = parseItem(it as Record<string, unknown>);
-        if (parsed !== null) items.push(parsed);
+      // 没有 pending 或 reqId 不匹配的结果帧绝不写 local
+      if (pendingImport === null || frameReqId(frame) !== pendingImport.reqId) return true;
+      const p = pendingImport;
+      pendingImport = null;
+      clearTimeout(p.timer);
+      if (draftFingerprint() !== p.base) {
+        p.reject(new Error('草稿已变更，结果已丢弃'));
+        return true;
       }
+      const items = parseItemList(frame.items);
       // 服务端统一重编成 0..N-1；本地草稿必须 1..N（seq=0 是 home 占位）。
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
       missionState.touched = true;
       const note = typeof frame.note === 'string' ? frame.note : '';
-      if (pendingImport !== null) {
-        const p = pendingImport;
-        pendingImport = null;
-        clearTimeout(p.timer);
-        p.resolve({ items: missionState.local.map((it) => ({ ...it })), note });
-      }
+      p.resolve({ items: missionState.local.map((it) => ({ ...it })), note });
       notifyResult();
       return true;
     }
     case 'mission.error': {
       const msg = String(frame.message ?? frame.code ?? '任务通道错误');
-      // 导出/导入在等 Promise：服务端报错时必须 reject，否则调用方会悬到超时。
-      rejectPendingIo(msg);
+      const rid = frameReqId(frame);
+      if (rid !== undefined) {
+        // 带 req_id：只 reject 与之匹配的那一个请求，绝不牵连其它 pending
+        if (pendingStatsId !== null && rid === pendingStatsId) {
+          clearPendingStats();
+        }
+        if (pendingTransform !== null && rid === pendingTransform.reqId) {
+          const p = pendingTransform;
+          pendingTransform = null;
+          clearTimeout(p.timer);
+          p.reject?.(new Error(msg));
+        }
+        if (pendingExport !== null && rid === pendingExport.reqId) {
+          const p = pendingExport;
+          pendingExport = null;
+          clearTimeout(p.timer);
+          p.reject(new Error(msg));
+        }
+        if (pendingImport !== null && rid === pendingImport.reqId) {
+          const p = pendingImport;
+          pendingImport = null;
+          clearTimeout(p.timer);
+          p.reject(new Error(msg));
+        }
+        if (pendingApply !== null && rid === pendingApply.reqId) {
+          const p = pendingApply;
+          pendingApply = null;
+          clearTimeout(p.timer);
+          p.reject(new Error(msg));
+        }
+        if (pendingTemplatesId !== null && rid === pendingTemplatesId) {
+          clearPendingTemplates();
+          missionState.templates.loading = false;
+          missionState.templates.error = msg;
+          notifyResult();
+        }
+        // 纯计算/导出/模板请求的错误只记录消息，不把任务传输 stage 置 failed
+        missionState.error = msg;
+        return true;
+      }
+      // 旧服务端不带 req_id：reject 仍处于 pending 的那些请求（并收尾模板 loading/error）
+      let hadPending = false;
+      if (pendingStatsId !== null) {
+        clearPendingStats();
+        hadPending = true;
+      }
+      if (pendingTransform !== null) {
+        const p = pendingTransform;
+        pendingTransform = null;
+        clearTimeout(p.timer);
+        p.reject?.(new Error(msg));
+        hadPending = true;
+      }
+      if (pendingExport !== null) {
+        const p = pendingExport;
+        pendingExport = null;
+        clearTimeout(p.timer);
+        p.reject(new Error(msg));
+        hadPending = true;
+      }
+      if (pendingImport !== null) {
+        const p = pendingImport;
+        pendingImport = null;
+        clearTimeout(p.timer);
+        p.reject(new Error(msg));
+        hadPending = true;
+      }
+      if (pendingApply !== null) {
+        const p = pendingApply;
+        pendingApply = null;
+        clearTimeout(p.timer);
+        p.reject(new Error(msg));
+        hadPending = true;
+      }
+      if (pendingTemplatesId !== null || missionState.templates.loading) {
+        clearPendingTemplates();
+        missionState.templates.loading = false;
+        missionState.templates.error = msg;
+        hadPending = true;
+        notifyResult();
+      }
       missionState.error = msg;
-      missionState.stage = 'failed';
+      // 只有非请求类错误（上传/下载等）才维持旧行为把 stage 置 failed
+      if (!hadPending) missionState.stage = 'failed';
       return true;
     }
     default:

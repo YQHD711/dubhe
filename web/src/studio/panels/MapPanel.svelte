@@ -103,8 +103,12 @@
     submitUpload,
     type MissionIoFormat
   } from '../missionFeed';
+  import { ROI_COMMAND, ROI_DEFAULT_ALT, ROI_MODE_LOCATION, findRoiItem, upsertRoi } from '../roi';
+  import { editionAtLeast } from '../edition';
 
   let { config, panelId, updateConfig }: PanelProps = $props();
+  /** 标准版及以上才有的任务高级工具（构建期固定；core 下不请求、不渲染、不激活地图拾取） */
+  const ADVANCED_MISSION = editionAtLeast('standard');
   // updateConfig 可能是 undefined（单独渲染面板做测试时），所以用可选调用
   const setConfig = (patch: Record<string, unknown>) => updateConfig?.(patch);
   let el: HTMLCanvasElement | undefined = $state();
@@ -154,6 +158,12 @@
 
   let edit = $state(false);
   let selected = $state(0);
+  /** ROI 地图工具：激活后在图上单击选点（再次点击更新同一条 ROI），Esc/取消退出。 */
+  let roiTool = $state(false);
+  /** ROI 高度输入（相对 home，米）。打开工具时用已有 ROI / 当前选中项的高度做默认值。 */
+  let roiAlt = $state(String(ROI_DEFAULT_ALT));
+  /** ROI 工具的校验/操作反馈（非空时显示在提示条下方） */
+  let roiNote = $state('');
   let confirmOpen = $state(false);
   let altDraft = $state('50');
   let latDraft = $state('');
@@ -548,7 +558,9 @@
     181: [0, 1, 0, 0], // 设 Relay：第 1 路（0 基）、合
     178: [5, -1, 0, 0], // 改变速：5 m/s、默认速度类型
     93: [1, 0, 0, 0], // 延时：1 秒
-    112: [1, 1, 0, 0] // 延时（直到）：1 秒 / 1 秒超时
+    112: [1, 1, 0, 0], // 延时（直到）：1 秒 / 1 秒超时
+    // ROI：固定坐标模式（param1=MAV_ROI_LOCATION=3），坐标在 lat/lon/alt
+    [ROI_COMMAND]: [ROI_MODE_LOCATION, 0, 0, 0]
   };
 
   function defaultParams(command: number): number[] {
@@ -590,6 +602,8 @@
     error: '',
     downloadedOnce: false,
     hasHome: false,
+    /** 任务统计快照：missionState.stats 是普通对象，必须搬进响应式快照 statView 才会重算 */
+    stats: missionState.stats === null ? null : { ...missionState.stats },
     // **必须在这里放一份**：missionState.local 是普通对象，{#each} 遍历它不会响应变化。
     // 症状是标题计数在变、列表却一直是空的（第一版就是这样）。
     items: [] as { seq: number; command: number; alt: number; lat: number; lon: number }[],
@@ -622,6 +636,8 @@
    * 所以由 refresh() 显式同步到 snap 里。
    */
   const selectedItem = $derived(snap.selectedItem);
+  /** 真正可用的 ROI 选点状态：任务通道可用、处于编辑态且工具已打开 */
+  const roiActive = $derived(ADVANCED_MISSION && roiTool && edit && snap.available);
   /** 当前动作是否读经纬度/高度（RTL/LAND/JUMP 不读，TAKEOFF 只读高度） */
   const coordUse = $derived(coordsUsed(selectedItem?.command ?? 16));
 
@@ -652,6 +668,8 @@
         return '原地';
       case 'takeoff':
         return '当前位置';
+      case 'roi':
+        return 'ROI 目标';
       default:
         return '无坐标';
     }
@@ -670,6 +688,8 @@
         return name + '：在当前位置降落，本行不读坐标';
       case 'takeoff':
         return name + '：用当前位置起飞，只读高度';
+      case 'roi':
+        return name + '：任务兴趣点，飞控执行到此项时把相机/机头指向该坐标，不要求飞到该点';
       default:
         return '';
     }
@@ -700,6 +720,12 @@
         return name + ' 在原地降落，不读本行的坐标。';
       case 'takeoff':
         return name + ' 用当前位置起飞，只读高度；经纬度这一条填了也不生效。';
+      case 'roi':
+        return (
+          name +
+          ' 是任务兴趣点（ROI）：执行到这一项时相机/机头指向该坐标，飞机不会飞到该点，它也不参与航线连线。' +
+          ' 可点工具栏「◎ ROI」在地图上重新选点（更新这一项，不叠加）。'
+        );
       default:
         return '';
     }
@@ -767,10 +793,14 @@
       lat[i] = it.lat;
       lon[i] = it.lon;
       alt[i] = it.alt;
-      hasCoord[i] = use.lat ? 1 : 0;
+      // ROI 使用 lat/lon/alt，但它是兴趣点目标而不是导航航点：不参与连线/编号/命中。
+      hasCoord[i] = use.lat && coordRole(it.command) !== 'roi' ? 1 : 0;
     }
     const home = missionState.remoteHome;
     map.setMission(lat, lon, alt, n, home?.lat ?? Number.NaN, home?.lon ?? Number.NaN, home !== null, hasCoord);
+    // ROI 单独画成洋红靶环；没有任何 ROI 时清除旧标记。core 不显示 ROI 标记。
+    const roi = ADVANCED_MISSION ? findRoiItem(missionState.local) : undefined;
+    map.setRoiMarker(roi?.lat ?? 0, roi?.lon ?? 0, roi?.alt ?? 0, roi !== undefined);
   }
 
   /** 列表里点一行：选中它，并让地图居中到该航点（MP 的交互习惯）。 */
@@ -795,6 +825,7 @@
       error: missionState.error,
       downloadedOnce: missionState.downloadedOnce,
       hasHome: missionState.remoteHome !== null,
+      stats: missionState.stats === null ? null : { ...missionState.stats },
       items: missionState.local.map((x) => ({
         seq: x.seq,
         command: x.command,
@@ -807,7 +838,8 @@
         const hit = missionState.local.find((x) => x.seq === selected);
         return hit === undefined ? null : { ...hit };
       })(),
-      templates: missionState.templates.list,
+      // 只展示当前所选机型的模板目录：切了机型而新响应还没到时先显示加载中，不显示旧机型模板
+      templates: missionState.templates.vehicle === tplVehicle ? missionState.templates.list : [],
       templatesLoading: missionState.templates.loading,
       templatesError: missionState.templates.error
     };
@@ -908,6 +940,11 @@
     m.onContextMenu = (lat: number, lon: number, x: number, y: number) => {
       openCtxMenu(lat, lon, x, y);
     };
+    if (ADVANCED_MISSION) {
+      m.onRoiPick = (lat: number, lon: number) => {
+        placeRoiAt(lat, lon);
+      };
+    }
     m.setEditEnabled(false);
 
     // GUIDED 目标点：状态变化时同步给地图（目标可能由别处设置，比如状态栏按钮）。
@@ -938,19 +975,19 @@
      * 不能挂进 200 ms 的 refresh —— 那会每 200 ms 发一帧 WS，把链路刷爆。
      * 用签名而不是 rev：拖动地图点也会改坐标，签名能捕捉到。
      */
-    let lastStatsSig = '';
-    const statsTimer = window.setInterval(() => {
-      if (!snap.available || missionState.local.length === 0) {
-        lastStatsSig = '';
-        return;
-      }
-      const sig = missionState.local
-        .map((w) => w.command + ':' + w.lat.toFixed(6) + ',' + w.lon.toFixed(6) + ',' + w.alt.toFixed(1))
-        .join('|');
-      if (sig === lastStatsSig) return;
-      lastStatsSig = sig;
-      requestStats();
-    }, 600);
+    // core 下任务统计是标准版能力：不启动轮询、不请求后端。
+    const statsTimer = ADVANCED_MISSION
+      ? window.setInterval(() => {
+          if (!snap.available || missionState.local.length === 0) {
+            lastStatsSig = '';
+            return;
+          }
+          const sig = statsSignature();
+          if (sig === lastStatsSig) return;
+          lastStatsSig = sig;
+          requestStats();
+        }, 600)
+      : 0;
 
     /**
      * 日志航迹：打开日志后自动画到地图上（橙色虚线 + 起终点）。
@@ -1023,6 +1060,13 @@
 
   $effect(() => {
     map?.setEditEnabled(edit && snap.available);
+  });
+
+  // ROI 工具只在可编辑时选点；退出编辑/任务通道不可用时自动解除，避免留下隐形激活态。
+  $effect(() => {
+    const active = roiActive;
+    map?.setRoiPickEnabled(active);
+    if (!active && roiTool) cancelRoiTool();
   });
 
   /**
@@ -1122,6 +1166,83 @@
   }
 
   // ---------------------------------------------------------------------------
+  // ROI 地图工具（GAP 3.10）：DO_SET_ROI = 201，固定坐标模式 param1=3
+  // ---------------------------------------------------------------------------
+
+  /** 打开工具时的默认高度：已有 ROI（再次进入就是更新它）> 当前选中项 > 默认值。 */
+  function roiStartAlt(): number {
+    const existing = findRoiItem(missionState.local);
+    if (existing !== undefined && Number.isFinite(existing.alt)) return existing.alt;
+    const it = snap.selectedItem;
+    if (it !== null && Number.isFinite(it.alt)) return it.alt;
+    return ROI_DEFAULT_ALT;
+  }
+
+  function cancelRoiTool(): void {
+    roiTool = false;
+    roiNote = '';
+  }
+
+  function toggleRoiTool(): void {
+    if (!ADVANCED_MISSION || !snap.available || !edit) return;
+    if (roiTool) {
+      cancelRoiTool();
+      return;
+    }
+    roiAlt = String(roiStartAlt());
+    roiNote = '';
+    ctxMenu = null;
+    // 同一排的其它弹层先收起，避免挡住地图上的 ROI 提示。
+    xformOpen = false;
+    fileOpen = false;
+    tplOpen = false;
+    roiTool = true;
+  }
+
+  /** 地图单击选点：生成/更新唯一一条 ROI（纯逻辑在 studio/roi.ts），只改本地草稿。 */
+  function placeRoiAt(lat: number, lon: number): void {
+    if (!ADVANCED_MISSION || !roiActive) return;
+    const raw = String(roiAlt).trim();
+    const alt = raw === '' ? Number.NaN : Number(raw);
+    if (!Number.isFinite(alt)) {
+      roiNote = 'ROI 高度必须是有效数字（不能为空）';
+      return;
+    }
+    if (alt < -100 || alt > 10000) {
+      roiNote = 'ROI 高度需在 -100..10000 m 之间';
+      return;
+    }
+    const result = upsertRoi(missionState.local, { lat, lon, alt });
+    if (!result.ok) {
+      roiNote = result.error;
+      return;
+    }
+    missionState.local = result.items;
+    missionState.touched = true;
+    // 选中 ROI，让左侧列表与卡片回显它（坐标、高度、动作名）。
+    missionState.selected = result.seq;
+    refresh();
+    roiNote =
+      (result.replaced ? '已更新 ROI #' : '已新增 ROI #') +
+      result.seq +
+      ' · ' +
+      lat.toFixed(6) +
+      ', ' +
+      lon.toFixed(6) +
+      ' @ ' +
+      String(alt) +
+      ' m · 继续点击地图可重新选点（替换同一条 ROI），Esc 或「取消」退出';
+  }
+
+  /** Esc 退出 ROI 工具（不干扰其它输入框里的 Esc）。 */
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && roiTool) {
+      e.preventDefault();
+      cancelRoiTool();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // 任务变换 + 统计（计算在 Rust 的 mission crate，前端只发参数、画结果）
   // ---------------------------------------------------------------------------
 
@@ -1154,6 +1275,7 @@
   }
 
   async function doExport(format: MissionIoFormat): Promise<void> {
+    if (!ADVANCED_MISSION) return;
     ioBusy = true;
     ioNote = '';
     try {
@@ -1165,9 +1287,12 @@
       const a = document.createElement('a');
       a.href = url;
       a.download = ioFileName(format);
+      // 临时挂到 DOM 再点击：部分浏览器对游离 <a> 的下载接管不可靠
+      document.body.appendChild(a);
       a.click();
-      // 立刻 revoke：下载已经由浏览器接管，留着只会占内存
-      URL.revokeObjectURL(url);
+      a.remove();
+      // 延迟撤销：click 后立刻 revoke 可能让浏览器还没开始读 Blob 就失效，下载被取消
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       ioNote = format === 'kml' ? '已导出 KML（只含带坐标的航点）' : '已保存任务文件';
       fileOpen = false;
     } catch (e) {
@@ -1178,11 +1303,13 @@
   }
 
   function triggerImport(format: MissionIoFormat): void {
+    if (!ADVANCED_MISSION) return;
     importFormat = format;
     fileEl?.click();
   }
 
   async function onImportFile(e: Event): Promise<void> {
+    if (!ADVANCED_MISSION) return;
     const inp = e.currentTarget as HTMLInputElement;
     const f = inp.files?.[0];
     // 清掉 value：否则再选同一个文件不会触发 change（用户会以为"点了没反应"）
@@ -1227,7 +1354,9 @@
   ];
 
   /** 当前模板定义（与 snap.templates 同步；列表换机型/刷新后自动失效） */
-  const tplDef = $derived(snap.templates.find((t) => t.id === tplId) ?? null);
+  const tplDef = $derived(
+    snap.templatesLoading || snap.templatesError !== '' ? null : (snap.templates.find((t) => t.id === tplId) ?? null)
+  );
 
   /** 从飞控身份猜机型；没连飞控时默认多旋翼（用户可手动切） */
   function detectVehicleKind(): 'copter' | 'plane' | 'rover' | 'sub' {
@@ -1244,18 +1373,23 @@
   }
 
   function openTemplates(): void {
+    if (!ADVANCED_MISSION) return;
     tplOpen = !tplOpen;
     xformOpen = false;
     fileOpen = false;
     if (tplOpen) {
       tplNote = '';
       tplVehicle = detectVehicleKind();
+      // 打开时重新拉目录：旧列表/旧选择立即作废，等新响应回来再展示
+      tplId = '';
+      tplVals = {};
       requestMissionTemplates(tplVehicle);
       refresh();
     }
   }
 
   function pickTplVehicle(v: 'copter' | 'plane' | 'rover' | 'sub'): void {
+    if (!ADVANCED_MISSION || tplBusy) return;
     tplVehicle = v;
     tplId = '';
     tplVals = {};
@@ -1265,6 +1399,7 @@
   }
 
   function selectTemplate(t: MissionTemplateInfo): void {
+    if (!ADVANCED_MISSION || tplBusy) return;
     tplId = t.id;
     const vals: Record<string, number> = {};
     for (const p of t.params) vals[p.key] = p.default;
@@ -1273,21 +1408,18 @@
   }
 
   async function applyTemplate(): Promise<void> {
+    if (!ADVANCED_MISSION) return;
     const def = tplDef;
     if (def === null || tplBusy) return;
     if (missionState.touched && missionState.local.length > 0) {
       const ok = window.confirm('生成模板会替换当前本地草稿（尚未上传的改动会丢失）。继续？');
       if (!ok) return;
     }
-    // 参考点：优先地图视野中心（用户刚平移到的位置）；全是 0 说明地图还没定位，退回 home
+    // 参考点：优先地图视野中心（用户刚平移到的位置）；用 mapView.ready 判断地图是否真的定位过，
+    // 不能拿“坐标接近 (0,0)”当哨兵——赤道/本初子午线附近的合法坐标也会被误判为未定位
     let center: { lat: number; lon: number } | null = null;
     const mc = map?.center;
-    if (
-      mc !== undefined &&
-      Number.isFinite(mc.lat) &&
-      Number.isFinite(mc.lon) &&
-      (Math.abs(mc.lat) > 1e-6 || Math.abs(mc.lon) > 1e-6)
-    ) {
+    if (mapView.ready && mc !== undefined && Number.isFinite(mc.lat) && Number.isFinite(mc.lon)) {
       center = mc;
     }
     if (center === null && missionState.remoteHome !== null) {
@@ -1298,8 +1430,21 @@
       refresh();
       return;
     }
+    // 参数校验：空串/未填/非有限数都提示并阻止提交，绝不 Number('')/Number(undefined) 静默变 0
     const values: Record<string, number> = {};
-    for (const p of def.params) values[p.key] = Number(tplVals[p.key] ?? p.default);
+    for (const p of def.params) {
+      const raw: unknown = tplVals[p.key];
+      if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+        tplNote = '请填写参数「' + p.label + '」';
+        return;
+      }
+      const n = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(n)) {
+        tplNote = '参数「' + p.label + '」必须是有效数字';
+        return;
+      }
+      values[p.key] = n;
+    }
     tplBusy = true;
     tplNote = '';
     refresh();
@@ -1352,14 +1497,37 @@
         };
   }
 
-  function requestStats(): void {
-    if (missionState.local.length === 0 || !snap.available) return;
-    requestMissionStats(statsOptions());
+  /** 上次成功提交（或正在等待）的统计签名；发送失败时清空，下轮 600ms 轮询会重试 */
+  let lastStatsSig = '';
+
+  /** 统计签名：航点几何 + home + 估算参数（巡航/爬升/下降/容量/电流）任何一项变了都要重算 */
+  function statsSignature(): string {
+    const home = missionState.remoteHome;
+    const opts = statsOptions();
+    const items = missionState.local
+      .map((w) => w.command + ':' + w.lat.toFixed(6) + ',' + w.lon.toFixed(6) + ',' + w.alt.toFixed(1))
+      .join('|');
+    const homeSig = home === null ? 'none' : String(home.lat) + ',' + String(home.lon);
+    const optSig = [opts.cruise_mps, opts.climb_mps, opts.descend_mps, opts.capacity_mah, opts.cruise_a]
+      .map((v) => String(v))
+      .join(',');
+    return items + '||home:' + homeSig + '||opts:' + optSig;
+  }
+
+  function requestStats(): boolean {
+    if (!ADVANCED_MISSION) return false;
+    if (missionState.local.length === 0 || !snap.available) {
+      lastStatsSig = '';
+      return false;
+    }
+    const ok = requestMissionStats(statsOptions());
+    if (!ok) lastStatsSig = '';
+    return ok;
   }
 
   type XfOp = Parameters<typeof requestMissionTransform>[0];
   function doTransform(op: XfOp): void {
-    if (missionState.local.length === 0) return;
+    if (!ADVANCED_MISSION || missionState.local.length === 0) return;
     const ok = requestMissionTransform(op);
     xfNote = ok ? '已提交，正在计算…' : '没有可用的连接';
     if (ok) xformOpen = false;
@@ -1367,7 +1535,8 @@
 
   /** 统计结果的可显示文本 —— null 一律显示"—"，并说明为什么没有。 */
   const statView = $derived.by(() => {
-    const s = missionState.stats;
+    if (!ADVANCED_MISSION) return [];
+    const s = snap.stats;
     if (s === null || s.waypoints === 0) return [];
     const fmtM = (m: number): string => (m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m');
     const fmtT = (sec: number | null): string =>
@@ -1569,16 +1738,20 @@
   });
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <div class="mp" class:edit>
   <div class="bar">
     <!-- 任务文件选择器：点击「打开」时由 triggerImport 决定按 json 还是 kml 解析 -->
-    <input
-      bind:this={fileEl}
-      class="filein"
-      type="file"
-      accept=".json,.kml,application/json,application/vnd.google-earth.kml+xml"
-      onchange={onImportFile}
-    />
+    {#if ADVANCED_MISSION}
+      <input
+        bind:this={fileEl}
+        class="filein"
+        type="file"
+        accept=".json,.kml,application/json,application/vnd.google-earth.kml+xml"
+        onchange={onImportFile}
+      />
+    {/if}
     <!--
       地图源选择：改 config.provider 会持久化到布局里。
 
@@ -1691,46 +1864,61 @@
         disabled={!snap.available}
         onclick={() => {
           edit = !edit;
+          if (!edit) cancelRoiTool();
         }}
       >
         编辑
       </button>
-      <!-- 任务模板：按机型筛选 + 参数化生成（几何/校验在 Rust mission::template） -->
-      <button
-        class="tb"
-        class:armed={tplOpen}
-        title="按机型挑选航线模板生成任务（计算在服务端）"
-        onclick={openTemplates}
-      >
-        模板
-      </button>
-      <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
-      <button
-        class="tb"
-        class:armed={xformOpen}
-        disabled={!snap.available || !edit || snap.localCount === 0}
-        title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
-        onclick={() => {
-          xformOpen = !xformOpen;
-          fileOpen = false;
-          tplOpen = false;
-        }}
-      >
-        变换
-      </button>
-      <button
-        class="tb"
-        class:armed={fileOpen}
-        title="打开/保存任务文件，或导入导出 KML（解析与生成在服务端）"
-        onclick={() => {
-          ioNote = '';
-          fileOpen = !fileOpen;
-          xformOpen = false;
-          tplOpen = false;
-        }}
-      >
-        文件
-      </button>
+      {#if ADVANCED_MISSION}
+        <!-- ROI 地图工具：激活后在地图上单击选点，生成/更新一条 DO_SET_ROI(201) 任务项 -->
+        <button
+          class="tb roi"
+          class:on={roiActive}
+          disabled={!snap.available || !edit}
+          title="{!snap.available || !edit
+            ? 'ROI 工具需要任务通道可用并先开启「编辑」'
+            : 'ROI 地图工具：点击地图选择兴趣点位置（DO_SET_ROI 201）；再次点击更新同一条 ROI'}}"
+          onclick={toggleRoiTool}
+        >
+          ◎ ROI
+        </button>
+        <!-- 任务模板：按机型筛选 + 参数化生成（几何/校验在 Rust mission::template） -->
+        <button
+          class="tb"
+          class:armed={tplOpen}
+          title="按机型挑选航线模板生成任务（计算在服务端）"
+          onclick={openTemplates}
+        >
+          模板
+        </button>
+        <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
+        <button
+          class="tb"
+          class:armed={xformOpen}
+          disabled={!snap.available || !edit || snap.localCount === 0}
+          title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
+          onclick={() => {
+            xformOpen = !xformOpen;
+            fileOpen = false;
+            tplOpen = false;
+          }}
+        >
+          变换
+        </button>
+        <button
+          class="tb"
+          class:armed={fileOpen}
+          title="打开/保存任务文件，或导入导出 KML（解析与生成在服务端）"
+          onclick={() => {
+            ioNote = '';
+            fileOpen = !fileOpen;
+            xformOpen = false;
+            tplOpen = false;
+          }}
+        >
+          文件
+        </button>
+      {/if}
       <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
       <button
         class="tb warn"
@@ -1783,7 +1971,7 @@
       {#if snap.touched}<span class="dirty">未上传改动</span>{/if}
     </span>
 
-    {#if xformOpen}
+    {#if ADVANCED_MISSION && xformOpen}
       <!-- 变换面板。无坐标的动作不动（飞控本来就不读它们的经纬度）。
            中心：有 home 用 home，否则用带坐标航点的质心（Rust 侧决定）。 -->
       <div class="xform" role="dialog" aria-label="航线几何变换">
@@ -1838,7 +2026,7 @@
       </div>
     {/if}
 
-    {#if fileOpen}
+    {#if ADVANCED_MISSION && fileOpen}
       <!-- 任务文件 / KML 入口。解析与生成都在 Rust mission::io，
            这里只负责选文件、下载 Blob。 -->
       <div class="xform filemenu" role="dialog" aria-label="任务文件">
@@ -1864,7 +2052,7 @@
       </div>
     {/if}
 
-    {#if tplOpen}
+    {#if ADVANCED_MISSION && tplOpen}
       <!-- 任务模板：目录由 Rust mission::template 按机型筛选，生成也由 Rust 算几何 -->
       <div class="xform filemenu tplmenu" role="dialog" aria-label="任务模板">
         <div class="xf-h">
@@ -1875,12 +2063,12 @@
         <div class="xf-row">
           <span>机型</span>
           {#each TPL_VEHICLES as v (v.k)}
-            <button class="tbb" class:on={tplVehicle === v.k} onclick={() => pickTplVehicle(v.k)}>
+            <button class="tbb" class:on={tplVehicle === v.k} disabled={tplBusy} onclick={() => pickTplVehicle(v.k)}>
               {v.label}
             </button>
           {/each}
         </div>
-        {#if snap.templatesLoading && snap.templates.length === 0}
+        {#if snap.templatesLoading}
           <div class="xf-tip">正在读取模板…</div>
         {:else if snap.templatesError !== ''}
           <div class="xf-note">{snap.templatesError}</div>
@@ -1889,7 +2077,7 @@
         {:else}
           <div class="tpl-list">
             {#each snap.templates as t (t.id)}
-              <button class="tpl-item" class:on={tplId === t.id} onclick={() => selectTemplate(t)}>
+              <button class="tpl-item" class:on={tplId === t.id} disabled={tplBusy} onclick={() => selectTemplate(t)}>
                 <b>{t.name}</b>
                 <span class="dim">{t.summary}</span>
               </button>
@@ -1918,6 +2106,29 @@
     {/if}
   </div>
 
+  {#if ADVANCED_MISSION && roiActive}
+    <!-- ROI 激活提示条：洋红配色与地图上的 ROI 靶环一致，明确当前点击会放到任务里。 -->
+    <div class="roitool" role="region" aria-label="ROI 地图工具">
+      <span class="roi-ic">◎</span>
+      <b>ROI 选点</b>
+      <span class="roi-msg">点击地图选择 ROI 位置；再次点击会更新同一条 ROI（不叠加）。</span>
+      <label class="roi-alt">
+        高度
+        <input
+          type="number"
+          step="1"
+          min="-100"
+          max="10000"
+          value={roiAlt}
+          oninput={(e) => (roiAlt = (e.currentTarget as HTMLInputElement).value)}
+        />
+        <i>m（相对 home）</i>
+      </label>
+      <button class="tbb roi-cancel" onclick={cancelRoiTool}>取消 <kbd>Esc</kbd></button>
+      {#if roiNote !== ''}<div class="roi-note">{roiNote}</div>{/if}
+    </div>
+  {/if}
+
   {#if statusText !== ''}
     <div class="note" class:err={snap.stage === 'failed' || snap.error !== ''} class:run={snap.stage === 'running'}>
       {statusText}
@@ -1942,6 +2153,7 @@
           <div
             class="wl-row"
             class:sel={selected === it.seq}
+            class:roi={it.command === ROI_COMMAND}
             role="button"
             tabindex="0"
             onclick={() => selectWp(it.seq)}
@@ -1977,8 +2189,8 @@
         {/if}
       </div>
       <!-- 任务统计：Rust mission::stats 算的，前端只画。航点一变就自动重算。 -->
-      {#if statView.length > 0}
-        <div class="wl-stats" title={missionState.stats?.note ?? ''}>
+      {#if ADVANCED_MISSION && statView.length > 0}
+        <div class="wl-stats" title={snap.stats?.note ?? ''}>
           <div class="wst-h">
             <b>任务统计</b>
             <button class="wst-r" title="重新计算（速度/电池来自飞控参数）" onclick={requestStats}>↻</button>
@@ -1989,7 +2201,7 @@
               <span class="wst-v">{row.v}</span>
             {/each}
           </div>
-          {#if missionState.stats?.note}<div class="wst-note">{missionState.stats.note}</div>{/if}
+          {#if snap.stats?.note}<div class="wst-note">{snap.stats.note}</div>{/if}
         </div>
       {/if}
       {#if missionState.remoteHome !== null}
@@ -2053,7 +2265,7 @@
       {#if selectedItem !== null && edit}
         <div class="wpcard">
           <div class="wc-h">
-            <b>航点 #{selectedItem.seq}</b>
+            <b>{selectedItem.command === ROI_COMMAND ? '◎ ROI' : '航点'} #{selectedItem.seq}</b>
             <span class="grow"></span>
             <button
               class="wc-x"
@@ -2309,6 +2521,11 @@
     background: #16283a;
     border-left-color: #4aa3ff;
   }
+  /* ROI 是兴趣点不是航点：洋红标识与地图靶环对应 */
+  .wl-row.roi .wl-seq,
+  .wl-row.roi .wl-cmd {
+    color: #f0abfc;
+  }
   .dimmed {
     color: #3d4f5e;
     font-style: italic;
@@ -2438,6 +2655,76 @@
     color: #06090d;
     background: #35d07f;
     border-color: #35d07f;
+  }
+  /* ROI 工具激活：洋红底 + 加粗，和地图上的 ROI 靶环/提示条同色 */
+  .tb.roi.on {
+    color: #240a2e;
+    background: #f0abfc;
+    border-color: #f0abfc;
+    font-weight: 700;
+  }
+  .roitool {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    background: #2a1436;
+    border-bottom: 1px solid #a044c2;
+    color: #f5d0fe;
+    font-size: 12px;
+    flex: 0 0 auto;
+  }
+  .roitool .roi-ic {
+    color: #f0abfc;
+    font-size: 16px;
+    line-height: 1;
+  }
+  .roitool b {
+    color: #f0abfc;
+  }
+  .roi-msg {
+    color: #f5d0fe;
+  }
+  .roi-alt {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #e9c8f5;
+  }
+  .roi-alt input {
+    width: 5.5rem;
+    font: inherit;
+    font-size: 11px;
+    color: #fdf4ff;
+    background: #160a1e;
+    border: 1px solid #7e3a96;
+    border-radius: 3px;
+    padding: 1px 4px;
+  }
+  .roitool .roi-alt i {
+    color: #cfa6dd;
+    font-style: normal;
+    font-size: 11px;
+  }
+  .roi-cancel {
+    color: #f5d0fe;
+    background: #3b1a4a;
+    border-color: #a044c2;
+  }
+  .roi-cancel kbd {
+    font: inherit;
+    font-size: 10px;
+    opacity: 0.75;
+    border: 1px solid currentColor;
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+  .roi-note {
+    flex: 1 0 100%;
+    color: #fbd6ff;
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
   }
   /* 瓦片缓存计数：只读信息，视觉上比按钮弱一档 */
   .tb.cache {

@@ -38,6 +38,11 @@
   /** 本地草稿（点「上传」才写入飞控） */
   let draft = $state<Row[]>([]);
   let dirty = $state(false);
+  /**
+   * 已发出、等待飞控确认的操作（空串 = 没有）。
+   * 请求被接受后草稿必须保留到 stage=done；失败/断线时继续保留并给出原因。
+   */
+  let pending = $state<'' | 'upload' | 'clear'>('');
 
   let form = $state({
     lat: '',
@@ -64,61 +69,156 @@
       error: rallyState.error,
       available: rallyState.available
     };
-    if (!dirty) draft = snapOf(rallyState);
+    if (pending === 'upload') {
+      if (snap.stage === 'failed' || snap.error !== '') {
+        // 失败：保留草稿并保持 dirty，轮询不能拿飞控旧值盖掉它
+        pending = '';
+        dirty = true;
+        note = '上传失败：' + (snap.error || '飞控未确认写入') + '，草稿已保留';
+      } else if (snap.stage === 'done' && snap.dir === 'upload') {
+        // 完成：服务端先广播 rally.points 再发 progress done，这里才用飞控回读覆盖草稿
+        pending = '';
+        dirty = false;
+        draft = snapOf(rallyState);
+        note = '上传完成：飞控已回读 ' + draft.length + ' 个集结点';
+      } else if (snap.stage === 'idle' && !snap.available) {
+        // 断线/回放切走：feed 已把 running 复位成 idle，本次上传结果未知
+        pending = '';
+        dirty = true;
+        note = '连接已断开：上传结果未确认，草稿已保留，请重连后重新读取飞控';
+      }
+    } else if (pending === 'clear') {
+      if (snap.stage === 'failed' || snap.error !== '') {
+        pending = '';
+        dirty = true;
+        note = '清空失败：' + (snap.error || '飞控未确认清空') + '，草稿已保留';
+      } else if (snap.stage === 'done' && snap.dir === 'upload') {
+        // 服务端清空完成的 progress 也是 dir=upload；只有 pending=clear 才走这里
+        pending = '';
+        dirty = false;
+        draft = [];
+        note = '已清空飞控上的集结点';
+      } else if (snap.stage === 'idle' && !snap.available) {
+        pending = '';
+        dirty = true;
+        note = '连接已断开：清空结果未确认，草稿已保留，请重连后重新读取飞控';
+      }
+    }
+    // 等待确认期间草稿不被 400ms 轮询覆盖；只有上传完成（pending 清空且 dirty=false）才跟飞控同步
+    if (!dirty && pending === '') draft = snapOf(rallyState);
+  }
+
+  /** 严格整数解析：空串、空白、小数、非数字一律返回 null（允许负数） */
+  function parseIntStrict(raw: string): number | null {
+    const s = raw.trim();
+    if (s === '') return null;
+    const n = Number(s);
+    return Number.isInteger(n) ? n : null;
   }
 
   function addPoint(): void {
-    const lat = Number(form.lat);
-    const lng = Number(form.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || Math.abs(lng) > 180) {
-      note = '经纬度不合法';
+    if (pending !== '') {
+      note = '飞控确认前不能修改草稿';
       return;
     }
-    const alt = Math.round(Number(form.alt)) || 0;
-    const break_alt = Math.round(Number(form.break_alt)) || 0;
-    const land_dir = Math.max(0, Math.min(35999, Math.round(Number(form.land_dir)) || 0));
-    const flags = [1, 2, 4].includes(Number(form.flags)) ? Number(form.flags) : 1;
+    const latRaw = form.lat.trim();
+    const lngRaw = form.lng.trim();
+    if (latRaw === '' || lngRaw === '') {
+      note = '经纬度不能为空';
+      return;
+    }
+    const lat = Number(latRaw);
+    const lng = Number(lngRaw);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      note = '经纬度不合法（纬度 -90–90，经度 -180–180）';
+      return;
+    }
+    const alt = parseIntStrict(form.alt);
+    if (alt === null || alt < -32768 || alt > 32767) {
+      note = '高度必须是 -32768–32767 的整数（米）';
+      return;
+    }
+    const break_alt = parseIntStrict(form.break_alt);
+    if (break_alt === null || break_alt < -32768 || break_alt > 32767) {
+      note = '断点高度必须是 -32768–32767 的整数（米）';
+      return;
+    }
+    const land_dir = parseIntStrict(form.land_dir);
+    if (land_dir === null || land_dir < 0 || land_dir > 35999) {
+      note = '降落朝向必须是 0–35999 的整数（厘度）';
+      return;
+    }
+    const flags = parseIntStrict(form.flags);
+    if (flags === null || ![1, 2, 4].includes(flags)) {
+      note = 'flags 只能是 1（顺风降落）/ 2（立即降落）/ 4（高度框有效）';
+      return;
+    }
     draft = [...draft, { idx: draft.length, lat, lng, alt, break_alt, land_dir, flags }];
     dirty = true;
     note = '';
   }
 
   function removeAt(i: number): void {
+    if (pending !== '') {
+      note = '飞控确认前不能修改草稿';
+      return;
+    }
     draft = draft.filter((_, k) => k !== i).map((p, k) => ({ ...p, idx: k }));
     dirty = true;
   }
 
   function clearDraft(): void {
+    if (pending !== '') {
+      note = '飞控确认前不能修改草稿';
+      return;
+    }
     draft = [];
     dirty = true;
   }
 
   function upload(): void {
+    if (pending !== '' || rallyState.stage === 'running') return;
     if (draft.length === 0) {
       note = '没有集结点：清空请用「清空飞控」';
       return;
     }
-    if (
-      requestRallyUpload(
-        draft.map(({ lat, lng, alt, break_alt, land_dir, flags }) => ({ lat, lng, alt, break_alt, land_dir, flags }))
-      )
-    ) {
-      dirty = false;
-      note = '已下发：等飞控回读 RALLY_TOTAL 后逐条推送';
+    const ok = requestRallyUpload(
+      draft.map(({ lat, lng, alt, break_alt, land_dir, flags }) => ({ lat, lng, alt, break_alt, land_dir, flags }))
+    );
+    if (!ok) {
+      // 未发出：草稿仍在，标成未上传修改，避免轮询把本地改动覆盖掉
+      dirty = true;
+      note = '发送失败：' + (rallyState.error || '连接不可用：命令未发送') + '，草稿已保留';
       refresh();
+      return;
     }
+    pending = 'upload';
+    // 请求被接受后草稿继续保留（dirty=true），等飞控确认完成才同步/清理
+    dirty = true;
+    note = '已发送，等待完成';
+    refresh();
   }
 
   function clearOnFc(): void {
+    if (pending !== '' || rallyState.stage === 'running') return;
     if (draft.length > 0 && snap.points.length > 0) {
       if (!window.confirm('清空飞控上的全部集结点？')) return;
     }
     if (requestRallyClear()) {
-      draft = [];
-      dirty = false;
-      note = '已请求清空（RALLY_TOTAL=0）';
+      // 成功确认（progress done）前保留草稿，失败时还能重试/找回
+      pending = 'clear';
+      note = '已请求清空（RALLY_TOTAL=0），等待飞控确认';
+      refresh();
+    } else {
+      note = '发送失败：' + (rallyState.error || '连接不可用：命令未发送');
       refresh();
     }
+  }
+
+  /** 读取飞控：失败时 feed 不置 running，界面不会误显示进度；错误由 snap.error 展示 */
+  function readFromFc(): void {
+    requestRallyGet();
+    refresh();
   }
 
   onMount(() => {
@@ -137,7 +237,7 @@
     <span class="tag" class:on={snap.points.length > 0}>{snap.points.length} 个</span>
     {#if !snap.available}<span class="dim">回放/离线：不可写入</span>{/if}
     <span class="grow"></span>
-    <button class="tb" onclick={() => requestRallyGet()} disabled={busy}>读取飞控</button>
+    <button class="tb" onclick={readFromFc} disabled={busy || pending !== ''}>读取飞控</button>
   </div>
 
   {#if snap.error}<div class="warn">{snap.error}</div>{/if}
@@ -176,7 +276,7 @@
           <span class="mono">{p.lat.toFixed(6)}, {p.lng.toFixed(6)}</span>
           <span class="dim">alt {p.alt} / break {p.break_alt}</span>
           <span class="grow"></span>
-          <button class="tb danger" onclick={() => removeAt(i)}>删</button>
+          <button class="tb danger" onclick={() => removeAt(i)} disabled={busy || pending !== ''}>删</button>
         </div>
       {/each}
     {/if}
@@ -191,14 +291,14 @@
         <option value="2">立即降落</option>
         <option value="4">高度框有效</option>
       </select>
-      <button class="tb" onclick={addPoint}>添加</button>
+      <button class="tb" onclick={addPoint} disabled={busy || pending !== ''}>添加</button>
     </div>
   </div>
 
   <div class="btns">
-    <button class="tb primary" onclick={upload} disabled={busy || !snap.available}>上传草稿</button>
-    <button class="tb" onclick={clearDraft} disabled={busy}>清空草稿</button>
-    <button class="tb danger" onclick={clearOnFc} disabled={busy || !snap.available}>清空飞控</button>
+    <button class="tb primary" onclick={upload} disabled={busy || pending !== '' || !snap.available}>上传草稿</button>
+    <button class="tb" onclick={clearDraft} disabled={busy || pending !== ''}>清空草稿</button>
+    <button class="tb danger" onclick={clearOnFc} disabled={busy || pending !== '' || !snap.available}>清空飞控</button>
   </div>
 
   <div class="note">

@@ -22,19 +22,38 @@ mav-core = { workspace = true }
 # MAV_TYPE_* → 可读机型名（vehicle_info）
 num-traits = { workspace = true }
 mission = { workspace = true }
-logparse = { workspace = true }
+# 日志文件解析（log_ws / frames::log_analysis）属于 domain-logtools
+logparse = { workspace = true, optional = true }
 # 串口枚举（数据源表单要列出本机 COM 口 / tty）
 transport = { workspace = true }
 # 参数通道（proto/params.md）：元数据索引与 PARAM_VALUE 快照都在这个 crate 里
 params = { workspace = true }
 # 固件刷写（proto/firmware.md）：下载器 + bootloader 协议 + 任务编排
-firmware = { workspace = true }
+firmware = { workspace = true, optional = true }
 # 瓦片代理：同步 HTTP（跑在 spawn_blocking 里），与参数元数据下载同一套用法
 ureq = { workspace = true }
 # 瓦片内容判定：识别上游「此处无数据」的占位图（见 tiles.rs 的 looks_blank）
 image = { workspace = true }
 # MCP 工具层 + 站内 AI（/mcp、/ai/*）。它只认 Backend trait，不认识 axum。
-agent = { workspace = true }
+agent = { workspace = true, optional = true }
+# 视频链路（proto/video.md）：纯协议/流处理在各 edition 都可用，不做 feature 门控。
+media = { workspace = true }
+# RTSP Basic 认证头（已有 workspace 依赖，不引入新外部包）
+base64 = { workspace = true }
+
+[features]
+default = ["edition-extended"]
+
+# 与 gcsd 的 edition-*/domain-* 对齐；gcsd 依赖本包时关闭默认 feature 再显式透传。
+edition-core = []
+edition-standard = ["edition-core", "domain-firmware", "domain-tuning", "domain-logtools"]
+edition-extended = ["edition-standard", "domain-ai", "domain-recorder"]
+domain-ai = ["dep:agent"]
+# server 内没有直接引用 recorder/tuning crate 的代码，这两个域只作为发行版标记保留。
+domain-recorder = []
+domain-tuning = []
+domain-firmware = ["dep:firmware"]
+domain-logtools = ["dep:logparse"]
 
 [dev-dependencies]
 # 本地基准（benches/frame.rs）。CI 里跑的是 tests/perf_guard.rs 的粗阈值护栏，

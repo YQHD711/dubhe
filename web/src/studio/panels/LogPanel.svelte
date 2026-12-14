@@ -26,6 +26,7 @@
     defaultFields,
     formatBytes,
     importFile,
+    invalidateCleanPreview,
     logState,
     openFile,
     removeGroup,
@@ -79,7 +80,7 @@
   const picked = new SvelteSet<string>();
   /** 确认弹层是否展开 */
   let confirmDel = $state(false);
-  /** 按保留天数清理的弹层 */
+  /** 按保留天数清理的弹层。输入框保留原始字符串，避免空值被 Number('') 当成 0 */
   let cleanOpen = $state(false);
   let cleanDays = $state('30');
   /** 等待二次确认的机载日志编号（-1 = 没有）。机载删除不可撤销。 */
@@ -101,19 +102,41 @@
     confirmDel = false;
   }
 
+  /** 保留天数输入：只接受 1–3650 的整数（纯数字校验，空白/小数/越界返回 null） */
+  function parseCleanDays(raw: string): number | null {
+    const s = raw.trim();
+    if (s === '') return null;
+    const n = Number(s);
+    return Number.isInteger(n) && n >= 1 && n <= 3650 ? n : null;
+  }
+
+  /** 输入框变化：旧预览（含在途 dry-run）立即失效，必须按新天数重新预览 */
+  function onCleanDaysInput(raw: string): void {
+    cleanDays = raw;
+    invalidateCleanPreview();
+    refresh();
+  }
+
   /** 打开清理弹层时先做一次 dry-run：先看清要删什么，再让用户确认。 */
   function openClean(): void {
     cleanOpen = true;
-    requestClean(Number(cleanDays), true);
+    requestClean(parseCleanDays(cleanDays) ?? Number.NaN, true);
+    refresh();
   }
 
   function previewClean(): void {
-    requestClean(Number(cleanDays), true);
+    const days = parseCleanDays(cleanDays);
+    if (days === null) return;
+    requestClean(days, true);
+    refresh();
   }
 
   function doClean(): void {
-    requestClean(Number(cleanDays), false);
-    cleanOpen = false;
+    // 只清理「已经预览过的那个天数」：防呆护栏，不读输入框的即时值
+    if (!cleanReady) return;
+    requestClean(snap.clean.days, false);
+    // 不关闭弹层：结果（成功/失败/部分失败）要在弹层里看清楚
+    refresh();
   }
 
   async function onPickFile(e: Event): Promise<void> {
@@ -233,7 +256,11 @@
       erased: -1
     },
     download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' },
-    clean: { ...logState.clean, candidates: logState.clean.candidates.map((c) => ({ ...c })) }
+    clean: {
+      ...logState.clean,
+      candidates: logState.clean.candidates.map((c) => ({ ...c })),
+      failed: logState.clean.failed.map((f) => ({ ...f }))
+    }
   });
 
   const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
@@ -241,8 +268,23 @@
   /** 勾选的文件总大小——确认时要让用户看到「即将删掉 12.4 MB」 */
   const pickedBytes = $derived(snap.files.filter((f) => picked.has(f.name)).reduce((s, f) => s + f.size, 0));
 
+  /** 保留天数输入是否合法；以及输入值是否仍等于已预览的天数 */
+  const cleanInputDays = $derived(parseCleanDays(cleanDays));
+  const cleanInputError = $derived(
+    cleanDays.trim() === ''
+      ? '请输入保留天数（1–3650 的整数）'
+      : cleanInputDays === null
+        ? '保留天数必须是 1–3650 的整数'
+        : ''
+  );
+  const cleanDaysMatch = $derived(cleanInputDays !== null && cleanInputDays === snap.clean.days);
+
   /** 预检里真正会被删的条目（带 reason 的表示「跳过」，不算） */
   const cleanList = $derived(snap.clean.candidates.filter((c) => c.reason === undefined));
+  /** 只有「输入天数 === 已预览天数、且是一次成功的 dry-run 预览、且有候选」才允许真正删除 */
+  const cleanReady = $derived(
+    snap.clean.dryRun && !snap.clean.loading && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0
+  );
   const cleanBytes = $derived(cleanList.reduce((s, f) => s + f.size, 0));
   const cleanNames = $derived(
     cleanList
@@ -335,7 +377,11 @@
         erased: logState.remote.erased
       },
       download: { ...logState.download },
-      clean: { ...logState.clean, candidates: logState.clean.candidates.map((c) => ({ ...c })) }
+      clean: {
+        ...logState.clean,
+        candidates: logState.clean.candidates.map((c) => ({ ...c })),
+        failed: logState.clean.failed.map((f) => ({ ...f }))
+      }
     };
     // **只在曲线数据真的换了才 setSeries**：这个函数每 200 ms 调一次，
     // 而 setSeries 会把视图重置成全览。无条件调用 = 用户框选放大出来的那段
@@ -631,8 +677,10 @@
           <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>名</button>
           <button class="tb" title="按保留天数清理旧日志（先预览再确认）" onclick={openClean}>清</button>
         </div>
-        {#if snap.clean.removed > 0 && !snap.clean.dryRun}
-          <div class="note">
+        {#if !snap.clean.loading && snap.clean.error !== ''}
+          <div class="note err">{snap.clean.error}</div>
+        {:else if !snap.clean.loading && !snap.clean.dryRun && snap.clean.removed > 0}
+          <div class="note ok">
             已清理 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
           </div>
         {/if}
@@ -693,27 +741,57 @@
                   type="number"
                   min="1"
                   max="3650"
-                  bind:value={cleanDays}
+                  value={cleanDays}
+                  disabled={snap.clean.loading}
+                  oninput={(e) => onCleanDaysInput(e.currentTarget.value)}
                   title="只删除修改时间早于「今天 - N 天」的日志"
                 />
                 天
               </label>
-              <button class="tb" disabled={snap.clean.loading} onclick={previewClean}>预览</button>
-              <button class="tb danger" disabled={snap.clean.loading || cleanList.length === 0} onclick={doClean}>
+              <button class="tb" disabled={snap.clean.loading || cleanInputDays === null} onclick={previewClean}>
+                预览
+              </button>
+              <button class="tb danger" disabled={!cleanReady} onclick={doClean}>
                 清理 {cleanList.length} 个
               </button>
-              <button class="tb" onclick={() => (cleanOpen = false)}>取消</button>
+              <button class="tb" onclick={() => (cleanOpen = false)}>
+                {snap.clean.dryRun ? '取消' : '关闭'}
+              </button>
             </div>
             {#if snap.clean.loading}
-              <span class="dim">正在检查…</span>
-            {:else if snap.clean.error !== ''}
-              <span class="err">{snap.clean.error}</span>
-            {:else if cleanList.length > 0}
-              <span class="dim">
-                {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
-              </span>
-            {:else if snap.clean.dryRun}
-              <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
+              <span class="dim">{snap.clean.dryRun ? '正在检查…' : '正在清理…'}</span>
+            {:else}
+              {#if cleanInputError !== ''}
+                <span class="err">{cleanInputError}</span>
+              {:else if snap.clean.dryRun && !cleanDaysMatch}
+                <span class="err">保留天数已修改，需重新预览后才能清理。</span>
+              {/if}
+              {#if snap.clean.error !== ''}
+                <span class="err">{snap.clean.error}</span>
+              {/if}
+              {#if snap.clean.dryRun && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0}
+                <span class="dim">
+                  {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
+                </span>
+              {:else if snap.clean.dryRun && snap.clean.error === '' && cleanInputError === '' && cleanList.length === 0}
+                <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
+              {/if}
+              {#if !snap.clean.dryRun}
+                {#if snap.clean.failed.length > 0}
+                  <!-- 部分失败：clean.error 已给出「删了 N 个，失败 M 个：原因」摘要，这里再逐条列出失败文件 -->
+                  <div class="faillist">
+                    {#each snap.clean.failed as f, i (i)}
+                      <div>· {f.name}：{f.reason || '原因未知'}</div>
+                    {/each}
+                  </div>
+                {:else if snap.clean.error === '' && snap.clean.removed > 0}
+                  <span class="ok">
+                    已删除 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
+                  </span>
+                {:else if snap.clean.error === ''}
+                  <span class="dim">清理完成：没有可删除的旧日志。</span>
+                {/if}
+              {/if}
             {/if}
           </div>
         {/if}
@@ -1209,6 +1287,20 @@
     align-items: center;
     gap: 3px;
     color: #8a6a6a;
+  }
+  .confirm .err {
+    color: #ff8f8f;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  .confirm .ok {
+    color: #35d07f;
+    font-size: 11px;
+  }
+  .confirm .faillist {
+    color: #d9a0a0;
+    font-size: 11px;
+    line-height: 1.5;
   }
   .cbtn .days input {
     width: 3.6rem;

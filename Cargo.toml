@@ -13,6 +13,7 @@ members = [
     "crates/firmware",
     "crates/tuning",
     "crates/agent",
+    "crates/media",
 ]
 
 [workspace.package]
@@ -98,6 +99,8 @@ recorder = { path = "crates/recorder" }
 firmware = { path = "crates/firmware" }
 tuning = { path = "crates/tuning" }
 agent = { path = "crates/agent" }
+# 视频链路的纯协议/流处理（RTP/H.264/RTSP/SDP/DV 二进制帧），无外部依赖，不做 feature 门控。
+media = { path = "crates/media" }
 # cargo 的 unused_workspace_dependency 会在"依赖已声明、但本阶段还没 crate 使用"
 # 时报警（params/mission/logparse 等要到阶段 1/3/4 才用）。这是预期的分阶段状态，
 # 不是缺陷，所以在 workspace 级别关掉；单个 crate 的 unused dependency 仍然会报。

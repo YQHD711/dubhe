@@ -28,13 +28,23 @@ idx V+1        = 闭合点（飞控不写坐标，只用它把顶点数定为 V�
 
 ```
 GCS → PARAM_SET FENCE_TOTAL=N
-FC  → PARAM_VALUE FENCE_TOTAL=N     ← 回读等于 N 才继续
+FC  → PARAM_VALUE FENCE_TOTAL=N     ← 本飞控连续两次回读都等于 N 才继续
 GCS → FENCE_POINT idx=0 count=N (return point)
 GCS → FENCE_POINT idx=1..V count=N (顶点)
 GCS → FENCE_POINT idx=V+1 count=N (闭合点 = 第一个顶点)
 ```
 
-按 100 ms 一条节流；推完即完成（没有逐条确认，帧丢失只能靠重新读取核对）。
+按 100 ms 一条节流。参数回读只认来自本飞控（帧头 `system_id == 当前目标 sysid`）的
+`PARAM_VALUE`，且同一值要**连续两次一致**才确认（单条旧值只记为候选；超时重发握手请求让
+飞控再次回读；清空 `FENCE_TOTAL=0` 同样要两次一致）。
+
+**完成语义与局限**：`FENCE_POINT` 没有任何飞控回执，`fence.progress` 的 `done` 只表示
+「全部点已交给本地发送队列（`send().await` 成功入队）」，**不代表飞控已接收、写入存储或
+生效**。最后一个点在某个 tick 入队后状态仍为 `Sending`，要到下一个 tick 调 `next_point`
+发现无剩余点才置 `Done` 并广播 `done`。入队之后或链路上的丢帧不会被发现，也没有自动
+回读核对；要确认飞控实际存了什么，只能由用户重新读取围栏后自行比对。写入后仍需
+`FENCE_TYPE` / `FENCE_ENABLE` 才会生效。发送端关闭或链路断开时广播 `fence.error`
+（code = `disconnected`）并清空在途状态。
 
 ## 3. 下载流程
 
@@ -62,7 +72,7 @@ FC  → PARAM_VALUE FENCE_TOTAL=N
 | `fence.polygon.clear` | C→S | 清空 |
 | `fence.polygon` | S→C | `return_point`（可为 null）、`vertices` |
 | `fence.progress` | S→C | `dir`、`stage`、`received`、`total` |
-| `fence.error` | S→C | `code`、`message` |
+| `fence.error` | S→C | `code`（busy/bad_request/rejected/timeout/disconnected 等）、`message` |
 
 ```json
 { "type": "fence.polygon.set",

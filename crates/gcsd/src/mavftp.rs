@@ -570,6 +570,69 @@ mod tests {
             assert_eq!(ft.payload[12 + path.len()], 0);
         }
     }
+
+    fn px4_list(items: &[(&str, &str, u32)]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for (ty, name, size) in items {
+            raw.push(ty.as_bytes()[0]);
+            raw.extend_from_slice(name.as_bytes());
+            raw.push(b'\t');
+            raw.extend_from_slice(size.to_string().as_bytes());
+            raw.push(0);
+        }
+        raw
+    }
+
+    /// 飞控 LIST 里的名字不可信：含路径分隔符、`..` 或白名单外字符的条目跳过。
+    #[test]
+    fn parse_list_rejects_unsafe_names_and_keeps_valid_ones() {
+        let raw = px4_list(&[
+            ("D", "2026-01-02", 0),
+            ("F", "22_46_43.ulg", 1234),
+            ("F", "../secret.ulg", 9),
+            ("F", "sub/dir.ulg", 9),
+            ("F", "sub\\dir.ulg", 9),
+            ("F", "bad name.ulg", 9),
+            ("F", "..", 0),
+            ("D", ".", 0),
+            ("F", "a;b.ulg", 9),
+            ("F", "ok-2.bin", 42),
+        ]);
+        let entries = parse_list(&raw);
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["2026-01-02", "22_46_43.ulg", "ok-2.bin"]);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[1].size, 1234);
+    }
+
+    /// 全是非法条目的 PX4 应答必须得到空列表，不能回退成 AP 定长解析造出垃圾条目。
+    #[test]
+    fn parse_list_all_invalid_px4_entries_yields_empty() {
+        let raw = px4_list(&[("F", "../x.ulg", 1), ("D", "a/b", 0)]);
+        assert!(parse_list(&raw).is_empty());
+    }
+
+    /// ArduPilot 定长格式同样过滤非法名字。
+    #[test]
+    fn parse_list_filters_unsafe_names_in_ardupilot_format() {
+        fn apm_entry(name: &str, size: u32, is_dir: bool) -> [u8; 38] {
+            let mut c = [0u8; 38];
+            let n = name.len().min(32);
+            c[..n].copy_from_slice(&name.as_bytes()[..n]);
+            c[32..36].copy_from_slice(&size.to_le_bytes());
+            c[36] = u8::from(is_dir);
+            c
+        }
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&apm_entry("../evil", 5, false));
+        raw.extend_from_slice(&apm_entry("12345678.BIN", 77, false));
+        raw.extend_from_slice(&apm_entry("sub/dir", 0, true));
+        let entries = parse_list(&raw);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "12345678.BIN");
+        assert_eq!(entries[0].size, 77);
+        assert!(!entries[0].is_dir);
+    }
 }
 /// 构造一条 `ListDirectory` 请求。`offset` 是**条目序号**（不是字节偏移）。
 pub fn list_request(
@@ -597,6 +660,19 @@ pub struct DirEntry {
     pub is_dir: bool,
 }
 
+/// 目录项名字白名单：只允许 `[A-Za-z0-9._-]`，且拒绝 `.` / `..`。
+///
+/// 名字来自飞控的 LIST 应答（不可信）：含 `/`、`\`、`..` 等路径成分或其它字符的条目
+/// 一律丢弃，后面的日志路径拼接/打开/删除只用清洗后的名字。
+fn dir_name_allowed(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 /// 解析 LIST 的应答数据。
 ///
 /// **两个固件的格式不一样，这里都要吃**：
@@ -609,14 +685,14 @@ pub struct DirEntry {
 /// 而 PX4 的 38 字节切法会立刻出现荒唐的 size（实测 8 亿）。所以：
 /// **先按 PX4 解析，若一条都解不出来再按 AP 解析**。
 pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
-    fn px4(raw: &[u8]) -> Vec<DirEntry> {
+    fn px4(raw: &[u8]) -> Option<Vec<DirEntry>> {
         let mut out = Vec::new();
         let mut i = 0usize;
         while i < raw.len() {
             let ty = raw[i] as char;
             i += 1;
             if ty != 'D' && ty != 'F' {
-                return Vec::new(); // 不是 PX4 格式，整体放弃
+                return None; // 不是 PX4 格式，整体放弃
             }
             let start = i;
             while i < raw.len() && raw[i] != 0 {
@@ -631,13 +707,16 @@ pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
                 Some((n, sz)) => (n.to_string(), sz.parse::<u32>().unwrap_or(0)),
                 None => (s, 0),
             };
-            out.push(DirEntry {
-                name,
-                size,
-                is_dir: ty == 'D',
-            });
+            // 名字不合法只跳过这一条，不影响同目录里的其余条目
+            if dir_name_allowed(&name) {
+                out.push(DirEntry {
+                    name,
+                    size,
+                    is_dir: ty == 'D',
+                });
+            }
         }
-        out
+        Some(out)
     }
 
     fn apm(raw: &[u8]) -> Vec<DirEntry> {
@@ -651,6 +730,9 @@ pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
                 continue;
             }
             let name = String::from_utf8_lossy(&c[..end]).to_string();
+            if !dir_name_allowed(&name) {
+                continue;
+            }
             let size = u32::from_le_bytes([c[32], c[33], c[34], c[35]]);
             // AP 的 type：0=file 1=dir
             out.push(DirEntry {
@@ -662,8 +744,7 @@ pub fn parse_list(raw: &[u8]) -> Vec<DirEntry> {
         out
     }
 
-    let a = px4(raw);
-    if !a.is_empty() {
+    if let Some(a) = px4(raw) {
         return a;
     }
     apm(raw)

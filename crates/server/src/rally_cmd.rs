@@ -17,8 +17,9 @@ pub type RallyTx = mpsc::Sender<RallyCmd>;
 
 /// 解析 `rally.upload` 的 points。字段与 `proto/rally.md` §2 同名。
 ///
-/// `flags` 只允许单个合法枚举值（1/2/4），0 或缺省按默认 1（顺风降落）处理——
+/// `flags` 只允许单个合法枚举值（1/2/4），缺省按默认 1（顺风降落）处理——
 /// 0 会让 rust-mavlink 解码回执时直接 InvalidEnum 丢帧。
+/// 经纬度必须显式给出有限数字且在范围内，缺省不再当 0,0（几内亚湾海面）。
 pub fn parse_points(v: &Value) -> Result<Vec<mission::rally::RallyPoint>, String> {
     let arr = v
         .get("points")
@@ -29,12 +30,6 @@ pub fn parse_points(v: &Value) -> Result<Vec<mission::rally::RallyPoint>, String
     }
     let mut out = Vec::with_capacity(arr.len());
     for (i, it) in arr.iter().enumerate() {
-        let num = |k: &str| -> f64 {
-            it.get(k)
-                .and_then(|x| x.as_f64())
-                .filter(|x| x.is_finite())
-                .unwrap_or(0.0)
-        };
         let int = |k: &str, lo: f64, hi: f64, default: f64| -> Result<f64, String> {
             let x = it.get(k).and_then(|x| x.as_f64()).unwrap_or(default);
             if !x.is_finite() || x < lo || x > hi {
@@ -42,12 +37,37 @@ pub fn parse_points(v: &Value) -> Result<Vec<mission::rally::RallyPoint>, String
             }
             Ok(x.round())
         };
-        let lat = num("lat");
-        let lng = num("lng");
+        let coord = |k: &str| -> Result<f64, String> {
+            match it.get(k).and_then(|x| x.as_f64()) {
+                Some(x) if x.is_finite() => Ok(x),
+                Some(x) => Err(format!("points[{i}].{k} 不是有限数字：{x}")),
+                None => Err(format!("points[{i}] 缺 {k} 或不是数字")),
+            }
+        };
+        let lat = coord("lat")?;
+        let lng = coord("lng")?;
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
+            return Err(format!("points[{i}] 经纬度越界：{lat},{lng}"));
+        }
         let alt = int("alt", f64::from(i16::MIN), f64::from(i16::MAX), 0.0)? as i16;
         let break_alt = int("break_alt", f64::from(i16::MIN), f64::from(i16::MAX), 0.0)? as i16;
         let land_dir = int("land_dir", 0.0, 35999.0, 0.0)? as u16;
-        let flags = it.get("flags").and_then(|x| x.as_u64()).unwrap_or(1) as u8;
+        // 存在时必须是非负整数且能装进 u8（257 不能截断成 1），再限定为单个枚举值。
+        // 缺失才用默认 1；1.5 / 负数 / 字符串 / 超界都报错。
+        let flags = match it.get("flags") {
+            None => 1u8,
+            Some(x) => {
+                let raw = x
+                    .as_u64()
+                    .ok_or_else(|| format!("points[{i}].flags 必须是非负整数"))?;
+                let flag = u8::try_from(raw)
+                    .map_err(|_| format!("points[{i}].flags 越界：{raw}（只允许 1/2/4）"))?;
+                if !matches!(flag, 1 | 2 | 4) {
+                    return Err(format!("points[{i}].flags={flag} 不在 1/2/4 内"));
+                }
+                flag
+            }
+        };
         let p = mission::rally::RallyPoint::new(lat, lng, alt, break_alt, land_dir, flags)
             .ok_or_else(|| format!("points[{i}] 非法：经纬度越界或 flags={flags} 不在 1/2/4 内"))?;
         out.push(p);
@@ -92,6 +112,50 @@ mod tests {
         assert!(
             parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "alt": 99999}]})).is_err()
         );
+    }
+
+    #[test]
+    fn rejects_missing_or_non_numeric_coordinates() {
+        // 缺 lat/lng：不能默认成 0,0
+        assert!(parse_points(&json!({"points": [{"lng": 8.0}]})).is_err());
+        assert!(parse_points(&json!({"points": [{"lat": 47.0}]})).is_err());
+        // 字符串 / null 不是数字
+        assert!(parse_points(&json!({"points": [{"lat": "47.0", "lng": 8.0}]})).is_err());
+        assert!(parse_points(&json!({"points": [{"lat": 47.0, "lng": "8.0"}]})).is_err());
+        assert!(parse_points(&json!({"points": [{"lat": null, "lng": 8.0}]})).is_err());
+        // 越界
+        assert!(parse_points(&json!({"points": [{"lat": 0.0, "lng": 180.1}]})).is_err());
+        assert!(parse_points(&json!({"points": [{"lat": -90.1, "lng": 0.0}]})).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_flags_without_truncation() {
+        // 257 不能截断成 1
+        assert!(
+            parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "flags": 257}]})).is_err()
+        );
+        // 小数 / 负数 / 字符串 / null
+        assert!(
+            parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "flags": 1.5}]})).is_err()
+        );
+        assert!(parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "flags": -1}]})).is_err());
+        assert!(
+            parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "flags": "1"}]})).is_err()
+        );
+        assert!(
+            parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "flags": null}]})).is_err()
+        );
+    }
+
+    #[test]
+    fn flags_default_and_valid_values() {
+        let pts = parse_points(&json!({"points": [{"lat": 47.0, "lng": 8.0}]})).unwrap();
+        assert_eq!(pts[0].flags, 1, "缺省 flags 为 1");
+        for (raw, want) in [(1, 1u8), (2, 2), (4, 4)] {
+            let pts = parse_points(&json!({"points": [{"lat": 47.0, "lng": 8.0, "flags": raw}]}))
+                .unwrap();
+            assert_eq!(pts[0].flags, want);
+        }
     }
 
     #[test]

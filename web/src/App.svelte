@@ -17,6 +17,7 @@
   import { changePanelType, removePanel, splitPanel, validateLayout, walkPanels } from './studio/layout';
   import { PRESETS, PRESET_GROUPS, dropHudWhenMapPresent, presetById, presetsInGroup } from './studio/presets';
   import { getPanel } from './studio/registry';
+  import { EDITION_NAME, isDomainEnabled } from './studio/edition';
   import {
     clearPresetLayout,
     clearStorage,
@@ -47,6 +48,7 @@
   import { ingestRallyFrame, setRallyAvailable, setRallyTransport } from './studio/rallyFeed';
   import { ingestFenceFrame, setFenceAvailable, setFenceTransport } from './studio/fenceFeed';
   import { ingestConsoleFrame, setConsoleAvailable, setConsoleTransport } from './studio/consoleFeed';
+  import { ingestVideoFrame, requestVideoGet, setVideoAvailable, setVideoTransport } from './studio/videoFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
@@ -54,6 +56,7 @@
   import { ingestGuidedAck, ingestGuidedCancelled, ingestGuidedError } from './studio/guidedFeed';
   import { ingestRtkGps, ingestRtkStatus } from './studio/rtkFeed.svelte.ts';
   import { setStreams } from './studio/streamFeed';
+  import { createVoiceEngine, onVoicePrefsChange } from './studio/voice';
   import { encodeParamsList, encodeParamsSearch } from './lib/decode';
   import Timeline from './studio/Timeline.svelte';
   import {
@@ -65,13 +68,17 @@
     setReplayTransport,
     setSnapshotRequester
   } from './studio/replay';
-  import { stats } from './state/telemetry';
+  import { addFrameObserver, hasSeen, stats } from './state/telemetry';
   import { setPrecisePos } from './state/precisePos';
   import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
+  import { F_ARMED, F_AUTOPILOT, F_BATT_REMAIN, F_CUSTOM_MODE, modeName } from './lib/vehicleMode';
   // 飞控身份的共享落点：参数面板要靠它说清「pdef 与固件不匹配」是跟哪个版本不匹配
   import { noteVehicleInfo } from './lib/vehicleInfo';
 
   type Source = 'url' | 'storage' | 'preset';
+
+  /** 站内 AI 属于 extended 的 domain-ai：非 extended 构建直接不挂载组件（onMount 不会探测 /ai/status） */
+  const HAS_AI_DOCK = isDomainEnabled('domain-ai');
 
   /**
    * 没有任何存档时用哪套预设。
@@ -676,7 +683,8 @@
           hint = '导入失败：不是合法的布局 JSON';
           return;
         }
-        layout = ok;
+        // 导入的布局可能来自更高档发行版或旧版本：迁移旧类型并按当前发行版净化（禁用面板剔除 / 兜底 hud）
+        layout = dedupeHud(migrateLayout(ok).doc);
         activeId = null;
         // 导入的是「别人的布局」，不挂到任何预设上，否则会把当前预设的存档覆盖掉
         currentPresetId = null;
@@ -723,6 +731,39 @@
   }
 
   onMount(() => {
+    // 语音播报（studio/voice.ts）：默认关闭，开关在设置抽屉里，只存本机 localStorage。
+    // 遥测观察者只在字段首次出现或值变化时喂给 voice；要不要播由 voice 状态机判断（初值只建基线）。
+    const voice = createVoiceEngine();
+    const offVoicePrefs = onVoicePrefsChange((prefs) => voice.setPrefs(prefs));
+    // decode 的 dirty 只在值**变化**时置位（decode.ts §1 规则 4）：armed=false / custom_mode=0
+    // 这类「初值就是 0」的字段首次到达不会脏，所以首帧还要各补一次基线，否则第一次解锁 / 切换模式会被当成初值漏报。
+    let voiceArmedSeen = false;
+    let voiceModeSeen = false;
+    const offVoiceTelemetry = addFrameObserver((values, dirty) => {
+      if (hasSeen(F_ARMED) && (dirty[F_ARMED] === 1 || !voiceArmedSeen)) {
+        voiceArmedSeen = true;
+        voice.onArmed(values[F_ARMED]! > 0.5);
+      }
+      if (dirty[F_BATT_REMAIN] === 1) voice.onBatteryPct(values[F_BATT_REMAIN]!);
+      if (
+        hasSeen(F_CUSTOM_MODE) &&
+        hasSeen(F_AUTOPILOT) &&
+        (dirty[F_CUSTOM_MODE] === 1 || dirty[F_AUTOPILOT] === 1 || !voiceModeSeen)
+      ) {
+        voiceModeSeen = true;
+        // 模式名 = 固件(autopilot) + custom_mode 经 vehicleMode.modeName 翻译。
+        // status.mode 后端当前恒为 None，不能当数据源。
+        const autopilot = Math.round(values[F_AUTOPILOT]!);
+        const customMode = Math.round(values[F_CUSTOM_MODE]!);
+        voice.onMode(modeName(autopilot, customMode));
+      }
+    });
+    // 页面隐藏时停止正在念的内容；回到前台不补报隐藏期间的旧变化（状态机基线照常更新）。
+    const onVoiceVisibility = (): void => {
+      if (document.visibilityState === 'hidden') voice.cancel();
+    };
+    document.addEventListener('visibilitychange', onVoiceVisibility);
+
     // 分享链接只用一次：直接把 ?layout= 从地址栏摘掉。
     // 否则用户改了布局、刷新页面，又会被 URL 里的旧布局覆盖回去（很难解释的"丢布局"）。
     if (initial.source === 'url') {
@@ -755,6 +796,8 @@
           setRallyAvailable(state === 'connected' && ui.datasource !== 'replay');
           setFenceAvailable(state === 'connected' && ui.datasource !== 'replay');
           setConsoleAvailable(state === 'connected' && ui.datasource !== 'replay');
+          // 视频控制面只依赖页面↔gcsd：不接飞控/回放也成立
+          setVideoAvailable(state === 'connected');
           setLogAvailable(state === 'connected');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
           setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -767,6 +810,7 @@
           if (ingestRallyFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestFenceFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestConsoleFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestVideoFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
@@ -784,6 +828,8 @@
             }
             // 数据流表：目标 vs 实际的「目标」那一半
             if (frame.streams !== undefined) setStreams(frame.streams);
+            // 视频状态不随 hello 下发，收到 hello 后主动要一次（面板挂载时可能主 WS 还没就绪）
+            requestVideoGet();
           } else if (frame.type === 'status') {
             noteEndpoint(frame.endpoint);
             ui.endpoint = frame.endpoint;
@@ -802,6 +848,7 @@
             ls.hbAge = frame.hb_age_s;
             ls.vehicle = frame.vehicle;
             ls.error = frame.error;
+            voice.onLink({ phase: frame.phase, vehicle: frame.vehicle, hbAgeS: frame.hb_age_s });
             // 端点也同步给「数据源」那一栏：两者本来就是同一个东西
             if (frame.endpoint !== '') ui.endpoint = frame.endpoint;
           } else if (frame.type === 'link.disconnected') {
@@ -850,6 +897,7 @@
             ingestManualError(frame.code, frame.message);
           } else if (frame.type === 'statustext') {
             ingestStatustext(frame);
+            voice.onStatustext(frame.severity, frame.text);
           } else if (frame.type === 'command.long') {
             ingestCommandLong(frame);
           } else if (frame.type === 'magcal.progress') {
@@ -896,6 +944,8 @@
     setRallyTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setFenceTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setConsoleTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    // 视频只依赖页面↔gcsd：同样走主 /ws 的 sendControl，断线重连由同一个 link 句柄承接
+    setVideoTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);
@@ -923,6 +973,7 @@
       ui.missionAvailable = missionState.available;
       // 命令通道的可用性跟着连接与数据源走：放在轮询里最稳（onState 只有状态变化才触发）
       setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay');
+      setVideoAvailable(ui.link === 'connected');
       setLogAvailable(ui.link === 'connected');
     }, 200);
 
@@ -933,8 +984,14 @@
     return () => {
       window.clearInterval(poll);
       window.clearInterval(clearHint);
+      document.removeEventListener('visibilitychange', onVoiceVisibility);
+      offVoiceTelemetry();
+      offVoicePrefs();
+      voice.dispose();
       rawSource?.stop();
       setRawSource(null);
+      setVideoTransport(null);
+      setVideoAvailable(false);
       link?.stop();
     };
   });
@@ -1190,6 +1247,8 @@
         {ui.vehicle.label}
       </span>
     {/if}
+
+    <span class="kv dim edition" title="当前发行版（构建期由 editions.json 决定）">{EDITION_NAME}</span>
 
     <span class="grow"></span>
 
@@ -1473,7 +1532,9 @@
     挂成固定层而不是布局里的一格：问「刚才为什么抖」时人可能停在曲线或参数页，
     做成面板会逼他先切页签，而且还要为它做布局序列化。
   -->
-  <AiDock />
+  {#if HAS_AI_DOCK}
+    <AiDock />
+  {/if}
   <SettingsDock />
 </main>
 

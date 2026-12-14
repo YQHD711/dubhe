@@ -5,6 +5,10 @@
 //!   * 上传：`PARAM_SET TOTAL=N` → 等 `PARAM_VALUE` 回读 == N → 逐条推点（无 ACK）
 //!   * 清空：`PARAM_SET TOTAL=0` → 等回读 == 0
 //!
+//! 参数回读要求**来自本飞控（sysid 匹配）且连续两次取值一致**才确认：单条在途的
+//! 陈旧 `PARAM_VALUE` 只会被记为候选（`seen`），不会抢答推进状态机；超时重发握手
+//! 请求让飞控再次回读，飞控主动重复广播相同值同样会确认。
+//!
 //! 之所以做成独立结构而不是塞进 pump：握手有超时/重试/状态迁移，全部可以
 //! 用假时钟单测，而 pump 只负责把 `Action` 翻译成 send / broadcast。
 
@@ -43,6 +47,20 @@ struct Wait {
     expect: u8,
     since: Instant,
     retries: u32,
+    /// 上一次从本飞控收到的候选回读值；下一次相同的值才确认。
+    seen: Option<u8>,
+}
+
+/// 两次一致确认：返回 `Some(wait)` 表示本次回读可以确认（并取走等待状态），
+/// 否则把本次值记为候选、重置超时起点并返回 `None`。
+fn confirm_wait(wait: &mut Option<Wait>, value: u8, now: Instant) -> Option<Wait> {
+    let w = wait.as_mut()?;
+    if w.seen == Some(value) {
+        return wait.take();
+    }
+    w.seen = Some(value);
+    w.since = now;
+    None
 }
 
 struct RallyDl {
@@ -128,6 +146,7 @@ impl SiteLink {
                     expect: 0,
                     since: now,
                     retries: 0,
+                    seen: None,
                 });
                 vec![
                     Action::Send(rally_link::param_read_msg(RALLY_TOTAL, self.sysid)),
@@ -150,6 +169,7 @@ impl SiteLink {
                             expect: n,
                             since: now,
                             retries: 0,
+                            seen: None,
                         });
                         vec![
                             Action::Send(rally_link::param_set_msg(
@@ -170,6 +190,7 @@ impl SiteLink {
                     expect: 0,
                     since: now,
                     retries: 0,
+                    seen: None,
                 });
                 vec![
                     Action::Send(rally_link::param_set_msg(RALLY_TOTAL, 0.0, self.sysid)),
@@ -192,6 +213,7 @@ impl SiteLink {
                     expect: 0,
                     since: now,
                     retries: 0,
+                    seen: None,
                 });
                 vec![
                     Action::Send(rally_link::param_read_msg(
@@ -217,6 +239,7 @@ impl SiteLink {
                             expect: n,
                             since: now,
                             retries: 0,
+                            seen: None,
                         });
                         vec![
                             Action::Send(rally_link::param_set_msg(
@@ -237,6 +260,7 @@ impl SiteLink {
                     expect: 0,
                     since: now,
                     retries: 0,
+                    seen: None,
                 });
                 vec![
                     Action::Send(rally_link::param_set_msg(
@@ -252,9 +276,54 @@ impl SiteLink {
         }
     }
 
+    // ---- 链路异常收尾 ----
+
+    /// 发送端关闭（`send` 返回 Err）或链路断开：中止并复位所有在途的集结点/围栏
+    /// 操作（等待参数、下载、上传），返回需要广播的 `rally.error` / `fence.error`。
+    /// 没有在途操作时返回空，不发多余的错误帧。
+    pub fn on_send_failed(&mut self, now: Instant) -> Vec<Action> {
+        self.on_link_down(now)
+    }
+
+    /// 链路结束时调用（心跳超时 / 接收通道关闭 / 主动切换）：清空所有在途状态，
+    /// 让重连后的新链路从干净状态开始；有在途操作时各广播一条 `disconnected` 错误。
+    pub fn on_link_down(&mut self, _now: Instant) -> Vec<Action> {
+        let mut out = Vec::new();
+        if self.rally_busy() {
+            out.push(err("rally", "disconnected", "链路已断开，操作已中止"));
+        }
+        self.rally_wait = None;
+        self.rally_dl = None;
+        self.rally_ul = None;
+        self.rally_points.clear();
+        self.rally_sent = 0;
+
+        if self.fence_busy() {
+            out.push(err("fence", "disconnected", "链路已断开，操作已中止"));
+        }
+        self.fence_wait = None;
+        self.fence_dl = None;
+        self.fence_ul = None;
+        self.fence_poly = None;
+        self.fence_sent = 0;
+        out
+    }
+
     // ---- 参数回读 ----
 
-    pub fn on_param(&mut self, name: &str, value: u32, now: Instant) -> Vec<Action> {
+    /// 处理入站的 `PARAM_VALUE`。`source_sysid` 是帧头里的系统 ID：只认本飞控的回读。
+    ///
+    /// 同一取值要连续看到两次才确认（详见 [`confirm_wait`]）。
+    pub fn on_param(
+        &mut self,
+        name: &str,
+        value: u32,
+        source_sysid: u8,
+        now: Instant,
+    ) -> Vec<Action> {
+        if source_sysid != self.sysid {
+            return Vec::new();
+        }
         if name == RALLY_TOTAL {
             return self.on_rally_total(value.min(255) as u8, now);
         }
@@ -265,7 +334,7 @@ impl SiteLink {
     }
 
     fn on_rally_total(&mut self, value: u8, now: Instant) -> Vec<Action> {
-        let Some(w) = self.rally_wait.take() else {
+        let Some(w) = confirm_wait(&mut self.rally_wait, value, now) else {
             return Vec::new();
         };
         match w.kind {
@@ -324,7 +393,7 @@ impl SiteLink {
     }
 
     fn on_fence_total(&mut self, value: u8, now: Instant) -> Vec<Action> {
-        let Some(w) = self.fence_wait.take() else {
+        let Some(w) = confirm_wait(&mut self.fence_wait, value, now) else {
             return Vec::new();
         };
         match w.kind {
@@ -393,14 +462,31 @@ impl SiteLink {
                 .trim_end_matches('\0')
                 .to_string();
             let low = text.to_ascii_lowercase();
-            if low.contains("rally") && (low.contains("bad") || low.contains("fail")) {
+            // 只认 ArduPilot 对上传/取点请求的**协议级拒绝**文本（取自固件源码）：
+            //   Rally  GCS_Rally.cpp：「Bad rally point ID / count」「Error setting rally point」「Failed to get rally point」
+            //   Fence  AC_PolyFence_loader.cpp：「Invalid FENCE_TOTAL」「Invalid fence point, bad count / index past total / bad lat or lng」
+            // 不能按关键词宽匹配：SITL 实测围栏逐点上传途中，固件会周期性/过渡性地发出
+            // 「AC_Fence: invalid polygon vertex count 1」「PreArm: Polygon fence(s) invalid」——
+            // 那是按已完成点数的中间检查，不代表本次请求被拒；旧逻辑据此中止上传，
+            // 结果只写进去回航点与第一个顶点，围栏实际不完整。
+            let rally_in_flight =
+                self.rally_dl.is_some() || self.rally_ul.is_some() || self.rally_wait.is_some();
+            if rally_in_flight
+                && (low.contains("bad rally point")
+                    || low.contains("error setting rally point")
+                    || low.contains("failed to get rally point"))
+            {
                 self.rally_dl = None;
                 self.rally_ul = None;
                 self.rally_wait = None;
                 self.rally_points.clear();
                 return vec![err("rally", "rejected", &text)];
             }
-            if low.contains("fence") && (low.contains("invalid") || low.contains("fail")) {
+            let fence_in_flight =
+                self.fence_dl.is_some() || self.fence_ul.is_some() || self.fence_wait.is_some();
+            if fence_in_flight
+                && (low.contains("invalid fence point") || low.contains("invalid fence_total"))
+            {
                 self.fence_dl = None;
                 self.fence_ul = None;
                 self.fence_wait = None;
@@ -408,6 +494,20 @@ impl SiteLink {
                 return vec![err("fence", "rejected", &text)];
             }
             return Vec::new();
+        }
+
+        // 飞控返回的集结点带了当前不支持的旗标（ALT_FRAME 等）：不能近似成
+        // ALT_FRAME_VALID 继续下载，明确报错并中止本次下载。
+        if self.rally_dl.is_some()
+            && let MavMessage::RALLY_POINT(d) = msg
+            && rally_link::flags_from_dialect(d.flags).is_none()
+        {
+            self.rally_dl = None;
+            return vec![err(
+                "rally",
+                "unsupported",
+                "飞控返回的集结点使用了当前不支持的 flags（ALT_FRAME），已中止下载",
+            )];
         }
 
         if self.rally_dl.is_some()
@@ -683,8 +783,12 @@ mod tests {
             m,
             MavMessage::RALLY_FETCH_POINT(_)
         )));
-        // 飞控回 RALLY_TOTAL=0：直接完成且不发 FETCH
-        let a = s.on_param("RALLY_TOTAL", 0, now);
+        // 飞控回 RALLY_TOTAL=0：单条不算，连续两次一致才直接完成且不发 FETCH
+        assert!(
+            s.on_param("RALLY_TOTAL", 0, 1, now).is_empty(),
+            "单条回读只是候选，不能抢答"
+        );
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "\"rally.points\""));
         assert!(!has_send(&a, |m| matches!(
             m,
@@ -697,7 +801,8 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
-        let a = s.on_param("RALLY_TOTAL", 1, now);
+        assert!(s.on_param("RALLY_TOTAL", 1, 1, now).is_empty());
+        let a = s.on_param("RALLY_TOTAL", 1, 1, now);
         assert!(has_send(
             &a,
             |m| matches!(m, MavMessage::RALLY_FETCH_POINT(d) if d.idx == 0)
@@ -724,6 +829,41 @@ mod tests {
     }
 
     #[test]
+    fn rally_download_rejects_alt_frame_point_with_explicit_error() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
+        assert!(s.on_param("RALLY_TOTAL", 1, 1, now).is_empty());
+        let a = s.on_param("RALLY_TOTAL", 1, 1, now);
+        assert!(has_send(&a, |m| matches!(
+            m,
+            MavMessage::RALLY_FETCH_POINT(_)
+        )));
+        let msg = MavMessage::RALLY_POINT(
+            mav_core::mavlink::dialects::ardupilotmega::RALLY_POINT_DATA {
+                lat: 470_000_000,
+                lng: 80_000_000,
+                alt: 80,
+                break_alt: 40,
+                land_dir: 9000,
+                target_system: 1,
+                target_component: 1,
+                idx: 0,
+                count: 1,
+                flags: mav_core::mavlink::dialects::ardupilotmega::RallyFlags::ALT_FRAME,
+            },
+        );
+        let a = s.on_mav(&msg, now);
+        assert!(has_cast(&a, "rally.error"));
+        assert!(has_cast(&a, "\"unsupported\""));
+        assert!(
+            !has_cast(&a, "rally.points"),
+            "不能把近似旗标的点当合法点交付"
+        );
+        assert!(!s.rally_busy());
+    }
+
+    #[test]
     fn rally_upload_waits_for_total_ack_then_pushes_points_one_per_tick() {
         let now = t0();
         let mut s = SiteLink::new();
@@ -735,20 +875,31 @@ mod tests {
         // 参数回读前 tick 不推点
         let a = s.tick(now);
         assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(_))));
-        // 回读确认
-        let a = s.on_param("RALLY_TOTAL", 2, now);
+        // 回读确认：两次一致才进入 Sending
+        let a = s.on_param("RALLY_TOTAL", 2, 1, now);
+        assert!(a.is_empty(), "第一次回读只是候选");
+        let a = s.on_param("RALLY_TOTAL", 2, 1, now);
         assert!(a.is_empty());
         let a = s.tick(now);
         assert!(has_send(
             &a,
             |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 0 && d.count == 2)
         ));
+        assert!(!has_cast(&a, "\"done\""));
         let a = s.tick(now);
         assert!(has_send(
             &a,
             |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 1 && d.count == 2)
         ));
+        assert!(
+            !has_cast(&a, "\"done\""),
+            "最后一点刚发出（同一 tick）不能广播 done"
+        );
+        assert!(s.rally_busy(), "要等下一个 tick 确认无剩余点才完成");
+        let a = s.tick(now);
+        assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(_))));
         assert!(has_cast(&a, "\"done\""));
+        assert!(!s.rally_busy());
     }
 
     #[test]
@@ -756,9 +907,17 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0)]), now);
-        let a = s.on_param("RALLY_TOTAL", 0, now);
+        // 单次不匹配只是候选：还不能判失败（可能是上一条在途的旧值）
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
+        assert!(!has_cast(&a, "rally.error"));
+        assert!(s.rally_busy());
+        // 连续两次都是不匹配值才拒绝
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "rally.error"));
         assert!(!s.rally_busy(), "失败后要能立刻再试");
+        // 立刻重试同一批点：可以马上提交
+        let a = s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0)]), now);
+        assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_SET(_))));
     }
 
     #[test]
@@ -770,7 +929,11 @@ mod tests {
             &a,
             |m| matches!(m, MavMessage::PARAM_SET(d) if d.param_value == 0.0)
         ));
-        let a = s.on_param("RALLY_TOTAL", 0, now);
+        // Clear 期望 0：也必须两次一致，单条 0 不能确认
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
+        assert!(a.is_empty());
+        assert!(s.rally_busy(), "单条回读后清空仍在途");
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
         assert!(has_cast(&a, "\"rally.points\""));
     }
 
@@ -825,7 +988,8 @@ mod tests {
             &a,
             |m| matches!(m, MavMessage::PARAM_SET(d) if d.param_value == 5.0)
         ));
-        let a = s.on_param("FENCE_TOTAL", 5, now);
+        assert!(s.on_param("FENCE_TOTAL", 5, 1, now).is_empty());
+        let a = s.on_param("FENCE_TOTAL", 5, 1, now);
         assert!(a.is_empty());
         // 第一个 tick 推 idx=0
         let a = s.tick(now);
@@ -850,5 +1014,255 @@ mod tests {
         let a = s.on_mav(&msg, now);
         assert!(has_cast(&a, "rally.error"));
         assert!(!s.rally_busy());
+    }
+
+    #[test]
+    fn param_from_other_sysid_is_ignored() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        assert_eq!(s.sysid, 1);
+        s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
+        // 其他系统（sysid=2）广播同名参数，即使重复多次也不能作为回执
+        for _ in 0..3 {
+            assert!(s.on_param("RALLY_TOTAL", 3, 2, now).is_empty());
+        }
+        assert!(s.rally_busy(), "非本飞控的回读不能推进或结束状态机");
+        // 切到本飞控 sysid 后，两次一致才确认
+        s.set_sysid(2);
+        assert!(s.on_param("RALLY_TOTAL", 3, 2, now).is_empty());
+        let a = s.on_param("RALLY_TOTAL", 3, 2, now);
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::RALLY_FETCH_POINT(d) if d.idx == 0)
+        ));
+    }
+
+    #[test]
+    fn stale_then_real_value_needs_two_real_samples() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        s.submit_rally(
+            server::rally_cmd::RallyCmd::Upload(vec![rp(47.0), rp(47.1)]),
+            now,
+        );
+        // A = 上一条在途操作的旧值 0：单次不能确认，也不能立刻判失败
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
+        assert!(a.is_empty());
+        assert!(s.rally_busy());
+        // 真实值 B=2 第一次：与 A 不同，只替换候选，仍不确认、不启动流程
+        let a = s.on_param("RALLY_TOTAL", 2, 1, now);
+        assert!(a.is_empty());
+        let a = s.tick(now);
+        assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(_))));
+        // 真实值 B=2 第二次：两次一致确认，tick 才开始推点
+        let a = s.on_param("RALLY_TOTAL", 2, 1, now);
+        assert!(a.is_empty());
+        let a = s.tick(now);
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 0 && d.count == 2)
+        ));
+    }
+
+    #[test]
+    fn single_stale_value_does_not_confirm_clear() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        s.submit_rally(server::rally_cmd::RallyCmd::Clear, now);
+        // A = 旧的上传数 2（单次不判失败）
+        assert!(s.on_param("RALLY_TOTAL", 2, 1, now).is_empty());
+        assert!(s.rally_busy());
+        // B = 0 第一次：候选更新为 0，仍不确认（Clear 期望 0 必须两次一致）
+        assert!(s.on_param("RALLY_TOTAL", 0, 1, now).is_empty());
+        assert!(s.rally_busy());
+        // B = 0 第二次：确认清空
+        let a = s.on_param("RALLY_TOTAL", 0, 1, now);
+        assert!(has_cast(&a, "\"rally.points\""));
+        assert!(has_cast(&a, "\"done\""));
+        assert!(!s.rally_busy());
+    }
+
+    #[test]
+    fn handshake_retry_reasks_and_matching_readback_confirms() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
+        // 飞控主动广播（或残留）一条旧值 → 只记为候选，不启动 FETCH
+        let a = s.on_param("RALLY_TOTAL", 4, 1, now);
+        assert!(a.is_empty());
+        assert!(s.rally_busy());
+        // 超时重发握手请求，让飞控再次回读；不是直接判错
+        let later = now + WAIT_TIMEOUT + Duration::from_millis(1);
+        let a = s.tick(later);
+        assert!(has_send(&a, |m| matches!(
+            m,
+            MavMessage::PARAM_REQUEST_READ(_)
+        )));
+        assert!(!has_cast(&a, "rally.error"));
+        // 飞控对重发请求回读相同值 → 与候选一致，确认并开始 FETCH
+        let a = s.on_param("RALLY_TOTAL", 4, 1, later);
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::RALLY_FETCH_POINT(d) if d.idx == 0)
+        ));
+    }
+
+    #[test]
+    fn fence_upload_done_only_on_tick_after_last_point() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        let poly = mf::PolyFence {
+            return_point: mf::FencePoint {
+                lat: 47.0,
+                lng: 8.0,
+            },
+            vertices: vec![
+                mf::FencePoint {
+                    lat: 47.0,
+                    lng: 8.0
+                };
+                3
+            ],
+        };
+        s.submit_fence(server::fence_cmd::FenceCmd::Set(poly), now);
+        assert!(s.on_param("FENCE_TOTAL", 5, 1, now).is_empty());
+        assert!(s.on_param("FENCE_TOTAL", 5, 1, now).is_empty());
+        // FENCE_TOTAL = 5 → 5 个点 idx 0..=4，每 tick 推一个
+        for idx in 0..=4u8 {
+            let a = s.tick(now);
+            assert!(has_send(
+                &a,
+                |m| matches!(m, MavMessage::FENCE_POINT(d) if d.idx == idx && d.count == 5)
+            ));
+            assert!(!has_cast(&a, "\"done\""), "idx={idx} 的 tick 不能提前 done");
+        }
+        assert!(s.fence_busy());
+        let a = s.tick(now);
+        assert!(!has_send(&a, |m| matches!(m, MavMessage::FENCE_POINT(_))));
+        assert!(has_cast(&a, "\"done\""));
+        assert!(!s.fence_busy());
+    }
+
+    fn statustext(text: &str) -> MavMessage {
+        MavMessage::STATUSTEXT(
+            mav_core::mavlink::dialects::ardupilotmega::STATUSTEXT_DATA {
+                severity:
+                    mav_core::mavlink::dialects::ardupilotmega::MavSeverity::MAV_SEVERITY_WARNING,
+                text: text.into(),
+            },
+        )
+    }
+
+    #[test]
+    fn transient_fence_warnings_do_not_abort_upload() {
+        // SITL (ArduCopter 4.7.2) 实测：逐点上传围栏期间，固件会对“目前已完成点数”
+        // 发出中间检查文本。它们不是本次 FENCE_POINT 被拒，不能中止上传。
+        let now = t0();
+        let mut s = SiteLink::new();
+        let poly = mf::PolyFence {
+            return_point: mf::FencePoint {
+                lat: 47.3977,
+                lng: 8.5457,
+            },
+            vertices: vec![
+                mf::FencePoint {
+                    lat: 47.3960,
+                    lng: 8.5440,
+                };
+                4
+            ],
+        };
+        s.submit_fence(server::fence_cmd::FenceCmd::Set(poly), now);
+        assert!(s.on_param("FENCE_TOTAL", 6, 1, now).is_empty());
+        assert!(s.on_param("FENCE_TOTAL", 6, 1, now).is_empty());
+        let a = s.tick(now);
+        assert!(has_send(&a, |m| matches!(m, MavMessage::FENCE_POINT(_))));
+        for text in [
+            "AC_Fence: invalid polygon vertex count 1",
+            "PreArm: Polygon fence(s) invalid",
+        ] {
+            let a = s.on_mav(&statustext(text), now);
+            assert!(a.is_empty(), "{text} 是过渡性提示，不能中止上传");
+        }
+        assert!(s.fence_busy(), "围栏上传必须仍在进行");
+        // 真正的协议级拒绝文本仍必须中止。
+        let a = s.on_mav(&statustext("Invalid fence point, bad count (6 vs 5)"), now);
+        assert!(has_cast(&a, "fence.error"));
+        assert!(!s.fence_busy());
+    }
+
+    #[test]
+    fn protocol_errors_outside_active_flow_are_ignored() {
+        // 没有在途操作时，广播里出现同类文本不应弹错误。
+        let now = t0();
+        let mut s = SiteLink::new();
+        assert!(
+            s.on_mav(&statustext("Bad rally point count"), now)
+                .is_empty()
+        );
+        assert!(
+            s.on_mav(&statustext("Invalid fence point, bad count"), now)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn link_down_aborts_in_flight_and_resets() {
+        let now = t0();
+        let mut s = SiteLink::new();
+        // rally：参数回读已确认，正在下载（FETCH 已发）
+        s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
+        assert!(s.on_param("RALLY_TOTAL", 1, 1, now).is_empty());
+        let a = s.on_param("RALLY_TOTAL", 1, 1, now);
+        assert!(has_send(&a, |m| matches!(
+            m,
+            MavMessage::RALLY_FETCH_POINT(_)
+        )));
+        // fence：上传在等参数回读
+        let poly = mf::PolyFence {
+            return_point: mf::FencePoint {
+                lat: 47.0,
+                lng: 8.0,
+            },
+            vertices: vec![
+                mf::FencePoint {
+                    lat: 47.0,
+                    lng: 8.0
+                };
+                3
+            ],
+        };
+        s.submit_fence(server::fence_cmd::FenceCmd::Set(poly), now);
+        assert!(s.rally_busy() && s.fence_busy());
+
+        let a = s.on_link_down(now);
+        assert_eq!(a.len(), 2, "rally 与 fence 各一条错误广播");
+        assert!(has_cast(&a, "rally.error"));
+        assert!(has_cast(&a, "fence.error"));
+        assert!(has_cast(&a, "\"code\":\"disconnected\""));
+        assert!(has_cast(&a, "链路已断开，操作已中止"));
+        assert!(!s.rally_busy() && !s.fence_busy(), "在途状态全部清空");
+
+        // 复位彻底：超时点之后 tick 不会继续重试、推点或重复报错
+        let a = s.tick(now + WAIT_TIMEOUT + Duration::from_millis(1));
+        assert!(a.is_empty(), "断链复位后 tick 必须静默");
+        // 重连后可立刻重新提交，状态机从干净开始
+        let a = s.submit_fence(server::fence_cmd::FenceCmd::Download, now);
+        assert!(has_send(&a, |m| matches!(
+            m,
+            MavMessage::PARAM_REQUEST_READ(_)
+        )));
+        let a = s.on_param("FENCE_TOTAL", 0, 1, now);
+        assert!(a.is_empty(), "新链路第一帧只是候选");
+        let a = s.on_param("FENCE_TOTAL", 0, 1, now);
+        assert!(has_cast(&a, "fence.progress"));
+        assert!(!s.fence_busy());
+    }
+
+    #[test]
+    fn link_down_when_idle_is_silent() {
+        let mut s = SiteLink::new();
+        assert!(s.on_link_down(t0()).is_empty());
+        assert!(s.on_send_failed(t0()).is_empty());
     }
 }

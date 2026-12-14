@@ -90,6 +90,14 @@
 
 ### 统计与变换（纯计算帧）
 
+> **请求关联 `req_id`（可选）**：`mission.stats`、`mission.transform`、`mission.templates`、
+> `mission.template.apply`、`mission.export`、`mission.import` 六条纯计算请求都接受可选的顶层
+> `req_id`（数字或字符串，原样保留）。服务端在对应的成功答复帧（`mission.stats.result` /
+> `mission.transform.result` / `mission.templates.result` / `mission.template.result` /
+> `mission.export.result` / `mission.import.result`）以及这些请求产生的 `mission.error` 帧
+> （含 `internal` 计算异常）的顶层原样回显 `req_id`，用于客户端丢弃过期/乱序答复。
+> 请求不带 `req_id` 时应答也不带该字段——向后兼容，旧客户端可省略。
+
 这两条**不读写飞控**：前端把本地草稿 items 发过来，服务端调 `mission::stats` 的纯函数算完，
 把结果**定向发回发起的这个客户端**（不广播——别的客户端在编辑自己的草稿）。
 算法、单测在 [crates/mission/src/stats.rs](../crates/mission/src/stats.rs)。

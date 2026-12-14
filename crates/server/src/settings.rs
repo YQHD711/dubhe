@@ -42,6 +42,11 @@ pub struct AppSettings {
     /// `tcp:127.0.0.1:5760`、`udpin:0.0.0.0:14550`、`serial:COM14:115200`、
     /// `btle:设备名`。**不接受 `auto`**（那是过程，不是目的地）。
     pub auto_connect: Vec<String>,
+    /// 视频上游 RTSP 地址（proto/video.md）。空 = 不拉流（idle）。
+    ///
+    /// 可含 `user:pass@` 凭据：只在本机 settings.json 与内存里保存，绝不进入
+    /// hello / video.state 广播 / 日志（对外只回显脱敏后的 scheme://host/path）。
+    pub video_url: String,
 }
 
 impl Default for AppSettings {
@@ -54,6 +59,7 @@ impl Default for AppSettings {
             push_hz: 20.0,
             log_retention_days: 0,
             auto_connect: Vec::new(),
+            video_url: String::new(),
         }
     }
 }
@@ -74,6 +80,9 @@ impl AppSettings {
         }
         // 0 = 关闭；上限 10 年，再大等于没清理，也避免乘法溢出。
         self.log_retention_days = self.log_retention_days.min(3650);
+        // 视频地址只做 trim；scheme/格式校验在视频管理器连接时做（失败会以 video.state error 报告，
+        // 比在这里悄悄清空更利于现场排错）。
+        self.video_url = self.video_url.trim().to_string();
         // 端点白名单：只允许 http(s)，防止被写进 file:// 之类
         if !self.ai_base_url.is_empty() && !self.ai_base_url.starts_with("http") {
             self.ai_base_url.clear();
@@ -117,6 +126,22 @@ impl AppSettings {
     }
 }
 
+/// 校验 POST /settings 局部补丁里的 `log_retention_days`。
+///
+/// 键不存在 → `Ok(None)`（保持原值）；存在时必须是 `0..=3650` 的整数，
+/// 负数 / 小数 / 字符串 / null 一律 `Err`，由调用方按 400 `{"error":...}` 返回，
+/// 不能静默忽略后还回 `ok: true`。
+pub fn parse_log_retention_patch(patch: &serde_json::Value) -> Result<Option<u32>, String> {
+    let Some(raw) = patch.get("log_retention_days") else {
+        return Ok(None);
+    };
+    match raw.as_u64() {
+        Some(v) if v <= 3650 => Ok(Some(v as u32)),
+        Some(v) => Err(format!("log_retention_days 越界：{v}（应在 0..=3650）")),
+        None => Err("log_retention_days 必须是 0..=3650 的整数".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +160,30 @@ mod tests {
     }
 
     #[test]
+    fn old_settings_without_video_url_default_to_empty() {
+        let s: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.video_url, "");
+        assert_eq!(AppSettings::default().video_url, "");
+    }
+
+    #[test]
+    fn video_url_is_trimmed_but_credentials_are_kept_for_reconnect() {
+        let mut s = AppSettings {
+            video_url: "  rtsp://admin:secret@cam/live  ".into(),
+            ..Default::default()
+        };
+        s.normalize();
+        assert_eq!(s.video_url, "rtsp://admin:secret@cam/live");
+        // 非法 scheme 不在 normalize 里清空：由视频管理器报 error，避免“保存成功却没反应”
+        let mut s = AppSettings {
+            video_url: "http://cam/x".into(),
+            ..Default::default()
+        };
+        s.normalize();
+        assert_eq!(s.video_url, "http://cam/x");
+    }
+
+    #[test]
     fn retention_clamps_to_ten_years() {
         let mut s = AppSettings {
             log_retention_days: 99_999,
@@ -142,5 +191,40 @@ mod tests {
         };
         s.normalize();
         assert_eq!(s.log_retention_days, 3650);
+    }
+
+    #[test]
+    fn retention_patch_accepts_only_integers_in_range() {
+        use serde_json::json;
+        assert_eq!(
+            parse_log_retention_patch(&json!({})).unwrap(),
+            None,
+            "缺键保持原值"
+        );
+        assert_eq!(
+            parse_log_retention_patch(&json!({"log_retention_days": 0})).unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            parse_log_retention_patch(&json!({"log_retention_days": 3650})).unwrap(),
+            Some(3650)
+        );
+        assert_eq!(
+            parse_log_retention_patch(&json!({"log_retention_days": 30})).unwrap(),
+            Some(30)
+        );
+        // 非法值必须报错，不能静默忽略
+        for bad in [
+            json!({"log_retention_days": 3651}),
+            json!({"log_retention_days": 99_999}),
+            json!({"log_retention_days": -1}),
+            json!({"log_retention_days": 1.5}),
+            json!({"log_retention_days": "30"}),
+            json!({"log_retention_days": null}),
+            json!({"log_retention_days": true}),
+            json!({"log_retention_days": [30]}),
+        ] {
+            assert!(parse_log_retention_patch(&bad).is_err(), "应拒绝：{bad}");
+        }
     }
 }

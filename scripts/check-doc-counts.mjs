@@ -24,8 +24,9 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 const registrySrc = read('web/src/studio/registry.ts');
 const presetsSrc = read('web/src/studio/presets.ts');
 
-/** 真值：`PANELS` 数组里的 `type: 'xxx'` 条目数。 */
-const panelsBlock = registrySrc.slice(registrySrc.indexOf('export const PANELS'));
+/** 真值：完整面板目录 `ALL_PANELS`（未按发行版过滤）数组里的 `type: 'xxx'` 条目数；文档计数描述的是全量能力，发行版过滤是运行期视图。 */
+const panelsAt = registrySrc.indexOf('export const ALL_PANELS');
+const panelsBlock = registrySrc.slice(panelsAt >= 0 ? panelsAt : registrySrc.indexOf('export const PANELS'));
 const panelCount = [...panelsBlock.matchAll(/^\s{4}type: '([^']+)'/gm)].length;
 /** 真值：其中 `def-*` 的注册项数。 */
 const defRegistered = new Set(

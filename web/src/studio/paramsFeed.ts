@@ -101,6 +101,17 @@ let valueRows: ParamEntry[] = [];
 let searchRows: ParamEntry[] = [];
 let mode: 'all' | 'search' = 'all';
 let searchActive = false;
+/**
+ * 全量参数表（params.list）的接收状态，供「收藏视图」判断能否安全地按完整表过滤。
+ *
+ * 为什么需要：默认的 currentRows() 在搜索激活时只给 searchRows，分页接收中也可能
+ * 只有前几页；收藏要显示**所有**收藏参数，不能拿这些半成品当全集。
+ * listFacetSeen 表示本次 list 流已经收到过实质帧（meta/values/coverage），
+ * 避免把请求前残留的 progress 帧误判为「已结束」。
+ */
+let listSyncing = false;
+let listReady = false;
+let listFacetSeen = false;
 
 function stripIndex(s: string): string {
   // 去掉尾部实例号（RC1→RC、BATT2→BATT、INS3→INS，PITFALLS D3）
@@ -163,9 +174,8 @@ function metaSourceIsPx4(): boolean {
   return s !== null && s.label.includes('PX4');
 }
 
-/** 面板读这个（返回的是内部数组引用，调用方只读） */
-export function currentRows(): ParamEntry[] {
-  if (searchActive) return searchRows;
+/** 当前固件对应的全量行集（忽略服务端搜索结果；返回内部数组引用，调用方只读）。 */
+function baseRows(): ParamEntry[] {
   //
   // PX4：pdef 是别人的表，只用飞控实际报上来的那批参数。
   // 判据用「pdef 的行里有多少是有值的」——PX4 下这个比例极低（实测 4%），
@@ -201,6 +211,33 @@ export function currentRows(): ParamEntry[] {
   return allRows;
 }
 
+/**
+ * 面板读这个（返回的是内部数组引用，调用方只读）。
+ * 普通视图：搜索激活时是搜索结果；否则是当前固件行集。
+ */
+export function currentRows(): ParamEntry[] {
+  if (searchActive) return searchRows;
+  return baseRows();
+}
+
+/**
+ * 忽略搜索替换的当前固件全量行集（收藏视图专用）。
+ * 只有 isBaseTableReady() 为 true 时它才是完整快照；加载中调用只会得到已到达的部分。
+ */
+export function fullTableRows(): ParamEntry[] {
+  return baseRows();
+}
+
+/** 最近一次 params.list 的全量流是否已经收完（元数据分页与值分块都已到齐）。 */
+export function isBaseTableReady(): boolean {
+  return listReady;
+}
+
+/** 是否正在等待 params.list 的全量流（面板据此避免重复发起拉取）。 */
+export function isListSyncing(): boolean {
+  return listSyncing;
+}
+
 export function isSearchActive(): boolean {
   return searchActive;
 }
@@ -209,6 +246,8 @@ export function clearSearch(): void {
   searchActive = false;
   searchRows = [];
   paramsState.searchQuery = '';
+  // 搜索态清掉后，后续 params.meta 帧应回到全量表的接收分支（否则会被误追加进 searchRows）
+  mode = 'all';
 }
 
 export function ingestProgress(frame: ParamsProgressFrame): void {
@@ -216,6 +255,20 @@ export function ingestProgress(frame: ParamsProgressFrame): void {
   paramsState.received = frame.received;
   // total 未知时服务端给 0，这里原样保留（不要用 meta 条数去补）
   paramsState.total = frame.total;
+  settleList();
+}
+
+/**
+ * 全量流收尾判定：服务端 stream_list 的顺序是 progress → meta 分页 → values 分块 →
+ * coverage → meta-source → 最后一条 progress。看到过实质帧且分页/分块计数到齐，
+ * 在收到 progress（最后一帧）时即可确认整份快照已经入账。
+ */
+function settleList(): void {
+  if (!listSyncing || !listFacetSeen) return;
+  if (paramsState.metaPages < paramsState.metaPageCount) return;
+  if (paramsState.valuesChunks < paramsState.valuesChunkCount) return;
+  listSyncing = false;
+  listReady = true;
 }
 
 export function ingestMeta(frame: ParamsMetaFrame): void {
@@ -243,6 +296,7 @@ export function ingestMeta(frame: ParamsMetaFrame): void {
   }
 
   if (paramsState.firstMetaAt === 0) paramsState.firstMetaAt = t;
+  listFacetSeen = true;
   paramsState.lastMetaAt = t;
   paramsState.metaPages = Math.max(paramsState.metaPages, frame.page + 1);
   paramsState.metaPageCount = frame.pages;
@@ -261,6 +315,7 @@ export function ingestMeta(frame: ParamsMetaFrame): void {
 
 export function ingestValues(frame: ParamsValuesFrame): void {
   const t = performance.now();
+  listFacetSeen = true;
   if (paramsState.firstValuesAt === 0) paramsState.firstValuesAt = t;
   paramsState.valuesChunks = Math.max(paramsState.valuesChunks, frame.chunk + 1);
   paramsState.valuesChunkCount = frame.chunks;
@@ -273,6 +328,7 @@ export function ingestValues(frame: ParamsValuesFrame): void {
 }
 
 export function ingestCoverage(frame: ParamsCoverageFrame): void {
+  listFacetSeen = true;
   paramsState.coverage = frame;
 }
 
@@ -538,11 +594,18 @@ export function requestList(): void {
   searchRows = [];
   allRows = [];
   valueRows = [];
+  // 旧快照立即作废；收藏视图要等这一次全量流真正收完再过滤
+  listReady = false;
+  listFacetSeen = false;
+  listSyncing = true;
   paramsState.requestAt = performance.now();
   paramsState.firstMetaAt = 0;
   paramsState.lastMetaAt = 0;
   paramsState.firstValuesAt = 0;
   paramsState.metaPages = 0;
+  paramsState.metaPageCount = 0;
+  paramsState.valuesChunks = 0;
+  paramsState.valuesChunkCount = 0;
   // 重新拉取时旧覆盖率作废：参数表可能已经换了（换飞控 / 固件升级后的重连）
   paramsState.coverage = null;
   source?.requestList();

@@ -153,6 +153,10 @@ export interface MapHandle {
    * 不能让它看起来跟"飞控已接受"一样。
    */
   setGuidedTarget(lat: number, lon: number, alt: number, has: boolean, pending?: boolean): void;
+  /** ROI 目标标记（DO_SET_ROI）：与航点/临时 Guided 目标分开画；has=false 清除。 */
+  setRoiMarker(lat: number, lon: number, alt: number, has: boolean): void;
+  /** ROI 地图工具：开启后单击（未拖动）回调 onRoiPick；拖动仍用于平移地图。 */
+  setRoiPickEnabled(v: boolean): void;
   /**
    * RTK 标记：基准站位置（RTCM 1005）与实际上报给 caster 的 GGA 位置。
    *
@@ -177,6 +181,8 @@ export interface MapHandle {
    * 后者用于把菜单定位在鼠标附近，省得调用方再算一遍。
    */
   onContextMenu?: (lat: number, lon: number, x: number, y: number) => void;
+  /** ROI 地图工具选点（WGS84；已还原 GCJ-02 偏移）。仅在 setRoiPickEnabled(true) 后触发。 */
+  onRoiPick?: (lat: number, lon: number) => void;
 }
 
 export interface MapOptions {
@@ -263,6 +269,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       centerOnAircraft() {},
 
       setGuidedTarget() {},
+      setRoiMarker() {},
+      setRoiPickEnabled() {},
       setRtkMarks() {},
       centerOn() {},
       setFence() {},
@@ -308,6 +316,12 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let guidedAlt = 0;
   /** true = 本地已投递但还没收到 ack（画虚线标） */
   let guidedPending = false;
+  // ---- ROI（DO_SET_ROI）目标标记与选点工具 ----
+  let roiHas = false;
+  let roiLat = 0;
+  let roiLon = 0;
+  let roiAlt = 0;
+  let roiPickEnabled = false;
   let fenceRadiusM = 0;
   let selectedSeq = 0;
   let editEnabled = false;
@@ -538,13 +552,15 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     }
     ctx.stroke();
 
-    // home → 第一个航点：虚线（提示"从这里出发"）
-    if (homeScr.ok && missionCount > 0) {
+    // home → 第一个真正参与导航的航点：虚线（提示"从这里出发"）。
+    // ROI / DO_ 动作不参与导航，不能把虚线连到它们身上。
+    const firstNav = missionHasCoord.findIndex((v) => v !== 0);
+    if (homeScr.ok && firstNav >= 0) {
       ctx.strokeStyle = 'rgba(255,176,32,0.55)';
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(homeScr.x, homeScr.y);
-      ctx.lineTo(missionScr[0]!, missionScr[1]!);
+      ctx.lineTo(missionScr[firstNav * 2]!, missionScr[firstNav * 2 + 1]!);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -697,6 +713,53 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     // 复位：这段之后还有叠加信息要画（比例尺/坐标系），别把自己的对齐方式留给它们
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+  }
+
+  /**
+   * ROI（任务兴趣点）标记：洋红靶环 + `ROI 高度` 标签。
+   * 它不是航点：不参与航线连线，也不画序号；坐标用 WGS84，与其它任务标记同一投影/GCJ-02 还原路径。
+   */
+  function drawRoiMarker(tileZ: number, left: number, top: number, sc: number): void {
+    if (!roiHas) return;
+    projectWorld(roiLat, roiLon, tileZ, wpScr);
+    const x = (wpScr.x - left) * sc;
+    const y = (wpScr.y - top) * sc;
+    const r = 11;
+    ctx.save();
+    ctx.setLineDash([]);
+    // 淡色靶盘 + 外环
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(240,171,252,0.16)';
+    ctx.fill();
+    ctx.strokeStyle = '#f0abfc';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // 十字准星与中心点
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x - r - 6, y);
+    ctx.lineTo(x + r + 6, y);
+    ctx.moveTo(x, y - r - 6);
+    ctx.lineTo(x, y + r + 6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#f0abfc';
+    ctx.fill();
+    // 深色底牌，浅色地图上也能读清
+    const label = 'ROI ' + Math.round(roiAlt) + 'm';
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width;
+    const lx = x + r + 8;
+    const ly = y - r - 4;
+    ctx.fillStyle = 'rgba(38,12,52,0.88)';
+    ctx.fillRect(lx - 4, ly - 9, tw + 8, 18);
+    ctx.fillStyle = '#f0abfc';
+    ctx.fillText(label, lx, ly + 0.5);
+    ctx.restore();
   }
 
   /** 圆角矩形路径。不用 `ctx.roundRect`：现场那台 WebView2 上不一定有。 */
@@ -1088,7 +1151,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
     // 比例尺：tileZ 级下 1 世界像素多少米
     const metersPerWorldPx = (40075016.686 * Math.cos((centerWgs.lat * Math.PI) / 180)) / (TILE_SIZE * 2 ** tileZ);
-    const metersPerCssPx = metersPerWorldPx * worldPerCss;
+    const metersPerCssPx = metersPerWorldPx * worldPerCssAt(tileZ);
     const barMeters = niceScale(metersPerCssPx * 80);
     const barPx = barMeters / metersPerCssPx;
 
@@ -1182,6 +1245,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     }
 
     drawMission(tileZ, left, top, sc);
+    drawRoiMarker(tileZ, left, top, sc);
     drawFence(tileZ, left, top, sc, metersPerCssPx);
 
     // 境外 + GCJ-02 图源：高德在境外返回的是纯色空白瓦片（docs/PROVIDERS.md §3 实测），
@@ -1347,6 +1411,12 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
   let pinchStartDist = 0;
   let pinchStartZoom = 0;
   let dragging = false;
+  // ROI 选点：按下到抬起移动不超过阈值才算“点击”，拖动仍然平移地图。
+  let roiTapCandidate = false;
+  let roiTapPointerId = -1;
+  let roiTapStartX = 0;
+  let roiTapStartY = 0;
+  const ROI_TAP_SLOP_PX = 5;
 
   /**
    * 视觉 px → 布局 px 的比例（= WebView2 页面缩放，125% 时是 1.25）。
@@ -1379,12 +1449,26 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     return { x: ev.clientX - r.left, y: ev.clientY - r.top };
   }
 
+  /**
+   * 指定 tileZ 下，1 个视觉 CSS px 对应多少世界像素。
+   *
+   * 绘制时 sc = 2^(zoom+extraZ-tileZ) / worldPerCss，所以 1 CSS px = 1/sc 世界像素
+   * = worldPerCss · 2^(tileZ-(zoom+extraZ))。当图源 maxZoom 把 tileZ 截断时
+   * （tileZ < zoom+extraZ，瓦片被放大绘制），这个值**小于** worldPerCss；
+   * 若仍用常数 worldPerCss，屏幕↔世界换算会差 2 的幂次，表现为滚轮缩放
+   * 不钉在光标、拖动地图跟不上指针、比例尺偏大。
+   */
+  function worldPerCssAt(tileZ: number): number {
+    return worldPerCss * Math.pow(2, tileZ - (zoom + extraZ));
+  }
+
   function screenToWorld(sx: number, sy: number, tileZ: number): { x: number; y: number } {
     const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
     const cw = lonLatToWorldPx(c.lat, c.lon, tileZ);
+    const perCss = worldPerCssAt(tileZ);
     return {
-      x: cw.x + (sx - cssW / 2) * worldPerCss,
-      y: cw.y + (sy - cssH / 2) * worldPerCss
+      x: cw.x + (sx - cssW / 2) * perCss,
+      y: cw.y + (sy - cssH / 2) * perCss
     };
   }
 
@@ -1420,8 +1504,16 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const { x: localX, y: localY } = localXY(ev);
     pointers.set(ev.pointerId, { x: localX, y: localY });
 
+    // ROI 选点模式下单击优先用于放 ROI，不允许顺带拖动/选中旧航点；拖动仍是平移地图。
+    roiTapCandidate = false;
+    if (roiPickEnabled && pointers.size === 1 && ev.button === 0) {
+      roiTapCandidate = true;
+      roiTapPointerId = ev.pointerId;
+      roiTapStartX = localX;
+      roiTapStartY = localY;
+    }
     // 编辑开启时先做航点命中：命中就进"拖航点"，不能再让地图跟着平移
-    if (editEnabled && pointers.size === 1) {
+    if (editEnabled && pointers.size === 1 && !roiPickEnabled) {
       const hit = hitMission(localX, localY);
       if (hit > 0) {
         dragSeq = hit;
@@ -1436,6 +1528,7 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       dragging = true;
       follow = false; // 用户开始操作就退出跟随，双击或按钮复位
     } else if (pointers.size === 2) {
+      roiTapCandidate = false;
       const it = pointers.values();
       const a = it.next().value as { x: number; y: number };
       const b = it.next().value as { x: number; y: number };
@@ -1449,6 +1542,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     const prev = pointers.get(ev.pointerId);
     if (prev === undefined) return;
     const { x: nx, y: ny } = localXY(ev);
+    if (
+      roiTapCandidate &&
+      ev.pointerId === roiTapPointerId &&
+      Math.hypot(nx - roiTapStartX, ny - roiTapStartY) > ROI_TAP_SLOP_PX
+    ) {
+      roiTapCandidate = false;
+    }
 
     if (dragSeq > 0 && pointers.size === 1) {
       // 拖动航点：屏幕坐标反投影回经纬度，交给面板更新数据
@@ -1465,7 +1565,8 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       const tileZ = tileZoom();
       const c = wgs84ToProvider(centerWgs.lat, centerWgs.lon, provider.crs);
       const cw = lonLatToWorldPx(c.lat, c.lon, tileZ);
-      setCenterFromWorld(cw.x - dx * worldPerCss, cw.y - dy * worldPerCss, tileZ);
+      const perCss = worldPerCssAt(tileZ);
+      setCenterFromWorld(cw.x - dx * perCss, cw.y - dy * perCss, tileZ);
     } else if (pointers.size === 2) {
       prev.x = nx;
       prev.y = ny;
@@ -1488,6 +1589,13 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
 
   function onPointerUp(ev: PointerEvent): void {
     const wasDragging = pointers.size === 1 && dragging;
+    // 必须在 delete 之前判断：只有单指、primary、没超阈值、正常抬起才算选点。
+    const isRoiTap =
+      ev.type === 'pointerup' && roiTapCandidate && ev.pointerId === roiTapPointerId && pointers.size === 1;
+    if (ev.pointerId === roiTapPointerId) {
+      roiTapCandidate = false;
+      roiTapPointerId = -1;
+    }
     pointers.delete(ev.pointerId);
     // 拖动/捏合结束才发：拖动过程中每帧都发会把 localStorage 写成漏斗
     if (wasDragging) emitView();
@@ -1498,32 +1606,42 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       pinchStartDist = 0;
     }
     if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    if (isRoiTap && roiPickEnabled) {
+      const { x, y } = localXY(ev);
+      const w = screenToWgs(x, y);
+      handle?.onRoiPick?.(w.lat, w.lon);
+    }
   }
 
   function onWheel(ev: WheelEvent): void {
     ev.preventDefault();
     const { x: mx, y: my } = localXY(ev);
-    const before = screenToWorld(mx, my, zoom + extraZ);
+    // 锚点：缩放前光标下的 WGS84 位置。必须用**实际渲染的 tileZoom()** 与它对应
+    // 的世界像素比例（见 worldPerCssAt）；此前直接传 zoom+extraZ 与常数
+    // worldPerCss，在瓦片级别被图源 maxZoom 截断后锚点会算错，缩放便不再以鼠标为中心。
+    const oldTileZ = tileZoom();
+    const before = screenToWorld(mx, my, oldTileZ);
+    const anchor = worldPxToLonLat(before.x, before.y, oldTileZ);
 
     const step = ev.deltaY > 0 ? -1 : 1;
     const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM - extraZ, zoom + step));
     if (nextZoom === zoom) return;
-    const oldTileZ = zoom + extraZ;
     zoom = nextZoom;
     follow = false;
 
-    // 以光标为锚：先把光标处的世界像素换成经纬度，再在**新的** tileZ 下重新投影。
-    // （直接拿旧级世界像素用会差 2 倍，缩一次跳一次）
-    const anchor = worldPxToLonLat(before.x, before.y, oldTileZ);
+    // 缩放后在新 tileZ 下重新投影锚点，再反推中心，使锚点仍落在同一光标像素上。
     const tileZ = tileZoom();
     const w = lonLatToWorldPx(anchor.lat, anchor.lon, tileZ);
-    const cwX = w.x - (mx - cssW / 2) * worldPerCss;
-    const cwY = w.y - (my - cssH / 2) * worldPerCss;
+    const perCss = worldPerCssAt(tileZ);
+    const cwX = w.x - (mx - cssW / 2) * perCss;
+    const cwY = w.y - (my - cssH / 2) * perCss;
     setCenterFromWorld(cwX, cwY, tileZ);
     emitView();
   }
 
   function onDblClick(ev: MouseEvent): void {
+    // ROI 工具下的双击只是两次选点（同一位置重复更新），不能额外加航点/重置跟随。
+    if (roiPickEnabled) return;
     if (editEnabled) {
       const { x, y } = localXY(ev);
       // 双击已有航点不新增（避免"想选中结果多出一条"）
@@ -1695,6 +1813,19 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       guidedLon = lon;
       guidedAlt = alt;
       guidedPending = pending;
+    },
+    setRoiMarker(lat: number, lon: number, alt: number, has: boolean) {
+      roiHas = has && Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(alt);
+      roiLat = lat;
+      roiLon = lon;
+      roiAlt = alt;
+    },
+    setRoiPickEnabled(v: boolean) {
+      roiPickEnabled = v;
+      if (!v) {
+        roiTapCandidate = false;
+        roiTapPointerId = -1;
+      }
     },
     setWaypoints(pts: Float32Array, count: number) {
       const n = Math.min(count, MAX_WAYPOINTS);

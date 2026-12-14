@@ -1,22 +1,14 @@
 <script lang="ts">
   /**
-   * MAVLink Console（受控）：通过 SERIAL_CONTROL 直通飞控 nsh。
+   * MAVLink Console：通过 SERIAL_CONTROL 直通飞控 nsh/shell。
    *
-   * 因为 SERIAL_CONTROL 没有语义也没有撤销，所有命令先经服务端三档判定：
-   *   放行 / 需二次确认 / 拒绝（原因原文展示）。
+   * 服务端不做命令白名单：所有命令原样透传（只拒绝空命令与待发送队列已满）。
    */
   import { onMount } from 'svelte';
-  import {
-    confirmConsolePending,
-    consoleState,
-    dismissConsolePending,
-    requestConsoleClear,
-    requestConsoleExec
-  } from '../consoleFeed';
+  import { consoleState, requestConsoleClear, requestConsoleExec } from '../consoleFeed';
 
   let snap = $state({
     text: '',
-    pending: null as { cmd: string; reason: string } | null,
     denied: null as { cmd: string; reason: string } | null,
     error: '',
     available: false
@@ -28,7 +20,6 @@
   function refresh(): void {
     snap = {
       text: consoleState.text,
-      pending: consoleState.pending,
       denied: consoleState.denied,
       error: consoleState.error,
       available: consoleState.available
@@ -44,7 +35,7 @@
     }
   }
 
-  const QUICK = ['status', 'dmesg', 'param show ARMING_CHECK', 'mission', 'rally', 'fence'];
+  const QUICK = ['help', 'status', 'dmesg', 'param show ARMING_CHECK', 'mission', 'rally', 'fence'];
 
   onMount(() => {
     const timer = window.setInterval(refresh, 250);
@@ -65,45 +56,25 @@
     <span class="dim">SERIAL_CONTROL · nsh</span>
     {#if !snap.available}<span class="dim">回放/离线：不可用</span>{/if}
     <span class="grow"></span>
-    <button class="tb" onclick={() => requestConsoleClear()}>清屏</button>
+    <button
+      class="tb"
+      disabled={!snap.available}
+      onclick={() => {
+        requestConsoleClear();
+        refresh();
+      }}
+    >
+      清屏
+    </button>
   </div>
 
   {#if snap.error}<div class="warn">{snap.error}</div>{/if}
 
   <pre class="out" bind:this={outEl}>{snap.text || '（暂无输出：输入命令后回车）'}</pre>
 
-  {#if snap.pending}
-    <div class="confirm">
-      <div>
-        <b>需要二次确认</b>：{snap.pending.reason}
-      </div>
-      <code>{snap.pending.cmd}</code>
-      <div class="btns">
-        <button
-          class="tb danger"
-          onclick={() => {
-            confirmConsolePending();
-            refresh();
-          }}
-        >
-          确认执行
-        </button>
-        <button
-          class="tb"
-          onclick={() => {
-            dismissConsolePending();
-            refresh();
-          }}
-        >
-          取消
-        </button>
-      </div>
-    </div>
-  {/if}
-
   {#if snap.denied}
     <div class="denied">
-      <b>已拒绝</b>：{snap.denied.reason}
+      <b>未发送</b>：{snap.denied.reason}
       {#if snap.denied.cmd}<code>{snap.denied.cmd}</code>{/if}
     </div>
   {/if}
@@ -112,9 +83,9 @@
     {#each QUICK as q (q)}
       <button
         class="tb"
+        disabled={!snap.available}
         onclick={() => {
-          requestConsoleExec(q);
-          refresh();
+          if (requestConsoleExec(q)) refresh();
         }}
       >
         {q}
@@ -125,7 +96,7 @@
   <div class="inrow">
     <input
       bind:value={input}
-      placeholder="输入只读诊断命令，如 status / dmesg / param show XXX"
+      placeholder="输入任意 nsh 命令，如 status / param show / param set / reboot"
       onkeydown={(e) => {
         if (e.key === 'Enter') exec();
       }}
@@ -135,8 +106,8 @@
   </div>
 
   <div class="note">
-    命令先过白名单（只读诊断放行；改状态命令需二次确认；未知命令与含 ; | &gt; 等元字符一律拒绝）。
-    <code>SERIAL_CONTROL</code> 直通 nsh、没有撤销，别在这里改参数。
+    所有命令原样经 <code>SERIAL_CONTROL</code> 直通飞控 nsh：不做白名单、不需要二次确认，也没有撤销。
+    <code>param set</code> / <code>reboot</code> / <code>format</code> 等会立即下发，请先核对命令内容。
   </div>
 </div>
 
@@ -185,17 +156,6 @@
     line-height: 1.5;
     white-space: pre-wrap;
   }
-  .confirm {
-    background: #2a2113;
-    border: 1px solid #4a3a1d;
-    border-radius: 4px;
-    padding: 6px 8px;
-    color: #d9a441;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .confirm code,
   .denied code {
     color: #cfe3f5;
     font-family: ui-monospace, monospace;
@@ -206,10 +166,6 @@
     border-radius: 4px;
     padding: 6px 8px;
     color: #ff9b9b;
-  }
-  .btns {
-    display: flex;
-    gap: 6px;
   }
   .quick {
     display: flex;
@@ -243,9 +199,6 @@
     background: #173a2a;
     border-color: #24503a;
     color: #b8f0cf;
-  }
-  .tb.danger {
-    color: #ff9b9b;
   }
   .tb:disabled {
     opacity: 0.45;

@@ -37,6 +37,11 @@ jobs:
         run: cargo test --workspace
       - name: build
         run: cargo build --workspace --release
+      # 三档发行版（editions.json）：默认 extended 已由上面覆盖；这里只额外验证裁剪档能编译。
+      - name: edition checks (core / standard)
+        run: |
+          cargo check -p gcsd --no-default-features --features edition-core --all-targets
+          cargo check -p gcsd --no-default-features --features edition-standard --all-targets
       # 发版要三端产物，而 Windows 上**交叉编译不出 Linux 二进制**：
       # serialport → libudev-sys 的 build.rs 要目标平台的 sysroot（PKG_CONFIG_SYSROOT_DIR），
       # 本地 zigbuild/cargo 都会在这里失败。所以 Linux x64 由 CI 原生出。
@@ -129,6 +134,11 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm build
+      # 三档发行版的 Web 产物都能构建（editions.json 是面板/发行版唯一真源）。
+      - name: web edition builds (core / standard)
+        run: |
+          VITE_EDITION=core pnpm exec vite build --outDir ../.editions/web-core
+          VITE_EDITION=standard pnpm exec vite build --outDir ../.editions/web-standard
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist

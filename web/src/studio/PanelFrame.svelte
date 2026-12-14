@@ -10,6 +10,7 @@
   import { aliasOf, getPanel, PANELS, PANEL_GROUPS, type PanelSpec } from './registry';
   import { readPanelFps } from './fpsBus';
   import HudConfigMenu from './panels/HudConfigMenu.svelte';
+  import LazyPanel from './LazyPanel.svelte';
 
   export interface PanelActions {
     split(id: string, direction: 'row' | 'column'): void;
@@ -208,7 +209,17 @@
   <div class="body">
     {#if spec === undefined}
       <div class="unknown">这个面板不可用（可能是旧版本留下的），请用标题栏的菜单换一个面板</div>
-    {:else}
+    {:else if spec.loader !== undefined}
+      <!-- 非 core 面板：组件在独立 chunk 里，首次渲染时才按需拉取（见 registry 的分档 loader 与 LazyPanel） -->
+      <LazyPanel
+        loader={spec.loader}
+        config={mergedConfig(spec, node)}
+        {editing}
+        panelId={node.id}
+        panelType={node.type}
+        updateConfig={(patch) => actions.changeConfig(node.id, patch)}
+      />
+    {:else if spec.component !== undefined}
       {@const Comp = spec.component}
       <!--
         **必须合并 defaultConfig**：布局里存的是 node.config，新建面板时通常是空的。
@@ -222,6 +233,9 @@
         panelType={node.type}
         updateConfig={(patch) => actions.changeConfig(node.id, patch)}
       />
+    {:else}
+      <!-- 理论上到不了（loader 表漏项由 test-edition 逐档拦截）；给兜底提示，不留白屏 -->
+      <div class="unknown">这个面板暂不可用（组件未随当前发行版打包），请用标题栏的菜单换一个面板</div>
     {/if}
   </div>
 </section>

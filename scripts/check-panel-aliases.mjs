@@ -30,10 +30,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const registrySrc = readFileSync(join(root, 'web/src/studio/registry.ts'), 'utf8');
 const migrationSrc = readFileSync(join(root, 'web/src/studio/panelMigration.ts'), 'utf8');
 
-/** `PANELS` 数组里所有 `type: 'xxx'`。 */
+/** 完整面板目录（`ALL_PANELS`，未按发行版过滤）里的所有 `type: 'xxx'`；别名与迁移候选按全量目录校验，避免只为默认发行版通过。 */
 function registeredTypes(src) {
-  const i = src.indexOf('export const PANELS');
-  if (i < 0) throw new Error('registry.ts 里找不到 export const PANELS');
+  const i = src.indexOf('export const ALL_PANELS') >= 0 ? src.indexOf('export const ALL_PANELS') : src.indexOf('export const PANELS');
+  if (i < 0) throw new Error('registry.ts 里找不到 export const ALL_PANELS / PANELS');
   const body = src.slice(i);
   return new Set([...body.matchAll(/^\s{4}type: '([^']+)'/gm)].map((m) => m[1]));
 }

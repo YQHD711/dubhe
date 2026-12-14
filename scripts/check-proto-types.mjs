@@ -13,8 +13,9 @@ import { join } from 'node:path';
 const protoDir = process.argv[2] || 'proto';
 const codeDirs = ['crates/gcsd/src', 'crates/server/src'];
 const ignore = new Set([
-  // 这两个是上游/输入帧，不是我们的输出
-  'params.list', 'params.search', 'params.set', 'raw.subscribed'
+  // 这些是上游/输入帧，不是我们的输出；'video' 是视频文档里布局 JSON 的面板 type，
+  // 不是 WS 帧类型（视频控制帧是 video.configure/video.get/video.state）。
+  'params.list', 'params.search', 'params.set', 'raw.subscribed', 'video'
 ]);
 
 // ---- 1) 从文档抽 type ----

@@ -11,6 +11,13 @@
    */
   import { onMount } from 'svelte';
   import { applyUiZoom, autoUiZoom, loadUiZoom, saveUiZoom, UI_ZOOM_CHOICES } from '../lib/uiZoom';
+  import {
+    DEFAULT_LOW_BATTERY_RESET_MARGIN,
+    MAX_LOW_BATTERY_PCT,
+    MIN_LOW_BATTERY_PCT,
+    loadVoicePrefs,
+    setVoicePrefs
+  } from './voice';
 
   type Settings = {
     mcp_enabled?: boolean;
@@ -58,6 +65,8 @@
   let st = $state<Settings>({});
   let msg = $state('');
   let err = $state('');
+  /** 日志保留天数字段的就地校验/服务端错误（与其它设置项的全局错误分开显示） */
+  let logRetentionErr = $state('');
   let busy = $state(false);
   let copied = $state(false);
   let showAdvanced = $state(false);
@@ -84,6 +93,30 @@
     zoomNow = await applyUiZoom(v);
   }
 
+  // 语音播报：与界面缩放一样只存本机 localStorage（见 studio/voice.ts），不进后端 settings。
+  // 控件改动立即落盘并经 onVoicePrefsChange 通知 App 里的语音引擎生效，不跟「保存」按钮走。
+  const voiceInitial = loadVoicePrefs();
+  let voicePrefs = $state(voiceInitial);
+  let voiceThresholdText = $state(String(voiceInitial.lowBatteryPct));
+  let voiceThresholdErr = $state('');
+
+  function setVoiceEnabled(enabled: boolean): void {
+    voicePrefs = setVoicePrefs({ enabled });
+  }
+
+  /** 低电量阈值：只接受 5–90 的整数百分比（与 voice.ts 的规范化范围一致）。 */
+  function saveVoiceThreshold(): void {
+    const raw = voiceThresholdText.trim();
+    const n = Number(raw);
+    if (raw === '' || !Number.isInteger(n) || n < MIN_LOW_BATTERY_PCT || n > MAX_LOW_BATTERY_PCT) {
+      voiceThresholdErr = '低电量阈值必须是 ' + MIN_LOW_BATTERY_PCT + '–' + MAX_LOW_BATTERY_PCT + ' 的整数百分比';
+      return;
+    }
+    voiceThresholdErr = '';
+    voicePrefs = setVoicePrefs({ lowBatteryPct: n });
+    voiceThresholdText = String(voicePrefs.lowBatteryPct);
+  }
+
   function token(): string {
     const u = new URLSearchParams(location.search).get('token');
     if (u !== null && u !== '') return u;
@@ -103,6 +136,11 @@
     }
   }
 
+  /** 保留天数只接受 0..3650 的整数（0 = 关闭）；number 输入框清空时运行期可能是 null/'' */
+  function isValidRetention(v: unknown): v is number {
+    return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3650;
+  }
+
   async function load(): Promise<void> {
     try {
       const r = await fetch('/settings');
@@ -111,6 +149,7 @@
       draft = { ...j };
       autoConnectText = (j.auto_connect ?? []).join('\n');
       err = '';
+      logRetentionErr = '';
     } catch (e) {
       err = '读取设置失败：' + String(e);
     }
@@ -126,23 +165,34 @@
     const onOpen = (): void => {
       open = true;
       void load();
+      voicePrefs = loadVoicePrefs();
+      voiceThresholdText = String(voicePrefs.lowBatteryPct);
+      voiceThresholdErr = '';
     };
     window.addEventListener('rgcs:openSettings', onOpen);
     return () => window.removeEventListener('rgcs:openSettings', onOpen);
   });
 
   async function save(): Promise<void> {
-    busy = true;
     err = '';
     msg = '';
+    logRetentionErr = '';
+    const nextRetention: unknown = draft.log_retention_days;
+    const retentionChanged = nextRetention !== st.log_retention_days;
+    if (retentionChanged && !isValidRetention(nextRetention)) {
+      logRetentionErr = '保留天数必须是 0–3650 的整数（0 = 关闭）';
+      err = logRetentionErr;
+      return;
+    }
+    busy = true;
     const patch: Settings = {};
     if (draft.mcp_enabled !== st.mcp_enabled) patch.mcp_enabled = draft.mcp_enabled;
     if (draft.autonomy !== st.autonomy) patch.autonomy = draft.autonomy;
     if (draft.ai_model !== st.ai_model) patch.ai_model = draft.ai_model;
     if (draft.ai_base_url !== st.ai_base_url) patch.ai_base_url = draft.ai_base_url;
     if (draft.push_hz !== st.push_hz) patch.push_hz = draft.push_hz;
-    if (draft.log_retention_days !== st.log_retention_days) {
-      patch.log_retention_days = draft.log_retention_days;
+    if (retentionChanged) {
+      patch.log_retention_days = nextRetention as number;
     }
     // 自动连接：文本 → 数组，只有真的改了才提交（后端是整表替换语义）
     const autoList = autoConnectText
@@ -165,6 +215,8 @@
       const j = (await r.json()) as Settings & { ok?: boolean };
       if (j.ok !== true) {
         err = j.error ?? '保存失败';
+        // 服务端拒绝保留天数时在对应输入框旁就地显示原因
+        if (retentionChanged) logRetentionErr = err;
       } else {
         msg =
           '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效；日志保留天数立即生效。';
@@ -271,6 +323,42 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
       </p>
     </section>
 
+    <!-- ------------------------------------------------ 语音播报 -->
+    <section>
+      <h4>语音播报</h4>
+      <label class="row">
+        <input
+          type="checkbox"
+          checked={voicePrefs.enabled}
+          onchange={(e) => setVoiceEnabled(e.currentTarget.checked)}
+        />
+        <span>启用事件语音播报</span>
+      </label>
+      <label class="field">
+        <span>低电量阈值 (%)</span>
+        <input
+          type="number"
+          min={MIN_LOW_BATTERY_PCT}
+          max={MAX_LOW_BATTERY_PCT}
+          step="1"
+          value={voiceThresholdText}
+          oninput={(e) => {
+            voiceThresholdText = e.currentTarget.value;
+            voiceThresholdErr = '';
+          }}
+          onchange={saveVoiceThreshold}
+        />
+      </label>
+      {#if voiceThresholdErr !== ''}<p class="hint bad">{voiceThresholdErr}</p>{/if}
+      <p class="hint">
+        默认关闭。修改立即生效，只保存在本机浏览器（不进 gcsd 设置）。
+        开启后播报：飞控链路丢失/恢复、飞行器解锁/上锁、飞行模式切换、低电量（低于阈值只报一次，回升到阈值以上
+        {DEFAULT_LOW_BATTERY_RESET_MARGIN} 个百分点后才重新布防），以及错误级（ERROR 及更严重）的飞控 STATUSTEXT 消息。 低电量使用遥测字段
+        <code>battery_remaining</code>；飞控未上报有效百分比时不会告警。
+      </p>
+      <p class="hint">部分浏览器要求先与页面交互一次才允许发声；部分系统未安装中文语音包，朗读会回落到系统默认语音。</p>
+    </section>
+
     <!-- ------------------------------------------------ 自动连接 -->
     <section>
       <h4>自动连接</h4>
@@ -306,8 +394,15 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
       <h4>日志清理</h4>
       <label class="field">
         <span>保留天数</span>
-        <input type="number" min="0" max="3650" bind:value={draft.log_retention_days} />
+        <input
+          type="number"
+          min="0"
+          max="3650"
+          bind:value={draft.log_retention_days}
+          oninput={() => (logRetentionErr = '')}
+        />
       </label>
+      {#if logRetentionErr !== ''}<p class="hint bad">{logRetentionErr}</p>{/if}
       <p class="hint">
         <strong>0 = 关闭（默认）</strong>。开启后启动时清一次，之后每 24 小时检查一次；只清日志目录里的
         <code>.bin</code> / <code>.ulg</code> / <code>.tlog</code> / <code>.mcap</code>，正在解析的文件不动。

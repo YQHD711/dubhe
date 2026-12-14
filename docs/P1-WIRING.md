@@ -26,7 +26,9 @@
 
 - `lat/lng` 走 `mission::deg_to_int32` / `int32_to_deg`（向零截断，见 PITFALLS B1）；
 - `land_dir` 已是 u16 厘度，不要再乘 100；
-- `flags` 在方言里是 `RallyFlags` 位标志类型，`bits() as u8` / `from_bits_truncate`。
+- `flags` 在方言里是普通枚举 `RallyFlags`（不是位掩码），本站只支持单值 1/2/4；
+  下载遇到 `ALT_FRAME`(24) 等不支持的变体会丢弃该点并报 `rally.error`（`unsupported`），
+  不近似成 `ALT_FRAME_VALID`(4)。
 
 ---
 
@@ -36,16 +38,16 @@
 
 | 文件 | 内容 |
 |---|---|
-| `crates/gcsd/src/console_link.rs` | 三档判定（Allow/NeedConfirm/Deny）+ 70 字节分片 + 输出环形缓冲 + ANSI 剥离 |
-| `web/src/studio/panels/ConsolePanel.svelte` | 单行输入 + 等宽输出 + NeedConfirm 二次确认（带 `confirm: true` 重发） |
-| `proto/console.md` | 帧契约：`console.exec` / `console.clear` ↔ `console.output` / `console.need_confirm` / `console.denied` |
+| `crates/gcsd/src/console_link.rs` | 全命令透传排队 + 70 字节分片 + 输出缓冲 + ANSI 剥离（不做白名单、不做二次确认） |
+| `web/src/studio/panels/ConsolePanel.svelte` | 单行输入 + 等宽输出 + 快捷命令 + 离线禁用 |
+| `proto/console.md` | 帧契约：`console.exec` / `console.clear` ↔ `console.output` / `console.sent` / `console.denied` / `console.error` |
 
-**为什么先做判定再做终端**：`SERIAL_CONTROL` 直通 nsh，一条 `param set` 能改掉解锁检查。
-白名单是 allowlist（未知命令一律拒绝），且**必须**同时拒绝 shell 元字符 ——
-否则 `status; param set ARMING_CHECK 0` 会绕过前缀判定。
+**透传终端**：`SERIAL_CONTROL` 直通 nsh。按用户要求，控制台支持全部命令、不做白名单：
+只读诊断、`param set`、`reboot`、`format`、带 `;` `|` `>` 的组合命令都原样下发，不需要二次确认。
+服务端只拒绝空命令与待发送队列已满（`MAX_PENDING = 4096` 字节）。
 
 **最终状态**：收发于 `gcsd` pump（`SERIAL_CONTROL_DEV_SHELL(10)`，`flags = RESPOND | EXCLUSIVE`）；
-`console.exec` 经 `hub` 到前端。`Deny` 原因原样展示给用户。面板已收进「链路诊断」预设。
+`console.exec` 经 `hub` 到前端。被拒原因原样展示给用户。面板已收进「链路诊断」预设。
 
 ---
 
@@ -67,8 +69,15 @@
 **不是协议走不通，是 off-by-two**。
 
 **正确流程**（`mission::fence` 实现）：`FENCE_TOTAL = 顶点数 + 2`（≥5）→ `PARAM_SET` 写
-`FENCE_TOTAL` → 等 `PARAM_VALUE` 回读一致 → 逐点推 `FENCE_POINT`（每条 `count` 都带这个总数）
-→ 读回 `FENCE_TOTAL` 与抽查一个点核对。清空是把 `FENCE_TOTAL` 写成 0。
+`FENCE_TOTAL` → 等本飞控连续两次 `PARAM_VALUE` 回读一致 → 逐点推 `FENCE_POINT`（每条
+`count` 都带这个总数，`send().await` 入队，每 100 ms 一条）。清空是把 `FENCE_TOTAL` 写成 0
+并等两次一致回读。
+
+**完成语义与局限**：`FENCE_POINT` 没有飞控回执，`fence.progress` 的 `done` 只表示「全部点
+已交给本地发送队列」，**不是飞控确认已接收或已落盘**；实现也不自动回读 `FENCE_TOTAL` 或
+抽查点位。最后一个点发出后的同一 tick 不会广播 `done`，下一个 tick 确认无剩余点才广播。
+入队后的丢帧无法发现，写入后仍需设置 `FENCE_TYPE`/`FENCE_ENABLE`；需要核对时由用户重新
+读取围栏自行比对。
 
 `crates/gcsd/examples/fence_probe.rs` 的尾部注释已同步更正。
 
@@ -102,7 +111,7 @@
 
 | 项 | 落点 |
 |---|---|
-| 任务模板（GAP 3.7） | Rust `crates/mission/src/template.rs`（5 个模板、按机型筛选、参数校验与几何生成）；`server` 的 `mission.templates` / `mission.template.apply`；前端 `missionFeed.ts` + `MapPanel.svelte`「模板」弹层 |
+| 任务模板（GAP 3.7） | Rust `crates/mission/src/template.rs`（7 个模板：环绕/区域测绘蛇形/走廊扫描/结构立面环绕/矩形/转场/两点，按机型筛选、参数校验与几何生成；本轮新增 `copter_corridor` 走廊扫描、`copter_structure` 结构立面环绕，`copter_grid` 新增 `angle_deg` 扫描方向以支持任意朝向蛇形）；`server` 的 `mission.templates` / `mission.template.apply`；前端 `missionFeed.ts` + `MapPanel.svelte`「模板」弹层（动态渲染模板列表与全部参数） |
 | Log Viewer 参数变化 tab（GAP 4.1） | Rust `crates/logparse/src/params.rs`（DataFlash `PARM` / tlog `PARAM_VALUE` / ULog `P` 三种来源，相邻同值去重）；`server` 的 `log.params`；前端 `logFeed.ts` + `LogPanel.svelte`「参数」页签（搜索、只看改过、`→` 值变化链） |
 
 GPS 轨迹地图视图（GAP 4.1 的另一半）此前已由 `log.track` + `log_ws::track` + `MapPanel` 实现，

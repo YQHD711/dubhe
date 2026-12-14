@@ -378,7 +378,18 @@ impl LogTransfer {
     }
 
     /// 消费一条入站消息。返回 true 表示这条消息属于日志传输。
-    pub async fn on_message(&mut self, msg: &MavMessage) -> bool {
+    ///
+    /// `source_sysid` / `source_compid` 是帧头来源。只接受来自本飞控
+    /// `(self.sysid, 1)` 的日志与 MAVFTP 应答，其他系统/组件的同名帧直接忽略。
+    pub async fn on_message(
+        &mut self,
+        msg: &MavMessage,
+        source_sysid: u8,
+        source_compid: u8,
+    ) -> bool {
+        if source_sysid != self.sysid || source_compid != 1 {
+            return false;
+        }
         // 删除应答必须最先认领：它也是 FILE_TRANSFER_PROTOCOL，若落在 FTP 下载
         // 状态机或被别的分支吃掉，界面就永远等不到「删没删掉」。
         if self.erase.is_some() && self.on_erase_reply(msg) {
@@ -1033,7 +1044,10 @@ impl LogTransfer {
         let Some(rep) = crate::mavftp::parse_reply(msg) else {
             return false;
         };
-        if rep.req_opcode != crate::mavftp::OP_REMOVE {
+        // 删除请求固定用 ERASE_SEQ=1、session=0：只认回显同一组 (seq, session) 且
+        // req_opcode=RemoveFile 的应答。总线上其它请求的 ACK/NAK、旧会话的迟到应答
+        // 都不能被当成删除结果（来源过滤在 on_message 入口完成）。
+        if rep.req_opcode != crate::mavftp::OP_REMOVE || rep.seq != ERASE_SEQ || rep.session != 0 {
             return false;
         }
         let Some(er) = self.erase.take() else {
@@ -1050,6 +1064,45 @@ impl LogTransfer {
         warn!(id = er.id, path = %er.path, nak = rep.error, "飞控拒绝删除：{reason}");
         self.emit_erased(er.id, er.path, false, reason);
         true
+    }
+
+    /// 链路结束时调用：中止并清空所有在途的日志操作，给界面补发终止帧。
+    ///
+    /// 链路已断，不再向飞控发 TERMINATE / LOG_REQUEST_END；重连由新的 pump 新建状态机。
+    pub fn on_link_down(&mut self) {
+        const ABORTED: &str = "链路已断开，操作已中止";
+        // MAVFTP 下载（含还没 open 成功的阶段）。只有 ftp 状态机真的在途才报进度；
+        // ftp_meta 可能在早先的失败路径里留下残值，那种情况只清理不重复报错。
+        let ftp_active = self.ftp.is_some();
+        let ftp_got = self.ftp.as_ref().map(|f| f.buf.len() as u32).unwrap_or(0);
+        self.ftp = None;
+        self.ftp_deadline = None;
+        self.ftp_path = None;
+        self.ftp_need_open = false;
+        if let Some((id, size, _)) = self.ftp_meta.take()
+            && ftp_active
+        {
+            self.emit_progress(id, ftp_got, size, "error", String::new(), ABORTED.into());
+        }
+        // LOG_REQUEST_DATA 下载
+        if let Some(d) = self.download.take() {
+            self.emit_progress(d.id, d.ofs, d.size, "error", String::new(), ABORTED.into());
+        }
+        // 日志列表：ArduPilot 的 LOG_ENTRY 列表或 PX4 的 MAVFTP 遍历
+        if self.listing.take().is_some() {
+            self.log_error("disconnected", ABORTED);
+        }
+        if self.resolve.take().is_some() {
+            self.log_error("disconnected", ABORTED);
+        }
+        // 删除在途：没有收到飞控 ACK，按失败回报，条目保留
+        if let Some(er) = self.erase.take() {
+            warn!(id = er.id, path = %er.path, "链路断开，删除操作中止");
+            self.emit_erased(er.id, er.path, false, "链路断开".into());
+        }
+        // 列表缓存与路径表来自上一条链路，重连后重新拉取
+        self.entries.clear();
+        self.px4_paths.clear();
     }
 
     fn emit_erased(&self, id: u16, path: String, ok: bool, message: String) {
@@ -1274,9 +1327,9 @@ mod tests {
         assert_eq!(req.count, 90);
         assert_eq!(req.id, 7);
 
-        assert!(t.on_message(&log_data(7, 0, 90)).await);
+        assert!(t.on_message(&log_data(7, 0, 90), 1, 1).await);
         // 重传导致的重复片：必须被丢掉，否则文件里会出现重复字节
-        assert!(t.on_message(&log_data(7, 0, 90)).await);
+        assert!(t.on_message(&log_data(7, 0, 90), 1, 1).await);
         assert_eq!(t.download.as_ref().unwrap().buf.len(), 90);
 
         let Some(MavMessage::LOG_REQUEST_DATA(req)) = rx.recv().await else {
@@ -1285,7 +1338,7 @@ mod tests {
         assert_eq!(req.ofs, 90);
         assert_eq!(req.count, 90);
 
-        assert!(t.on_message(&log_data(7, 180, 20)).await);
+        assert!(t.on_message(&log_data(7, 180, 20), 1, 1).await);
         assert!(t.download.is_none(), "收满 size 必须结束");
         // 收满就会落盘：清理掉，别在临时目录里留垃圾
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -1294,8 +1347,10 @@ mod tests {
     }
 
     /// 构造一条 MAVFTP 应答（ACK / NAK）。
-    fn ftp_reply(opcode: u8, req_opcode: u8, error: u8) -> MavMessage {
+    fn ftp_reply(seq: u16, session: u8, opcode: u8, req_opcode: u8, error: u8) -> MavMessage {
         let mut payload = [0u8; crate::mavftp::PACKET_LEN];
+        payload[0..2].copy_from_slice(&seq.to_le_bytes());
+        payload[2] = session;
         payload[3] = opcode;
         payload[5] = req_opcode;
         if opcode == crate::mavftp::OP_NAK {
@@ -1359,8 +1414,14 @@ mod tests {
         let (mut t, _rx) = transfer(".");
         t.entries = one_entry(5, 2048);
         t.submit(LogRemoteCmd::Erase { id: 5 }).await;
-        let reply = ftp_reply(crate::mavftp::OP_ACK, crate::mavftp::OP_REMOVE, 0);
-        assert!(t.on_message(&reply).await);
+        let reply = ftp_reply(
+            ERASE_SEQ,
+            0,
+            crate::mavftp::OP_ACK,
+            crate::mavftp::OP_REMOVE,
+            0,
+        );
+        assert!(t.on_message(&reply, 1, 1).await);
         assert!(t.erase.is_none());
         assert!(t.entries.is_empty(), "删掉的那条不能还留在列表里");
     }
@@ -1371,8 +1432,14 @@ mod tests {
         let (mut t, _rx) = transfer(".");
         t.entries = one_entry(5, 2048);
         t.submit(LogRemoteCmd::Erase { id: 5 }).await;
-        let reply = ftp_reply(crate::mavftp::OP_NAK, crate::mavftp::OP_REMOVE, 9);
-        assert!(t.on_message(&reply).await);
+        let reply = ftp_reply(
+            ERASE_SEQ,
+            0,
+            crate::mavftp::OP_NAK,
+            crate::mavftp::OP_REMOVE,
+            9,
+        );
+        assert!(t.on_message(&reply, 1, 1).await);
         assert!(t.erase.is_none());
         assert_eq!(t.entries.len(), 1, "没删掉就必须还在列表里");
     }
@@ -1438,9 +1505,194 @@ mod tests {
         let _ = rx.recv().await;
 
         // 请求 ofs=0 的那一段丢了，飞控直接回了 ofs=90 的下一段
-        assert!(t.on_message(&log_data(1, 90, 90)).await);
+        assert!(t.on_message(&log_data(1, 90, 90), 1, 1).await);
         let dl = t.download.as_ref().unwrap();
         assert_eq!(dl.ofs, 180);
         assert_eq!(dl.buf.len(), 90, "跳变处不能留下 90 字节的洞");
+    }
+
+    fn drain_control(
+        rx: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<String>>,
+    ) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        while let Ok(s) = rx.try_recv() {
+            out.push(serde_json::from_str(s.as_str()).expect("控制帧必须是 JSON"));
+        }
+        out
+    }
+
+    /// 删除应答必须同时匹配 req_opcode=RemoveFile、seq=ERASE_SEQ、session=0；
+    /// 任一不符都不能认领（旧应答/别的请求的应答不能提前结束等待）。
+    #[tokio::test]
+    async fn erase_reply_with_wrong_seq_session_or_opcode_is_ignored() {
+        let (mut t, _rx) = transfer(".");
+        t.entries = one_entry(5, 2048);
+        t.submit(LogRemoteCmd::Erase { id: 5 }).await;
+        let bad = [
+            ftp_reply(
+                ERASE_SEQ + 1,
+                0,
+                crate::mavftp::OP_ACK,
+                crate::mavftp::OP_REMOVE,
+                0,
+            ),
+            ftp_reply(
+                ERASE_SEQ,
+                1,
+                crate::mavftp::OP_ACK,
+                crate::mavftp::OP_REMOVE,
+                0,
+            ),
+            ftp_reply(
+                ERASE_SEQ,
+                0,
+                crate::mavftp::OP_ACK,
+                crate::mavftp::OP_LIST,
+                0,
+            ),
+        ];
+        for reply in &bad {
+            assert!(!t.on_message(reply, 1, 1).await, "不匹配的应答不能被认领");
+            assert!(t.erase.is_some(), "仍在等正确的删除应答");
+            assert_eq!(t.entries.len(), 1, "没确认前不能从列表移除");
+        }
+        // 最终正确的应答仍能被接受
+        let good = ftp_reply(
+            ERASE_SEQ,
+            0,
+            crate::mavftp::OP_ACK,
+            crate::mavftp::OP_REMOVE,
+            0,
+        );
+        assert!(t.on_message(&good, 1, 1).await);
+        assert!(t.erase.is_none());
+        assert!(t.entries.is_empty());
+    }
+
+    /// 只接受来自 (sysid, 1) 的日志/FTP 应答：别的系统/组件回同一 seq/session 的 ACK 也不算。
+    #[tokio::test]
+    async fn erase_reply_from_other_source_is_ignored() {
+        let (mut t, _rx) = transfer(".");
+        t.entries = one_entry(5, 2048);
+        t.submit(LogRemoteCmd::Erase { id: 5 }).await;
+        let good = ftp_reply(
+            ERASE_SEQ,
+            0,
+            crate::mavftp::OP_ACK,
+            crate::mavftp::OP_REMOVE,
+            0,
+        );
+        for (sysid, compid) in [(2u8, 1u8), (1, 2)] {
+            assert!(!t.on_message(&good, sysid, compid).await);
+        }
+        assert!(t.erase.is_some());
+        assert_eq!(t.entries.len(), 1);
+        // 本飞控 (1,1) 的应答才被接受
+        assert!(t.on_message(&good, 1, 1).await);
+        assert!(t.erase.is_none());
+        assert!(t.entries.is_empty());
+    }
+
+    /// 断链收尾：MAVFTP 下载在途 → 广播 progress(error)，清空全部在途状态。
+    #[tokio::test]
+    async fn link_down_aborts_ftp_download_and_emits_terminal_frame() {
+        let dir = scratch_dir();
+        let (mut t, mut rx) = transfer(dir.to_str().expect("临时目录必须是 UTF-8"));
+        t.entries = one_entry(7, 2048);
+        let mut ctl = t.hub.subscribe_control();
+        t.submit(LogRemoteCmd::Download { id: 7 }).await;
+        assert!(t.ftp.is_some() && t.ftp_meta.is_some());
+        assert!(rx.try_recv().is_ok(), "submit 应发出 RESET");
+        t.on_link_down();
+        assert!(t.ftp.is_none() && t.ftp_meta.is_none());
+        assert!(t.ftp_deadline.is_none() && t.ftp_path.is_none() && !t.ftp_need_open);
+        assert!(t.entries.is_empty() && t.px4_paths.is_empty());
+        let frames = drain_control(&mut ctl);
+        let f = frames
+            .iter()
+            .find(|f| f["type"] == "log.download.progress")
+            .expect("应有下载进度终止帧");
+        assert_eq!(f["state"], "error");
+        assert_eq!(f["id"], 7);
+        assert_eq!(f["message"], "链路已断开，操作已中止");
+        // 收尾后 tick 不再发任何 MAVLink 包
+        t.tick().await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// 断链收尾：LOG_REQUEST_DATA 老路下载在途 → 同样广播 progress(error)。
+    #[tokio::test]
+    async fn link_down_aborts_legacy_download_with_progress_error() {
+        let dir = scratch_dir();
+        let (mut t, mut rx) = transfer(dir.to_str().expect("临时目录必须是 UTF-8"));
+        t.entries = one_entry(3, 200);
+        let mut ctl = t.hub.subscribe_control();
+        t.submit(LogRemoteCmd::Download { id: 3 }).await;
+        let _ = rx.recv().await;
+        t.ftp = None;
+        t.ftp_deadline = None;
+        t.start_legacy().await;
+        assert!(t.download.is_some());
+        let _ = rx.recv().await; // LOG_REQUEST_DATA
+        let _ = drain_control(&mut ctl); // starting progress
+        t.on_link_down();
+        assert!(t.download.is_none());
+        let frames = drain_control(&mut ctl);
+        let f = frames
+            .iter()
+            .find(|f| f["type"] == "log.download.progress")
+            .expect("应有下载进度终止帧");
+        assert_eq!(f["state"], "error");
+        assert_eq!(f["id"], 3);
+        assert_eq!(f["message"], "链路已断开，操作已中止");
+    }
+
+    /// 断链收尾：列表 / PX4 路径解析 → log.error(disconnected)；删除在途 → erased(ok=false)。
+    #[tokio::test]
+    async fn link_down_clears_listing_resolve_and_erase_with_terminal_frames() {
+        // ArduPilot 列表
+        let (mut t, _rx) = transfer(".");
+        let mut ctl = t.hub.subscribe_control();
+        t.submit(LogRemoteCmd::List).await;
+        assert!(t.listing.is_some());
+        t.on_link_down();
+        assert!(t.listing.is_none());
+        let frames = drain_control(&mut ctl);
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["type"] == "log.error" && f["code"] == "disconnected")
+        );
+
+        // PX4 的 MAVFTP 列表遍历（resolve）
+        let (mut t, _rx) = transfer(".");
+        let mut ctl = t.hub.subscribe_control();
+        t.start_resolve(123, false).await;
+        assert!(t.resolve.is_some());
+        t.on_link_down();
+        assert!(t.resolve.is_none());
+        let frames = drain_control(&mut ctl);
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["type"] == "log.error" && f["code"] == "disconnected")
+        );
+
+        // 删除在途
+        let (mut t, _rx) = transfer(".");
+        let mut ctl = t.hub.subscribe_control();
+        t.entries = one_entry(5, 2048);
+        t.submit(LogRemoteCmd::Erase { id: 5 }).await;
+        assert!(t.erase.is_some());
+        t.on_link_down();
+        assert!(t.erase.is_none());
+        let frames = drain_control(&mut ctl);
+        let f = frames
+            .iter()
+            .find(|f| f["type"] == "log.remote.erased")
+            .expect("应有删除失败终止帧");
+        assert_eq!(f["ok"], false);
+        assert_eq!(f["message"], "链路断开");
+        assert_eq!(f["id"], 5);
     }
 }

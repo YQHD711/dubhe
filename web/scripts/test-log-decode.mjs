@@ -532,3 +532,30 @@ test('log.params 请求与答复：坏点跳过，缺 total 用条数兜底', ()
   ]);
   assert.deepEqual(logState.params.list[1].points, []);
 });
+
+test('log.params.data：p[0]/p[1] 只接受真正的数字，null/空串/数组/布尔不进 points', () => {
+  const bads = [null, '', [], false, true];
+  const rawPoints = [];
+  for (const bad of bads) {
+    rawPoints.push([bad, 1]);
+    rawPoints.push([1, bad]);
+  }
+  rawPoints.push([0, 0], [-12.5, 0.25], [3.5, -32768]);
+
+  const f = parse({
+    type: 'log.params.data',
+    params: [{ name: 'MIXED', changed: true, points: rawPoints }]
+  });
+  assert.ok(f !== null);
+  const mixed = f.params.find((p) => p.name === 'MIXED');
+  assert.ok(mixed !== undefined);
+  assert.deepEqual(
+    mixed.points,
+    [
+      [0, 0],
+      [-12.5, 0.25],
+      [3.5, -32768]
+    ],
+    '坏元素逐点跳过，合法数字（含 0 与负数）仍保留'
+  );
+});

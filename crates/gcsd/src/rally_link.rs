@@ -2,6 +2,7 @@
 
 use mav_core::MavMessage;
 use mav_core::mavlink::dialects::ardupilotmega as apm;
+use tracing::warn;
 
 use apm::{PARAM_REQUEST_READ_DATA, PARAM_SET_DATA, PARAM_VALUE_DATA, RallyFlags};
 
@@ -9,7 +10,7 @@ use mission::rally::{RallyMsg, RallyPoint, RallyTx};
 
 const TARGET_COMPONENT: u8 = 1;
 
-/// `RallyFlags` 是普通枚举不是位掩码：只映射合法单值，其余回落 FAVORABLE_WIND。
+/// `RallyFlags` 是普通枚举不是位掩码：上传只传本站支持的三个单值，其余回落 FAVORABLE_WIND。
 fn flags_to_dialect(flags: u8) -> RallyFlags {
     match flags {
         mission::rally::FLAG_LAND_IMMEDIATELY => RallyFlags::LAND_IMMEDIATELY,
@@ -18,13 +19,19 @@ fn flags_to_dialect(flags: u8) -> RallyFlags {
     }
 }
 
-fn flags_from_dialect(f: RallyFlags) -> u8 {
+/// 方言 `RallyFlags` → 本站可无损表示的单值旗标。
+///
+/// 方言里还有 `ALT_FRAME`(24)（高度基准两位编码）。`mission::rally::RallyPoint.flags`
+/// 只接受 1/2/4 这三个单值，放不下 24 的原始位；把它近似成 `ALT_FRAME_VALID`(4)
+/// 会伪造「高度框有效、基准为绝对高度」的语义。所以这里对不支持的变体返回 `None`，
+/// 由调用方丢弃并报错，绝不静默近似。
+pub(crate) fn flags_from_dialect(f: RallyFlags) -> Option<u8> {
     match f {
-        RallyFlags::FAVORABLE_WIND => mission::rally::FLAG_FAVORABLE_WIND,
-        RallyFlags::LAND_IMMEDIATELY => mission::rally::FLAG_LAND_IMMEDIATELY,
-        RallyFlags::ALT_FRAME_VALID => mission::rally::FLAG_ALT_FRAME_VALID,
-        // ALT_FRAME(24) 我们不上传，收到时按「高度框有效」近似，避免造出非法 flag
-        _ => mission::rally::FLAG_ALT_FRAME_VALID,
+        RallyFlags::FAVORABLE_WIND => Some(mission::rally::FLAG_FAVORABLE_WIND),
+        RallyFlags::LAND_IMMEDIATELY => Some(mission::rally::FLAG_LAND_IMMEDIATELY),
+        RallyFlags::ALT_FRAME_VALID => Some(mission::rally::FLAG_ALT_FRAME_VALID),
+        // ALT_FRAME(24)：当前库与前端都只支持单值 1/2/4，无法保真保存 → 明确拒绝
+        RallyFlags::ALT_FRAME => None,
     }
 }
 
@@ -60,13 +67,22 @@ pub fn tx_to_mavlink(tx: &RallyTx, sysid: u8, compid: u8) -> Option<MavMessage> 
 pub fn from_mavlink(msg: &MavMessage) -> Option<RallyMsg> {
     match msg {
         MavMessage::RALLY_POINT(d) => {
+            let Some(flags) = flags_from_dialect(d.flags) else {
+                warn!(
+                    idx = d.idx,
+                    count = d.count,
+                    ?d.flags,
+                    "RALLY_POINT 带有当前不支持的 flags 变体（如 ALT_FRAME），丢弃该点而不近似高度基准语义"
+                );
+                return None;
+            };
             let point = RallyPoint {
                 lat: mission::int32_to_deg(d.lat),
                 lng: mission::int32_to_deg(d.lng),
                 alt: d.alt,
                 break_alt: d.break_alt,
                 land_dir: d.land_dir,
-                flags: flags_from_dialect(d.flags),
+                flags,
             };
             Some(RallyMsg::Point {
                 idx: d.idx,
@@ -157,7 +173,7 @@ mod tests {
         assert_eq!(d.lng, 85_455_939);
         assert_eq!(d.idx, 0);
         assert_eq!(d.count, 1);
-        assert_eq!(flags_from_dialect(d.flags), FLAG_FAVORABLE_WIND);
+        assert_eq!(flags_from_dialect(d.flags), Some(FLAG_FAVORABLE_WIND));
     }
 
     #[test]
@@ -194,10 +210,38 @@ mod tests {
     fn flags_map_to_valid_enum_values() {
         assert_eq!(
             flags_from_dialect(flags_to_dialect(FLAG_LAND_IMMEDIATELY)),
-            FLAG_LAND_IMMEDIATELY
+            Some(FLAG_LAND_IMMEDIATELY)
         );
         // 非法组合被回落成默认值而不是造出解码不了的枚举
-        assert_eq!(flags_from_dialect(flags_to_dialect(0)), FLAG_FAVORABLE_WIND);
+        assert_eq!(
+            flags_from_dialect(flags_to_dialect(0)),
+            Some(FLAG_FAVORABLE_WIND)
+        );
+        // 不支持的变体必须返回 None，不能近似成 ALT_FRAME_VALID(4)
+        assert_eq!(flags_from_dialect(RallyFlags::ALT_FRAME), None);
+        assert_eq!(
+            flags_from_dialect(RallyFlags::ALT_FRAME_VALID),
+            Some(mission::rally::FLAG_ALT_FRAME_VALID),
+            "合法单值 4 仍原样映射"
+        );
+    }
+
+    /// 下载到带 ALT_FRAME(24) 的点：整帧丢弃，不能伪造高度基准旗标。
+    #[test]
+    fn alt_frame_point_is_dropped_not_approximated() {
+        let msg = MavMessage::RALLY_POINT(apm::RALLY_POINT_DATA {
+            lat: 473_977_419,
+            lng: 85_455_939,
+            alt: 120,
+            break_alt: 60,
+            land_dir: 9000,
+            target_system: 1,
+            target_component: 1,
+            idx: 0,
+            count: 1,
+            flags: RallyFlags::ALT_FRAME,
+        });
+        assert!(from_mavlink(&msg).is_none());
     }
 
     #[test]
