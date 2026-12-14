@@ -156,19 +156,37 @@ test('PX4：位置来自 CA_ROTORn_PX/PY，Y 轴取反（PX4 的 +Y 是左）', 
   const af = px4AirframeOf(
     getter({
       CA_ROTOR_COUNT: 4,
-      CA_ROTOR0_PX: 1, CA_ROTOR0_PY: -1, CA_ROTOR0_AZ: -1, CA_ROTOR0_KM: 1,
-      CA_ROTOR1_PX: -1, CA_ROTOR1_PY: 1, CA_ROTOR1_AZ: -1, CA_ROTOR1_KM: 1,
-      CA_ROTOR2_PX: 1, CA_ROTOR2_PY: 1, CA_ROTOR2_AZ: -1, CA_ROTOR2_KM: -1,
-      CA_ROTOR3_PX: -1, CA_ROTOR3_PY: -1, CA_ROTOR3_AZ: -1, CA_ROTOR3_KM: -1
+      CA_ROTOR0_PX: 1,
+      CA_ROTOR0_PY: -1,
+      CA_ROTOR0_AZ: -1,
+      CA_ROTOR0_KM: 1,
+      CA_ROTOR1_PX: -1,
+      CA_ROTOR1_PY: 1,
+      CA_ROTOR1_AZ: -1,
+      CA_ROTOR1_KM: 1,
+      CA_ROTOR2_PX: 1,
+      CA_ROTOR2_PY: 1,
+      CA_ROTOR2_AZ: -1,
+      CA_ROTOR2_KM: -1,
+      CA_ROTOR3_PX: -1,
+      CA_ROTOR3_PY: -1,
+      CA_ROTOR3_AZ: -1,
+      CA_ROTOR3_KM: -1
     })
   );
   assert.ok(af);
   // 旋翼 0：PX=+1（前）、PY=-1（左）→ 屏幕上必须落在**前右**
   assert.deepEqual(af.motors.map(where), ['前右', '后左', '前左', '后右']);
   // KM 正 = CCW，负 = CW（官方元数据原文）
-  assert.deepEqual(af.motors.map((m) => m.spin), ['CCW', 'CCW', 'CW', 'CW']);
+  assert.deepEqual(
+    af.motors.map((m) => m.spin),
+    ['CCW', 'CCW', 'CW', 'CW']
+  );
   // PX4 没有测试顺序表：序号 = 旋翼序号
-  assert.deepEqual(af.motors.map((m) => m.testOrder), [1, 2, 3, 4]);
+  assert.deepEqual(
+    af.motors.map((m) => m.testOrder),
+    [1, 2, 3, 4]
+  );
   // 归一化后落在单位圆内
   for (const m of af.motors) assert.ok(Math.hypot(m.x, m.y) <= 1.0001);
 });
@@ -177,8 +195,14 @@ test('PX4：倾转旋翼（推力轴不竖直）不画俯视图', () => {
   const af = px4AirframeOf(
     getter({
       CA_ROTOR_COUNT: 2,
-      CA_ROTOR0_PX: 1, CA_ROTOR0_PY: 0, CA_ROTOR0_AZ: -1, CA_ROTOR0_KM: 1,
-      CA_ROTOR1_PX: 1, CA_ROTOR1_PY: 0, CA_ROTOR1_AZ: 0.1, CA_ROTOR1_KM: 1
+      CA_ROTOR0_PX: 1,
+      CA_ROTOR0_PY: 0,
+      CA_ROTOR0_AZ: -1,
+      CA_ROTOR0_KM: 1,
+      CA_ROTOR1_PX: 1,
+      CA_ROTOR1_PY: 0,
+      CA_ROTOR1_AZ: 0.1,
+      CA_ROTOR1_KM: 1
     })
   );
   assert.equal(af, null);

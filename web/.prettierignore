@@ -7,3 +7,7 @@ pnpm-lock.yaml
 # 让 prettier 也参与格式化会形成"生成 → 格式化 → 再生成"的来回拉锯，
 # 每次改翻译都产生一次无关 diff。翻译数据本身在 JSON 里审。
 src/lib/i18n/zh.generated.ts
+# PX4 机架表：由 scripts/build-px4-airframes.mjs 从 QGC 的 AirframeFactMetaData.xml 生成，
+# 整张表是一行数据。同上，让 prettier 参与只会形成"生成 → 格式化 → 再生成"的拉锯，
+# 而且 --check 校验的是生成物与上游一致，格式化后反而对不上。
+src/lib/px4Airframes.generated.ts
