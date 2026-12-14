@@ -158,10 +158,7 @@ fn mcap_has_profile_schema_and_metadata() {
     let idx = &summary.metadata_indexes[0];
     let md = mcap::read::metadata(&buf, idx).unwrap();
     assert_eq!(md.name, "rgcs");
-    assert_eq!(
-        md.metadata.get("profile").map(String::as_str),
-        Some("rgcs")
-    );
+    assert_eq!(md.metadata.get("profile").map(String::as_str), Some("rgcs"));
     assert_eq!(
         md.metadata.get("source").map(String::as_str),
         Some("tcp:127.0.0.1:5760")

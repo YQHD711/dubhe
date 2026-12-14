@@ -1,7 +1,7 @@
 # 完全对标 MP / QGC 的功能缺口盘点
 
 > 日期：2026-12-14（初始盘点；2026-12-15 补入 5.15 串口 / DShot 直通并同步现状与计数）
-> 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS（rgcs）还有哪些没做好？
+> 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS 还有哪些没做好？
 > 方法：逐文件核对 47 个面板 / 13 个 crate / 18 份 proto 契约 / 命令白名单，
 > 对照 MP 官方功能页（DATA/PLAN/SETUP/CONFIG/SIMULATION/Advanced）与 QGC 5.x 用户指南（Fly/Plan/Vehicle Config/Analyze/Settings）。
 > 纪律：每条缺口都落到「有没有代码 / 代码走到哪一步」，不靠印象。

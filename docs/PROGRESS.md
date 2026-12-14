@@ -86,7 +86,7 @@ gcsd --synth --listen 127.0.0.1:8080 --web web/dist
 → node scripts/verify-e2e.mjs：60 帧/3s = 20.0 fps，malformed=0，字段 1..42 全部到位
 → headless Edge 截图：HUD 地平仪/航向带/速度高度带/40 字段表全部渲染，链接状态 connected
 ```
-截图：`docs/shot-live.png`
+（旧截图已移除：画面含改名前的界面品牌）
 
 > 截图里的 `RX 2 fps / HUD 0 fps` 是 headless + `--virtual-time-budget` 造成的：虚拟时间会冻结 rAF 与计时器。真实浏览器下为 RX≈20–30 fps、HUD 60 fps（见上表子代理实测）。
 
@@ -127,7 +127,7 @@ field ids: 1..42 全部有值
   attitude_age = 0.036 s  → 实际 ATTITUDE ≈ 28 Hz（请求 50 Hz，被 cap_message_interval 夹紧）
 ```
 
-截图：`docs/shot-sitl.png`
+（旧截图已移除：画面含改名前的界面品牌）
 
 ## 这轮抓到并修掉的两个真 bug
 

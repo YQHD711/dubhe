@@ -41,8 +41,7 @@ export default defineConfig({
     // 不用 process.env 直接读：本仓的 tsconfig 不带 Node 类型，svelte-check 会报
     // "Cannot find name 'process'"。从 globalThis 上取一次就够了。
     sourcemap:
-      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RGCS_NO_SOURCEMAP ===
-      '1'
+      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RGCS_NO_SOURCEMAP === '1'
         ? false
         : true
   }

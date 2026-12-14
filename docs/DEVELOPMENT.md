@@ -1,4 +1,4 @@
-# 开发说明（RGCS / RGCS）
+# 开发说明（RGCS）
 
 > 面向要改这个仓库的人：10 分钟跑起来 → 知道东西在哪 → 不踩已知的坑。
 > 想先看"它现在能干什么"，读 [README](../README.md) 与 [SUMMARY](SUMMARY.md)；
@@ -110,7 +110,7 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 2. **单位**：内部一律 SI（米/秒/弧度），显示时才换算；不要在中间层混单位。
 3. **新面板**：在 `registry.ts` 注册（`type/title/component/defaultConfig/highFrequency`），
    再到 `presets.ts` 决定它进哪套预设；旧枚举删除时要在 `panelMigration.ts` 写迁移。
-4. **localStorage 前缀是 `rgcs.*`**：产品名已改 RGCS，但**前缀不动**（见 §10）。
+4. **localStorage 前缀是 `rgcs.*`**、数据目录 `com.rgcs.gcs`：与 RGCS 品牌一致（见 §10）。
 5. **i18n**：英文原文对照用 `lib/i18n/zh.generated.ts` + `glossary.ts`，术语保持一致。
 6. **错误日志**：Rust 用 `tracing`（带结构字段），前端用 `logFeed` 写进「消息」面板。
 
@@ -219,22 +219,19 @@ gh release upload vX.Y.Z dist/ci/gcsd-x86_64-unknown-linux-gnu --clobber
 | 换地图源 | `data/providers.yaml` + `docs/PROVIDERS.md`（坐标系必须实测，GCJ-02 与 WGS84 差约 500 m） |
 | 改自动连接顺序 | `crates/transport/src/lib.rs::auto_groups` |
 
-## 10. 改名与兼容
+## 10. 品牌与内部标识
 
-产品名从 `rgcs` 改为 **RGCS（RGCS）**：英文名只用于包名/仓库/文件名，
-**中文界面显示"RGCS"**（`App.svelte` 的 brand 跟着 `currentLang()` 切，窗口标题固定中文）。
-内部标识**故意没动**：
+对外品牌已统一为 **RGCS（Rust Ground Control Station）**：仓库、README / 文档、界面标题、Tauri `productName` / 窗口标题 / 可执行文件名、NSIS / APK 产物、Android 包名（`com.rgcs.gcs`）、任务文件格式（`rgcs-mission`）与 `localStorage` 前缀（`rgcs.*`）全部同名。
 
-| 标识 | 现状 | 为什么不改 |
+| 标识 | 现状 | 说明 |
 |---|---|---|
-| crate 名 / 二进制 `gcsd` | 不变 | 脚本、文档、sidecar 命名全依赖它 |
-| 数据目录 `com.rgcs.gcs` | 不变 | 改了等于把用户的参数缓存、瓦片缓存、日志目录清空 |
-| localStorage 前缀 `rgcs.*` | 不变 | 改了用户布局/偏好全丢 |
-| Tauri `productName` / 窗口标题 / 前端 brand | **已改为 RGCS** | 这是用户看得见的部分 |
+| crate 名 / 后端二进制 `gcsd` | 保持 | 守护进程的通用名称，脚本、sidecar 命名与协议契约依赖它 |
+| 数据目录 `com.rgcs.gcs` | 与 identifier 一致 | 改名后旧目录中的本机偏好 / 缓存不自动迁移，新身份从干净配置开始 |
+| localStorage 前缀 `rgcs.*` | 与品牌一致 | 旧前缀的布局与偏好不自动迁移 |
+| Tauri `productName` / `mainBinaryName` | `RGCS` | 安装包与产物归档前缀 `RGCS-` |
+| 任务 JSON `format` | `rgcs-mission` | 仅接受该格式，见 `proto/mission.md` |
 
-真要彻底改名（含数据迁移）时的清单：`tauri.conf.json` 的 `identifier` + `productName`、
-`SHELL_PORT` 附近的注释、`App.svelte` 的 `localStorage` key、`web/index.html` 标题，
-并在启动时加一段"旧目录 → 新目录"的搬运逻辑（照 `panelMigration.ts` 的思路做一次性迁移）。
+历史提交记录已用 `git filter-repo` 统一替换为 RGCS 品牌，旧品牌不再出现在仓库历史中。
 
 ## 11. 许可与贡献
 
