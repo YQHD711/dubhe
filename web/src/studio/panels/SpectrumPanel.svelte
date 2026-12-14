@@ -75,7 +75,7 @@
   function pump(): void {
     //
     // **`rawStats.received` 是累计收到数，不能当 `rawAt` 的索引上界**：
-    // `rawAt(i)` 的取值范围是缓冲内条数（`rawStats.buffered`，上限 2000），
+    // `rawAt(i)` 的取值范围是缓冲内条数（`rawStats.buffered`，上限 20000），
     // 而累计数会一直涨。第一版拿累计数当上界，遍历了大量空索引，
     // 结果一个新样本都没填进去（面板一直显示 0/1024）。
     const cap = rawStats.buffered;

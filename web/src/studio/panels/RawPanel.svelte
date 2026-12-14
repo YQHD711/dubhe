@@ -19,6 +19,7 @@
     getWant,
     rawAt,
     msgStats,
+    RAW_CAPACITY,
     rawStats,
     relativeSeconds,
     setWant,
@@ -101,7 +102,7 @@
       stat = { received: rawStats.received, dropped: rawStats.dropped, buffered: rawStats.buffered, pausedNew: delta };
       return;
     }
-    // 没有新数据就不重建数组（10 Hz × 2000 条的过滤虽然不贵，但白做也没意义）
+    // 没有新数据就不重建数组（10 Hz × 上限 20000 条的过滤虽然不贵，但白做也没意义）
     if (rawStats.received !== lastRefreshReceived || rows.length === 0) {
       lastRefreshReceived = rawStats.received;
       rows = snapshot();
@@ -301,7 +302,9 @@
   <div class="stats">
     <span>收到 <b>{stat.received}</b></span>
     <span class:danger={stat.dropped > 0}>限流丢弃 <b>{stat.dropped}</b></span>
-    <span>缓冲 <b>{stat.buffered}</b>/2000</span>
+    <!-- 上限读的是真常量。这里原来写死 /2000，而缓冲其实早就是 20000 条：
+         用户看到「缓冲 16798/2000」会以为已经超了四倍、迟早把内存撑爆，实则正常。 -->
+    <span>缓冲 <b>{stat.buffered}</b>/{RAW_CAPACITY}</span>
     <span>显示 <b>{rows.length}</b> 条</span>
     {#if paused}
       <span class="paused">已暂停 · 缓存 {stat.pausedNew} 条</span>
