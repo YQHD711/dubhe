@@ -6,6 +6,12 @@
 *.bat   text eol=crlf
 *.cmd   text eol=crlf
 
+# 生成物：脚本产出、不要手改，排除出 GitHub Linguist 语言统计
+# zh.generated.ts 单文件 1.5 MB，不排除会把仓库主语言误标成 TypeScript
+# （真实构成是 Rust 后端 + Svelte 前端）
+web/src/lib/i18n/zh.generated.ts      linguist-generated=true
+web/src/lib/px4Airframes.generated.ts linguist-generated=true
+
 # 二进制：不要让 git 试图合并或转换
 *.png   binary
 *.jpg   binary
