@@ -9,7 +9,9 @@
 # 提交前跑这一条命令，就没有'本地绿 CI 红'的空间了。
 #
 # 注意：cargo / pnpm 把进度写到 stderr，PowerShell 会当成 ErrorRecord。
-# 所以每次调用都临时放宽策略，只认退出码。
+# 所以每次调用都临时放宽策略；但不能只看退出码——命令不存在（例如本机 PATH 里
+# 没有 cargo）时 PowerShell 不会更新 $LASTEXITCODE，它会保留旧值，于是"命令找不到"
+# 会被误判成 ok。下面 Step 同时检查退出码与 CommandNotFoundException。
 #
 # 用法：powershell -File scripts/pre-commit.ps1
 
@@ -21,12 +23,22 @@ function Step([string]$name, [string]$workdir, [scriptblock]$run, [int]$tail = 3
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   Push-Location $workdir
+  # 清空本步的 ErrorRecord，用来识别"命令找不到"（native 命令不存在会写入一条
+  # CommandNotFoundException，而 $LASTEXITCODE 此时不变）。
+  $Error.Clear()
+  $global:LASTEXITCODE = 0
   & $run 2>&1 | Select-Object -Last $tail | ForEach-Object { $_.ToString() }
   $code = $LASTEXITCODE
+  $commandMissing = [bool]($Error | Where-Object { $_.FullyQualifiedErrorId -eq 'CommandNotFoundException' })
   Pop-Location
   $ErrorActionPreference = $prev
-  if ($code -eq 0) { Write-Host '  ok' -ForegroundColor Green }
-  else { Write-Host "  FAILED (exit $code)" -ForegroundColor Red; $script:fail += $name }
+  if ($code -eq 0 -and -not $commandMissing) {
+    Write-Host '  ok' -ForegroundColor Green
+  } else {
+    $why = if ($commandMissing) { '命令不存在' } else { "exit $code" }
+    Write-Host "  FAILED ($why)" -ForegroundColor Red
+    $script:fail += $name
+  }
 }
 
 Step '1/9 cargo fmt --check' $root { cargo fmt --all -- --check } 2
