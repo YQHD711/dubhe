@@ -29,8 +29,11 @@ const CASES = [
   { type: 'raw', title: '原始消息' },
   { type: 'backup', title: '参数备份' },
   { type: 'log', title: '日志分析' },
-  { type: 'panel', title: '面板' },
-  { type: 'scene3d', title: '3D 场景' },
+  // `panel`（通用「面板（可选定义）」）已在 2026-12 删除，别名到 params；这里跟着删，
+  // 否则它会走 fallbackType 降级成 HUD，靠 DOM 里恰好有「面板」二字蒙混过关。
+  // `scene3d` 的标题只在外壳标题栏里，而单格视图**故意不画标题栏**（PanelFrame bare），
+  // 所以给它一个面板内部一定存在的标记（视角按钮），标题匹配不到时用它兜底。
+  { type: 'scene3d', title: '3D 场景', marker: '自由旋转' },
   { type: 'params', title: '参数' },
   { type: 'table', title: '数值表' },
 ];
@@ -61,7 +64,7 @@ for (const c of CASES) {
 
   // 判据：DOM 足够长（不是白屏）+ 出现该面板标题
   const notBlank = dom.length > 2000;
-  const hasTitle = dom.includes(c.title);
+  const hasTitle = dom.includes(c.title) || (c.marker !== undefined && dom.includes(c.marker));
   const ok = notBlank && hasTitle;
   console.log(
     `${ok ? '[ok]  ' : '[FAIL]'} ${c.type.padEnd(10)} ${c.title.padEnd(6)} ` +
