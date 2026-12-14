@@ -92,6 +92,18 @@
 { "type": "log.delete", "names": ["old.bin"] }
 ```
 
+### `log.clean` —— 按保留天数清理旧日志
+```json
+{ "type": "log.clean", "days": 30, "dry_run": true }
+```
+`days` 必须是 **1–3650** 的整数（0 不是「删全部」，而是非法参数）。
+`dry_run = true` 只列候选，不删任何文件；确认弹层先用它预览。
+
+安全边界与 `log.delete` 相同：只扫日志目录一层、只认 `.bin/.ulg/.tlog/.mcap`、
+拒绝绝对路径与 `..`、正在解析的文件不删、mtime 读不到的文件不删。
+自动清理由设置里的 `log_retention_days` 控制（0 = 关闭，默认）：
+启动时清一次，之后每 24h 检查；本帧用于日志面板的「手动立即清理」。
+
 ### `log.remote.list` —— 请飞控报出机载日志列表
 ```json
 { "type": "log.remote.list" }
@@ -208,6 +220,18 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 { "type": "log.deleted", "removed": ["old.bin"], "failed": [ { "name": "x.bin", "reason": "文件正在被解析" } ] }
 ```
 
+### `log.cleaned`
+```json
+{ "type": "log.cleaned", "days": 30, "dry_run": false,
+  "candidates": [ { "name": "old.bin", "size": 3887104, "mtime": 1796000000 } ],
+  "removed": ["old.bin"],
+  "failed": [ { "name": "open.bin", "reason": "文件正在被解析，先关掉它再删" } ],
+  "freed_bytes": 3887104 }
+```
+`dry_run = true` 时 `removed` 为空、`freed_bytes = 0`。
+`candidates` 里带 `reason` 的条目表示「命中了年龄条件但跳过」，不会出现在 `removed` 里。
+部分失败不整体失败：成功删掉的照常列在 `removed`，失败的逐条给原因。
+
 ### `log.error`
 ```json
 { "type": "log.error", "code": "not_found", "message": "..." }
@@ -246,7 +270,8 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 5. 回放模式（`--source mcap:`）也能用日志通道：两者互不干扰（回放是遥测源，日志是文件分析）。
 6. **下载产物直接进日志目录**，所以下载完不用拷来拷去；但下载**不做**解压/转换 ——
    落盘的就是飞控发出来的字节，与 MP/QGC 下载到的东西逐字节一致。
-7. **删除（`log.delete`）与导入（`/logs/import`）是仅有的两个写操作**，都只作用于日志目录。
+7. **写操作只有三个**：`log.delete`、`log.clean`、`/logs/import`，都只作用于日志目录。
+   自动清理默认关闭（`log_retention_days = 0`）；开启后启动清一次、之后每 24h 一次。
 
 ### 0.1 三种格式的内存与耗时（实测，release）
 

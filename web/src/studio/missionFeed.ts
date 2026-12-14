@@ -64,6 +64,9 @@ export const missionState = {
   statsRev: 0
 };
 
+/** 任务文件 / KML 的两种格式（proto/mission.md）。 */
+export type MissionIoFormat = 'kml' | 'json';
+
 /** 与服务端 mission.stats.result 一一对应（proto/mission.md） */
 export interface MissionStatsResult {
   waypoints: number;
@@ -266,6 +269,39 @@ function notifyResult(): void {
   for (const fn of resultListeners) fn();
 }
 
+// ---------------------------------------------------------------------------
+// 导出 / 导入：一次只允许一个请求
+// ---------------------------------------------------------------------------
+//
+// 用 Promise 而不是把结果塞进 missionState：文件选择/下载是**一次性动作**，
+// 调用方需要拿到文本后立刻落盘。放进全局状态反而要额外处理「上一次的旧结果」。
+const IO_TIMEOUT_MS = 8000;
+
+interface PendingIo<T> {
+  format: MissionIoFormat;
+  resolve: (v: T) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+let pendingExport: PendingIo<string> | null = null;
+let pendingImport: PendingIo<{ items: MissionItem[]; note: string }> | null = null;
+
+function rejectPendingIo(reason: string): void {
+  if (pendingExport !== null) {
+    const p = pendingExport;
+    pendingExport = null;
+    clearTimeout(p.timer);
+    p.reject(new Error(reason));
+  }
+  if (pendingImport !== null) {
+    const p = pendingImport;
+    pendingImport = null;
+    clearTimeout(p.timer);
+    p.reject(new Error(reason));
+  }
+}
+
 function send(obj: unknown): boolean {
   if (transport === null) return false;
   return transport(JSON.stringify(obj));
@@ -325,6 +361,62 @@ export function requestMissionTransform(op: {
   const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
   const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
   return send({ type: 'mission.transform', items, op, home });
+}
+
+/** 导出本地草稿。`kml` 只含几何，`json` 是完整任务文件。 */
+export function requestMissionExport(format: MissionIoFormat): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (missionState.local.length === 0) {
+      reject(new Error('本地没有航点'));
+      return;
+    }
+    if (pendingExport !== null) {
+      rejectPendingIo('上一次导出还没结束');
+    }
+    const timer = setTimeout(() => {
+      if (pendingExport !== null && pendingExport.timer === timer) {
+        const p = pendingExport;
+        pendingExport = null;
+        p.reject(new Error('导出超时（服务端没有答复）'));
+      }
+    }, IO_TIMEOUT_MS);
+    pendingExport = { format, resolve, reject, timer };
+    const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
+    if (!send({ type: 'mission.export', format, items })) {
+      clearTimeout(timer);
+      pendingExport = null;
+      reject(new Error('没有可用的连接'));
+    }
+  });
+}
+
+/** 导入任务文件 / KML。成功后直接替换本地草稿（不碰飞控）。 */
+export function requestMissionImport(
+  format: MissionIoFormat,
+  text: string
+): Promise<{ items: MissionItem[]; note: string }> {
+  return new Promise((resolve, reject) => {
+    if (text.trim() === '') {
+      reject(new Error('文件是空的'));
+      return;
+    }
+    if (pendingImport !== null) {
+      rejectPendingIo('上一次导入还没结束');
+    }
+    const timer = setTimeout(() => {
+      if (pendingImport !== null && pendingImport.timer === timer) {
+        const p = pendingImport;
+        pendingImport = null;
+        p.reject(new Error('导入超时（服务端没有答复）'));
+      }
+    }, IO_TIMEOUT_MS);
+    pendingImport = { format, resolve, reject, timer };
+    if (!send({ type: 'mission.import', format, text })) {
+      clearTimeout(timer);
+      pendingImport = null;
+      reject(new Error('没有可用的连接'));
+    }
+  });
 }
 
 export function canUpload(): { ok: boolean; reason: string } {
@@ -480,10 +572,46 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       notifyResult();
       return true;
     }
-    case 'mission.error':
-      missionState.error = String(frame.message ?? frame.code ?? '任务通道错误');
+    case 'mission.export.result': {
+      const format = frame.format === 'kml' ? 'kml' : 'json';
+      const text = typeof frame.text === 'string' ? frame.text : '';
+      if (pendingExport !== null && pendingExport.format === format) {
+        const p = pendingExport;
+        pendingExport = null;
+        clearTimeout(p.timer);
+        p.resolve(text);
+      }
+      return true;
+    }
+    case 'mission.import.result': {
+      const raw = Array.isArray(frame.items) ? frame.items : [];
+      const items: MissionItem[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const parsed = parseItem(it as Record<string, unknown>);
+        if (parsed !== null) items.push(parsed);
+      }
+      // 服务端统一重编成 0..N-1；本地草稿必须 1..N（seq=0 是 home 占位）。
+      missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
+      missionState.touched = true;
+      const note = typeof frame.note === 'string' ? frame.note : '';
+      if (pendingImport !== null) {
+        const p = pendingImport;
+        pendingImport = null;
+        clearTimeout(p.timer);
+        p.resolve({ items: missionState.local.map((it) => ({ ...it })), note });
+      }
+      notifyResult();
+      return true;
+    }
+    case 'mission.error': {
+      const msg = String(frame.message ?? frame.code ?? '任务通道错误');
+      // 导出/导入在等 Promise：服务端报错时必须 reject，否则调用方会悬到超时。
+      rejectPendingIo(msg);
+      missionState.error = msg;
       missionState.stage = 'failed';
       return true;
+    }
     default:
       return false;
   }

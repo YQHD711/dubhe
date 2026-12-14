@@ -24,6 +24,11 @@ pub struct AppSettings {
     pub ai_base_url: String,
     /// 数据帧推送频率（Hz）
     pub push_hz: f32,
+    /// 日志自动清理：保留最近多少天。**0 = 关闭**（默认）。
+    ///
+    /// 只清 `data/logs` 下扩展名白名单内的文件；正在解析的文件不动。
+    /// 启动时清一次，之后每 24h 检查一次；日志面板也可以手动立即清理。
+    pub log_retention_days: u32,
     ///
     /// 自动连接的候选端点。**空 = 用内置默认表**（TCP 5760/5763/5762、
     /// 本机串口 115200/57600、UDP 14550 —— 见 `transport::auto_groups`）。
@@ -47,6 +52,7 @@ impl Default for AppSettings {
             ai_model: String::new(),
             ai_base_url: String::new(),
             push_hz: 20.0,
+            log_retention_days: 0,
             auto_connect: Vec::new(),
         }
     }
@@ -66,6 +72,8 @@ impl AppSettings {
         if !(1.0..=120.0).contains(&self.push_hz) {
             self.push_hz = 20.0;
         }
+        // 0 = 关闭；上限 10 年，再大等于没清理，也避免乘法溢出。
+        self.log_retention_days = self.log_retention_days.min(3650);
         // 端点白名单：只允许 http(s)，防止被写进 file:// 之类
         if !self.ai_base_url.is_empty() && !self.ai_base_url.starts_with("http") {
             self.ai_base_url.clear();
@@ -106,5 +114,33 @@ impl AppSettings {
         }
         let txt = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(path, txt).map_err(|e| format!("写盘失败：{e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_retention_is_off_by_default() {
+        assert_eq!(AppSettings::default().log_retention_days, 0);
+    }
+
+    #[test]
+    fn old_settings_without_retention_still_load() {
+        // 旧版 settings.json 没有这个字段：serde(default) 必须把它补成 0，
+        // 而不是让整份设置解析失败（那会把用户的 mcp/push_hz 一起打回默认）。
+        let s: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.log_retention_days, 0);
+    }
+
+    #[test]
+    fn retention_clamps_to_ten_years() {
+        let mut s = AppSettings {
+            log_retention_days: 99_999,
+            ..Default::default()
+        };
+        s.normalize();
+        assert_eq!(s.log_retention_days, 3650);
     }
 }

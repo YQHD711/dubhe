@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -152,6 +153,120 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
     }
 
     json!({"type":"log.deleted","removed":removed,"failed":failed})
+}
+
+/// 按修改时间清理日志。`days` = 保留最近多少天；0 不是「删全部」，而是**非法**。
+///
+/// 安全性比手动删除更严：
+///   * 只扫日志目录一层，扩展名仍限 `.bin/.ulg/.tlog/.mcap`
+///   * mtime 读不到的（0）**不删**——不知道年龄就不动它
+///   * 正在解析的文件不删（`delete_files` 会给出原因）
+///   * `dry_run` 只列候选，不碰磁盘（前端确认弹层用它）
+///
+/// 自动清理只在 `log_retention_days > 0` 时启用，默认关闭。
+pub fn clean_older_than(state: &LogState, days: u32, dry_run: bool) -> Value {
+    if !(1..=3650).contains(&days) {
+        return json!({"type":"log.error","code":"bad_request",
+            "message":"保留天数必须在 1..3650 之间（0 不是清理）"});
+    }
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(u64::from(days) * 86_400))
+        .unwrap_or(UNIX_EPOCH);
+    clean_before(state, cutoff, dry_run, days)
+}
+
+fn clean_before(state: &LogState, cutoff: SystemTime, dry_run: bool, days: u32) -> Value {
+    let open_name = {
+        let cur = state.current.lock().expect("current lock");
+        cur.as_ref().map(|l| l.name.clone())
+    };
+
+    let mut candidates: Vec<Value> = Vec::new();
+    let Ok(rd) = std::fs::read_dir(state.dir()) else {
+        return json!({"type":"log.cleaned","days":days,"dry_run":dry_run,
+            "candidates":[],"removed":[],"failed":[]});
+    };
+
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("");
+        if !matches!(ext, "bin" | "ulg" | "tlog" | "mcap") {
+            continue;
+        }
+        let Ok(md) = e.metadata() else { continue };
+        if !md.file_type().is_file() {
+            continue;
+        }
+        let Ok(modified) = md.modified() else {
+            continue;
+        };
+        let mtime = modified
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map_or(0, |d| d.as_secs());
+        if mtime == 0 {
+            // 时间戳读不到：不知道年龄就不删。
+            continue;
+        }
+        if modified > cutoff {
+            continue;
+        }
+        if open_name.as_deref() == Some(name.as_str()) {
+            // 正在解析的不能删；列出来让用户知道为什么它没被清掉。
+            candidates.push(
+                json!({"name":name,"size":md.len(),"mtime":mtime,"reason":"正在被解析，跳过"}),
+            );
+            continue;
+        }
+        candidates.push(json!({"name":name,"size":md.len(),"mtime":mtime}));
+    }
+
+    candidates.sort_by(|a, b| {
+        a["mtime"]
+            .as_u64()
+            .unwrap_or(0)
+            .cmp(&b["mtime"].as_u64().unwrap_or(0))
+    });
+
+    if dry_run {
+        return json!({"type":"log.cleaned","days":days,"dry_run":true,
+            "candidates":candidates,"removed":[],"failed":[]});
+    }
+
+    let names: Vec<String> = candidates
+        .iter()
+        .filter(|c| c.get("reason").is_none())
+        .filter_map(|c| c["name"].as_str().map(str::to_owned))
+        .collect();
+    let deleted = delete_files(state, &names);
+    let removed: Vec<String> = deleted["removed"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let freed_bytes: u64 = candidates
+        .iter()
+        .filter(|c| {
+            c["name"]
+                .as_str()
+                .is_some_and(|n| removed.iter().any(|r| r == n))
+        })
+        .filter_map(|c| c["size"].as_u64())
+        .sum();
+
+    json!({
+        "type":"log.cleaned",
+        "days":days,
+        "dry_run":false,
+        "candidates":candidates,
+        "removed":removed,
+        "failed":deleted["failed"].clone(),
+        "freed_bytes":freed_bytes,
+    })
 }
 
 /// 解析并缓存。**在 spawn_blocking 里调用**。
@@ -520,7 +635,63 @@ pub fn close(state: &LogState) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{downsample, slice_window};
+    use super::{LogState, clean_before, clean_older_than, downsample, slice_window};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let n = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("rgcs-{tag}-{}-{n}", std::process::id()))
+    }
+
+    #[test]
+    fn clean_requires_a_positive_retention() {
+        let dir = temp_dir("clean-zero");
+        let state = LogState::new(dir);
+        let out = clean_older_than(&state, 0, true);
+        assert_eq!(out["type"], "log.error");
+        assert_eq!(out["code"], "bad_request");
+    }
+
+    #[test]
+    fn clean_dry_run_lists_candidates_without_deleting() {
+        let dir = temp_dir("clean-dry");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old.bin"), b"old").unwrap();
+        std::fs::write(dir.join("old.ulg"), b"old").unwrap();
+        std::fs::write(dir.join("keep.txt"), b"not a log").unwrap();
+
+        let state = LogState::new(dir.clone());
+        // cutoff 放到未来：当前所有文件都算「更早」，不用依赖 set_mtime。
+        let cutoff = SystemTime::now() + Duration::from_secs(3600);
+        let out = clean_before(&state, cutoff, true, 30);
+        assert_eq!(out["dry_run"], true);
+        let cand = out["candidates"].as_array().unwrap();
+        assert_eq!(cand.len(), 2, "只列 .bin/.ulg，不列 .txt");
+        assert!(dir.join("old.bin").exists(), "dry_run 不能删文件");
+        assert!(dir.join("old.ulg").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clean_deletes_only_whitelisted_logs() {
+        let dir = temp_dir("clean-real");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old.bin"), b"old").unwrap();
+        std::fs::write(dir.join("old.ulg"), b"old").unwrap();
+        std::fs::write(dir.join("keep.txt"), b"not a log").unwrap();
+
+        let state = LogState::new(dir.clone());
+        let cutoff = SystemTime::now() + Duration::from_secs(3600);
+        let out = clean_before(&state, cutoff, false, 30);
+        assert_eq!(out["removed"].as_array().unwrap().len(), 2);
+        assert!(!dir.join("old.bin").exists());
+        assert!(!dir.join("old.ulg").exists());
+        assert!(dir.join("keep.txt").exists(), "非白名单扩展名绝不能被删");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// 抽稀后的点必须按时间升序（前端靠这个做二分查找与连线）。
     #[test]

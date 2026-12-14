@@ -1,6 +1,6 @@
 //! 任务命令通道（阶段 3）：**类型定义与转发**，协议在 `gcsd`。
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone)]
@@ -137,6 +137,33 @@ pub fn parse_items_field(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
     parse_items(v)
 }
 
+/// `mission.export` / `mission.import` 的格式。只支持两种：
+///   * `kml`  —— 只表达几何，DO_ 动作会被跳过
+///   * `json` —— 原生任务文件，逐字段无损
+pub fn parse_io_format(v: &Value) -> Result<&'static str, String> {
+    match v.get("format").and_then(|x| x.as_str()).unwrap_or("") {
+        "kml" => Ok("kml"),
+        "json" => Ok("json"),
+        other => Err(format!("未知的任务文件格式：{other}（只支持 kml / json）")),
+    }
+}
+
+/// Waypoint → 前端契约里的 items 元素。统计/变换/导入导出共用一份字段口径。
+pub fn items_json(items: &[mission::Waypoint]) -> Vec<Value> {
+    items
+        .iter()
+        .map(|w| {
+            json!({
+                "seq": w.seq, "command": w.command, "frame": w.frame,
+                "lat": w.lat, "lon": w.lon, "alt": w.alt,
+                "param1": w.param1, "param2": w.param2,
+                "param3": w.param3, "param4": w.param4,
+                "current": w.current, "autocontinue": w.autocontinue,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +249,29 @@ mod tests {
         assert!(parse_transform(&json!({"op": {"kind": "scale", "factor": 0}})).is_err());
         assert!(parse_transform(&json!({"op": {"kind": "altitude", "mode": "double"}})).is_err());
         assert!(parse_transform(&json!({})).is_err());
+    }
+
+    #[test]
+    fn io_format_is_explicit_and_rejects_unknown() {
+        assert_eq!(parse_io_format(&json!({"format": "kml"})).unwrap(), "kml");
+        assert_eq!(parse_io_format(&json!({"format": "json"})).unwrap(), "json");
+        assert!(parse_io_format(&json!({"format": "gpx"})).is_err());
+        assert!(
+            parse_io_format(&json!({})).is_err(),
+            "缺 format 不能静默当 json"
+        );
+    }
+
+    #[test]
+    fn items_json_keeps_actions_without_position() {
+        let items = parse_items(&json!({"items": [
+            {"lat": 47.0, "lon": 8.0, "alt": 50},
+            {"lat": 0, "lon": 0, "alt": 0, "command": 93}
+        ]}))
+        .unwrap();
+        let out = items_json(&items);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1]["command"], 93, "DO_ 动作不能被导出成航点或丢掉");
+        assert_eq!(out[1]["lat"], 0.0);
     }
 }

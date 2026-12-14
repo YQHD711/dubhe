@@ -18,6 +18,7 @@
     ai_model?: string;
     ai_base_url?: string;
     push_hz?: number;
+    log_retention_days?: number;
     auto_connect?: string[];
     agent_present?: boolean;
     tool_count?: number;
@@ -140,6 +141,9 @@
     if (draft.ai_model !== st.ai_model) patch.ai_model = draft.ai_model;
     if (draft.ai_base_url !== st.ai_base_url) patch.ai_base_url = draft.ai_base_url;
     if (draft.push_hz !== st.push_hz) patch.push_hz = draft.push_hz;
+    if (draft.log_retention_days !== st.log_retention_days) {
+      patch.log_retention_days = draft.log_retention_days;
+    }
     // 自动连接：文本 → 数组，只有真的改了才提交（后端是整表替换语义）
     const autoList = autoConnectText
       .split('\n')
@@ -162,7 +166,8 @@
       if (j.ok !== true) {
         err = j.error ?? '保存失败';
       } else {
-        msg = '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效。';
+        msg =
+          '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效；日志保留天数立即生效。';
         await load();
       }
     } catch (e) {
@@ -293,6 +298,20 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
       </label>
       <p class="hint">
         影响遥测帧的推送频率（1–120 Hz，越界会归到 20）。**改完要重启 gcsd** —— 推送任务在启动时就按这个值建好了。
+      </p>
+    </section>
+
+    <!-- ------------------------------------------------ 日志清理 -->
+    <section>
+      <h4>日志清理</h4>
+      <label class="field">
+        <span>保留天数</span>
+        <input type="number" min="0" max="3650" bind:value={draft.log_retention_days} />
+      </label>
+      <p class="hint">
+        <strong>0 = 关闭（默认）</strong>。开启后启动时清一次，之后每 24 小时检查一次；只清日志目录里的
+        <code>.bin</code> / <code>.ulg</code> / <code>.tlog</code> / <code>.mcap</code>，正在解析的文件不动。
+        日志面板也可以手动「先预览再清理」。
       </p>
     </section>
 

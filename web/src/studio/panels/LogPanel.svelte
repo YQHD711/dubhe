@@ -30,6 +30,7 @@
     openFile,
     removeGroup,
     requestAnalysis,
+    requestClean,
     requestDelete,
     requestList,
     requestRemoteDownload,
@@ -74,6 +75,9 @@
   const picked = new SvelteSet<string>();
   /** 确认弹层是否展开 */
   let confirmDel = $state(false);
+  /** 按保留天数清理的弹层 */
+  let cleanOpen = $state(false);
+  let cleanDays = $state('30');
   /** 正在导入文件（大文件传输要几秒，按钮要转） */
   let importing = $state(false);
   /** 隐藏的 file input */
@@ -89,6 +93,21 @@
     requestDelete(names);
     picked.clear();
     confirmDel = false;
+  }
+
+  /** 打开清理弹层时先做一次 dry-run：先看清要删什么，再让用户确认。 */
+  function openClean(): void {
+    cleanOpen = true;
+    requestClean(Number(cleanDays), true);
+  }
+
+  function previewClean(): void {
+    requestClean(Number(cleanDays), true);
+  }
+
+  function doClean(): void {
+    requestClean(Number(cleanDays), false);
+    cleanOpen = false;
   }
 
   async function onPickFile(e: Event): Promise<void> {
@@ -193,13 +212,24 @@
     mapLinked: logState.mapLinked,
     analysis: logState.analysis,
     remote: { entries: logState.remote.entries, complete: false, loading: false, error: '' },
-    download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' }
+    download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' },
+    clean: { ...logState.clean, candidates: logState.clean.candidates.map((c) => ({ ...c })) }
   });
 
   const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
 
   /** 勾选的文件总大小——确认时要让用户看到「即将删掉 12.4 MB」 */
   const pickedBytes = $derived(snap.files.filter((f) => picked.has(f.name)).reduce((s, f) => s + f.size, 0));
+
+  /** 预检里真正会被删的条目（带 reason 的表示「跳过」，不算） */
+  const cleanList = $derived(snap.clean.candidates.filter((c) => c.reason === undefined));
+  const cleanBytes = $derived(cleanList.reduce((s, f) => s + f.size, 0));
+  const cleanNames = $derived(
+    cleanList
+      .slice(0, 3)
+      .map((f) => f.name)
+      .join('、') + (cleanList.length > 3 ? ' 等' : '')
+  );
 
   const sortedFiles = $derived.by(() => {
     const arr = [...snap.files];
@@ -255,7 +285,8 @@
         loading: logState.remote.loading,
         error: logState.remote.error
       },
-      download: { ...logState.download }
+      download: { ...logState.download },
+      clean: { ...logState.clean, candidates: logState.clean.candidates.map((c) => ({ ...c })) }
     };
     // **只在曲线数据真的换了才 setSeries**：这个函数每 200 ms 调一次，
     // 而 setSeries 会把视图重置成全览。无条件调用 = 用户框选放大出来的那段
@@ -506,7 +537,13 @@
             大
           </button>
           <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>名</button>
+          <button class="tb" title="按保留天数清理旧日志（先预览再确认）" onclick={openClean}>清</button>
         </div>
+        {#if snap.clean.removed > 0 && !snap.clean.dryRun}
+          <div class="note">
+            已清理 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
+          </div>
+        {/if}
         {#if picked.size > 0}
           <div class="delbar">
             <span>已选 {picked.size} 个 · {formatBytes(pickedBytes)}</span>
@@ -548,6 +585,44 @@
               <button class="tb danger" onclick={doDelete}>确认删除</button>
               <button class="tb" onclick={() => (confirmDel = false)}>取消</button>
             </div>
+          </div>
+        {/if}
+
+        {#if cleanOpen}
+          <div class="confirm">
+            <b>清理旧日志</b>
+            <span class="dim">
+              **没有垃圾桶，删了就没了。** 只清 .bin / .ulg / .tlog / .mcap；正在解析的文件不动。
+            </span>
+            <div class="cbtn">
+              <label class="days">
+                保留
+                <input
+                  type="number"
+                  min="1"
+                  max="3650"
+                  bind:value={cleanDays}
+                  title="只删除修改时间早于「今天 - N 天」的日志"
+                />
+                天
+              </label>
+              <button class="tb" disabled={snap.clean.loading} onclick={previewClean}>预览</button>
+              <button class="tb danger" disabled={snap.clean.loading || cleanList.length === 0} onclick={doClean}>
+                清理 {cleanList.length} 个
+              </button>
+              <button class="tb" onclick={() => (cleanOpen = false)}>取消</button>
+            </div>
+            {#if snap.clean.loading}
+              <span class="dim">正在检查…</span>
+            {:else if snap.clean.error !== ''}
+              <span class="err">{snap.clean.error}</span>
+            {:else if cleanList.length > 0}
+              <span class="dim">
+                {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
+              </span>
+            {:else if snap.clean.dryRun}
+              <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
+            {/if}
           </div>
         {/if}
       {:else}
@@ -992,7 +1067,24 @@
   }
   .cbtn {
     display: flex;
+    align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
+  }
+  .cbtn .days {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    color: #8a6a6a;
+  }
+  .cbtn .days input {
+    width: 3.6rem;
+    background: #1a0f0f;
+    color: #ffd6d6;
+    border: 1px solid #4a2020;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-size: 11px;
   }
   .sortbar {
     display: flex;

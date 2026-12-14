@@ -701,6 +701,17 @@ export interface LogDeletedFrame {
   failed: { name: string; reason: string }[];
 }
 
+/** 按保留天数清理的结果。`dry_run` 时只列候选，不删。 */
+export interface LogCleanedFrame {
+  type: 'log.cleaned';
+  days: number;
+  dry_run: boolean;
+  candidates: { name: string; size: number; mtime: number; reason?: string }[];
+  removed: string[];
+  failed: { name: string; reason: string }[];
+  freed_bytes: number;
+}
+
 export interface LogFilesFrame {
   type: 'log.files';
   files: LogFileInfo[];
@@ -1043,6 +1054,7 @@ export type ControlFrame =
   | ParamsMetaSourceFrame
   | ParamsMetaUpdatedFrame
   | LogDeletedFrame
+  | LogCleanedFrame
   | LogOpenedFrame
   | LogSeriesFrame
   | LogAnalysisFrame
@@ -1489,6 +1501,38 @@ export function parseControlFrame(text: string): ControlFrame | null {
         failed.push({ name: str(r, 'name', ''), reason: str(r, 'reason', '') });
       }
       return { type: 'log.deleted', removed: rm, failed };
+    }
+    case 'log.cleaned': {
+      const rawC = Array.isArray(o.candidates) ? o.candidates : [];
+      const candidates: LogCleanedFrame['candidates'] = [];
+      for (const it of rawC) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const reason = str(r, 'reason', '');
+        candidates.push({
+          name: str(r, 'name', ''),
+          size: num(r, 'size', 0),
+          mtime: num(r, 'mtime', 0),
+          ...(reason === '' ? {} : { reason })
+        });
+      }
+      const rm = Array.isArray(o.removed) ? o.removed.filter((x): x is string => typeof x === 'string') : [];
+      const fl = Array.isArray(o.failed) ? o.failed : [];
+      const failed: { name: string; reason: string }[] = [];
+      for (const it of fl) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        failed.push({ name: str(r, 'name', ''), reason: str(r, 'reason', '') });
+      }
+      return {
+        type: 'log.cleaned',
+        days: num(o, 'days', 0),
+        dry_run: o.dry_run === true,
+        candidates,
+        removed: rm,
+        failed,
+        freed_bytes: num(o, 'freed_bytes', 0)
+      };
     }
     case 'log.files': {
       const raw = Array.isArray(o.files) ? o.files : [];

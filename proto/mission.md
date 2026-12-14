@@ -85,6 +85,8 @@
 | `{"type":"mission.current"}` | 查询服务端缓存的任务与当前航点 |
 | `{"type":"mission.stats",...}` | 统计当前草稿（纯计算，不碰飞控） |
 | `{"type":"mission.transform",...}` | 对当前草稿做几何变换，返回新 items（纯计算） |
+| `{"type":"mission.export",...}` | 把本地草稿导出成任务文件 / KML（纯计算） |
+| `{"type":"mission.import",...}` | 从任务文件 / KML 导入草稿（纯计算） |
 
 ### 统计与变换（纯计算帧）
 
@@ -123,6 +125,48 @@
 ```
 答复 `mission.transform.result`：`{"type":"mission.transform.result","items":[ /* 变换后的同款元素 */ ]}`。
 无坐标的动作（DO_ 系 / RTL / LAND / JUMP / TAKEOFF）坐标不动——它们在飞控里本就不读经纬度。
+
+### 任务文件与 KML（纯计算帧）
+
+这两种格式的职责不同：
+
+| 格式 | 保存什么 | 用途 |
+|---|---|---|
+| `json` | **全部字段**（command / frame / params / DO_ 动作） | 存盘、再打开，逐字段无损 |
+| `kml` | **只有带坐标的航点** | 给 Google Earth / QGC 等看几何；DO_ 动作无法表达 |
+
+导出请求：
+```jsonc
+{ "type": "mission.export", "format": "json", "items": [ /* upload 同款元素 */ ] }
+{ "type": "mission.export", "format": "kml",  "items": [ /* ... */ ] }
+```
+答复：
+```jsonc
+{ "type": "mission.export.result", "format": "json", "text": "{...}" }
+{ "type": "mission.export.result", "format": "kml",  "text": "<kml>...</kml>" }
+```
+`kml` 导出时没有带坐标航点会回 `mission.error / bad_request`（不给空文件）；
+`json` 导出的顶层是 `{ "format": "rgcs-mission", "version": 1, "items": [...] }`。
+
+导入请求：
+```jsonc
+{ "type": "mission.import", "format": "json", "text": "{...}" }
+{ "type": "mission.import", "format": "kml",  "text": "<kml>...</kml>" }
+```
+答复：
+```jsonc
+{ "type": "mission.import.result", "format": "kml",
+  "items": [ /* 同 upload 元素，seq 已重编成 0..N-1 */ ],
+  "note": "从 Placemark 导入 8 个航点" }
+```
+限制与语义：
+
+* 文件文本上限 **10 MB**，条目上限 **10000**；越界回 `mission.error / bad_request`。
+* `format` 只认 `json` / `kml`，缺省或未知一律报错（不静默猜）。
+* JSON 只接受 `format = "rgcs-mission"`、`version = 1`；经纬度越界、NaN/Inf 一律拒绝。
+* KML 支持 Placemark `<Point>`、`<LineString>`、`<gx:Track>`；有 Placemark 时
+  忽略 LineString（避免自己导出的「点 + 航线」被读成两份）。
+* 导入只改本地草稿，**不碰飞控**；要生效仍需 `mission.upload`。
 
 `items[]` 的元素（与 `proto/frames.md` 的字段命名一致，单位见 §1）：
 ```jsonc

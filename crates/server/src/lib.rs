@@ -391,6 +391,10 @@ async fn settings_post(
     if let Some(v) = patch.get("push_hz").and_then(|x| x.as_f64()) {
         g.push_hz = v as f32;
     }
+    // 日志保留天数：0 = 关闭自动清理（默认）。normalize 会夹到 0..=3650。
+    if let Some(v) = patch.get("log_retention_days").and_then(|x| x.as_u64()) {
+        g.log_retention_days = v.min(u64::from(u32::MAX)) as u32;
+    }
     // 自动连接的候选端点：给数组就整表替换（空数组 = 回到内置默认表）。
     // 只接受字符串数组；解析与去重在 AppSettings::normalize 里做。
     if let Some(arr) = patch.get("auto_connect").and_then(|x| x.as_array()) {
@@ -536,6 +540,54 @@ pub async fn serve_on(
             .clone()
             .unwrap_or_else(|| PathBuf::from("data/settings.json")),
     };
+
+    // ---- 日志自动清理（proto/log.md）----
+    //
+    // 默认 0 = 关闭。开启后：启动时清一次，之后每 24h 检查一次。
+    // 删除本身是阻塞 I/O，统一丢 spawn_blocking；清理范围与手动删除共用
+    // `log_ws::clean_older_than` 的白名单与路径校验。
+    let retention = {
+        let g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        g.log_retention_days
+    };
+    if retention > 0 {
+        let log = state.log.clone();
+        if let Ok(v) = tokio::task::spawn_blocking(move || {
+            crate::log_ws::clean_older_than(&log, retention, false)
+        })
+        .await
+        {
+            let removed = v["removed"].as_array().map_or(0, Vec::len);
+            if removed > 0 {
+                info!(days = retention, removed, "启动时清理旧日志");
+            }
+        }
+    }
+    {
+        let log_daily = state.log.clone();
+        let settings_daily = state.settings.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // 第一次 tick 是立即触发的；启动时已经清过，跳过它。
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let days = {
+                    let g = settings_daily.lock().unwrap_or_else(|e| e.into_inner());
+                    g.log_retention_days
+                };
+                if days == 0 {
+                    continue;
+                }
+                let log = log_daily.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::log_ws::clean_older_than(&log, days, false)
+                })
+                .await;
+            }
+        });
+    }
 
     // ---- 固件进度 → WS 控制帧 ----
     //
@@ -1272,6 +1324,28 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 });
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            // 按保留天数清理旧日志。`dry_run` 只列候选，让前端先确认。
+                            "log.clean" => {
+                                if !authed { continue }
+                                let days = v
+                                    .get("days")
+                                    .and_then(|x| x.as_u64())
+                                    .map_or(0, |x| u32::try_from(x).unwrap_or(u32::MAX));
+                                let dry_run = v
+                                    .get("dry_run")
+                                    .and_then(|x| x.as_bool())
+                                    .unwrap_or(false);
+                                let log = st.log.clone();
+                                let out = tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::clean_older_than(&log, days, dry_run)
+                                })
+                                .await
+                                .unwrap_or_else(|_| {
+                                    json!({"type":"log.error","code":"internal",
+                                        "message":"清理任务失败"})
+                                });
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             "log.open" => {
                                 if !authed { continue }
                                 let path = v.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -1452,6 +1526,86 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     }))
                                     .collect();
                                 let out = json!({"type":"mission.transform.result","items": out_items});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- 任务文件 / KML（纯计算，不碰飞控）----
+                            //
+                            // 导出与导入都只处理前端传来的草稿 items / 文件文本，
+                            // 解析与生成在 mission::io（crates/mission/src/io.rs）。
+                            "mission.export" => {
+                                if !authed { continue }
+                                let format = match crate::mission_cmd::parse_io_format(&v) {
+                                    Ok(f) => f,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let items = match crate::mission_cmd::parse_items_field(&v) {
+                                    Ok(x) => x,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let text = match format {
+                                    "kml" => mission::io::export_kml(&items),
+                                    _ => mission::io::export_json(&items),
+                                };
+                                let out = match text {
+                                    Ok(text) => json!({
+                                        "type":"mission.export.result",
+                                        "format": format,
+                                        "text": text,
+                                    }),
+                                    Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "mission.import" => {
+                                if !authed { continue }
+                                let format = match crate::mission_cmd::parse_io_format(&v) {
+                                    Ok(f) => f,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let text = match v.get("text").and_then(|x| x.as_str()) {
+                                    Some(x) => x,
+                                    None => {
+                                        let out = json!({"type":"mission.error","code":"bad_request",
+                                            "message":"缺 text（文件内容）"});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                // 任务文件是用户给的，先卡大小：10 MB 足够放下 1 万条航点，
+                                // 再大就不是任务文件了。
+                                if text.len() > 10 * 1024 * 1024 {
+                                    let out = json!({"type":"mission.error","code":"bad_request",
+                                        "message":"任务文件超过 10 MB 上限"});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    continue;
+                                }
+                                let parsed = match format {
+                                    "kml" => mission::io::import_kml(text)
+                                        .map(|r| (r.items, r.note)),
+                                    _ => mission::io::import_json(text)
+                                        .map(|items| (items, String::new())),
+                                };
+                                let out = match parsed {
+                                    Ok((items, note)) => json!({
+                                        "type":"mission.import.result",
+                                        "format": format,
+                                        "items": crate::mission_cmd::items_json(&items),
+                                        "note": note,
+                                    }),
+                                    Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
+                                };
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 任务（阶段 3）----

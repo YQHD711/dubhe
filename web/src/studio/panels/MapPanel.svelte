@@ -92,9 +92,12 @@
     patchWaypoint,
     removeWaypoint,
     requestDownload,
+    requestMissionExport,
+    requestMissionImport,
     requestMissionStats,
     requestMissionTransform,
-    submitUpload
+    submitUpload,
+    type MissionIoFormat
   } from '../missionFeed';
 
   let { config, panelId, updateConfig }: PanelProps = $props();
@@ -1120,6 +1123,80 @@
   let xfAltMode = $state<'set' | 'offset'>('set');
   let xfNote = $state('');
 
+  // ---------------------------------------------------------------------------
+  // 任务文件 / KML（解析与生成在 Rust 的 mission::io，前端只做文件读写）
+  // ---------------------------------------------------------------------------
+
+  let fileOpen = $state(false);
+  let ioBusy = $state(false);
+  let ioNote = $state('');
+  let fileEl: HTMLInputElement | undefined = $state();
+  /** 点击「打开」时记住这次要按哪种格式解析（input 的 change 事件不携带它） */
+  let importFormat: MissionIoFormat = 'json';
+
+  function ioFileName(format: MissionIoFormat): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const stamp =
+      d.getFullYear().toString() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+    return 'rgcs-mission-' + stamp + (format === 'kml' ? '.kml' : '.json');
+  }
+
+  async function doExport(format: MissionIoFormat): Promise<void> {
+    ioBusy = true;
+    ioNote = '';
+    try {
+      const text = await requestMissionExport(format);
+      const blob = new Blob([text], {
+        type: format === 'kml' ? 'application/vnd.google-earth.kml+xml' : 'application/json'
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = ioFileName(format);
+      a.click();
+      // 立刻 revoke：下载已经由浏览器接管，留着只会占内存
+      URL.revokeObjectURL(url);
+      ioNote = format === 'kml' ? '已导出 KML（只含带坐标的航点）' : '已保存任务文件';
+      fileOpen = false;
+    } catch (e) {
+      ioNote = e instanceof Error ? e.message : String(e);
+    } finally {
+      ioBusy = false;
+    }
+  }
+
+  function triggerImport(format: MissionIoFormat): void {
+    importFormat = format;
+    fileEl?.click();
+  }
+
+  async function onImportFile(e: Event): Promise<void> {
+    const inp = e.currentTarget as HTMLInputElement;
+    const f = inp.files?.[0];
+    // 清掉 value：否则再选同一个文件不会触发 change（用户会以为"点了没反应"）
+    inp.value = '';
+    if (f === undefined) return;
+    // 导入会整体替换本地草稿：有未上传改动时先说清楚
+    if (missionState.touched && missionState.local.length > 0) {
+      const ok = window.confirm('导入会替换当前本地草稿（尚未上传的改动会丢失）。继续？');
+      if (!ok) return;
+    }
+    ioBusy = true;
+    ioNote = '';
+    try {
+      const text = await f.text();
+      const r = await requestMissionImport(importFormat, text);
+      ioNote = r.note !== '' ? r.note : '已导入 ' + r.items.length + ' 个航点';
+      fileOpen = false;
+      refresh();
+    } catch (err) {
+      ioNote = err instanceof Error ? err.message : String(err);
+    } finally {
+      ioBusy = false;
+    }
+  }
+
   /**
    * 从飞控参数读估算速度/电池，读不到就传 0 —— Rust 侧会标"未知"并给默认值，
    * 不会拿默认值冒充飞控真值（proto/mission.md §6）。
@@ -1376,6 +1453,14 @@
 
 <div class="mp" class:edit>
   <div class="bar">
+    <!-- 任务文件选择器：点击「打开」时由 triggerImport 决定按 json 还是 kml 解析 -->
+    <input
+      bind:this={fileEl}
+      class="filein"
+      type="file"
+      accept=".json,.kml,application/json,application/vnd.google-earth.kml+xml"
+      onchange={onImportFile}
+    />
     <!--
       地图源选择：改 config.provider 会持久化到布局里。
 
@@ -1498,9 +1583,24 @@
         class:armed={xformOpen}
         disabled={!snap.available || !edit || snap.localCount === 0}
         title="批量变换整条航线（平移/旋转/缩放/改高度），计算在服务端"
-        onclick={() => (xformOpen = !xformOpen)}
+        onclick={() => {
+          xformOpen = !xformOpen;
+          fileOpen = false;
+        }}
       >
         变换
+      </button>
+      <button
+        class="tb"
+        class:armed={fileOpen}
+        title="打开/保存任务文件，或导入导出 KML（解析与生成在服务端）"
+        onclick={() => {
+          ioNote = '';
+          fileOpen = !fileOpen;
+          xformOpen = false;
+        }}
+      >
+        文件
       </button>
       <!-- 参数越界时连上传按钮一起禁用：那段参数在飞控眼里就是命令，发出去没人再拦 -->
       <button
@@ -1606,6 +1706,32 @@
         </div>
         {#if xfNote !== ''}<div class="xf-note">{xfNote}</div>{/if}
         <div class="xf-tip dim">变换只改本地草稿，要生效仍需「上传」。</div>
+      </div>
+    {/if}
+
+    {#if fileOpen}
+      <!-- 任务文件 / KML 入口。解析与生成都在 Rust mission::io，
+           这里只负责选文件、下载 Blob。 -->
+      <div class="xform filemenu" role="dialog" aria-label="任务文件">
+        <div class="xf-h">
+          <b>任务文件</b>
+          <span class="grow"></span>
+          <button class="wc-x" title="关闭" onclick={() => (fileOpen = false)}>×</button>
+        </div>
+        <div class="xf-tip">任务文件保留全部动作与参数；KML 只保留带坐标的航点（DO_ 动作无法用 KML 表达）。</div>
+        <div class="xf-row">
+          <span>任务</span>
+          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('json')}>保存 .json</button>
+          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('json')}>打开 .json</button>
+        </div>
+        <div class="xf-row">
+          <span>KML</span>
+          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('kml')}>导出 KML</button>
+          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('kml')}>导入 KML</button>
+        </div>
+        {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
+        {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
+        <div class="xf-tip dim">只改本地草稿；要生效仍需「上传」。</div>
       </div>
     {/if}
   </div>
@@ -2156,6 +2282,15 @@
     border: 1px solid #4a2128;
     border-radius: 5px;
     box-shadow: 0 8px 24px #000a;
+  }
+  .filein {
+    display: none;
+  }
+  .filemenu {
+    width: 22rem;
+  }
+  .filemenu .xf-row .tbb {
+    flex: 1;
   }
   .xform {
     position: absolute;

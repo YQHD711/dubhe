@@ -9,8 +9,11 @@
 //! 这个差异在赤道附近是 1.1 厘米，但**验收要求"精确相等"**，所以不是学术问题。
 
 pub mod fence;
+pub mod io;
 pub mod stats;
 pub mod transfer;
+
+use serde::{Deserialize, Serialize};
 
 /// 度 × 1e7（与 MAVLink 的 `MISSION_ITEM_INT` 一致）
 pub const DEG_SCALE: f64 = 1e7;
@@ -33,7 +36,7 @@ pub fn int32_to_deg(v: i32) -> f64 {
 }
 
 /// 一个航点。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waypoint {
     /// 序号（0 起）。上传/下载时用这个对齐。
     pub seq: u16,

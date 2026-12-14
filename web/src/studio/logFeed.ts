@@ -23,6 +23,7 @@ import {
   parseControlFrame,
   type ControlFrame,
   type LogAnalysisFrame,
+  type LogCleanedFrame,
   type LogDeletedFrame,
   type LogFileInfo,
   type LogMessageInfo,
@@ -93,6 +94,19 @@ export interface LogDownloadState {
 export const logState = {
   /** 上一次删除成功的条数（给 UI 一句「已删除 N 个」的反馈） */
   lastDeleted: 0,
+  /**
+   * 按保留天数清理的状态。`dry_run` 用来在确认弹层里先列出候选，
+   * 避免「点一下直接删」——删除不可逆，先看清要删什么。
+   */
+  clean: {
+    days: 30,
+    dryRun: false,
+    candidates: [] as { name: string; size: number; mtime: number; reason?: string }[],
+    removed: 0,
+    freed: 0,
+    loading: false,
+    error: ''
+  },
   /** 通道是否可用（有连接即可；日志分析不需要飞控） */
   available: false,
   files: [] as LogFileInfo[],
@@ -353,6 +367,37 @@ export function requestDelete(names: string[]): void {
   if (names.length === 0) return;
   logState.error = '';
   send(JSON.stringify({ type: 'log.delete', names }));
+}
+
+/**
+ * 按保留天数清理旧日志。
+ *
+ * `dryRun = true` 只列候选（确认弹层用），不会删任何文件。
+ * 天数由服务端再校验一次：0 / 超范围直接回 bad_request，不靠前端自觉。
+ */
+export function requestClean(days: number, dryRun: boolean): void {
+  if (!Number.isInteger(days) || days < 1 || days > 3650) {
+    logState.clean = {
+      ...logState.clean,
+      days,
+      dryRun,
+      loading: false,
+      error: '保留天数必须是 1–3650 的整数'
+    };
+    return;
+  }
+  logState.clean = {
+    days,
+    dryRun,
+    candidates: [],
+    removed: 0,
+    freed: 0,
+    loading: true,
+    error: ''
+  };
+  if (!send(JSON.stringify({ type: 'log.clean', days, dry_run: dryRun }))) {
+    logState.clean = { ...logState.clean, loading: false, error: '没有可用的连接' };
+  }
 }
 
 /**
@@ -730,6 +775,31 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       requestList();
       return true;
     }
+    case 'log.cleaned': {
+      const f = frame as LogCleanedFrame;
+      const failedText =
+        f.failed.length === 0
+          ? ''
+          : '有 ' +
+            f.failed.length +
+            ' 个没清掉：' +
+            f.failed
+              .slice(0, 3)
+              .map((x) => x.name + '（' + x.reason + '）')
+              .join('；');
+      logState.clean = {
+        days: f.days,
+        dryRun: f.dry_run,
+        candidates: f.candidates,
+        removed: f.removed.length,
+        freed: f.freed_bytes,
+        loading: false,
+        error: failedText
+      };
+      // 真删完才刷新列表；dry_run 不改变文件，刷新只会白跑一趟
+      if (!f.dry_run) requestList();
+      return true;
+    }
     case 'log.opened': {
       const f = frame as LogOpenedFrame;
       logState.loading = false;
@@ -875,6 +945,14 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       logState.loading = false;
       // 机载列表超时/未支持也是走 log.error 回来的，别让界面一直转圈。
       logState.remote.loading = false;
+      // 清理请求也可能失败：不停掉 loading，弹层会一直显示「正在检查」。
+      if (logState.clean.loading) {
+        logState.clean = {
+          ...logState.clean,
+          loading: false,
+          error: frame.code + (frame.message ? '：' + frame.message : '')
+        };
+      }
       logState.error = frame.code + (frame.message ? '：' + frame.message : '');
       return true;
     default:

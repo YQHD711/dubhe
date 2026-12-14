@@ -1752,6 +1752,11 @@ dependencies = [
 [[package]]
 name = "mission"
 version = "0.2.0"
+dependencies = [
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "moxcms"

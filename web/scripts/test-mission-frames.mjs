@@ -14,7 +14,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ingestMissionFrame, missionState, onMissionResult } from '../src/studio/missionFeed.ts';
+import {
+  ingestMissionFrame,
+  missionState,
+  onMissionResult,
+  requestMissionExport,
+  requestMissionImport,
+  setMissionTransport
+} from '../src/studio/missionFeed.ts';
 
 function item(seq, lat, lon, command = 16) {
   return {
@@ -100,4 +107,59 @@ test('transform.result：通知订阅者，且退订后再不触发', () => {
 
 test('未知帧返回 false，交给 onControl 的下一个消费者', () => {
   assert.equal(ingestMissionFrame({ type: 'totally.unrelated' }), false);
+});
+
+test('export：本地 1..N 发成 0..N-1，结果按 Promise 返回', async () => {
+  let sent = null;
+  setMissionTransport((text) => {
+    sent = JSON.parse(text);
+    return true;
+  });
+  missionState.local = [item(1, 47.0, 8.0), item(2, 47.001, 8.001)];
+  const p = requestMissionExport('kml');
+  assert.equal(sent.type, 'mission.export');
+  assert.equal(sent.format, 'kml');
+  assert.deepEqual(
+    sent.items.map((x) => x.seq),
+    [0, 1],
+    '服务端 parse_items 会重编，前端要先把 seq 降成 0 基'
+  );
+  ingestMissionFrame({ type: 'mission.export.result', format: 'kml', text: '<kml/>' });
+  assert.equal(await p, '<kml/>');
+  setMissionTransport(null);
+});
+
+test('import：items 的 seq 还原成 1..N，并标记未上传改动', async () => {
+  let sent = null;
+  setMissionTransport((text) => {
+    sent = JSON.parse(text);
+    return true;
+  });
+  const p = requestMissionImport('json', '{"format":"rgcs-mission"}');
+  assert.equal(sent.type, 'mission.import');
+  assert.equal(sent.format, 'json');
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    format: 'json',
+    items: [item(0, 47.0, 8.0), item(1, 47.001, 8.001)],
+    note: '已导入 2 个航点'
+  });
+  const r = await p;
+  assert.equal(r.items.length, 2);
+  assert.equal(r.note, '已导入 2 个航点');
+  assert.deepEqual(
+    missionState.local.map((x) => x.seq),
+    [1, 2],
+    '本地草稿必须 1 基（seq=0 是 home 占位）'
+  );
+  assert.equal(missionState.touched, true);
+  setMissionTransport(null);
+});
+
+test('import：服务端错误会 reject，不会悬到超时', async () => {
+  setMissionTransport(() => true);
+  const p = requestMissionImport('json', '{}');
+  ingestMissionFrame({ type: 'mission.error', code: 'bad_request', message: '不是 RGCS 任务文件' });
+  await assert.rejects(p, /不是 RGCS 任务文件/);
+  setMissionTransport(null);
 });
