@@ -218,6 +218,18 @@ impl ParamIndex {
         self.params.is_empty()
     }
 
+    /// 空索引：**一份元数据都没有**时的占位。
+    ///
+    /// 用途是「只装了 PX4 参数表、没有 apm.pdef.xml」这种部署 —— 两套固件用两套
+    /// 互不相干的文件，缺了另一套不该把整个参数通道关掉（实测就是这么关掉的：
+    /// 纯 PX4 用户连上后参数面板什么都读不到，日志里只说「pdef 找不到」）。
+    ///
+    /// 语义必须明确：查什么都是「没有」，`len()` 为 0，绝不能伪装成有元数据
+    /// —— 界面上「这个固件没有此参数」与「我们没有这份文档」是两件事。
+    pub fn empty() -> Self {
+        Self::from_params(Vec::new())
+    }
+
     /// 按名字精确查找（大小写敏感，与飞控协议一致）。
     pub fn get(&self, name: &str) -> Option<&ParamMeta> {
         self.by_name.get(name).map(|&i| &self.params[i as usize])
@@ -314,5 +326,30 @@ impl ParamIndex {
         st.groups = groups.len();
         st.duplicates_dropped = self.duplicates_dropped;
         st
+    }
+}
+
+#[cfg(test)]
+mod empty_index_tests {
+    use super::ParamIndex;
+
+    /// 空索引必须「什么都不认识」，而不是伪装成有元数据。
+    ///
+    /// 存在理由：只装了 PX4 参数表、没有 apm.pdef.xml 的部署用 [`ParamIndex::empty`]
+    /// 占位。它一旦能查到东西（或 `is_empty()` 撒谎），界面上
+    /// 「这个固件没有此参数」和「我们没有这份文档」就再也分不出来。
+    #[test]
+    fn empty_index_knows_nothing() {
+        let idx = ParamIndex::empty();
+        assert_eq!(idx.len(), 0);
+        assert!(idx.is_empty());
+        assert!(idx.get("ATC_RAT_RLL_P").is_none());
+        assert!(idx.get_at(0).is_none());
+        assert!(idx.search("pid", 10).is_empty());
+        assert_eq!(idx.iter().count(), 0);
+        let st = idx.stats();
+        assert_eq!(st.total, 0);
+        assert_eq!(st.with_values, 0);
+        assert_eq!(st.duplicates_dropped, 0);
     }
 }

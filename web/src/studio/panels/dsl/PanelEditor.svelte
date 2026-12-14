@@ -375,7 +375,8 @@
   }
 
   function disabled(it: ItemDef): boolean {
-    return !condOk(it.cond);
+    // 飞控上没有这个参数时不给控件：能点能填但写不进去，比灰掉更让人困惑
+    return !condOk(it.cond) || missingParam(it);
   }
 
   // ---- 校验（前端双重校验的另一半；服务端还会再校验一次）----
@@ -549,24 +550,45 @@
    *   2. pdef 里没有整段参数（换元数据源后已解决）
    *   3. 元数据有但解析失败  （Values 格式那次）
    *
-   * 剩下两种真实情况：
+   * 剩下三种真实情况：
    *   loading   —— 参数还在拉，稍等就有
-   *   absent    —— 拉完了，这个固件确实没有这个参数
+   *   absent    —— 拉完了，元数据里没有、飞控也没有：这个固件不认这个名字
+   *   gone      —— **元数据里有、这台飞控没有**：元数据表是「该固件所有机型/板子
+   *                可能有的参数」的全集，真机只编译进自己那一份（PX4 1.18：元数据
+   *                3092 条，COM14 上真机报 1199 条）。按名字查得到说明不等于飞控
+   *                有这个参数，能不能写要看**有没有值**。
    *   bare      —— 有值但 pdef 没写文档（裸参数，少见）
    */
-  type MetaState = 'ok' | 'nofc' | 'loading' | 'absent' | 'bare';
+  type MetaState = 'ok' | 'nofc' | 'loading' | 'absent' | 'gone' | 'bare';
 
   function metaState(it: ItemDef): MetaState {
-    // **必须用 != null**：getParamMeta 没有元数据时返回 null（不是 undefined），
-    // 只判 undefined 会把 null 当成"有元数据"，于是状态永远是 ok，
-    // 界面上就落到了 else 分支的"该参数没有枚举定义"——绕了一大圈。
-    if (metas[it.param] != null) return 'ok';
     // **idle 不等于"加载中"**：没有飞控时 stage 一直是 idle，
     // 这时候说"加载中"会让人以为在等，其实永远等不到。
     if (paramsState.stage === 'idle') return 'nofc';
-    if (paramsState.stage !== 'done') return 'loading';
-    // 拉完了还没有 meta：如果连值都没有，就是固件里不存在；有值则是裸参数
-    return values[it.param] === undefined ? 'absent' : 'bare';
+    // **判存在性用值，不用元数据**（第 30 轮踩过：PX4 面板满屏「该参数没有枚举定义」，
+    // 根因就是这里先看 metas —— 元数据里有这个参数，飞控上却没有，于是状态被报成 ok，
+    // 后面所有"这个固件没有"的分支都不会走到）。
+    // **必须用 == null**：getParamValue 没有值时返回 null（不是 undefined）。
+    const hasValue = values[it.param] != null;
+    // **必须用 != null**：getParamMeta 没有元数据时返回 null（不是 undefined），
+    // 只判 undefined 会把 null 当成"有元数据"。
+    const hasMeta = metas[it.param] != null;
+    if (!hasValue) {
+      if (paramsState.stage !== 'done') return 'loading';
+      return hasMeta ? 'gone' : 'absent';
+    }
+    return hasMeta ? 'ok' : 'bare';
+  }
+
+  /**
+   * 这一项在当前飞控上**存不存在**。
+   *
+   * 不存在时不给输入框（写过去只会收到一个失败，或者更糟：写进同名的新参数），
+   * 只在行内说明。三种状态共用这一个判据，避免各分支各写一套。
+   */
+  function missingParam(it: ItemDef): boolean {
+    const s = metaState(it);
+    return s === 'gone' || s === 'absent';
   }
 
   function metaHint(it: ItemDef): string {
@@ -575,6 +597,8 @@
         return '未连接飞控';
       case 'loading':
         return '元数据加载中…';
+      case 'gone':
+        return '元数据里有、这台飞控没有：固件没编进这个参数（或参数已被改名/移除）';
       case 'absent':
         return '该固件没有此参数';
       case 'bare':
@@ -606,6 +630,9 @@
       for (const it of g.items ?? []) {
         if (!PARAM_TYPES.has(it.type)) continue;
         if (metas[it.param] == null) continue;
+        // 这台飞控根本没有的参数不算「没读到值」：那是两件事，
+        // 混在一起会让用户在只连了 PX4 的面板上看到「检查链路是否连通」。
+        if (missingParam(it)) continue;
         total++;
         // **必须用 != null**：refresh() 里写的是 `nextValues[p] = getParamValue(p)`，
         // 没有值时那个值是 **null 不是 undefined**。只判 undefined 会把 null 当成"有值"，
@@ -726,7 +753,12 @@
               </div>
 
               <div class="ctrl">
-                {#if it.type === 'action'}
+                {#if PARAM_TYPES.has(it.type) && missingParam(it)}
+                  <!-- 飞控上没有这个参数时**一律只给一句说明**，不给控件：
+                       输入框能填、复选框能点、下拉能选，但写过去只会收到失败，
+                       更糟的是看起来像"当前值是 0/关/未设置"。 -->
+                  <span class="ro" title={metaHint(it)}>该固件无此参数</span>
+                {:else if it.type === 'action'}
                   {@const st = cmdStatus()}
                   <div class="act">
                     {#if it.danger}<div class="actdanger">⚠ {it.danger}</div>{/if}
@@ -776,20 +808,38 @@
                   {@const enumVals = it.values ?? metas[it.param]?.values ?? []}
                   {#if enumVals.length === 0}
                     <!-- 拿不到枚举定义时不能给个空下拉：那和"参数不存在"没法区分。
-                         而且"没有枚举值"有三种原因（加载中/固件没有/裸参数），要分开说。 -->
-                    <span class="ro" title={metaHint(it)}>
-                      {#if metaState(it) === 'nofc'}
-                        未连接飞控
-                      {:else if metaState(it) === 'loading'}
-                        枚举加载中…
-                      {:else if metaState(it) === 'absent'}
-                        该固件无此参数
-                      {:else if metaState(it) === 'bare'}
-                        有值但无枚举文档
-                      {:else}
-                        该参数没有枚举定义
+                         但也不能只剩一句话 —— **枚举缺文档是常态**（PX4 的参数表里
+                         有 740 个参数只有一句"Values:"后面什么都没有），
+                         那样整行既看不到当前值也改不了，面板等于废了。
+                         所以：参数存在就退回**按编号填的数字框**（写入的本来就是编号），
+                         参数不存在才只说明。 -->
+                    {#if metaState(it) === 'nofc'}
+                      <span class="ro">未连接飞控</span>
+                    {:else if metaState(it) === 'loading'}
+                      <span class="ro">枚举加载中…</span>
+                    {:else}
+                      <input
+                        class="inp num"
+                        class:bad={invalid[it.param] !== '' && invalid[it.param] !== undefined}
+                        type="text"
+                        inputmode="decimal"
+                        disabled={off}
+                        title="这个参数的枚举定义没拿到，直接填飞控要的编号"
+                        value={draft[it.param] ??
+                          (values[it.param] === null || values[it.param] === undefined ? '' : String(values[it.param]))}
+                        oninput={(e) => onNumberInput(it, (e.currentTarget as HTMLInputElement).value)}
+                        onkeydown={(e) => {
+                          if (e.key === 'Enter') applyNumber(it);
+                        }}
+                      />
+                      <span class="rng" title={metaHint(it)}>无枚举定义，按编号填</span>
+                      <button class="apply" disabled={off} onclick={() => applyNumber(it)}>应用</button>
+                      {#if invalid[it.param] && canForce(it)}
+                        <button class="apply force" disabled={off} onclick={() => applyNumber(it, true)}>
+                          强制写入
+                        </button>
                       {/if}
-                    </span>
+                    {/if}
                   {:else}
                     <select
                       class="inp"

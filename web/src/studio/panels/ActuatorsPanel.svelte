@@ -92,8 +92,18 @@
   /**
    * 当前机架的电机几何与旋向。**没有权威数据就是 null**，
    * 界面据此不画位置与旋向 —— 画一张猜的图比不画危险得多。
+   *
+   * ## 为什么是 `$state` 而不是 `$derived`（2026-12-14 用户报障「机架对不上」的另一半）
+   *
+   * `px4AirframeOf(getParamValue)` 读的是参数缓存 —— 一个**普通 Map**，不是 `$state`。
+   * 写成 `$derived` 之后，它只在「依赖的响应式量变了」时重算：PX4 下依赖只有 `px4`，
+   * 而 `px4` 在**第一帧心跳**时就翻成 true，那时参数一条都还没拉到，
+   * 于是几何永远是 null，面板一直显示「无可用电机几何数据」——
+   * 除非用户早就在别的面板里把参数拉完过（那时才碰巧画得出图）。
+   *
+   * 改为在 `build()`（每 400 ms 一次）里重算，参数一到就自动出现。
    */
-  const airframe = $derived<Airframe | null>(px4 ? px4AirframeOf(getParamValue) : airframeOf(frameClass, frameType));
+  let airframe = $state<Airframe | null>(null);
   /** PX4 机架身份（SYS_AUTOSTART → 名称/类型），与 QGC 同源的上游元数据 */
   const px4Meta = $derived(px4 && sysAutostart !== null ? (PX4_AIRFRAMES[Math.round(sysAutostart)] ?? null) : null);
 
@@ -385,6 +395,8 @@
     frameClass = px4 ? null : (getParamValue('FRAME_CLASS') ?? null);
     frameType = px4 ? null : (getParamValue('FRAME_TYPE') ?? null);
     sysAutostart = px4 ? (getParamValue('SYS_AUTOSTART') ?? null) : null;
+    // 几何必须在这里重算（见上面 airframe 的注释）：参数是普通 Map，不会触发 $derived
+    airframe = px4 ? px4AirframeOf(getParamValue) : airframeOf(frameClass, frameType);
 
     const out: ChRow[] = [];
 

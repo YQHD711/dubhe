@@ -710,10 +710,30 @@ export function stackOf(motors: MotorSpec[]): Map<number, { index: number; size:
  *
  *   CA_ROTOR_COUNT   旋翼数
  *   CA_ROTOR{n}_PX   沿机体 X 轴的位置（+ 前）
- *   CA_ROTOR{n}_PY   沿机体 Y 轴的位置（PX4 是 FLU：**+ 左**）
+ *   CA_ROTOR{n}_PY   沿机体 Y 轴的位置（**+ 右** —— 见下面那段踩坑记录）
  *   CA_ROTOR{n}_AZ   推力轴向的 Z 分量（只用来判断是不是竖直向上推的旋翼）
  *   CA_ROTOR{n}_KM   力矩系数 —— 官方元数据写明：
  *                    「正值 = 逆时针（CCW），负值 = 顺时针（CW）」
+ *
+ * ## PX4 的 +Y 是右，不是左（2026-12-14 用户报障「机架对不上」）
+ *
+ * 第一版按「PX4 用 FLU、+Y 朝左」处理，画出来是**文档图的镜像**：
+ * 真机 `SYS_AUTOSTART=4001`（Quadrotor x）的四个旋翼在图上全站到了对角另一侧，
+ * 电机编号 1/2/3/4 也跟着错位，装桨时按图接线就全反了。
+ *
+ * 判据不是靠记坐标系，而是**三方交叉验证**（真机参数 / PX4 文档图 / ArduPilot 表）：
+ *
+ * ```
+ * 旋翼  PX     PY     按 PY=+右    按 PY=+左     KM    PX4 文档    ArduPilot QuadX
+ *  0   +0.15 +0.15   前右 ✓       前左 ✗      +0.05  1 前右 CCW   1 前右 CCW
+ *  1   -0.15 -0.15   后左 ✓       后右 ✗      +0.05  2 后左 CCW   2 后左 CCW
+ *  2   +0.15 -0.15   前左 ✓       前右 ✗      -0.05  3 前左 CW    3 前左 CW
+ *  3   -0.15 +0.15   后右 ✓       后左 ✗      -0.05  4 后右 CW    4 后右 CW
+ * ```
+ *
+ * 只有「PY = +右」这一种读法能同时对上**位置、编号、旋向**三样；另一种读法
+ * 位置全错、旋向全反。PX4 的控制分配几何本来就是机体 FRD（x 前 / y 右 / z 下），
+ * 与它的姿态/油门坐标系一致 —— 是那句「PX4 是 FLU」的注释想当然了。
  *
  * 所以**任何** PX4 机架（含自定义）都能画，不依赖内置机架表。
  * 这比 QGC 的做法更进一步：QGC 用随程序分发的机架元数据选图，
@@ -739,7 +759,8 @@ export function px4AirframeOf(get: (name: string) => number | null): Airframe | 
     // 推力轴必须基本竖直，否则这是倾转旋翼/复合翼，俯视图不适用
     if (az !== null && Math.abs(az) < 0.5) return null;
     const x = px;
-    const y = -py; // PX4 的 +Y 是左，屏幕要的是右
+    // PY 的 +Y 是**右**（机体 FRD），屏幕的 +y 也是右，所以原样用，不取反
+    const y = py;
     maxR = Math.max(maxR, Math.hypot(x, y));
     motors.push({ no: i + 1, x, y, spin: spinOf(km ?? 0), testOrder: i + 1 });
   }

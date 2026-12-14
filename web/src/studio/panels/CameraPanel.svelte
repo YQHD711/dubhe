@@ -8,10 +8,19 @@
    *
    * 不做预置位/跟随模式：那些依赖 RC 通道映射或飞控内部状态机，
    * 地面站只能设参数（MNT_TYPE / MNT_DEFLT_MODE），设完能不能用取决于硬件。
+   *
+   * **固件差异（PX4）**：这两条命令本身是 MAVLink 标准，两套固件都收；但「配置在
+   * 哪」完全不同 —— PX4 没有 `CAM_TRIG_*` / `MNT_*` 这一套，拍照走 `TRIG_*`
+   * （TRIG_INTERFACE / TRIG_MODE / TRIG_ACT_TIME），云台走 MAVLink 云台协议。
+   * 原来这段说明和只读参数表是写死的 ArduPilot 版本，在 PX4 上四行全是「—」，
+   * 用户会以为云台没识别到。
    */
   import { onMount } from 'svelte';
   import { RESULT_NAMES, commandState, isBusy, sendCommand } from '../commandFeed';
   import { acquireParams, getParamValue } from '../paramsFeed';
+  import { isPx4Now } from '../autopilotStore.svelte';
+
+  const px4 = $derived(isPx4Now());
 
   const REFRESH_MS = 400;
 
@@ -29,6 +38,11 @@
   let mntMode = $state<number | null>(null);
   let servoMin = $state<number | null>(null);
   let servoMax = $state<number | null>(null);
+
+  /** PX4 的拍照触发配置（没有 MNT_*，只有 TRIG_*） */
+  let trigMode = $state<number | null>(null);
+  let trigIface = $state<number | null>(null);
+  let trigTime = $state<number | null>(null);
 
   function refresh(): void {
     busy = isBusy();
@@ -50,6 +64,9 @@
     mntMode = getParamValue('MNT_DEFLT_MODE');
     servoMin = getParamValue('MNT_RC_IN_TILT');
     servoMax = getParamValue('MNT_STAB_TILT');
+    trigMode = getParamValue('TRIG_MODE');
+    trigIface = getParamValue('TRIG_INTERFACE');
+    trigTime = getParamValue('TRIG_ACT_TIME');
   }
 
   /** DO_DIGICAM_CONTROL: param6=1 表示"立即拍摄"（其余参数留 0 由相机默认决定） */
@@ -94,8 +111,14 @@
       <span class="dim">本次会话已触发 {shots} 次</span>
     </div>
     <div class="hint">
-      下发 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。需飞控侧配置 <code>CAM_TRIGG_TYPE</code> /
-      <code>CAM_DURATION</code>，且相机接好快门线。未接相机时飞控仍回 result=0，但不会成像。
+      下发 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。
+      {#if px4}
+        拍照方式由 <code>TRIG_INTERFACE</code> / <code>TRIG_MODE</code> /
+        <code>TRIG_ACT_TIME</code> 决定（PX4 没有 <code>CAM_TRIG_*</code>）。未接相机时飞控仍回 result=0，但不会成像。
+      {:else}
+        需飞控侧配置 <code>CAM_TRIGG_TYPE</code> / <code>CAM_DURATION</code>，且相机接好快门线。 未接相机时飞控仍回
+        result=0，但不会成像。
+      {/if}
     </div>
   </div>
 
@@ -132,13 +155,35 @@
     </div>
   </div>
 
-  <div class="blk">
-    <div class="bt">云台配置（只读，改去参数面板）</div>
-    <div class="kv"><span>MNT_TYPE</span><b>{mntType ?? '—'}</b></div>
-    <div class="kv"><span>MNT_DEFLT_MODE</span><b>{mntMode ?? '—'}</b></div>
-    <div class="kv"><span>MNT_RC_IN_TILT</span><b>{servoMin ?? '—'}</b></div>
-    <div class="kv"><span>MNT_STAB_TILT</span><b>{servoMax ?? '—'}</b></div>
-  </div>
+  {#if px4}
+    <!-- PX4 没有 MNT_*：云台不进参数表，走 MAVLink 云台协议；只把拍照触发配置摆出来 -->
+    <div class="blk">
+      <div class="bt">拍照触发配置（只读，改去参数面板）</div>
+      {#each [{ k: 'TRIG_MODE', v: trigMode }, { k: 'TRIG_INTERFACE', v: trigIface }, { k: 'TRIG_ACT_TIME', v: trigTime }] as r (r.k)}
+        {#if r.v !== null}
+          <div class="kv"><span>{r.k}</span><b>{r.v}</b></div>
+        {/if}
+      {/each}
+      {#if trigMode === null && trigIface === null && trigTime === null}
+        <div class="hint">
+          这台飞控没有 <code>TRIG_*</code> 参数：PX4 只为<b>启用了触发模块</b>的机型生成它们。
+        </div>
+      {/if}
+      <div class="hint">
+        PX4 的云台不走参数：用 <code>DO_MOUNT_CONTROL</code> 或 MAVLink 云台协议 v2 （<code>
+          GIMBAL_MANAGER_SET_ATTITUDE
+        </code>）。上面的「指向」发的是前者。
+      </div>
+    </div>
+  {:else}
+    <div class="blk">
+      <div class="bt">云台配置（只读，改去参数面板）</div>
+      <div class="kv"><span>MNT_TYPE</span><b>{mntType ?? '—'}</b></div>
+      <div class="kv"><span>MNT_DEFLT_MODE</span><b>{mntMode ?? '—'}</b></div>
+      <div class="kv"><span>MNT_RC_IN_TILT</span><b>{servoMin ?? '—'}</b></div>
+      <div class="kv"><span>MNT_STAB_TILT</span><b>{servoMax ?? '—'}</b></div>
+    </div>
+  {/if}
 
   {#if busy}
     <div class="note run">命令在途…（一次只允许一条）</div>

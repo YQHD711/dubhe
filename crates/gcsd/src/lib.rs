@@ -189,57 +189,23 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         info!("参数通道已关闭（--no-params）");
         None
     } else {
-        match params::load_pdef_file(&pdef_path) {
+        //
+        // **两份表分别加载、各自容错。**
+        //
+        // 它们是两套完全不同的文件：
+        //   ArduPilot  data/apm.pdef.xml（pdef 格式）
+        //   PX4        data/px4-parameters.xml（v3 格式，与 QGC 用的是同一份）
+        // 名字有 48 个重叠但语义不同，所以按固件选而不是合并。
+        // 固件号在链路建立后才知道，所以两份都在启动时加载好。
+        //
+        // 以前的写法是「pdef 打不开就整个参数通道关掉」，那对只飞 PX4 的人是
+        // 一堵墙：他根本不需要 apm.pdef.xml，却因为缺了它连自己的参数表都用不了
+        // （实测：数据目录里没有 apm.pdef.xml 时，`params.list` 一条都不回）。
+        // 现在缺哪份只少哪份的显示，两份都缺才关通道。
+        let pdef_idx = match params::load_pdef_file(&pdef_path) {
             Ok(idx) => {
-                //
-                // **同时加载 PX4 的参数表。**
-                //
-                // 两份表是两套完全不同的文件：
-                //   ArduPilot  data/apm.pdef.xml（pdef 格式）
-                //   PX4        data/px4-parameters.xml（v3 格式，与 QGC 用的是同一份）
-                //
-                // 名字有 48 个重叠但语义不同，所以按固件选而不是合并。
-                // 固件号在链路建立后才知道，所以两份都在启动时加载好。
-                //
-                // PX4 那份缺失不算错误：没有它就用 pdef（至少名字能对上），
-                // 只是 PX4 上的人类名/单位/枚举会是空的。
-                let (px4_idx, px4_version) = match params::load_px4_meta_file(&px4_path) {
-                    Ok(m) => {
-                        let label = m.version_label();
-                        info!(
-                            px4_meta = %px4_path.display(),
-                            params = m.index.len(),
-                            version = %label,
-                            "PX4 参数元数据已加载"
-                        );
-                        // tracing 在 Android 上不一定进 logcat（stdout 被重定向的是 std 那一路），
-                        // 这里补一行 eprintln：现场判断「连 PX4 却显示 ArduPilot 表」时，
-                        // 第一个要看的就是这行到底有没有加载成功。
-                        eprintln!("[gcsd] PX4 元数据已加载：{} 条（{}）", m.index.len(), label);
-                        (Some(Arc::new(m.index)), label)
-                    }
-                    Err(e) => {
-                        info!(
-                            error = %e,
-                            path = %px4_path.display(),
-                            "未加载 PX4 参数元数据（只影响 PX4 固件的显示，ArduPilot 不受影响）"
-                        );
-                        eprintln!("[gcsd] PX4 元数据加载失败：{e}");
-                        (None, String::new())
-                    }
-                };
-                let handle = params::ParamsHandle::with_px4(
-                    Arc::new(idx),
-                    px4_idx,
-                    pdef_path.display().to_string(),
-                    px4_version,
-                );
-                info!(
-                    pdef = %pdef_path.display(),
-                    meta = handle.meta_len(),
-                    "参数通道已就绪（WS 帧：params.list / params.search，写参数阶段 1 一律 forbidden）"
-                );
-                Some(handle)
+                info!(pdef = %pdef_path.display(), meta = idx.len(), "ArduPilot 参数元数据已加载");
+                Some(Arc::new(idx))
             }
             Err(e) => {
                 // 路径已在 run() 开头基于 --data-dir 解析过，所以这里不再提 cwd，
@@ -247,10 +213,76 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 warn!(
                     error = %e,
                     pdef = %pdef_path.display(),
-                    "参数元数据加载失败，参数通道关闭（遥测不受影响）。请确认 --data-dir 指向的目录里有 apm.pdef.xml，或用 --pdef 指定路径"
+                    "未加载 ArduPilot 参数元数据：只影响 ArduPilot 固件的中文名/范围/枚举（PX4 用另一份文件，不受影响）。请确认 --data-dir 指向的目录里有 apm.pdef.xml，或用 --pdef 指定路径"
                 );
                 None
             }
+        };
+        let (px4_idx, px4_version) = match params::load_px4_meta_file(&px4_path) {
+            Ok(m) => {
+                let label = m.version_label();
+                info!(
+                    px4_meta = %px4_path.display(),
+                    params = m.index.len(),
+                    version = %label,
+                    "PX4 参数元数据已加载"
+                );
+                // tracing 在 Android 上不一定进 logcat（stdout 被重定向的是 std 那一路），
+                // 这里补一行 eprintln：现场判断「连 PX4 却显示 ArduPilot 表」时，
+                // 第一个要看的就是这行到底有没有加载成功。
+                eprintln!("[gcsd] PX4 元数据已加载：{} 条（{}）", m.index.len(), label);
+                //
+                // **枚举定义的自检。**
+                //
+                // 2026-12-13 换 1.18 元数据时，新文件里 `<values>` 一个都没有
+                // （老文件 10690 个），结果所有 PX4 枚举参数在界面上都变成
+                // 「该参数没有枚举定义」——文件能解析、参数条数还变多了，
+                // 所以没有任何一处报错。这条日志就是给那种情况留的。
+                let st = m.index.stats();
+                if st.with_values == 0 {
+                    warn!(
+                        params = st.total,
+                        "PX4 参数表里一条枚举定义都没有：枚举类参数只能按编号填。\
+                         这份文件可能不完整（换文件后要核对 <values> 条数），见 data/README.md"
+                    );
+                } else {
+                    info!(
+                        params = st.total,
+                        with_values = st.with_values,
+                        with_bitmask = st.with_bitmask,
+                        "PX4 元数据覆盖：{}/{} 条参数带枚举定义",
+                        st.with_values,
+                        st.total
+                    );
+                }
+                (Some(Arc::new(m.index)), label)
+            }
+            Err(e) => {
+                info!(
+                    error = %e,
+                    path = %px4_path.display(),
+                    "未加载 PX4 参数元数据（只影响 PX4 固件的显示，ArduPilot 不受影响）"
+                );
+                eprintln!("[gcsd] PX4 元数据加载失败：{e}");
+                (None, String::new())
+            }
+        };
+        if pdef_idx.is_none() && px4_idx.is_none() {
+            warn!("两份参数元数据都没加载成功：参数通道关闭（遥测不受影响）");
+            None
+        } else {
+            let handle = params::ParamsHandle::with_px4(
+                pdef_idx.unwrap_or_else(|| Arc::new(params::ParamIndex::empty())),
+                px4_idx,
+                pdef_path.display().to_string(),
+                px4_version,
+            );
+            info!(
+                pdef = %pdef_path.display(),
+                meta = handle.meta_len(),
+                "参数通道已就绪（WS 帧：params.list / params.search，写参数阶段 1 一律 forbidden）"
+            );
+            Some(handle)
         }
     };
 

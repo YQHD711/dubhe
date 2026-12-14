@@ -152,43 +152,55 @@ function getter(params) {
   return (name) => (name in params ? params[name] : null);
 }
 
-test('PX4：位置来自 CA_ROTORn_PX/PY，Y 轴取反（PX4 的 +Y 是左）', () => {
+test('PX4：位置/编号/旋向与官方 Quadrotor x 一致（真机 4001 的实测值）', () => {
+  //
+  // **这组数字不是编的**：COM14 上那台 `SYS_AUTOSTART=4001` 的真机，
+  // 用 params.list 读回来的 CA_ROTOR0..3_PX/PY/KM 原值。
+  //
+  // 以前这条测试用的是「PX=1 / PY=-1」这种便于自圆其说的对称值，
+  // 于是它和错误实现互相印证、一路绿着 —— 而真机画出来是文档图的镜像
+  // （用户报障「机架对不上」）。教训：**夹具要用现场数据**，
+  // 自己构造的夹具只能验证"代码和它自己的想法一致"。
   const af = px4AirframeOf(
     getter({
       CA_ROTOR_COUNT: 4,
-      CA_ROTOR0_PX: 1,
-      CA_ROTOR0_PY: -1,
+      CA_ROTOR0_PX: 0.15,
+      CA_ROTOR0_PY: 0.15,
       CA_ROTOR0_AZ: -1,
-      CA_ROTOR0_KM: 1,
-      CA_ROTOR1_PX: -1,
-      CA_ROTOR1_PY: 1,
+      CA_ROTOR0_KM: 0.05,
+      CA_ROTOR1_PX: -0.15,
+      CA_ROTOR1_PY: -0.15,
       CA_ROTOR1_AZ: -1,
-      CA_ROTOR1_KM: 1,
-      CA_ROTOR2_PX: 1,
-      CA_ROTOR2_PY: 1,
+      CA_ROTOR1_KM: 0.05,
+      CA_ROTOR2_PX: 0.15,
+      CA_ROTOR2_PY: -0.15,
       CA_ROTOR2_AZ: -1,
-      CA_ROTOR2_KM: -1,
-      CA_ROTOR3_PX: -1,
-      CA_ROTOR3_PY: -1,
+      CA_ROTOR2_KM: -0.05,
+      CA_ROTOR3_PX: -0.15,
+      CA_ROTOR3_PY: 0.15,
       CA_ROTOR3_AZ: -1,
-      CA_ROTOR3_KM: -1
+      CA_ROTOR3_KM: -0.05
     })
   );
   assert.ok(af);
-  // 旋翼 0：PX=+1（前）、PY=-1（左）→ 屏幕上必须落在**前右**
+  // PX4 文档（Quadrotor x / 4001）：1 前右 CCW、2 后左 CCW、3 前左 CW、4 后右 CW
   assert.deepEqual(af.motors.map(where), ['前右', '后左', '前左', '后右']);
-  // KM 正 = CCW，负 = CW（官方元数据原文）
   assert.deepEqual(
     af.motors.map((m) => m.spin),
     ['CCW', 'CCW', 'CW', 'CW']
   );
-  // PX4 没有测试顺序表：序号 = 旋翼序号
+  // PX4 没有单独的测试顺序表：DO_MOTOR_TEST 的序号 = 旋翼序号
   assert.deepEqual(
     af.motors.map((m) => m.testOrder),
     [1, 2, 3, 4]
   );
   // 归一化后落在单位圆内
   for (const m of af.motors) assert.ok(Math.hypot(m.x, m.y) <= 1.0001);
+
+  // 交叉验证：两套固件的 Quad X 是**同一个机架**，物理布局必须一致
+  // （差别只在编号与测试序：ArduPilot 的测试序是 1,3,4,2）。这条断言是这次 bug 的边界条件。
+  const ap = airframeOf(1, 1);
+  assert.deepEqual(af.motors.map(where), ap.motors.map(where));
 });
 
 test('PX4：倾转旋翼（推力轴不竖直）不画俯视图', () => {

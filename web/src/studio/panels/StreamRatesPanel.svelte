@@ -22,7 +22,13 @@
   import { stats } from '../../state/telemetry';
   import { commandState, isBusy, sendCommand } from '../commandFeed';
 
-  /** MAV_CMD_SET_MESSAGE_INTERVAL（ArduPilot 4.0+，逐条消息控制频率的唯一手段） */
+  /**
+   * MAV_CMD_SET_MESSAGE_INTERVAL —— 逐条消息控制频率。
+   *
+   * ArduPilot 4.0+ 与 PX4 都实现（PX4 在 MAVLink 模块里处理同一条命令）；
+   * 两边的「参数表预置」路子完全不同（ArduPilot `SRx_*` / 4.7+ `MAVn_*`，
+   * PX4 `MAV_n_MODE` + `MAV_n_RATE`），所以这里只走命令，不碰参数。
+   */
   const CMD_SET_MESSAGE_INTERVAL = 511;
 
   /** 每行的编辑草稿（msgid → 输入的 Hz 文本）；没有草稿时显示当前请求值 */
@@ -124,9 +130,12 @@
     调整后确认「实际」列是否跟上「请求」。
   </div>
   <div class="hint">
-    本页下发 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+），<b>逐条消息</b>指定间隔：在「改」列输入 Hz
-    后回车，<b>0 = 停发</b>。飞控参数 <code>SRx_</code>（4.7+ 更名为 <code>MAVn_</code>）只在开机时按组预置，
-    需重启才生效，故本页不经过参数。飞控重启或链路重连后，gcsd 会按内置流表重新下发一轮。
+    本页下发 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+ / PX4 1.9+），<b>
+      逐条消息
+    </b>指定间隔：在「改」列输入 Hz 后回车，<b>0 = 停发</b>。飞控参数里的按组预置（ArduPilot <code>SRx_</code>、4.7+
+    更名为 <code>MAVn_</code>； PX4 <code>MAV_n_MODE</code> /
+    <code>MAV_n_RATE</code>）只在开机时读，需重启才生效，故本页不经过参数。 飞控重启或链路重连后，gcsd
+    会按内置流表重新下发一轮。
   </div>
 
   {#if rows.length === 0}
