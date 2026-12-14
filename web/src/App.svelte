@@ -463,7 +463,23 @@
   const phaseColor = $derived(
     ls.phase === 'connected' ? (ls.vehicle ? 'ok' : 'warn') : ls.phase === 'connecting' ? 'wait' : 'off'
   );
-  const phaseText = $derived(ls.phase === 'connected' ? (ls.vehicle ? '飞控在线' : '无心跳') : PHASE_LABEL[ls.phase]);
+  /**
+   * 「连上了但飞控不说话」要说出**多久没说话**。
+   *
+   * 只写「无心跳」时，一次 157 秒的假死（supervisor 任务已经不在了，见 PITFALLS F26）
+   * 和刚建链还没收到第一条心跳（0.3 秒）长得一模一样，用户没法判断要不要动手。
+   * 有秒数就不同了：3 秒是正常的建链间隙，157 秒是「链路已经死了」。
+   */
+  const hbAgo = $derived(ls.hbAge === null ? null : Math.round(ls.hbAge));
+  const phaseText = $derived(
+    ls.phase === 'connected'
+      ? ls.vehicle
+        ? '飞控在线'
+        : hbAgo === null
+          ? '无心跳'
+          : `失联 ${hbAgo}s`
+      : PHASE_LABEL[ls.phase]
+  );
   const linkTip = $derived(
     [
       '页面 ↔ gcsd：' + (LINK_LABEL[ui.link] ?? ui.link),
@@ -485,7 +501,11 @@
    */
   const pillText = $derived.by(() => {
     if (ui.link !== 'connected') return LINK_LABEL[ui.link] ?? ui.link;
-    if (ls.phase === 'connected') return ls.vehicle ? '飞控在线' : '已连接 · 无心跳';
+    if (ls.phase === 'connected') {
+      if (ls.vehicle) return '飞控在线';
+      // `null` = 这条链路还没收到过心跳；有数字就说明是**丢失**了多久
+      return hbAgo === null ? '已连接 · 等待心跳' : `已连接 · 失联 ${hbAgo}s`;
+    }
     if (ls.phase === 'disconnected') return '已断开 · 重连中';
     return PHASE_LABEL[ls.phase];
   });
