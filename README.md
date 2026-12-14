@@ -11,7 +11,10 @@
 
 ## 现状
 
-**当前版本 v0.2.1**（[Releases](https://github.com/YQHD711/rgcs/releases/tag/v0.2.1)，四端产物齐全）。
+**当前版本 v0.3.0**（[Releases](https://github.com/YQHD711/rgcs/releases/tag/v0.3.0)）。
+
+本版起提供**三档发行版**（核心版 Core / 标准版 Standard / 拓展版 Extended，**RTK 三档标配**，视频功能在标准版/拓展版；详见 [docs/EDITIONS.md](docs/EDITIONS.md) 与 [proto/video.md](proto/video.md)）。
+发布流水线（`.github/workflows/release.yml`）为每档产出 `gcsd` 后端归档与 `web-dist-<edition>.tar.gz`；Windows 安装包与 Android APK 由 `scripts/build-desktop.ps1 -Edition <id>` / `scripts/build-android.ps1 -Edition <id>` 本地构建后补传到同一 Release。
 
 **五个阶段全部实现**，并各有一批实测证据（见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)）：
 
@@ -30,14 +33,14 @@
 
 > 完整的当下状态与验证证据见 [docs/SUMMARY.md](docs/SUMMARY.md)。
 
-四端共用同一份后端与同一份 UI（[Releases](https://github.com/YQHD711/rgcs/releases) 上都有现成产物）：
+四端共用同一份后端与同一份 UI（每档发行版产物见 [Releases](https://github.com/YQHD711/rgcs/releases)）：
 
 | 端 | 产物 / 用法 |
 |---|---|
-| **网页** | 由 `gcsd --web web/dist` 直接托管；开发用 `cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --listen 127.0.0.1:8080 --web web/dist` |
-| **Windows** | `RGCS_0.2.1_x64-setup.exe`（NSIS，约 9.5 MB，支持 `/S /D=<目录>` 静默安装） |
-| **Android** | `RGCS_0.2.1_arm64-v8a.apk`（约 48 MB，minSdk 24；内嵌 gcsd，USB-OTG / 网络都能连飞控） |
-| **Linux** | `gcsd-x86_64-unknown-linux-gnu` / `gcsd-aarch64-unknown-linux-gnu`（x64 与 Jetson Orin；由 CI 原生构建 —— Windows 上交叉编译会被 `libudev-sys` 的 sysroot 检查挡住） |
+| **网页** | 由 `gcsd --web web/dist` 直接托管；发布产物为 `web-dist-<core\|standard\|extended>.tar.gz`，本地可用 `node scripts/build-edition.mjs <core\|standard\|extended>` 构建 |
+| **Windows** | 本地构建：`scripts/build-desktop.ps1 -Edition <core\|standard\|extended>` → `dist/desktop/<Core\|Standard\|Extended>/RGCS-<English>_<ver>_x64-setup.exe`（NSIS，支持 `/S /D=<目录>` 静默安装） |
+| **Android** | 本地构建：`scripts/build-android.ps1 -Edition <core\|standard\|extended>` → `dist/android/<Core\|Standard\|Extended>/RGCS-<English>_<ver>_arm64-v8a.apk`（minSdk 24；内嵌 gcsd，USB-OTG / 网络都能连飞控） |
+| **Linux** | 发布流水线按档产出 `RGCS-<Core\|Standard\|Extended>_<ver>_linux-x64.tar.gz` 与 `..._linux-arm64.tar.gz`（x64 与 Jetson Orin；由 CI 原生构建） |
 
 ## 快速开始
 
