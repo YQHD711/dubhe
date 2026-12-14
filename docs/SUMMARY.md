@@ -1,179 +1,98 @@
-# 阶段总结（第 1–56 轮；2026-12-13 追加 v0.2.0 状态）
+# 阶段总结与当下状态
 
+> 最后更新：2026-12-15（v0.3.0 之后 `main` 的最新状态）。
 > 这份文档回答一个问题：**当前这个地面站到了什么程度，凭什么这么说。**
-> 每条结论都配可复现的证据，没验证过的单独列在最后。
+> 完整的历史过程见 [PROGRESS.md](PROGRESS.md)，逐项验收证据见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
 ---
 
 ## 1. 一句话结论
 
-**A / B / C / E 四个功能分区完成并验证；D 分区的圆围栏完成、多边形围栏被 SITL 拒绝；阶段 5（固件刷写）已实现并在真机上验证（ArduCopter 4.7.3 与 PX4 1.18.0 各一次）。**
-
-对照目标「面板丰富度与可用性达到 Mission Planner 水平」：
-**在能验证的部分达标，在需要硬件/源码的部分如实标注未完成。**
+**核心飞行闭环、规划、参数、日志、固件、RTK、围栏 / Rally、MAVLink 签名、GPS 完整性、基础 RTSP 视频与串口 / DShot 直通均已落地。**
+对标 Mission Planner / QGroundControl 的 32 个盘点条目中 🟢 20 项已对标、🟡 3 项半做或待外部验证、🔴 9 项未做（其中 SITL/HIL 启动管理、多机管理、插件/Python 脚本、macOS/iOS 属于明确不做的产品边界）。
+详见 [GAP-MP-QGC.md](GAP-MP-QGC.md)。
 
 ---
 
-## 2. 规模
+## 2. 规模（真值来源：当前工作树）
 
 | 项 | 数量 |
 |---|---|
-| Rust | 36,875 行（12 crate） |
-| Svelte | 22,339 行 |
-| TS/JS（含 54 个脚本） | 34,422 行 |
-| DSL 定义 | **19 份** / 355 个参数项 |
-| 契约文档 | 11 份 |
+| Rust crate | 13 个（含协议层 `media`） |
+| 前后端契约 | 18 份 `proto/*.md` |
 | 面板 | **47 个**（含 14 个 DSL 独立面板） |
 | 预设布局 | 18 套 |
-| 提交 | **297 个** |
+| DSL 定义 | 19 份 / 355 个参数项 |
+| 三档累计面板 | 核心版 11 / 标准版 39 / 拓展版 47 |
+| 参数元数据 | ArduPilot Copter 4691 项 / PX4 parameters.xml 3092 项 |
 
 ---
 
-## 3. 对标 Mission Planner
+## 3. 三档发行版
 
-| 维度 | rgcs | MP | 评价 |
-|---|---|---|---|
-| 面板数 | **35** | 20+ 页 | 相当 |
-| 参数元数据 | 4691（Copter 段） | 同源（4691） | 相同 |
-| 预设布局 | 8 套 | 无（固定布局） | **超出** |
-| 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更细 |
-| 配置校验 | 按位 `requires` + 服务端白名单 | 无统一校验 | **超出** |
-| 装机引导 | 六项自动判断 | Wizard（多步问答） | 各有侧重 |
+| 版本 | 面板数 | 后端域 |
+|---|---:|---|
+| 核心版 Core | 11 | 基础飞行与参数 / 任务 / 动作；RTK、GPS 完整性标配 |
+| 标准版 Standard | 39 | + 校准、围栏 / Rally、日志、固件、视频、声明式参数面板 |
+| 拓展版 Extended（默认） | 47 | + 专业调校、Console、串口 / DShot 直通、舵机 / 继电器全量配置、录制 / Foxglove、MCP / AI |
 
----
-
-## 4. 验证证据（按分区）
-
-### A 飞行操作
-
-| 项 | 证据 |
-|---|---|
-| 完整飞行闭环 | UI 点击 → ACK 9/25/26 ms → **离地 10.00 m** → 降落 `armed` 归 0（ACCEPTANCE §14） |
-| 模式感知解锁 | LAND 模式下按钮禁用 + 提示原因（§bd55ee1） |
-| 装机六项判断 | 正常 `6/6`；关掉失效保护后 `5/6` 且标红（§ef90c25） |
-
-### B 传感器与调校
-
-| 项 | 证据 |
-|---|---|
-| PID 写入往返 | 拖 0.2 → 0.305，**飞控重启后仍在**（§16） |
-| 参数写入 ack 三段 | `queued → pending → done` 全部观测到（§16） |
-| 九个 def-* 面板 | 元数据零缺失（airspeed 除外，见 §5） |
-
-### C 调试
-
-| 项 | 证据 |
-|---|---|
-| 参数树 | 3043 行 → 点 OSD_PARAM 精确到 180 行（§C3） |
-| Ctrl+F 高级参数 | 3043 ↔ 5855 行切换（§17） |
-| MAVLink 频率 | ATTITUDE 31.9 / VFR_HUD 7.5 / GPS_RAW_INT 3.2 Hz |
-| 500 条连续写入 | 全部成功，19 ms/条，线性无累积（§25） |
-
-### D 规划与载荷
-
-| 项 | 证据 |
-|---|---|
-| 圆围栏 | 参数生效 + 地图画出红圈（§19） |
-| 按位 requires | 关掉 bit0 后写半径被拒，原因文本正确（§18） |
-| 航点编辑 | CDP 双击加航点，`missionCount` 与命中测试一致 |
-| **多边形围栏** | 🔴 **SITL 拒绝 `Invalid FENCE_TOTAL`**（§19） |
-
-### E 系统
-
-| 项 | 证据 |
-|---|---|
-| 18 套预设 | 全量走查通过（§21） |
-| 19 份 DSL | `check-dsl-types.mjs` OK |
-| 6 个分组 | optgroup 渲染 |
+单一真源为 [editions.json](../editions.json)；机制与构建命令见 [EDITIONS.md](EDITIONS.md)。
 
 ---
 
-## 5. 工程质量
+## 4. 当前能力清单
 
-### 门禁九项（`scripts/pre-commit.ps1`）
+| 领域 | 已实现 |
+|---|---|
+| 数据源 | TCP / UDP(in,out) / 串口 / BLE / tlog / MCAP / 回放 / 合成源；断线重连；心跳与 pump 看门狗 |
+| 遥测与界面 | HUD、地图（GCJ-02、多地图源）、3D 场景、曲线、原始消息、数值表、状态栏；可拖拽工作台、预设布局；语音播报 |
+| 参数 | 拉取 / 写入队列 / 重试；中文元数据、收藏、五态提示；14 个声明式参数面板 |
+| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、ROI、围栏、Rally |
+| 动作与调校 | 命令白名单 + ACK、GUIDED 保持、手动控制、执行器测试、PID / 带宽分析、频谱、流率、虚拟摇杆 |
+| 日志 | DataFlash `.bin`、`.tlog`、ULog、MCAP 导入解析与回放；字段统计 / 曲线；机载日志下载；`.tlog` / MCAP 录制 |
+| 固件 | ArduPilot 官方索引 / PX4 官方版本（stable / beta）/ URL / 本机文件；bootloader 擦写、CRC、重启；AP ↔ PX4 互刷 |
+| 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化） |
+| 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 → RTP / AVCC → WebCodecs → Canvas；截图、全屏、重连；真实笔记本摄像头与 Edge 实测通过 |
+| 诊断与配置 | MAVLink Console（SHELL 全命令透传）；串口直通（TELEM / GPS / SERIAL0–9）；DShot 直通（ArduPilot AP_BLHeli 4way：接口查询、ESC 扫描、通用请求）；SERVO / RELAY 全量元数据 |
+| 扩展 | MCP 工具层、站内 AI、Foxglove 实时端点、MCAP 录制 |
 
-```
-1 cargo fmt --check
-2 cargo clippy -D warnings
-3 cargo test
-4 pnpm test            前端单测（解码器 / 校准协议）
-5 pnpm format:check
-6 pnpm lint
-7 pnpm check + build
-8 check-dsl-types      参数名/类型 vs pdef
-9 check-proto-types    帧类型/错误码 vs 代码
-  └ check-frame-fields 已类型化帧的字段 vs decode.ts interface
-```
+---
 
-后两项是**文档与代码的一致性检查**——它们防的是「JSON/Markdown 都合法、build 也过，但说的是假的」。
-第 4 项补的是另一个盲区：前端 1.3 万行里只有 Rust 侧有测试，而解帧与校准协议这两处
-「字节/文本 → 界面判定」的入口一个用例都没有（错误模式是「界面停在第 1 面、没有任何提示」）。
+## 5. 验证证据（2026-12-15 本机实测）
 
-### 三层验证（全部通过）
-
-| 层 | 工具 | 结果 |
+| 层 | 命令 | 结果 |
 |---|---|---|
-| 门禁 | `pre-commit.ps1` 9 项 | 全绿 |
-| 前端单测 | `cd web && pnpm test` | **106/106**（含机架几何 13 项、姿态图 5 项、数值格式 6 项、字段词典 5 项、序列键与采样时刻 10 项） |
-| 探针自检 | `probe-check.mjs` 6 项 | ALL PASS |
-| 端到端 | `regression.mjs` 12 项 | **12/12 PASS** |
-| UI 冒烟 | `ui-smoke.mjs` 9 项（对真实 SITL） | **9/9 PASS** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **627 passed / 0 failed** |
+| Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
+| 格式 | `cargo fmt --all -- --check` | 通过 |
+| 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
+| 前端测试 | `cd web; pnpm test` | **257 passed / 0 failed** |
+| 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
+| 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
+| 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
+| 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头 640×480 | 28 项断言通过 |
+| 签名冒烟 | 真实 debug gcsd + 假 TCP 飞控 | 设置脱敏、自动重连发签名帧、水位落盘与重启递增通过 |
 
-三层各防一类失败，缺一层就漏一类：
+未闭环项
 
-| 层 | 防的失败模式 | 补它的触发事件 |
-|---|---|---|
-| 门禁 | 本地绿 CI 红 | 连踩三次 |
-| 自检 | 探针崩了但列表还写"12 项" | 15 轮没人发现 |
-| 端到端 | 功能坏了没人知道 | 契约写错导致测试假通过 |
-
-### 稳定性与性能
-
-| 测试 | 结果 |
-|---|---|
-| 600 秒 × 3 客户端浸泡 | 九次采样**完全一致**（19.7 MB / 109 句柄），20.0 fps |
-| 24 次预设切换 | 句柄零增长，DOM 节点数可复现 |
-| 500 条参数连续写入 | 全部成功，19 ms/条，线性无累积 |
-| 真实 CPU（CDP TaskDuration） | 飞行预设 **14.9%**，噪声 0.4 点 |
+- 与 Mission Planner 客户端互传航线 / 日志解析对比：缺 MP 客户端样本；
+- 视频增强：音频、仪表叠加、H.265、RTSP/UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级；
+- MAVLink 签名与真实飞控同密钥联调；GNSS_INTEGRITY 真实接收机验证；SERVO / RELAY 真机写入；串口 / DShot 直通真实电调与飞控验证；
+- 硬件相关：六面校准完整回路、电机 / 云台实际动作、RC 有数据渲染、真机局域网 / Android 设备等。
 
 ---
 
-## 6. 明确**没有**做的（不假装完成）
+## 6. 明确不做
 
-| 项 | 卡在哪 |
-|---|---|
-| **多边形围栏** | SITL 回 `Invalid FENCE_TOTAL`，判据要读 ArduPilot 源码（本机没有） |
-| `.scdoc` 之外的器件参数组（`NTF_*` 已做，`SERVO_*` / `RELAY_*` 未做） | 优先级低，且这些参数在多数装机上不用 |
-| 遥控通道有数据时的渲染 | 需要 RC 接收机（SITL 无） |
-| 校准命令完整回路 | 会改变 SITL 传感器状态，未执行 |
-| 电机真的转动 | SITL 无电机 |
-| 相机/云台动作 | 命令发了但飞控不回执（无硬件） |
-| 位标签与固件是否一致 | 用面板 `bits` 覆盖了，但没有匹配 4.x 的 pdef 做交叉验证 |
-| 几小时级稳定性 | 只测了 10 分钟 |
+- SITL / HIL 启动管理；
+- 多机管理（当前单机单链路架构）；
+- 插件机制 / Python 脚本；
+- macOS / iOS 客户端。
 
 ---
 
-## 7. 这一轮里最有价值的发现
+## 7. 三条贯穿全程的纪律
 
-| 发现 | 影响 |
-|---|---|
-| `apm.pdef.xml` 的 Copter 段只有 **93** 个参数 | 换源后涨到 4691，面板元数据覆盖率从 ~2% 到 100% |
-| `battery` / `battery-monitoring` id 不匹配 | **电池面板一直在显示空速计** |
-| `getParamMeta` 返回 `null` 不是 `undefined` | 状态判定永远错（这个坑踩了三次） |
-| 外部采样测 CPU 噪声 ±8.6 点 | 换 CDP `TaskDuration` 后 ±0.4 点 |
-| 「队列容量 4」是错的注释 | 实际是**一次一条**，让我多绕一整轮 |
-| `raw.error` 是**幽灵帧** | 前端按它写的错误分支永远不触发 |
-| `bad_frame` 是**假错误码** | 实际是 `auth_failed` |
-| 中文引号未转义踩了**两次** | 只有 `vite build` 才报，`svelte-check` 不看 JSON |
-
-**这些都不是「写代码」能想到的，全是被测量和核对逼出来的。**
-
----
-
-## 8. 三条贯穿全程的纪律
-
-1. **测出来的才算数**：任何「应该没问题」都要落到一条命令或一个数字上。
-2. **不知道的不写**：需要硬件/源码的项，宁可留在桌上也不假装做完。
-3. **发现一类错误，就让它不可能再发生**：
-   本地绿 CI 红 → 六项门禁；探针崩了没人知 → `probe-check.mjs`；
-   文档说假话 → 第七、八项检查。
+1. **契约单点维护**：`proto/*.md` + `protocol.rs` + `decode.ts` 同步修改，并用契约脚本 / 探针验证。
+2. **面板优先声明式**：常用配置面板由 JSON 定义驱动，复杂交互面板才写独立 Svelte 组件。
+3. **测出来的才算数**：任何「应该没问题」都要落到一条命令或一个数字；未验证的项如实标注。

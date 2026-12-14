@@ -849,3 +849,16 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 单测覆盖了这两个曾经的静默错误：
 `mavftp::tests::burst_payload_keeps_every_byte`（ACK 一个字节都不能剥）、
 `mavftp::tests::open_accepts_px4_style_size_only`（PX4 的 OPEN 应答格式）。
+
+
+---
+
+## 2026-12-15：v0.3.0 之后的功能补齐（签名 / GNSS / 元数据 / 直通）
+
+- **MAVLink v2 签名**：mav-core 启用 `mav2-message-signing`；会话层入站验签、出站签名帧；server 设置脱敏与自动重连；gcsd 时间戳水位落盘 `<data_dir>/signing-state.json`；SettingsDock 新增签名区块。
+- **GPS 完整性**：`mav-core` 切到 all 方言，解析 `GNSS_INTEGRITY`(441)；新增核心版 `GnssPanel`，`test-gnss.mjs` 16 项。
+- **SERVO / RELAY 元数据**：本地 pdef 中 250 个定义替换为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等），补 26 个中文枚举词条。
+- **串口直通与 DShot（BLHeli 4way）直通**：新增拓展版 `passthrough` 面板（面板总数 47）、`SerialPassthrough` 状态机、`BlheliRuntime`/`RawTap`、`MavSession` 原始字节出站模式；直通期间修正心跳超时与 pump 看门狗误判断链。proto 新增 `passthrough.md`；本机假飞控 WS 冒烟 14 项断言通过。
+- **文档**：重写 README、SUMMARY、HANDOFF，更新 EDITIONS / STUDIO / GAP / ACCEPTANCE 等，面板计数 11 / 39 / 47。
+- **验证**：Rust 627 passed；前端 257 passed；clippy / fmt / svelte-check / eslint / prettier / build 与契约脚本全部通过。
+- **限制**：以上均未在真实飞控 / 电调 / 接收机硬件上验证；直通不含固件刷写与配置向导。

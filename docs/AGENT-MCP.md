@@ -255,7 +255,7 @@ agent: actuator.test {..., confirm_token: "<nonce>"}
 ### 7.5 明确不做的 AI 功能
 
 * 不做端到端「AI 自动驾驶」：本地面站不接管控制回路（DECISIONS 既有边界）。
-* 不做视频流 + 视觉（HANDOFF §7 已列为不做）。
+* MCP 工具集不含视频 / 视觉分析：视频链路本身已支持（标准版 / 拓展版），但 AI 工具层未接入视频帧分析。
 * 不做多机编队 agent。
 * 不做「模型直接写 MAVLink 帧」：所有动作必须经 `Hub::submit_*` 的白名单。
 

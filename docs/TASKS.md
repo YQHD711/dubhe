@@ -1,5 +1,8 @@
 # 任务清单（Agent 执行用）
 
+> **历史文档提示（2026-12-15）**：本文件是早期多 Agent 执行期的任务清单快照，勾选状态不代表当前实现。
+> 当前能力、验证证据与未闭环项以 [SUMMARY.md](SUMMARY.md)、[GAP-MP-QGC.md](GAP-MP-QGC.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md) 为准。
+
 > 配套文档：NEXT-GEN-GCS-PLAN.md
 > 用法：Lead Agent 从「待领取」中分配，每个 Agent 只领一个任务，完成后回报。
 > 每个任务都有 **写范围**，并行时不得越界。

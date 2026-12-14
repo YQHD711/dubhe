@@ -1108,6 +1108,23 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 
 这条不只适用于这里：`ACCEPTANCE.md` 里每条结论都配了复现命令，
 正是因为「读起来对」和「跑起来对」是两件事。
+
+
+---
+
+## 30. 最新功能验收记录（2026-12-15，v0.3.0 之后）
+
+| 功能 | 验证方式 | 结果 |
+|---|---|---|
+| MAVLink v2 签名 | `cargo test -p mav-core --test signing` / 设置单测 / 真实 debug gcsd + 假 TCP 飞控冒烟 | 6 项集成测试 + 脱敏 / 自动重连签名帧 / 水位落盘与重启递增通过；未真机联调 |
+| GNSS_INTEGRITY | `cargo test -p gcsd -- gnss` / `web` `test-gnss.mjs` 16 项 | 解析、状态分类、过期 / 未上报判定通过；未真机接收机验证 |
+| SERVO / RELAY 元数据 | 官方 `apm.pdef.xml` 替换 250 个定义；`check-dsl-types` / `check-i18n` | 通过；未真机写入 |
+| 串口 / DShot 直通 | `blheli` / `serial_passthrough` / `rawgate` 单测 + 假飞控 WS 冒烟 14 项 + `test-passthrough.mjs` 5 项 | 通过；未真实电调 / 外设验证 |
+| 全量回归 | `cargo test --workspace --offline`、`cargo clippy ... -D warnings`、`cd web; pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | Rust 627 passed / 0 failed；前端 257 passed / 0 failed；0 errors；契约脚本全部通过 |
+| 视频 | `test-video.mjs` 20 项；`video-browser-e2e.mjs`（假源 + 真实笔记本摄像头暗光模式） | 28/28 PASS；真实笔记本摄像头 640×480 H.264 约 16 fps；未真实 IP 相机 / 真机验证 |
+
+能力与缺口现状见 [SUMMARY.md](SUMMARY.md) 与 [GAP-MP-QGC.md](GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9）。
+
 ---
 
 ## 27. 帧类型与错误码：文档 vs 代码（2026-12-07）

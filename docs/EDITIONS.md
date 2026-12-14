@@ -38,7 +38,7 @@ edition-extended = ["edition-standard", "domain-ai", "domain-recorder", "server/
 
 **RTK 不做 feature 开关**：`rtk` 面板在 core，`/rtk/*`、NTRIP/RTCM 注入与 gcsd RTK 分支三档都编译。
 
-`hello` 帧带 `edition` 字段（`core`/`standard`/`extended`），`gcsd --version` 输出如 `gcsd 0.2.1 (edition: core)`。
+`hello` 帧带 `edition` 字段（`core`/`standard`/`extended`），`gcsd --version` 输出如 `gcsd 0.3.0 (edition: core)`。
 
 ## 3. 前端：构建期 `VITE_EDITION`
 
@@ -80,5 +80,5 @@ node scripts/build-edition.mjs core --rust-only
   - 桌面与 Android 壳已按档接入：`desktop/Cargo.toml` 定义 `edition-core` / `edition-standard` / `edition-extended`（默认 extended），并向仅存在于移动 target 的 `gcsd` 转发对应 edition feature（`gcsd` 的默认 features 已关，避免与 extended 取并集）；`desktop/src/lib.rs` 把只有 recorder 域存在的 `RunConfig.record` / `foxglove_listen` 用 `#[cfg(feature = "domain-recorder")]` 对齐。`scripts/build-desktop.ps1 -Edition <id>` 按同档构建前端（`VITE_EDITION`）、`gcsd` sidecar（`--no-default-features --features edition-<id>`）与 Tauri 壳，并把安装包归档为 `dist/desktop/<Core|Standard|Extended>/RGCS-<English>_<ver>_x64-setup.exe`（或 `_x64_en-US.msi` 等）；`scripts/build-android.ps1 -Edition <id>` 按同档构建前端与内嵌后端/APK，并把 APK 归档为 `dist/android/<Core|Standard|Extended>/RGCS-<English>_<ver>_arm64-v8a[-debug].apk`。
   - `.github/workflows/release.yml`：`push` tag `v*` 或手动 `workflow_dispatch`（`edition=all|core|standard|extended`）触发；先跑门禁（Rust fmt/clippy/test、前端 tsc/check/test/lint/format/build、契约脚本），再构建 `edition × windows-latest / ubuntu-latest / ubuntu-24.04-arm` 的 `gcsd` 与各档前端包 `web-dist-<edition>.tar.gz`；仅 `refs/tags/v*` 上运行 release job（`contents: write`）创建/更新 GitHub Release 并上传全部 artifacts。同一 tag 同一版本产出三档，如 `RGCS-Core_0.3.0_windows-x64.zip`、`RGCS-Core_0.3.0_linux-x64.tar.gz`、`RGCS-Core_0.3.0_linux-arm64.tar.gz`（归档内含同名目录与 `gcsd` / `gcsd.exe`）。
   - NSIS/MSI 安装包与 Android APK 仍需在具备 Windows 桌面工具链 / Android SDK·NDK·JDK17 的机器上由上述脚本本地构建，再用 `gh release upload <tag> <file>` 手动上传到对应 Release（workflow 中已注明，不在 CI 中强行构建）。
-  - 本次验证范围：`desktop` 三档 feature 的 Windows `cargo check` 已通过；Android（`aarch64-linux-android`）目标的 `edition-core` / `edition-extended` `cargo check` 已通过（需把 NDK 的 `clang.exe` 放进 PATH）；Tauri CLI 的 `--features edition-<id> -- --no-default-features` 转发已用 `--debug --no-bundle` 探测构建验证（rgcs_desktop 实际只启用 `edition-core`）。完整的 Tauri 安装包（NSIS/MSI）、Android APK 实包构建与 GitHub Actions 流水线本次未实跑。
+  - 已验证范围（2026-12-15 更新）：`desktop` 三档 feature 的 Windows `cargo check` 通过；Android（`aarch64-linux-android`）目标 `edition-core` / `edition-extended` `cargo check` 通过；GitHub Actions `v0.3.0` 发布流水线已成功产出三档 `gcsd` 归档与 `web-dist`；`scripts/build-desktop.ps1 -Edition extended` 已实跑产出 `dist/desktop/Extended/RGCS-Extended_0.3.0_x64-setup.exe` 并完成本机升级安装（安装后 `gcsd --version` 为 `0.3.0 (edition: extended)`，能启动桌面端并拉起 sidecar）。MSI、Android APK 实包仍未实跑。
 - 许可证：GPL-3.0-or-later。每档对外分发二进制时，按许可证提供对应 tag 的完整源码与构建说明。
