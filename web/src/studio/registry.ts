@@ -20,6 +20,7 @@ import ActionsPanel from './panels/ActionsPanel.svelte';
 import StatusPanel from './panels/StatusPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
 import RtkPanel from './panels/RtkPanel.svelte';
+import GnssPanel from './panels/GnssPanel.svelte';
 import { isPanelEnabled } from './edition';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
@@ -206,7 +207,7 @@ const PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = {
 };
 
 /**
- * 全部面板的元数据定义（extended 全量，45 项）。发行版裁剪发生在下面导出的 PANELS 视图上。
+ * 全部面板的元数据定义（extended 全量，46 项）。发行版裁剪发生在下面导出的 PANELS 视图上。
  *
  * core 面板在这里携带静态 component；其余面板的组件不进入本模块的依赖图，
  * 而是在 PANELS 中按所属档位挂上 loader（core 构建里两者都没有，因为该项不在 PANELS 中）。
@@ -237,6 +238,15 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: 'NTRIP 客户端：拉取 RTCM 差分并注入飞控；显示固定解/浮点解、基线与精度'
+  },
+  {
+    type: 'gnss',
+    title: 'GPS 完整性',
+    defaultConfig: {},
+    component: GnssPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '规划与导航',
+    description: 'GPS 干扰/欺骗指示：解析 MAVLink GNSS_INTEGRITY，展示干扰、欺骗、认证、RAIM 与质量字段'
   },
   {
     type: 'fence',

@@ -378,7 +378,8 @@ async fn settings_get(
     headers: axum::http::HeaderMap,
 ) -> (axum::http::StatusCode, String) {
     let st = state.settings.lock().map(|g| g.clone()).unwrap_or_default();
-    let mut v = serde_json::to_value(&st).unwrap_or_else(|_| json!({}));
+    // 签名密钥永远不返回给前端：脱敏为空串 + mavlink_signing_key_set 标志。
+    let mut v = st.redacted();
     // video_url 可能内嵌 RTSP 凭据（user:pass@）：只对已鉴权调用方（或未设 token 的本机模式）返回原值，
     // 其余情况脱敏为空串 + video_url_redacted=true。POST /settings 的响应同样处理。
     let can_see_video_credential = state.token.is_none() || agent_auth(&state, &headers);
@@ -439,7 +440,19 @@ async fn settings_post(
             );
         }
     };
+    // MAVLink 签名（GAP 5.10）：先严格校验签名字段（非法 key / 越界 link_id / 类型不对），
+    // 在改任何字段之前就按既有 400 `{"error":...}` 约定拒绝，不落盘。
+    let signing_patch = match crate::settings::parse_signing_patch(&patch) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                json!({"error": e}).to_string(),
+            );
+        }
+    };
     let mut g = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+    let before = g.clone();
     if let Some(v) = patch.get("mcp_enabled").and_then(|x| x.as_bool()) {
         g.mcp_enabled = v;
     }
@@ -471,9 +484,37 @@ async fn settings_post(
     if let Some(v) = patch.get("video_url").and_then(|x| x.as_str()) {
         g.video_url = v.to_string();
     }
+    // 签名字段：补丁里没给的保持原值；key 为空/占位在 parse_signing_patch 里已归为 None。
+    if let Some(v) = signing_patch.enabled {
+        g.mavlink_signing_enabled = v;
+    }
+    if let Some(v) = signing_patch.allow_unsigned {
+        g.mavlink_signing_allow_unsigned = v;
+    }
+    if let Some(v) = signing_patch.link_id {
+        g.mavlink_signing_link_id = v;
+    }
+    if signing_patch.clear_key {
+        g.mavlink_signing_key.clear();
+    }
+    if let Some(k) = signing_patch.key {
+        g.mavlink_signing_key = k;
+    }
+    if g.mavlink_signing_enabled && g.mavlink_signing_key.is_empty() {
+        // 启用签名必须有密钥：整份设置回滚到补丁前（内存与磁盘都不动）。
+        *g = before;
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            json!({"error": "启用 MAVLink 签名前需先设置 64 位十六进制密钥"}).to_string(),
+        );
+    }
     g.normalize();
     let snapshot = g.clone();
     drop(g);
+    let signing_changed = snapshot.mavlink_signing_enabled != before.mavlink_signing_enabled
+        || snapshot.mavlink_signing_key != before.mavlink_signing_key
+        || snapshot.mavlink_signing_link_id != before.mavlink_signing_link_id
+        || snapshot.mavlink_signing_allow_unsigned != before.mavlink_signing_allow_unsigned;
 
     let saved = snapshot.save(&state.settings_path);
     // 通过 POST /settings 改了视频地址：同步通知视频管理器切换（与 /ws 的 video.configure 等效，
@@ -486,7 +527,8 @@ async fn settings_post(
         a.policy.set_dangerous_allowed(snapshot.dangerous_allowed());
         a.audit.record(
             "settings.change",
-            &patch,
+            // 审计记录也不能带原始密钥：只写 settings.json。
+            &crate::settings::redact_signing_patch(&patch),
             &agent::ToolResult {
                 text: String::new(),
                 is_error: saved.is_err(),
@@ -496,8 +538,30 @@ async fn settings_post(
     }
     match saved {
         Ok(()) => {
+            // 签名配置在 gcsd::pump 启动会话时读取；若当前是活链路，保存后立即请链路
+            // supervisor 用同一端点重开一次（不重启进程），新配置随之生效。
+            // 回放/暂停/探测中不主动切换：下一次建链自然读取新设置。
+            let mut signing_reconnect = false;
+            if signing_changed && state.hub.link_phase() == "connected" {
+                let endpoint = state.hub.link_endpoint();
+                if !endpoint.is_empty() {
+                    match state.hub.switch_link(endpoint) {
+                        Ok(()) => signing_reconnect = true,
+                        Err(code) => {
+                            warn!(
+                                code,
+                                "签名设置已保存，但请求重连链路失败；将在下一次建链生效"
+                            );
+                        }
+                    }
+                }
+            }
             let can_see_video_credential = state.token.is_none() || agent_auth(&state, &headers);
-            let mut body = json!({"ok": true, "settings": snapshot});
+            let mut body = json!({
+                "ok": true,
+                "settings": snapshot.redacted(),
+                "signing_reconnect": signing_reconnect,
+            });
             if !can_see_video_credential && let Some(o) = body["settings"].as_object_mut() {
                 o.insert("video_url".into(), json!(""));
                 o.insert("video_url_redacted".into(), json!(true));
@@ -1226,6 +1290,21 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // ---- 链路状态查询（页面刚打开时问一次）----
                             "link.status" => {
                                 let out = st.hub.link_status_json();
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- MAVLink 签名状态查询（proto/signing.md）----
+                            // 只回给请求者：当前链路的签名开关、计数与状态摘要（不含密钥）。
+                            // 前端在收到 hello 后主动要一次；计数变化时后端也会广播。
+                            "signing.get" => {
+                                let out = st.hub.signing_status_json();
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- GNSS 完整性快照查询（GAP 5.9，proto/gnss.md）----
+                            // 只回给请求者：最新 gnss.integrity（附 age_ms）或 available:false。
+                            // 前端在收到 hello 后主动要一次；收到 GNSS_INTEGRITY 时后端也会广播。
+                            "gnss.get" => {
+                                if !authed { continue }
+                                let out = st.hub.gnss_integrity_json();
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 扫 BLE 设备（蓝牙面板用）----
@@ -2096,6 +2175,10 @@ async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
         && let Some(o) = hello.as_object_mut()
     {
         o.insert("vehicle".into(), (*v).clone());
+    }
+    // 签名状态也随 hello 带一份（无密钥）：刷新页面后不必等下一帧 signing.status。
+    if let Some(o) = hello.as_object_mut() {
+        o.insert("signing".into(), hub.signing_status_json());
     }
     // 链路状态也随 hello 走一份：刷新页面后不用等下一次阶段变化，
     // 才知道现在到底连没连上、连的是哪个端点。

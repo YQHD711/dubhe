@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 
 pub const PACKET_LEN: usize = 251;
 pub const DATA_LEN: usize = 239;

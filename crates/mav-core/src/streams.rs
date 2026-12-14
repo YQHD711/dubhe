@@ -16,7 +16,7 @@
 //! 所以这里请求 50 Hz 实际可能拿到 40 Hz 左右，属正常。
 
 use crate::MavMessage;
-use crate::mavlink::dialects::ardupilotmega::*;
+use crate::mavlink::dialects::all::*;
 
 /// `(msgid, 期望频率 Hz)`；msgid 是 MAVLink common 方言的编号。
 ///

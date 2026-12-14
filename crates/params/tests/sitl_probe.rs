@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use mavlink::MavConnection;
-use mavlink::dialects::ardupilotmega::*;
+use mavlink::dialects::all::*;
 
 fn recv_msg(conn: &mavlink::Connection<MavMessage>) -> Option<MavMessage> {
     conn.recv().ok().map(|(_h, m)| m)

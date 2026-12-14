@@ -25,5 +25,6 @@ mavlink = { workspace = true, default-features = false, features = [
   "std",
   "dialect-ardupilotmega",
   "dialect-common",
+  "dialect-all",
   "transport-tcp",
 ] }

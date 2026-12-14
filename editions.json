@@ -5,7 +5,7 @@
       "id": "core",
       "name": "核心版",
       "english": "Core",
-      "description": "最基础的飞行监控、参数、任务与动作能力；RTK 为全系标配",
+      "description": "最基础的飞行监控、参数、任务与动作能力；RTK 与 GPS 完整性为全系标配",
       "panels": [
         "hud",
         "map",
@@ -16,7 +16,8 @@
         "actions",
         "table",
         "raw",
-        "rtk"
+        "rtk",
+        "gnss"
       ]
     },
     {

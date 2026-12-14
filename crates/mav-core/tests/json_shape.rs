@@ -4,7 +4,7 @@
 //! 服务端需要把它重新组装成 `{"type":"raw","msg":"ATTITUDE","fields":{...}}`
 //! ——注意 `"type"` 这个键会与我们的控制帧类型冲突，**必须改名**。
 
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 
 fn sample() -> MavMessage {
     MavMessage::ATTITUDE(ATTITUDE_DATA {

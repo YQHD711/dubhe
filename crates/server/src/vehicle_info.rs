@@ -34,7 +34,7 @@
 //! [`AUTOPILOT_VERSION_MSGID`] / [`CMD_REQUEST_MESSAGE`] 这些协议常量与
 //! [`VehicleInfo`]，gcsd 拿它们去填 `COMMAND_LONG` 并广播。
 
-use mav_core::mavlink::dialects::ardupilotmega::{AUTOPILOT_VERSION_DATA, MavType};
+use mav_core::mavlink::dialects::all::{AUTOPILOT_VERSION_DATA, MavType};
 use num_traits::FromPrimitive;
 
 /// 要请求的消息编号：`AUTOPILOT_VERSION`（common 方言 148）。

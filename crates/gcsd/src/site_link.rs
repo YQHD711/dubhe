@@ -808,20 +808,18 @@ mod tests {
             |m| matches!(m, MavMessage::RALLY_FETCH_POINT(d) if d.idx == 0)
         ));
         let a = s.on_mav(
-            &MavMessage::RALLY_POINT(
-                mav_core::mavlink::dialects::ardupilotmega::RALLY_POINT_DATA {
-                    lat: 470_000_000,
-                    lng: 80_000_000,
-                    alt: 80,
-                    break_alt: 40,
-                    land_dir: 9000,
-                    target_system: 1,
-                    target_component: 1,
-                    idx: 0,
-                    count: 1,
-                    flags: mav_core::mavlink::dialects::ardupilotmega::RallyFlags::FAVORABLE_WIND,
-                },
-            ),
+            &MavMessage::RALLY_POINT(mav_core::mavlink::dialects::all::RALLY_POINT_DATA {
+                lat: 470_000_000,
+                lng: 80_000_000,
+                alt: 80,
+                break_alt: 40,
+                land_dir: 9000,
+                target_system: 1,
+                target_component: 1,
+                idx: 0,
+                count: 1,
+                flags: mav_core::mavlink::dialects::all::RallyFlags::FAVORABLE_WIND,
+            }),
             now,
         );
         assert!(has_cast(&a, "\"rally.points\""));
@@ -839,20 +837,18 @@ mod tests {
             m,
             MavMessage::RALLY_FETCH_POINT(_)
         )));
-        let msg = MavMessage::RALLY_POINT(
-            mav_core::mavlink::dialects::ardupilotmega::RALLY_POINT_DATA {
-                lat: 470_000_000,
-                lng: 80_000_000,
-                alt: 80,
-                break_alt: 40,
-                land_dir: 9000,
-                target_system: 1,
-                target_component: 1,
-                idx: 0,
-                count: 1,
-                flags: mav_core::mavlink::dialects::ardupilotmega::RallyFlags::ALT_FRAME,
-            },
-        );
+        let msg = MavMessage::RALLY_POINT(mav_core::mavlink::dialects::all::RALLY_POINT_DATA {
+            lat: 470_000_000,
+            lng: 80_000_000,
+            alt: 80,
+            break_alt: 40,
+            land_dir: 9000,
+            target_system: 1,
+            target_component: 1,
+            idx: 0,
+            count: 1,
+            flags: mav_core::mavlink::dialects::all::RallyFlags::ALT_FRAME,
+        });
         let a = s.on_mav(&msg, now);
         assert!(has_cast(&a, "rally.error"));
         assert!(has_cast(&a, "\"unsupported\""));
@@ -1004,13 +1000,10 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0)]), now);
-        let msg = MavMessage::STATUSTEXT(
-            mav_core::mavlink::dialects::ardupilotmega::STATUSTEXT_DATA {
-                severity:
-                    mav_core::mavlink::dialects::ardupilotmega::MavSeverity::MAV_SEVERITY_WARNING,
-                text: "Bad rally point count".into(),
-            },
-        );
+        let msg = MavMessage::STATUSTEXT(mav_core::mavlink::dialects::all::STATUSTEXT_DATA {
+            severity: mav_core::mavlink::dialects::all::MavSeverity::MAV_SEVERITY_WARNING,
+            text: "Bad rally point count".into(),
+        });
         let a = s.on_mav(&msg, now);
         assert!(has_cast(&a, "rally.error"));
         assert!(!s.rally_busy());
@@ -1144,13 +1137,10 @@ mod tests {
     }
 
     fn statustext(text: &str) -> MavMessage {
-        MavMessage::STATUSTEXT(
-            mav_core::mavlink::dialects::ardupilotmega::STATUSTEXT_DATA {
-                severity:
-                    mav_core::mavlink::dialects::ardupilotmega::MavSeverity::MAV_SEVERITY_WARNING,
-                text: text.into(),
-            },
-        )
+        MavMessage::STATUSTEXT(mav_core::mavlink::dialects::all::STATUSTEXT_DATA {
+            severity: mav_core::mavlink::dialects::all::MavSeverity::MAV_SEVERITY_WARNING,
+            text: text.into(),
+        })
     }
 
     #[test]

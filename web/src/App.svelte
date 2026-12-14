@@ -49,6 +49,13 @@
   import { ingestFenceFrame, setFenceAvailable, setFenceTransport } from './studio/fenceFeed';
   import { ingestConsoleFrame, setConsoleAvailable, setConsoleTransport } from './studio/consoleFeed';
   import { ingestVideoFrame, requestVideoGet, setVideoAvailable, setVideoTransport } from './studio/videoFeed';
+  import {
+    ingestSigningFrame,
+    requestSigningGet,
+    setSigningAvailable,
+    setSigningTransport
+  } from './studio/signingFeed';
+  import { ingestGnssFrame, requestGnssGet, setGnssAvailable, setGnssTransport } from './studio/gnssFeed';
   import { ingestCommandFrame, setCommandAvailable, setCommandTransport } from './studio/commandFeed';
   import { ingestFirmwareFrame } from './studio/firmwareFeed';
   import { ingestCommandLong, ingestMagCalProgress, ingestMagCalReport } from './studio/calibFeed';
@@ -798,6 +805,8 @@
           setConsoleAvailable(state === 'connected' && ui.datasource !== 'replay');
           // 视频控制面只依赖页面↔gcsd：不接飞控/回放也成立
           setVideoAvailable(state === 'connected');
+          setSigningAvailable(state === 'connected');
+          setGnssAvailable(state === 'connected');
           setLogAvailable(state === 'connected');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
           setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -811,6 +820,8 @@
           if (ingestFenceFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestConsoleFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestVideoFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestSigningFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestGnssFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
@@ -830,6 +841,11 @@
             if (frame.streams !== undefined) setStreams(frame.streams);
             // 视频状态不随 hello 下发，收到 hello 后主动要一次（面板挂载时可能主 WS 还没就绪）
             requestVideoGet();
+            // 签名状态在 hello 里也带了一份（解析器会忽略扩展字段）；再主动要一次当前快照，
+            // 保证刷新页面/重连后签名徽标立刻反映运行链路（后端只回给请求者，不广播）。
+            requestSigningGet();
+            // GNSS 完整性：收到 hello 后主动要一次最新快照（附 age_ms；无数据时 available:false）。
+            requestGnssGet();
           } else if (frame.type === 'status') {
             noteEndpoint(frame.endpoint);
             ui.endpoint = frame.endpoint;
@@ -946,6 +962,8 @@
     setConsoleTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 视频只依赖页面↔gcsd：同样走主 /ws 的 sendControl，断线重连由同一个 link 句柄承接
     setVideoTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setSigningTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setGnssTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);
@@ -974,6 +992,8 @@
       // 命令通道的可用性跟着连接与数据源走：放在轮询里最稳（onState 只有状态变化才触发）
       setCommandAvailable(ui.link === 'connected' && ui.datasource !== 'replay');
       setVideoAvailable(ui.link === 'connected');
+      setSigningAvailable(ui.link === 'connected');
+      setGnssAvailable(ui.link === 'connected');
       setLogAvailable(ui.link === 'connected');
     }, 200);
 
@@ -992,6 +1012,10 @@
       setRawSource(null);
       setVideoTransport(null);
       setVideoAvailable(false);
+      setSigningTransport(null);
+      setSigningAvailable(false);
+      setGnssTransport(null);
+      setGnssAvailable(false);
       link?.stop();
     };
   });

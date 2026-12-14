@@ -35,6 +35,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use mav_core::MavMessage;
@@ -505,6 +506,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                         tlog.clone(),
                         log_dir_sup.clone(),
                         &mut link_rx,
+                        data_dir_sup.clone(),
                     ),
                     &hub,
                 )
@@ -1224,6 +1226,59 @@ fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
+/// 当前链路实际采用的签名配置摘要（供 `signing.status`；绝不含密钥）。
+struct SigningConfigSnapshot {
+    enabled: bool,
+    link_id: u8,
+    allow_unsigned: bool,
+    key_set: bool,
+}
+
+/// 组装 `signing.status` 帧（proto/signing.md）：配置摘要 + 会话计数快照 + 状态摘要。
+fn signing_status_json(
+    info: &SigningConfigSnapshot,
+    counters: &mav_core::SigningCounters,
+) -> serde_json::Value {
+    let s = counters.snapshot();
+    serde_json::json!({
+        "type": "signing.status",
+        "enabled": info.enabled,
+        "link_id": info.link_id,
+        "allow_unsigned": info.allow_unsigned,
+        "key_set": info.key_set,
+        "rx_signed": s.rx_signed,
+        "rx_unsigned": s.rx_unsigned,
+        "rx_bad": s.rx_bad,
+        "rx_rejected": s.rx_rejected,
+        "tx_signed": s.tx_signed,
+        "state": s.state(info.enabled),
+    })
+}
+
+/// 组装 `gnss.integrity` 帧（GAP 5.9，proto/gnss.md）：把 MAVLink 441 GNSS_INTEGRITY
+/// 原样映射为 JSON，枚举按 MAVLink 定义数值保留（u8），system_errors 保留 32 位 bitmask。
+/// 255/0xFFFF 等无效哨兵值不做替换，由前端显示为“不可用”。
+fn gnss_integrity_json(
+    d: &mav_core::mavlink::dialects::all::GNSS_INTEGRITY_DATA,
+) -> serde_json::Value {
+    serde_json::json!({
+        "type": "gnss.integrity",
+        "available": true,
+        "id": d.id,
+        "jamming_state": d.jamming_state as u8,
+        "spoofing_state": d.spoofing_state as u8,
+        "authentication_state": d.authentication_state as u8,
+        "raim_state": d.raim_state as u8,
+        "system_errors": d.system_errors.bits(),
+        "raim_hfom": d.raim_hfom,
+        "raim_vfom": d.raim_vfom,
+        "corrections_quality": d.corrections_quality,
+        "system_status_summary": d.system_status_summary,
+        "gnss_signal_quality": d.gnss_signal_quality,
+        "post_processing_quality": d.post_processing_quality,
+    })
+}
+
 #[allow(deprecated)]
 async fn pump(
     io: Box<dyn transport::Duplex>,
@@ -1234,10 +1289,86 @@ async fn pump(
     log_dir: PathBuf,
     // 运行期链路控制：收到命令就退出，由外层循环决定重连还是停。
     link_rx: &mut tokio::sync::mpsc::Receiver<server::hub::LinkCmd>,
+    // 数据目录：每条链路启动时从这里重新读取 settings.json 的签名配置，
+    // 并把签名时间戳水位落到 <data_dir>/signing-state.json。
+    data_dir: PathBuf,
 ) -> anyhow::Result<PumpExit> {
+    // ---- MAVLink v2 消息签名（GAP 5.10）----
+    // **读取时机**：每条链路（首次连接、掉线重连、切换数据源、保存签名设置后的自动重连）
+    // 进入 pump 时都重新读一次 settings.json；因此保存后重开链路即生效，无需重启进程。
+    let signing_settings = server::settings::AppSettings::load(&data_dir.join("settings.json"));
+    let signing_state_path = data_dir.join("signing-state.json");
+    let signing_info = SigningConfigSnapshot {
+        enabled: signing_settings.mavlink_signing_enabled,
+        link_id: signing_settings.mavlink_signing_link_id,
+        allow_unsigned: signing_settings.mavlink_signing_allow_unsigned,
+        key_set: !signing_settings.mavlink_signing_key.trim().is_empty(),
+    };
+    let mut signing_watermark: Option<Arc<AtomicU64>> = None;
+    let signing_options = if signing_settings.mavlink_signing_enabled {
+        match server::settings::parse_signing_key(&signing_settings.mavlink_signing_key) {
+            Ok(key) => {
+                // 跨重启防回退：从磁盘恢复上次用过的最大时间戳，会话首帧严格大于它。
+                let persisted = match mav_core::signing::load_signing_timestamp(&signing_state_path)
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        warn!(error = %e, path = %signing_state_path.display(), "签名时间戳状态文件不可读，从当前时间起步");
+                        0
+                    }
+                };
+                let wm = Arc::new(AtomicU64::new(persisted));
+                signing_watermark = Some(wm.clone());
+                info!(
+                    link_id = signing_settings.mavlink_signing_link_id,
+                    allow_unsigned = signing_settings.mavlink_signing_allow_unsigned,
+                    restored_timestamp = persisted,
+                    "MAVLink 签名已启用（本链路出站 v2 帧全部签名，入站按配置校验）"
+                );
+                Some(mav_core::SigningOptions {
+                    enabled: true,
+                    key,
+                    link_id: signing_settings.mavlink_signing_link_id,
+                    allow_unsigned: signing_settings.mavlink_signing_allow_unsigned,
+                    min_timestamp: persisted,
+                    timestamp: Some(wm),
+                })
+            }
+            Err(e) => {
+                // 配置写明要签名但密钥无效：fail-closed，不建立未签名的会话。
+                // 广播 rejected + error 让界面可见；supervisor 退避重试期间每次都会重新读设置。
+                warn!(error = %e, "MAVLink 签名已启用但密钥无效，拒绝建立未签名链路");
+                hub.set_signing_status(serde_json::json!({
+                    "type": "signing.status",
+                    "enabled": true,
+                    "link_id": signing_info.link_id,
+                    "allow_unsigned": signing_info.allow_unsigned,
+                    "key_set": signing_info.key_set,
+                    "rx_signed": 0, "rx_unsigned": 0, "rx_bad": 0, "rx_rejected": 0, "tx_signed": 0,
+                    "state": "rejected",
+                    "error": format!("签名密钥无效：{e}"),
+                }));
+                anyhow::bail!("MAVLink 签名配置无效：{e}");
+            }
+        }
+    } else {
+        None
+    };
     let (rd, wr) = tokio::io::split(io);
-    let session = mav_core::MavSession::start(rd, wr, mav_core::SessionConfig::default());
+    let session = mav_core::MavSession::start_with_signing(
+        rd,
+        wr,
+        mav_core::SessionConfig::default(),
+        signing_options,
+    );
     let counters = session.counters();
+    let signing_counters = session.signing_counters();
+    let mut signing_persisted = signing_watermark
+        .as_ref()
+        .map(|w| w.load(Ordering::Relaxed))
+        .unwrap_or(0);
+    // 先发一次当前状态：新链路立即看到 enabled / link_id / allow_unsigned（不含密钥）。
+    hub.set_signing_status(signing_status_json(&signing_info, &signing_counters));
     let mut rx = session.subscribe();
     let mut sec = tokio::time::interval(Duration::from_secs(1));
     sec.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1324,9 +1455,7 @@ async fn pump(
     // 挂上去就再也不会有版本信息（sysid 就是这么踩过坑的）。
     let version_sender = session.sender();
     let mut vehicle_hb: Option<(u8, u8)> = None;
-    let mut version_data: Option<
-        mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA,
-    > = None;
+    let mut version_data: Option<mav_core::mavlink::dialects::all::AUTOPILOT_VERSION_DATA> = None;
     let mut ver_req = server::vehicle_info::VersionRequest::new();
     // 已经发出去的那一份，用于"心跳后到就补发一次"的去重
     let mut published_info: Option<server::vehicle_info::VehicleInfo> = None;
@@ -1411,6 +1540,12 @@ async fn pump(
                         // Raw Messages 面板（proto/raw.md）：没人订阅时这一步直接返回，
                         // 不序列化、不付代价。
                         hub.publish_raw(&f.header, &f.msg);
+                        // ---- GPS 干扰/欺骗指示（GAP 5.9，proto/gnss.md）----
+                        // MAVLink 441 GNSS_INTEGRITY（development.xml，all 方言）：
+                        // 每次收到直接映射并广播给所有客户端，同时刷新 Hub 快照供 gnss.get。
+                        if let MavMessage::GNSS_INTEGRITY(d) = &f.msg {
+                            hub.set_gnss_integrity(gnss_integrity_json(d));
+                        }
                         // ---- 集结点 / 围栏：参数回读与 FETCH 回执 ----
                         {
                             let now = std::time::Instant::now();
@@ -1672,7 +1807,7 @@ async fn pump(
             input = async { manual_rx.as_mut().expect("checked").recv().await }, if manual_rx.is_some() => {
                 let Some(input) = input else { continue };
                 let _ = manual_sender.try_send(mav_core::MavMessage::MANUAL_CONTROL(
-                    mav_core::mavlink::dialects::ardupilotmega::MANUAL_CONTROL_DATA {
+                    mav_core::mavlink::dialects::all::MANUAL_CONTROL_DATA {
                         target: 1,
                         x: input.x as i16,
                         y: input.y as i16,
@@ -1688,7 +1823,7 @@ async fn pump(
             test = async { actuator_rx.as_mut().expect("checked").recv().await }, if actuator_rx.is_some() => {
                 let Some(test) = test else { continue };
                 let _ = actuator_sender.try_send(mav_core::MavMessage::COMMAND_LONG(
-                    mav_core::mavlink::dialects::ardupilotmega::COMMAND_LONG_DATA {
+                    mav_core::mavlink::dialects::all::COMMAND_LONG_DATA {
                         param1: test.value,
                         param2: test.timeout_s,
                         param3: 0.0,
@@ -1696,7 +1831,7 @@ async fn pump(
                         param5: test.function,
                         param6: 0.0,
                         param7: 0.0,
-                        command: mav_core::mavlink::dialects::ardupilotmega::MavCmd::MAV_CMD_ACTUATOR_TEST,
+                        command: mav_core::mavlink::dialects::all::MavCmd::MAV_CMD_ACTUATOR_TEST,
                         target_system: 1,
                         target_component: 0,
                         ..Default::default()
@@ -1903,7 +2038,7 @@ async fn pump(
                 let mut data = [0u8; 180];
                 data[..n].copy_from_slice(&pkt.data[..n]);
                 let msg = MavMessage::GPS_RTCM_DATA(
-                    mav_core::mavlink::dialects::ardupilotmega::GPS_RTCM_DATA_DATA {
+                    mav_core::mavlink::dialects::all::GPS_RTCM_DATA_DATA {
                         flags: pkt.flags,
                         len: n as u8,
                         data,
@@ -1931,7 +2066,7 @@ async fn pump(
                 apply_site_actions(&session, &hub, &mut site, acts).await;
                 // MAVLink Console：每 100 ms 发一片（SERIAL_CONTROL 单帧最多 70 字节）
                 if let Some((chunk, count)) = console.next_chunk() {
-                    use mav_core::mavlink::dialects::ardupilotmega as apm;
+                    use mav_core::mavlink::dialects::all as apm;
                     let mut data = [0u8; 70];
                     let n = chunk.len().min(70);
                     data[..n].copy_from_slice(&chunk[..n]);
@@ -2019,6 +2154,18 @@ async fn pump(
                     send_version_request(&version_sender, guided_sysid);
                 }
                 counters.tick_second().await;
+                // ---- 签名状态：每 tick 取一次快照；仅内容变化时 Hub 才广播 ----
+                hub.set_signing_status(signing_status_json(&signing_info, &signing_counters));
+                // 时间戳水位落盘（至多每秒一次；链路结束时再补一次最终值）。
+                if let Some(wm) = signing_watermark.as_ref() {
+                    let last = wm.load(Ordering::Relaxed);
+                    if last != signing_persisted {
+                        match mav_core::signing::save_signing_timestamp(&signing_state_path, last) {
+                            Ok(()) => signing_persisted = last,
+                            Err(e) => warn!(error = %e, "签名时间戳落盘失败（下次 tick 重试）"),
+                        }
+                    }
+                }
                 let hb_age = counters.heartbeat_age_s().await;
                 let att_age = counters.attitude_age_s().await;
                 let rxps = counters.rx_last_second.load(std::sync::atomic::Ordering::Relaxed) as f32;
@@ -2064,6 +2211,15 @@ async fn pump(
         );
     }
     log_transfer.on_link_down();
+    // 链路结束（切换/断开/心跳超时）：补写最终时间戳水位，下一次会话严格从它之上起步。
+    if let Some(wm) = signing_watermark.as_ref() {
+        let last = wm.load(Ordering::Relaxed);
+        if last != signing_persisted
+            && let Err(e) = mav_core::signing::save_signing_timestamp(&signing_state_path, last)
+        {
+            warn!(error = %e, "链路结束时签名时间戳落盘失败");
+        }
+    }
     // 链路结束：把 tlog 缓冲刷到磁盘（tokio::fs::File 有内部缓冲）
     if let Some(t) = tlog.as_ref() {
         t.flush().await;
@@ -2118,7 +2274,7 @@ fn send_goto_target(
     sysid: u8,
     t: &server::guided_cmd::GotoTarget,
 ) {
-    use mav_core::mavlink::dialects::ardupilotmega::{
+    use mav_core::mavlink::dialects::all::{
         MavFrame, PositionTargetTypemask, SET_POSITION_TARGET_GLOBAL_INT_DATA,
     };
     let d = SET_POSITION_TARGET_GLOBAL_INT_DATA {
@@ -2156,7 +2312,7 @@ fn send_goto_target(
 /// `target_component` 用 0（所有组件）：飞控主控会应答，其他组件不会回。
 /// 出站队列满就丢这一拍——下一拍还会再发（节奏由 `VersionRequest` 管）。
 fn send_version_request(sender: &tokio::sync::mpsc::Sender<mav_core::MavMessage>, sysid: u8) {
-    use mav_core::mavlink::dialects::ardupilotmega::{COMMAND_LONG_DATA, MavCmd};
+    use mav_core::mavlink::dialects::all::{COMMAND_LONG_DATA, MavCmd};
     let d = COMMAND_LONG_DATA {
         // param1 是**消息编号**本身（148），不是频率也不是开关
         param1: server::vehicle_info::AUTOPILOT_VERSION_MSGID as f32,
@@ -2196,7 +2352,7 @@ mod guided_tests {
     //! `server::guided_cmd` 里的纯数值常量与 mavlink 方言枚举必须一致，
     //! 否则 type_mask / frame 会在不知不觉中变成另一套语义（飞错高度、忽略坐标）。
 
-    use mav_core::mavlink::dialects::ardupilotmega::{
+    use mav_core::mavlink::dialects::all::{
         MavFrame, PositionTargetTypemask, SET_POSITION_TARGET_GLOBAL_INT_DATA,
     };
 
@@ -2424,7 +2580,16 @@ mod guided_link_tests {
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
-            let _ = pump(io, h, None, None, std::env::temp_dir(), &mut lr).await;
+            let _ = pump(
+                io,
+                h,
+                None,
+                None,
+                std::env::temp_dir(),
+                &mut lr,
+                std::env::temp_dir(),
+            )
+            .await;
         });
         let _link_tx = link_tx; // 保持切换通道活着
 
@@ -2734,7 +2899,16 @@ mod guided_ws_tests {
         let h = hub.clone();
         tokio::spawn(async move {
             let mut lr = link_rx;
-            let _ = pump(io, h, None, None, std::env::temp_dir(), &mut lr).await;
+            let _ = pump(
+                io,
+                h,
+                None,
+                None,
+                std::env::temp_dir(),
+                &mut lr,
+                std::env::temp_dir(),
+            )
+            .await;
         });
         let _link_tx = link_tx;
 
@@ -2900,7 +3074,7 @@ mod vehicle_info_link_tests {
         sock: TcpStream,
         autopilot: u8,
         mavtype: u8,
-        version: mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA,
+        version: mav_core::mavlink::dialects::all::AUTOPILOT_VERSION_DATA,
         sink: tokio::sync::mpsc::Sender<VersionReq>,
     ) {
         // 写端只有一个任务持有（tokio::io::split 的两半不能两处同时用），
@@ -3012,7 +3186,7 @@ mod vehicle_info_link_tests {
     async fn start_link(
         autopilot: u8,
         mavtype: u8,
-        version: mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA,
+        version: mav_core::mavlink::dialects::all::AUTOPILOT_VERSION_DATA,
     ) -> (
         std::sync::Arc<Hub>,
         tokio::sync::mpsc::Receiver<VersionReq>,
@@ -3038,7 +3212,16 @@ mod vehicle_info_link_tests {
         tokio::spawn(async move {
             let mut lr = link_rx;
             let keep = link_tx;
-            let _ = pump(io, h, None, None, std::env::temp_dir(), &mut lr).await;
+            let _ = pump(
+                io,
+                h,
+                None,
+                None,
+                std::env::temp_dir(),
+                &mut lr,
+                std::env::temp_dir(),
+            )
+            .await;
             drop(keep);
         });
         (hub, rx, ctl)
@@ -3087,8 +3270,8 @@ mod vehicle_info_link_tests {
     }
 
     /// ArduPilot 排布：0xFF|04|05|07 → 4.5.7
-    fn ardu_version() -> mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA {
-        mav_core::mavlink::dialects::ardupilotmega::AUTOPILOT_VERSION_DATA {
+    fn ardu_version() -> mav_core::mavlink::dialects::all::AUTOPILOT_VERSION_DATA {
+        mav_core::mavlink::dialects::all::AUTOPILOT_VERSION_DATA {
             // 排布：major<<24 | minor<<16 | patch<<8 | type（两族一致；
             // 早先"类型在高字节"是错的，见 server::vehicle_info::layout_of 的注释）
             flight_sw_version: u32::from_be_bytes([4, 5, 7, 0xFF]),
@@ -3406,5 +3589,172 @@ mod params_coverage_ws_tests {
         .await;
         counter.abort();
         assert!(r.is_err(), "计数一直在涨，护栏不该判停摆");
+    }
+}
+
+#[cfg(test)]
+mod gnss_integrity_tests {
+    use super::gnss_integrity_json;
+    use mav_core::mavlink::dialects::all::{
+        GNSS_INTEGRITY_DATA, GpsAuthenticationState, GpsJammingState, GpsRaimState,
+        GpsSpoofingState, GpsSystemErrorFlags,
+    };
+
+    fn base() -> GNSS_INTEGRITY_DATA {
+        GNSS_INTEGRITY_DATA {
+            system_errors: GpsSystemErrorFlags::empty(),
+            raim_hfom: 120,
+            raim_vfom: 240,
+            id: 1,
+            authentication_state: GpsAuthenticationState::GPS_AUTHENTICATION_STATE_OK,
+            jamming_state: GpsJammingState::GPS_JAMMING_STATE_NOT_JAMMED,
+            spoofing_state: GpsSpoofingState::GPS_SPOOFING_STATE_NOT_SPOOFED,
+            raim_state: GpsRaimState::GPS_RAIM_STATE_OK,
+            corrections_quality: 8,
+            system_status_summary: 9,
+            gnss_signal_quality: 7,
+            post_processing_quality: 6,
+        }
+    }
+
+    #[test]
+    fn maps_all_fields_with_raw_numeric_values() {
+        let mut d = base();
+        d.id = 2;
+        d.jamming_state = GpsJammingState::GPS_JAMMING_STATE_DETECTED;
+        d.spoofing_state = GpsSpoofingState::GPS_SPOOFING_STATE_MITIGATED;
+        d.authentication_state = GpsAuthenticationState::GPS_AUTHENTICATION_STATE_ERROR;
+        d.raim_state = GpsRaimState::GPS_RAIM_STATE_FAILED;
+        d.system_errors = GpsSystemErrorFlags::GPS_SYSTEM_ERROR_ANTENNA
+            | GpsSystemErrorFlags::GPS_SYSTEM_ERROR_CPU_OVERLOAD;
+        let v = gnss_integrity_json(&d);
+        assert_eq!(v["type"], "gnss.integrity");
+        assert_eq!(v["available"], true);
+        assert_eq!(v["id"], 2);
+        assert_eq!(v["jamming_state"], 3);
+        assert_eq!(v["spoofing_state"], 2);
+        assert_eq!(v["authentication_state"], 2);
+        assert_eq!(v["raim_state"], 3);
+        assert_eq!(v["system_errors"], 8 | 32);
+        assert_eq!(v["raim_hfom"], 120);
+        assert_eq!(v["raim_vfom"], 240);
+        assert_eq!(v["corrections_quality"], 8);
+        assert_eq!(v["system_status_summary"], 9);
+        assert_eq!(v["gnss_signal_quality"], 7);
+        assert_eq!(v["post_processing_quality"], 6);
+    }
+
+    #[test]
+    fn preserves_unknown_states_and_unavailable_sentinels() {
+        let mut d = base();
+        d.jamming_state = GpsJammingState::GPS_JAMMING_STATE_UNKNOWN;
+        d.spoofing_state = GpsSpoofingState::GPS_SPOOFING_STATE_UNKNOWN;
+        d.authentication_state = GpsAuthenticationState::GPS_AUTHENTICATION_STATE_UNKNOWN;
+        d.raim_state = GpsRaimState::GPS_RAIM_STATE_UNKNOWN;
+        d.raim_hfom = u16::MAX;
+        d.raim_vfom = u16::MAX;
+        d.corrections_quality = 255;
+        d.system_status_summary = 255;
+        d.gnss_signal_quality = 255;
+        d.post_processing_quality = 255;
+        let v = gnss_integrity_json(&d);
+        for key in [
+            "jamming_state",
+            "spoofing_state",
+            "authentication_state",
+            "raim_state",
+            "system_errors",
+        ] {
+            assert_eq!(v[key], 0, "{key} 应保留 0（UNKNOWN/无错误）");
+        }
+        assert_eq!(v["raim_hfom"], 65535);
+        assert_eq!(v["raim_vfom"], 65535);
+        for key in [
+            "corrections_quality",
+            "system_status_summary",
+            "gnss_signal_quality",
+            "post_processing_quality",
+        ] {
+            assert_eq!(v[key], 255, "{key} 应保留 255 哨兵");
+        }
+    }
+
+    #[test]
+    fn every_enum_variant_keeps_its_wire_value() {
+        let jamming = [
+            (GpsJammingState::GPS_JAMMING_STATE_UNKNOWN, 0u8),
+            (GpsJammingState::GPS_JAMMING_STATE_NOT_JAMMED, 1),
+            (GpsJammingState::GPS_JAMMING_STATE_MITIGATED, 2),
+            (GpsJammingState::GPS_JAMMING_STATE_DETECTED, 3),
+        ];
+        for (state, want) in jamming {
+            let mut d = base();
+            d.jamming_state = state;
+            assert_eq!(gnss_integrity_json(&d)["jamming_state"], want);
+        }
+        let spoofing = [
+            (GpsSpoofingState::GPS_SPOOFING_STATE_UNKNOWN, 0u8),
+            (GpsSpoofingState::GPS_SPOOFING_STATE_NOT_SPOOFED, 1),
+            (GpsSpoofingState::GPS_SPOOFING_STATE_MITIGATED, 2),
+            (GpsSpoofingState::GPS_SPOOFING_STATE_DETECTED, 3),
+        ];
+        for (state, want) in spoofing {
+            let mut d = base();
+            d.spoofing_state = state;
+            assert_eq!(gnss_integrity_json(&d)["spoofing_state"], want);
+        }
+        let auth = [
+            (
+                GpsAuthenticationState::GPS_AUTHENTICATION_STATE_UNKNOWN,
+                0u8,
+            ),
+            (
+                GpsAuthenticationState::GPS_AUTHENTICATION_STATE_INITIALIZING,
+                1,
+            ),
+            (GpsAuthenticationState::GPS_AUTHENTICATION_STATE_ERROR, 2),
+            (GpsAuthenticationState::GPS_AUTHENTICATION_STATE_OK, 3),
+            (GpsAuthenticationState::GPS_AUTHENTICATION_STATE_DISABLED, 4),
+        ];
+        for (state, want) in auth {
+            let mut d = base();
+            d.authentication_state = state;
+            assert_eq!(gnss_integrity_json(&d)["authentication_state"], want);
+        }
+        let raim = [
+            (GpsRaimState::GPS_RAIM_STATE_UNKNOWN, 0u8),
+            (GpsRaimState::GPS_RAIM_STATE_DISABLED, 1),
+            (GpsRaimState::GPS_RAIM_STATE_OK, 2),
+            (GpsRaimState::GPS_RAIM_STATE_FAILED, 3),
+        ];
+        for (state, want) in raim {
+            let mut d = base();
+            d.raim_state = state;
+            assert_eq!(gnss_integrity_json(&d)["raim_state"], want);
+        }
+    }
+
+    #[test]
+    fn system_error_bitflags_are_preserved() {
+        let bits = [
+            (
+                GpsSystemErrorFlags::GPS_SYSTEM_ERROR_INCOMING_CORRECTIONS,
+                1u32,
+            ),
+            (GpsSystemErrorFlags::GPS_SYSTEM_ERROR_CONFIGURATION, 2),
+            (GpsSystemErrorFlags::GPS_SYSTEM_ERROR_SOFTWARE, 4),
+            (GpsSystemErrorFlags::GPS_SYSTEM_ERROR_ANTENNA, 8),
+            (GpsSystemErrorFlags::GPS_SYSTEM_ERROR_EVENT_CONGESTION, 16),
+            (GpsSystemErrorFlags::GPS_SYSTEM_ERROR_CPU_OVERLOAD, 32),
+            (GpsSystemErrorFlags::GPS_SYSTEM_ERROR_OUTPUT_CONGESTION, 64),
+        ];
+        for (flag, want) in bits {
+            let mut d = base();
+            d.system_errors = flag;
+            assert_eq!(gnss_integrity_json(&d)["system_errors"], want);
+        }
+        let mut d = base();
+        d.system_errors = GpsSystemErrorFlags::from_bits_retain(0x8000_0001);
+        assert_eq!(gnss_integrity_json(&d)["system_errors"], 0x8000_0001u32);
     }
 }

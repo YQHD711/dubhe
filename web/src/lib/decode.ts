@@ -670,6 +670,102 @@ export interface VideoStateFrame {
 }
 
 // ---------------------------------------------------------------------------
+// MAVLink v2 消息签名状态（proto/signing.md）：服务端广播 / 应答的 signing.status
+// ---------------------------------------------------------------------------
+
+/** 签名状态摘要；未知值降级为 disabled */
+export type SigningLinkStateValue = 'disabled' | 'signed' | 'unsigned' | 'rejected' | 'waiting';
+
+export interface SigningStatusFrame {
+  type: 'signing.status';
+  /** 当前链路的签名会话是否启用 */
+  enabled: boolean;
+  /** 出站帧 link id（0..255） */
+  link_id: number;
+  /** 是否放行未签名帧（含 MAVLink v1） */
+  allow_unsigned: boolean;
+  /** 密钥是否已配置（**永远不含密钥本身**） */
+  key_set: boolean;
+  rx_signed: number;
+  rx_unsigned: number;
+  rx_bad: number;
+  rx_rejected: number;
+  tx_signed: number;
+  state: SigningLinkStateValue;
+  /** 仅配置无效等异常时出现（已脱敏） */
+  error: string;
+}
+
+// ---------------------------------------------------------------------------
+// GPS 干扰/欺骗指示（proto/gnss.md，GAP 5.9）：MAVLink 441 GNSS_INTEGRITY
+// 后端在收到该消息时广播 gnss.integrity；gnss.get 的应答也是同一形状（附 age_ms）。
+// 枚举数值按 MAVLink 定义原样保留，由 studio/gnssFeed.ts 负责分类与中文标签。
+// ---------------------------------------------------------------------------
+
+export interface GnssIntegrityFrame {
+  type: 'gnss.integrity';
+  /** false = 服务端尚无快照（gnss.get 无数据应答）；此时数值字段均为 0 占位，不是接收机上报 */
+  available: boolean;
+  /** GNSS 接收机实例 id（u8） */
+  id: number;
+  /** 0 UNKNOWN / 1 NOT_JAMMED / 2 MITIGATED / 3 DETECTED */
+  jamming_state: number;
+  /** 0 UNKNOWN / 1 NOT_SPOOFED / 2 MITIGATED / 3 DETECTED */
+  spoofing_state: number;
+  /** 0 UNKNOWN / 1 INITIALIZING / 2 ERROR / 3 OK / 4 DISABLED */
+  authentication_state: number;
+  /** 0 UNKNOWN / 1 DISABLED / 2 OK / 3 FAILED */
+  raim_state: number;
+  /** GPS_SYSTEM_ERROR_FLAGS 32 位 bitmask（u32） */
+  system_errors: number;
+  /** RAIM 水平期望精度（cm，u16）；65535 = 不可用 */
+  raim_hfom: number;
+  /** RAIM 垂直期望精度（cm，u16）；65535 = 不可用 */
+  raim_vfom: number;
+  /** 改正数质量 0..10；255 = 不可用 */
+  corrections_quality: number;
+  /** 接收机总体状态 0..10；255 = 不可用 */
+  system_status_summary: number;
+  /** GNSS 信号质量 0..10；255 = 不可用 */
+  gnss_signal_quality: number;
+  /** PPK 后处理质量 0..10；255 = 不可用 */
+  post_processing_quality: number;
+  /** 快照年龄（ms）：仅 gnss.get 应答附带的 age_ms；实时广播帧没有此字段（视为 0） */
+  age_ms?: number;
+}
+
+function isUintField(o: Record<string, unknown>, k: string, max: number): boolean {
+  const n = o[k];
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max;
+}
+
+/**
+ * 运行时守卫：是否为合法 gnss.integrity 帧。
+ * - available:false 的无数据占位帧合法（数值字段可缺省）；
+ * - 实时帧要求十二个数值字段全部存在、为范围内整数（枚举保留原始数值，未知/越界值不通过守卫）。
+ */
+export function isGnssIntegrityFrame(v: unknown): v is GnssIntegrityFrame {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  if (o.type !== 'gnss.integrity') return false;
+  if (o.available === false) return true;
+  if (o.available !== undefined && typeof o.available !== 'boolean') return false;
+  if (!isUintField(o, 'id', 255)) return false;
+  for (const k of ['jamming_state', 'spoofing_state', 'authentication_state', 'raim_state']) {
+    if (!isUintField(o, k, 255)) return false;
+  }
+  if (!isUintField(o, 'system_errors', 0xffffffff)) return false;
+  if (!isUintField(o, 'raim_hfom', 65535) || !isUintField(o, 'raim_vfom', 65535)) return false;
+  for (const k of ['corrections_quality', 'system_status_summary', 'gnss_signal_quality', 'post_processing_quality']) {
+    if (!isUintField(o, k, 255)) return false;
+  }
+  if (o.age_ms !== undefined && (typeof o.age_ms !== 'number' || !Number.isFinite(o.age_ms) || o.age_ms < 0)) {
+    return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // proto/log.md：日志分析通道
 // ---------------------------------------------------------------------------
 
@@ -1251,6 +1347,8 @@ export type ControlFrame =
   | ConsoleClearedFrame
   | ConsoleErrorFrame
   | VideoStateFrame
+  | SigningStatusFrame
+  | GnssIntegrityFrame
   | LogFilesFrame
   | SerialPortsFrame
   | ParamsMetaSourceFrame
@@ -2231,6 +2329,69 @@ export function parseControlFrame(text: string): ControlFrame | null {
         width: num(o, 'width', 0),
         height: num(o, 'height', 0)
       };
+    }
+    case 'signing.status': {
+      const rawState = str(o, 'state', 'disabled');
+      const state: SigningLinkStateValue =
+        rawState === 'signed' || rawState === 'unsigned' || rawState === 'rejected' || rawState === 'waiting'
+          ? rawState
+          : 'disabled';
+      const count = (k: string): number => Math.max(0, Math.trunc(num(o, k, 0)));
+      return {
+        type: 'signing.status',
+        enabled: o.enabled === true,
+        link_id: Math.min(255, Math.max(0, Math.trunc(num(o, 'link_id', 0)))),
+        allow_unsigned: o.allow_unsigned === true,
+        key_set: o.key_set === true,
+        rx_signed: count('rx_signed'),
+        rx_unsigned: count('rx_unsigned'),
+        rx_bad: count('rx_bad'),
+        rx_rejected: count('rx_rejected'),
+        tx_signed: count('tx_signed'),
+        state,
+        error: str(o, 'error', '')
+      };
+    }
+    case 'gnss.integrity': {
+      // 无数据占位：只表示服务端尚无快照，数值字段一律 0（ingest 侧按 available:false 忽略）
+      if (o.available === false) {
+        return {
+          type: 'gnss.integrity',
+          available: false,
+          id: 0,
+          jamming_state: 0,
+          spoofing_state: 0,
+          authentication_state: 0,
+          raim_state: 0,
+          system_errors: 0,
+          raim_hfom: 0,
+          raim_vfom: 0,
+          corrections_quality: 0,
+          system_status_summary: 0,
+          gnss_signal_quality: 0,
+          post_processing_quality: 0
+        };
+      }
+      // 字段类型/范围不对的帧不猜、不降级成“未知状态”：整帧按未知类型处理
+      if (!isGnssIntegrityFrame(o)) return { type: 'unknown', unknownType: type };
+      const frame: GnssIntegrityFrame = {
+        type: 'gnss.integrity',
+        available: true,
+        id: o.id,
+        jamming_state: o.jamming_state,
+        spoofing_state: o.spoofing_state,
+        authentication_state: o.authentication_state,
+        raim_state: o.raim_state,
+        system_errors: o.system_errors,
+        raim_hfom: o.raim_hfom,
+        raim_vfom: o.raim_vfom,
+        corrections_quality: o.corrections_quality,
+        system_status_summary: o.system_status_summary,
+        gnss_signal_quality: o.gnss_signal_quality,
+        post_processing_quality: o.post_processing_quality
+      };
+      if (o.age_ms !== undefined) frame.age_ms = Math.trunc(o.age_ms);
+      return frame;
     }
     default:
       // 契约只保证 type 是字符串；未知类型一律降级，不猜字段

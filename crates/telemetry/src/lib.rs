@@ -11,7 +11,7 @@ pub mod fields;
 pub use fields::{FIELDS, FieldDef, MAX_FIELD_ID};
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 
 pub const SLOTS: usize = MAX_FIELD_ID + 1;
 

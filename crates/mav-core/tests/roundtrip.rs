@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use mav_core::MavSession;
 use mav_core::mavlink::Message as _;
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 use tokio::io::AsyncWriteExt;
 
 fn header() -> mav_core::mavlink::MavHeader {

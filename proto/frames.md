@@ -101,6 +101,13 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 什么都没接的 COM 口上，TCP 可以连上一个哑巴端口。飞控在不在说话只能看 `hb_age_s`。
 现场「界面显示已连接、其实飞机没连上」几乎都是把这两件事混成了一件事。
 
+#### `signing.status`（MAVLink v2 消息签名状态，变化时广播；详见 [signing.md](signing.md)）
+```json
+{ "type": "signing.status", "enabled": true, "link_id": 0, "allow_unsigned": false, "key_set": true,
+  "rx_signed": 120, "rx_unsigned": 0, "rx_bad": 0, "rx_rejected": 0, "tx_signed": 35, "state": "signed" }
+```
+`hello` 也额外携带同名快照字段 `signing`（永不含密钥）。`state` 取值：`disabled` / `signed` / `unsigned` / `rejected` / `waiting`。
+
 #### `stats`（1 Hz）
 ```json
 { "type": "stats", "rx_msgs": 1234, "rx_bytes": 45678, "drop_frames": 0,
@@ -139,6 +146,12 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 ```json
 { "type": "snapshot" }
 ```
+
+#### `signing.get`（查询当前 MAVLink 签名状态；详见 [signing.md](signing.md)）
+```json
+{ "type": "signing.get" }
+```
+只回给请求者一条当前 `signing.status` 快照（不广播、不触发链路动作）。前端收到 `hello` 后请求一次。
 
 #### `link.connect` —— 运行期切换数据源
 ```json

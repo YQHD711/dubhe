@@ -18,6 +18,7 @@
     loadVoicePrefs,
     setVoicePrefs
   } from './voice';
+  import { isValidSigningKeyHex, normalizeSigningKeyInput, signingBadge, signingState } from './signingFeed';
 
   type Settings = {
     mcp_enabled?: boolean;
@@ -31,6 +32,13 @@
     tool_count?: number;
     ai_key_present?: boolean;
     settings_path?: string;
+    mavlink_signing_enabled?: boolean;
+    mavlink_signing_key?: string;
+    mavlink_signing_key_set?: boolean;
+    mavlink_signing_key_clear?: boolean;
+    mavlink_signing_link_id?: number;
+    mavlink_signing_allow_unsigned?: boolean;
+    signing_reconnect?: boolean;
     error?: string;
   };
 
@@ -70,6 +78,12 @@
   let busy = $state(false);
   let copied = $state(false);
   let showAdvanced = $state(false);
+  /** MAVLink 签名表单：密钥输入只在新输入时提交；留空 = 保持已保存密钥不变 */
+  let signingKeyInput = $state('');
+  let signingKeyClear = $state(false);
+  let signingErr = $state('');
+  /** signingFeed 是普通对象单例：这里 2 Hz 镜像一份响应式快照给界面 */
+  let signingView = $state({ ...signingState, badge: signingBadge(signingState) });
 
   // 编辑副本：只有真的点「保存」才写回，避免边输入边落盘
   let draft = $state<Settings>({});
@@ -150,6 +164,9 @@
       autoConnectText = (j.auto_connect ?? []).join('\n');
       err = '';
       logRetentionErr = '';
+      signingKeyInput = '';
+      signingKeyClear = false;
+      signingErr = '';
     } catch (e) {
       err = '读取设置失败：' + String(e);
     }
@@ -170,7 +187,15 @@
       voiceThresholdErr = '';
     };
     window.addEventListener('rgcs:openSettings', onOpen);
-    return () => window.removeEventListener('rgcs:openSettings', onOpen);
+    const syncSigning = (): void => {
+      signingView = { ...signingState, badge: signingBadge(signingState) };
+    };
+    syncSigning();
+    const signingTimer = window.setInterval(syncSigning, 500);
+    return () => {
+      window.removeEventListener('rgcs:openSettings', onOpen);
+      window.clearInterval(signingTimer);
+    };
   });
 
   async function save(): Promise<void> {
@@ -184,6 +209,26 @@
       err = logRetentionErr;
       return;
     }
+    // ---- MAVLink 签名：前端就地校验（后端仍会再严格校验一次）----
+    signingErr = '';
+    const signingKeyRaw = signingKeyInput.trim();
+    const linkId = draft.mavlink_signing_link_id;
+    const linkIdValid = typeof linkId === 'number' && Number.isInteger(linkId) && linkId >= 0 && linkId <= 255;
+    const willHaveKey = signingKeyRaw !== '' || ((st.mavlink_signing_key_set ?? false) && !signingKeyClear);
+    if (signingKeyClear && signingKeyRaw !== '') {
+      signingErr = '清除已保存的密钥时不要同时填写新密钥';
+    } else if (signingKeyRaw !== '' && !isValidSigningKeyHex(signingKeyRaw)) {
+      signingErr = '签名密钥必须是 64 位十六进制（0-9 a-f，可含 A-F），且不能全为 0';
+    } else if (!linkIdValid) {
+      signingErr = 'Link ID 必须是 0–255 的整数';
+    } else if (draft.mavlink_signing_enabled === true && !willHaveKey) {
+      signingErr = '启用签名前需先设置 64 位十六进制密钥（不能同时清除已保存的密钥）';
+    }
+    if (signingErr !== '') {
+      err = signingErr;
+      return;
+    }
+    let signingChanged = false;
     busy = true;
     const patch: Settings = {};
     if (draft.mcp_enabled !== st.mcp_enabled) patch.mcp_enabled = draft.mcp_enabled;
@@ -201,6 +246,26 @@
       .filter((s) => s !== '');
     const autoPrev = st.auto_connect ?? [];
     if (JSON.stringify(autoList) !== JSON.stringify(autoPrev)) patch.auto_connect = autoList;
+    // 签名配置：只提交改动过的字段；密钥留空表示保持不变，勾选「清除」才清空。
+    if (draft.mavlink_signing_enabled !== st.mavlink_signing_enabled) {
+      patch.mavlink_signing_enabled = draft.mavlink_signing_enabled === true;
+    }
+    if ((draft.mavlink_signing_allow_unsigned ?? false) !== (st.mavlink_signing_allow_unsigned ?? false)) {
+      patch.mavlink_signing_allow_unsigned = draft.mavlink_signing_allow_unsigned === true;
+    }
+    if (linkId !== st.mavlink_signing_link_id) patch.mavlink_signing_link_id = linkId as number;
+    if (signingKeyClear) {
+      patch.mavlink_signing_key_clear = true;
+    } else if (signingKeyRaw !== '') {
+      patch.mavlink_signing_key = normalizeSigningKeyInput(signingKeyRaw);
+    }
+    signingChanged = [
+      'mavlink_signing_enabled',
+      'mavlink_signing_allow_unsigned',
+      'mavlink_signing_link_id',
+      'mavlink_signing_key',
+      'mavlink_signing_key_clear'
+    ].some((k) => (patch as Record<string, unknown>)[k] !== undefined);
     if (Object.keys(patch).length === 0) {
       msg = '没有改动';
       busy = false;
@@ -217,9 +282,16 @@
         err = j.error ?? '保存失败';
         // 服务端拒绝保留天数时在对应输入框旁就地显示原因
         if (retentionChanged) logRetentionErr = err;
+        if (signingChanged) signingErr = err;
       } else {
+        const signingNote = signingChanged
+          ? j.signing_reconnect === true
+            ? '签名配置已保存：后端正在自动重连链路，重连完成后生效。'
+            : '签名配置已保存：将在下一次建链/重连后生效。'
+          : '';
         msg =
-          '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效；日志保留天数立即生效。';
+          '已保存。MCP 开关与自主级别立即生效；推流频率要重启 gcsd；自动连接的候选表下一次建链生效；日志保留天数立即生效。' +
+          (signingNote !== '' ? ' ' + signingNote : '');
         await load();
       }
     } catch (e) {
@@ -274,6 +346,61 @@
           {AUTONOMY[draft.autonomy ?? 'read-only'].hint}
         </p>
       {/if}
+    </section>
+
+    <!-- ------------------------------------------------ MAVLink 签名 -->
+    <section>
+      <h4>MAVLink 签名</h4>
+      <p class="kv">
+        运行状态：<span class="badge {signingView.badge.tone}">{signingView.badge.label}</span>
+      </p>
+      {#if signingView.received && signingView.enabled}
+        <p class="kv">
+          Link ID {signingView.linkId} · {signingView.allowUnsigned ? '放行未签名帧' : '严格模式（拒收未签名帧）'} · 收到签名帧
+          {signingView.rxSigned} · 未签名 {signingView.rxUnsigned} · 坏签名/重放 {signingView.rxBad} · 拒收 {signingView.rxRejected}
+          · 已签发送 {signingView.txSigned}
+        </p>
+      {/if}
+      <label class="row">
+        <input type="checkbox" bind:checked={draft.mavlink_signing_enabled} />
+        <span>启用 MAVLink v2 消息签名</span>
+      </label>
+      <label class="field">
+        <span>密钥（64 位 hex）</span>
+        <input
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={signingKeyInput}
+          disabled={signingKeyClear}
+          placeholder={st.mavlink_signing_key_set ? '已设置，留空保持不变' : '64 位十六进制（32 字节）'}
+        />
+      </label>
+      <label class="row">
+        <input type="checkbox" bind:checked={signingKeyClear} />
+        <span>清除已保存的密钥（当前{st.mavlink_signing_key_set ? '已设置' : '未设置'}）</span>
+      </label>
+      <label class="field">
+        <span>Link ID (0–255)</span>
+        <input type="number" min="0" max="255" step="1" bind:value={draft.mavlink_signing_link_id} />
+      </label>
+      <label class="row">
+        <input type="checkbox" bind:checked={draft.mavlink_signing_allow_unsigned} />
+        <span>允许未签名帧（含 MAVLink v1，兼容尚未配置密钥的飞控）</span>
+      </label>
+      {#if signingErr !== ''}<p class="hint bad">{signingErr}</p>{/if}
+      <p class="hint">
+        默认关闭。启用后地面站出站帧一律为 MAVLink v2 签名帧，入站签名帧按 crate 语义验签并防流内重放。 密钥只保存在本机
+        settings.json，界面与状态帧都不回显（当前：{st.mavlink_signing_key_set ? '已设置' : '未设置'}）；
+        留空保存表示保持不变。 开启签名后默认<strong>
+          严格模式
+        </strong>（不允许未签名帧）：飞控未配置同一密钥时，其遥测与心跳会被拒收， 链路可能因 「5
+        秒无心跳」反复重连。首连未配置密钥的飞控可显式勾选「允许未签名帧」逐步启用，但这会让未签名注入被放行，安全性降低。
+        飞控端必须配置同一 32 字节密钥；Link ID 是本地面站出站帧的链路标识。
+        保存后若链路已连接，后端会自动重连一次使配置生效；
+        未连接（断开/回放）时在下一次建链生效。时间戳水位持久化在数据目录的 signing-state.json，重启/时钟回退时不回退。
+        签名只做来源认证与完整性校验：不加密遥测，也不能替代飞控端的安全配置。
+      </p>
     </section>
 
     <!-- ------------------------------------------------ AI -->
@@ -562,6 +689,7 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
   input[type='text'],
   input:not([type]),
   input[type='number'],
+  input[type='password'],
   select {
     width: 100%;
     box-sizing: border-box;
@@ -588,6 +716,32 @@ RGCS_AI_MODEL 可选，默认 gpt-4o-mini</pre>
   }
   .kv.bad {
     color: #f0a85a;
+  }
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 4px;
+    border: 1px solid #1d3a52;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .badge.ok {
+    color: #7fe0a0;
+    border-color: #246042;
+    background: #0d2419;
+  }
+  .badge.warn {
+    color: #f0c06a;
+    border-color: #6a4f24;
+    background: #241b0d;
+  }
+  .badge.bad {
+    color: #f09a9a;
+    border-color: #6a2b2b;
+    background: #260f0f;
+  }
+  .badge.muted {
+    color: #8aa4bb;
   }
   .hint {
     margin: 4px 0 6px;

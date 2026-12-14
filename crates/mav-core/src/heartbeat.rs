@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tracing::trace;
 
 use crate::MavMessage;
-use crate::mavlink::dialects::ardupilotmega::*;
+use crate::mavlink::dialects::all::*;
 
 pub fn heartbeat_message(custom_mode: u32) -> MavMessage {
     MavMessage::HEARTBEAT(HEARTBEAT_DATA {

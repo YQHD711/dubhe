@@ -4,20 +4,26 @@
 //! * 写入任务：独占 `Writer`，按协商版本封帧，seq 自增
 //! * 心跳任务：1 Hz
 //!
-//! 外部只看到三样：`send()`、`subscribe()`、`counters()`。
+//! 外部主要看到：`send()`、`subscribe()`、`counters()`，以及可选的签名配置与计数。
+//!
+//! 签名（GAP 5.10）见 `crate::signing`：启用后出站一律 MAVLink v2 签名帧（即使观察到 v1
+//! 也不降级），入站按 crate 语义校验；坏签名/重放/未签名被拒的帧只计数并跳过，读循环继续。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
 use mavlink::Message as _;
-use tokio::io::{AsyncRead, AsyncWrite};
+use mavlink::consts::v2::{IFLAG_SIGNED, SIGNATURE_VALUE_SIZE};
+use mavlink::{MAVLinkMessageRaw, MAVLinkV2MessageRaw, SigningConfig, SigningData};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::counters::Counters;
 use crate::heartbeat;
+use crate::signing::{self, SigningCounters, SigningOptions};
 use crate::{
     Frame, GCS_COMPID, GCS_SYSID, MavMessage, MavlinkVersion, version_from_u8, version_to_u8,
 };
@@ -56,6 +62,10 @@ pub struct MavSession {
     rx: broadcast::Sender<Frame>,
     version: Arc<AtomicU8>,
     counters: Arc<Counters>,
+    signing_counters: Arc<SigningCounters>,
+    /// 签名开启时的时间戳水位（与写任务、gcsd 共享）；未开启为 None。
+    signing_watermark: Option<Arc<AtomicU64>>,
+    signing_enabled: bool,
     tasks: Vec<JoinHandle<()>>,
     /// 「延迟 200 ms 后请求数据流」那个任务的句柄。
     ///
@@ -85,10 +95,30 @@ impl MavSession {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
+        Self::start_with_signing(reader, writer, cfg, None)
+    }
+
+    /// 带可选的 MAVLink v2 签名配置启动会话。`None` 或 `enabled = false` 与 `start` 等价。
+    pub fn start_with_signing<R, W>(
+        reader: R,
+        writer: W,
+        cfg: SessionConfig,
+        signing: Option<SigningOptions>,
+    ) -> Self
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
         let (out_tx, out_rx) = mpsc::channel::<MavMessage>(cfg.outbox_capacity);
         let (in_tx, _in_rx) = broadcast::channel::<Frame>(cfg.broadcast_capacity);
         let version = Arc::new(AtomicU8::new(version_to_u8(cfg.initial_version)));
         let counters = Arc::new(Counters::new());
+        let signing_counters = Arc::new(SigningCounters::new());
+        let active_signing: Option<Arc<ActiveSigning>> = signing
+            .filter(|s| s.enabled)
+            .map(ActiveSigning::from_options);
+        let signing_enabled = active_signing.is_some();
+        let signing_watermark = active_signing.as_ref().map(|s| s.watermark.clone());
         let mut tasks = Vec::new();
         let stream_task: Arc<std::sync::Mutex<Option<JoinHandle<()>>>> =
             Arc::new(std::sync::Mutex::new(None));
@@ -98,11 +128,13 @@ impl MavSession {
         {
             let in_tx = in_tx.clone();
             let counters = counters.clone();
+            let signing_counters = signing_counters.clone();
             let version = version.clone();
             let streams_done = streams_requested.clone();
             let streams_tx = out_tx.clone();
             let stream_task = stream_task.clone();
             let want_streams = cfg.request_streams;
+            let active_signing = active_signing.clone();
             let mut reader = mavlink::AsyncMavlinkReader::new(reader);
             tasks.push(tokio::spawn(async move {
                 loop {
@@ -112,7 +144,53 @@ impl MavSession {
                     match reader.read_any_raw_message::<MavMessage>().await {
                         Ok(raw) => {
                             let v = raw.version();
-                            version.store(version_to_u8(v), Ordering::Relaxed);
+                            // 签名开启时出站固定 v2，不让入站观察到的 v1 把发送版本降级。
+                            if active_signing.is_none() {
+                                version.store(version_to_u8(v), Ordering::Relaxed);
+                            }
+                            // ---- 签名分类（crate 语义：v1 与未签名 v2 看 allow_unsigned；
+                            //      签名 v2 用 SigningData::verify_signature 验签 + 流内防重放）。
+                            // 注意：read_any_raw_message 已由 crate 做过 CRC 过滤；这里只统计
+                            // 通过 CRC 的帧。校验失败的帧与 read_*_signed 一样被跳过并继续读。
+                            if let Some(active) = active_signing.as_deref() {
+                                let signed_v2 = matches!(
+                                    &raw,
+                                    MAVLinkMessageRaw::V2(m)
+                                        if m.incompatibility_flags() & IFLAG_SIGNED != 0
+                                );
+                                let accepted = match &raw {
+                                    MAVLinkMessageRaw::V1(_) => active.allow_unsigned,
+                                    MAVLinkMessageRaw::V2(m) if signed_v2 => {
+                                        active.verifier.verify_signature(m)
+                                    }
+                                    MAVLinkMessageRaw::V2(_) => active.allow_unsigned,
+                                };
+                                if signed_v2 {
+                                    if accepted {
+                                        signing_counters.rx_signed.fetch_add(1, Ordering::Relaxed);
+                                    } else {
+                                        signing_counters.rx_bad.fetch_add(1, Ordering::Relaxed);
+                                        signing_counters
+                                            .rx_rejected
+                                            .fetch_add(1, Ordering::Relaxed);
+                                    }
+                                } else if accepted {
+                                    signing_counters.rx_unsigned.fetch_add(1, Ordering::Relaxed);
+                                } else {
+                                    signing_counters.rx_rejected.fetch_add(1, Ordering::Relaxed);
+                                }
+                                if !accepted {
+                                    debug!(
+                                        version = ?v,
+                                        sysid = raw.system_id(),
+                                        compid = raw.component_id(),
+                                        msgid = raw.message_id(),
+                                        signed = signed_v2,
+                                        "签名校验未通过或未签名帧被拒，跳过该帧"
+                                    );
+                                    continue;
+                                }
+                            }
                             let header = mavlink::MavHeader {
                                 system_id: raw.system_id(),
                                 component_id: raw.component_id(),
@@ -188,20 +266,44 @@ impl MavSession {
         {
             let mut out_rx = out_rx;
             let counters = counters.clone();
+            let signing_counters = signing_counters.clone();
             let version = version.clone();
             let mut writer = writer;
             let mut seq: u8 = 0;
+            let active_signing = active_signing.clone();
             tasks.push(tokio::spawn(async move {
                 while let Some(msg) = out_rx.recv().await {
-                    let v = version_from_u8(version.load(Ordering::Relaxed));
                     let header = mavlink::MavHeader {
                         system_id: u32::from(GCS_SYSID),
                         component_id: GCS_COMPID,
                         sequence: seq,
                     };
                     seq = seq.wrapping_add(1);
-                    match mavlink::write_versioned_msg_async(&mut writer, v, header, &msg).await {
-                        Ok(_) => counters.on_tx(),
+                    let result = if let Some(active) = active_signing.as_deref() {
+                        // 启用签名：无论观察到的链路版本如何，一律 v2 签名帧。
+                        write_signed_frame(
+                            &mut writer,
+                            header,
+                            &msg,
+                            &active.key,
+                            active.link_id,
+                            &active.watermark,
+                        )
+                        .await
+                    } else {
+                        let v = version_from_u8(version.load(Ordering::Relaxed));
+                        mavlink::write_versioned_msg_async(&mut writer, v, header, &msg)
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    };
+                    match result {
+                        Ok(()) => {
+                            counters.on_tx();
+                            if active_signing.is_some() {
+                                signing_counters.tx_signed.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
                         Err(e) => {
                             warn!(error = %e, "mavlink write error —— 结束写任务");
                             return;
@@ -223,6 +325,9 @@ impl MavSession {
             rx: in_tx,
             version,
             counters,
+            signing_counters,
+            signing_watermark,
+            signing_enabled,
             tasks,
             stream_task,
         }
@@ -236,6 +341,23 @@ impl MavSession {
         self.counters.clone()
     }
 
+    /// 签名收发计数（未启用签名时恒为 0）。
+    pub fn signing_counters(&self) -> Arc<SigningCounters> {
+        self.signing_counters.clone()
+    }
+
+    /// 本会话是否启用了签名。
+    pub fn signing_enabled(&self) -> bool {
+        self.signing_enabled
+    }
+
+    /// 最近一次签名写出的时间戳水位（未启用为 None）。
+    pub fn latest_signing_timestamp(&self) -> Option<u64> {
+        self.signing_watermark
+            .as_ref()
+            .map(|w| w.load(Ordering::Acquire))
+    }
+
     pub async fn send(&self, msg: MavMessage) -> bool {
         self.tx.send(msg).await.is_ok()
     }
@@ -247,4 +369,70 @@ impl MavSession {
     pub fn version(&self) -> MavlinkVersion {
         version_from_u8(self.version.load(Ordering::Relaxed))
     }
+}
+
+/// 一条会话实际使用的签名材料。
+///
+/// * `verifier`：crate 的 `SigningData`，按 (link_id, sysid, compid) 维护已见时间戳，拒绝重放；
+/// * `key` / `link_id`：出站封签用；
+/// * `watermark`：出站时间戳水位，`next = max(prev + 1, now)`，gcsd 周期性落盘。
+struct ActiveSigning {
+    verifier: SigningData,
+    key: [u8; 32],
+    link_id: u8,
+    allow_unsigned: bool,
+    watermark: Arc<AtomicU64>,
+}
+
+impl ActiveSigning {
+    fn from_options(opts: SigningOptions) -> Arc<Self> {
+        let watermark = opts
+            .timestamp
+            .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
+        // 从持久化水位恢复：只抬高、不降低（用 fetch_max，避免并发会话互相覆盖）。
+        watermark.fetch_max(opts.min_timestamp, Ordering::AcqRel);
+        Arc::new(Self {
+            // 接收侧 allow_unsigned 由我们自己按帧类别判断；这里传给 crate 的值不影响分支。
+            verifier: SigningData::from_config(SigningConfig::new(
+                opts.key,
+                opts.link_id,
+                true,
+                opts.allow_unsigned,
+            )),
+            key: opts.key,
+            link_id: opts.link_id,
+            allow_unsigned: opts.allow_unsigned,
+            watermark,
+        })
+    }
+}
+
+/// 以 MAVLink v2 签名格式写出一帧。
+///
+/// 步骤与 crate 的 `SigningData::sign_message` 相同（serialize_message_for_signing →
+/// 写 link id 与 48-bit 时间戳 → calculate_signature → 写 6 字节签名），唯一区别是
+/// 时间戳来自共享水位，严格递增且可被上层持久化。
+async fn write_signed_frame<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    header: mavlink::MavHeader,
+    msg: &MavMessage,
+    key: &[u8; 32],
+    link_id: u8,
+    watermark: &AtomicU64,
+) -> Result<(), String> {
+    let mut frame = MAVLinkV2MessageRaw::new();
+    frame.serialize_message_for_signing(header, msg);
+    let ts = signing::next_timestamp(watermark);
+    let ts_bytes = ts.to_le_bytes();
+    frame
+        .signature_timestamp_bytes_mut()
+        .copy_from_slice(&ts_bytes[..6]);
+    *frame.signature_link_id_mut() = link_id;
+    let mut sig = [0u8; SIGNATURE_VALUE_SIZE];
+    frame.calculate_signature(key, &mut sig);
+    frame.signature_value_mut().copy_from_slice(&sig);
+    writer
+        .write_all(frame.raw_bytes())
+        .await
+        .map_err(|e| e.to_string())
 }

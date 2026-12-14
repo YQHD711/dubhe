@@ -19,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use mavlink::MavConnection;
-use mavlink::dialects::ardupilotmega::*;
+use mavlink::dialects::all::*;
 use params::{FetchConfig, IncomingParam, ParamRequest, ParamService, ParamType, load_pdef_file};
 
 // mavlink crate 的地址 scheme 是 `tcpout:`（客户端）/`tcpin:`（服务端），不是 `tcp:`
@@ -101,7 +101,7 @@ fn sitl_full_param_fetch() {
     // 飞控需要先认识我们（HEARTBEAT），再谈参数
     conn.send(
         &header,
-        &mavlink::dialects::ardupilotmega::MavMessage::HEARTBEAT(HEARTBEAT_DATA {
+        &mavlink::dialects::all::MavMessage::HEARTBEAT(HEARTBEAT_DATA {
             custom_mode: 0,
             mavtype: MavType::MAV_TYPE_GCS,
             autopilot: MavAutopilot::MAV_AUTOPILOT_INVALID,

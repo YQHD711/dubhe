@@ -3,7 +3,7 @@
 //! 注意：围栏用 `FENCE_POINT`（#160）的兼容协议，字段是 f32 度（不像 Rally 是 degE7）。
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega as apm;
+use mav_core::mavlink::dialects::all as apm;
 
 use mission::fence::{FenceMsg, FencePoint, FenceTx};
 

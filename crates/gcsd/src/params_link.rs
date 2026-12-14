@@ -5,7 +5,7 @@
 //! 这一层薄到只有两个函数，改起来不会碰到状态机。
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega::{PARAM_REQUEST_READ_DATA, PARAM_VALUE_DATA};
+use mav_core::mavlink::dialects::all::{PARAM_REQUEST_READ_DATA, PARAM_VALUE_DATA};
 use params::{IncomingParam, ParamRequest, ParamType};
 
 /// `PARAM_VALUE`（msg id 22）→ 内部入站结构。
@@ -52,7 +52,7 @@ pub fn request_to_msg(req: ParamRequest, target_system: u8, target_component: u8
             // target_system / target_component（没有 start/end index），ArduPilot 本来
             // 也忽略这两个字段，全表拉取照常。
             MavMessage::PARAM_REQUEST_LIST(
-                mav_core::mavlink::dialects::ardupilotmega::PARAM_REQUEST_LIST_DATA {
+                mav_core::mavlink::dialects::all::PARAM_REQUEST_LIST_DATA {
                     target_system,
                     target_component,
                 },
@@ -72,7 +72,7 @@ pub fn request_to_msg(req: ParamRequest, target_system: u8, target_component: u8
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mav_core::mavlink::dialects::ardupilotmega::{MavParamType, PARAM_REQUEST_LIST_DATA};
+    use mav_core::mavlink::dialects::all::{MavParamType, PARAM_REQUEST_LIST_DATA};
 
     #[test]
     fn param_value_converts() {

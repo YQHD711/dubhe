@@ -14,6 +14,11 @@ mavlink = { workspace = true, default-features = false, features = [
   "tokio",
   "dialect-ardupilotmega",
   "dialect-common",
+  # 合并方言（all.xml = ardupilotmega + common + development + …）：GNSS_INTEGRITY 在 development.xml，
+  # 只有 all 方言能同时解码 ArduPilot 扩展消息与接收机完整性新消息。
+  "dialect-all",
+  # MAVLink v2 消息签名（SigningData/SigningConfig，rust-mavlink 0.21 内置）。
+  "mav2-message-signing",
   # serde：Raw Messages 面板要把整条消息序列化成 JSON（proto/raw.md）。
   # 只影响编译体积，不影响线缆上的 MAVLink 帧格式。
   "serde",

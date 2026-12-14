@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use mav_core::MavMessage;
 // mav-core re-export 了 mavlink 与方言，gcsd 不需要直接依赖它
-use mav_core::mavlink::dialects::ardupilotmega as apm;
+use mav_core::mavlink::dialects::all as apm;
 
 const TARGET_SYSTEM: u8 = 1;
 const TARGET_COMPONENT: u8 = 1;

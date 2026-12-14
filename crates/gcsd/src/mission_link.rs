@@ -13,7 +13,7 @@
 #![allow(deprecated)]
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 use mission::Waypoint;
 use mission::transfer::{MissionMsg, MissionTx};
 use num_traits::FromPrimitive;

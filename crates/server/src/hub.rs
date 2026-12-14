@@ -183,6 +183,13 @@ pub struct Hub {
     identity: std::sync::Mutex<LinkIdentity>,
     /// 最近一次 HEARTBEAT 的时刻。None = 这条链路上还一条心跳都没收到。
     last_hb: std::sync::Mutex<Option<Instant>>,
+    /// 最近一次 MAVLink 签名状态快照（signing.status，已脱敏、无密钥）。
+    /// gcsd 的链路 pump 在会话计数变化时更新；hello / signing.get / 后连客户端都读它。
+    signing_status: std::sync::Mutex<serde_json::Value>,
+    /// 最近一次 GNSS_INTEGRITY 控制帧快照及其到达时刻（GAP 5.9，proto/gnss.md）。
+    /// None = 本进程尚未收到过任何 GNSS_INTEGRITY；`gnss.get` 此时回 available:false。
+    /// 到达时刻用于给后连客户端计算 `age_ms`，避免把断开前的旧快照当成刚收到的数据。
+    gnss_integrity: std::sync::Mutex<Option<(serde_json::Value, Instant)>>,
     /// 因队列满被丢掉的 RTCM 字节数
     rtcm_dropped: AtomicU64,
     ///
@@ -230,6 +237,20 @@ impl Hub {
             link_state: std::sync::Mutex::new(LinkState::default()),
             identity: std::sync::Mutex::new(LinkIdentity::default()),
             last_hb: std::sync::Mutex::new(None),
+            signing_status: std::sync::Mutex::new(serde_json::json!({
+                "type": "signing.status",
+                "enabled": false,
+                "link_id": 0,
+                "allow_unsigned": false,
+                "key_set": false,
+                "rx_signed": 0,
+                "rx_unsigned": 0,
+                "rx_bad": 0,
+                "rx_rejected": 0,
+                "tx_signed": 0,
+                "state": "disabled"
+            })),
+            gnss_integrity: std::sync::Mutex::new(None),
             rtcm_dropped: AtomicU64::new(0),
             last_pos: std::sync::Mutex::new(None),
             armed_now: std::sync::atomic::AtomicBool::new(false),
@@ -369,6 +390,66 @@ impl Hub {
     /// 收到一条 HEARTBEAT。
     pub fn note_heartbeat(&self) {
         *self.last_hb.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    /// 更新并（仅在内容变化时）广播 `signing.status`。内容绝不含密钥。
+    pub fn set_signing_status(&self, status: serde_json::Value) {
+        let changed = {
+            let mut cur = self
+                .signing_status
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if *cur == status {
+                false
+            } else {
+                *cur = status.clone();
+                true
+            }
+        };
+        if changed {
+            self.broadcast_control(status.to_string());
+        }
+    }
+
+    /// 当前 `signing.status` 快照（hello / signing.get 用）。
+    pub fn signing_status_json(&self) -> serde_json::Value {
+        self.signing_status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 记录一条 GNSS_INTEGRITY 并广播 `gnss.integrity`（GAP 5.9，proto/gnss.md）。
+    /// 每次收到都广播（接收机通常 1 Hz）；同内容也刷新快照时刻，供 `gnss.get` 计算 `age_ms`。
+    pub fn set_gnss_integrity(&self, frame: serde_json::Value) {
+        {
+            let mut slot = self
+                .gnss_integrity
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *slot = Some((frame.clone(), Instant::now()));
+        }
+        self.broadcast_control(frame.to_string());
+    }
+
+    /// 当前 `gnss.integrity` 快照（`gnss.get` 用）：附 `age_ms` 表示该快照距今多久。
+    /// 无数据时回 `{"type":"gnss.integrity","available":false}`。
+    pub fn gnss_integrity_json(&self) -> serde_json::Value {
+        let slot = self
+            .gnss_integrity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            Some((value, at)) => {
+                let mut out = value.clone();
+                if let Some(obj) = out.as_object_mut() {
+                    let age_ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    obj.insert("age_ms".into(), serde_json::json!(age_ms));
+                }
+                out
+            }
+            None => serde_json::json!({"type": "gnss.integrity", "available": false}),
+        }
     }
 
     /// 距上一条心跳的秒数。None = 这条链路还没收到心跳。
@@ -1076,7 +1157,7 @@ mod tests {
     /// 而这类错误在界面上只表现为「少了一列」——所以用测试把形状钉住。
     #[tokio::test]
     async fn raw_frame_keeps_its_wire_shape() {
-        use mav_core::mavlink::dialects::ardupilotmega::{ATTITUDE_DATA, MavMessage};
+        use mav_core::mavlink::dialects::all::{ATTITUDE_DATA, MavMessage};
 
         let hub = Hub::new(8);
         let mut rx = hub.subscribe_raw();
@@ -1120,7 +1201,7 @@ mod tests {
     /// 计数器不增长就是这条规则的直接证据。
     #[tokio::test]
     async fn no_subscriber_means_no_serialization() {
-        use mav_core::mavlink::dialects::ardupilotmega::{ATTITUDE_DATA, MavMessage};
+        use mav_core::mavlink::dialects::all::{ATTITUDE_DATA, MavMessage};
 
         let hub = Hub::new(8);
         let msg = MavMessage::ATTITUDE(ATTITUDE_DATA::default());
@@ -1154,5 +1235,59 @@ mod tests {
         hub.set_fields(|st| st.set(36, 0.0)).await;
         assert!(!hub.armed_now(), "上锁后必须立刻可见");
         assert!(!hub.is_armed().await);
+    }
+
+    /// GNSS_INTEGRITY 快照（GAP 5.9）：无数据时 available:false；收到后每次广播并刷新快照时刻，
+    /// gnss.get 应答附 age_ms 且不改写已存字段。
+    #[tokio::test]
+    async fn gnss_snapshot_broadcasts_every_frame_and_reports_age() {
+        let hub = Hub::new(8);
+        let empty = hub.gnss_integrity_json();
+        assert_eq!(empty["type"], "gnss.integrity");
+        assert_eq!(empty["available"], false);
+        assert!(empty.get("age_ms").is_none());
+
+        let mut rx = hub.subscribe_control();
+        let frame = serde_json::json!({
+            "type": "gnss.integrity",
+            "available": true,
+            "id": 1,
+            "jamming_state": 3,
+            "spoofing_state": 1,
+            "authentication_state": 3,
+            "raim_state": 2,
+            "system_errors": 8,
+            "raim_hfom": 145,
+            "raim_vfom": 287,
+            "corrections_quality": 9,
+            "system_status_summary": 8,
+            "gnss_signal_quality": 7,
+            "post_processing_quality": 6
+        });
+        hub.set_gnss_integrity(frame.clone());
+        let got = rx.recv().await.expect("应广播 gnss.integrity");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&got).unwrap(),
+            frame
+        );
+
+        // 同内容再次上报也要广播（1 Hz 心跳式刷新），快照时刻随之更新
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        hub.set_gnss_integrity(frame.clone());
+        let again = rx.recv().await.expect("重复收到也应广播");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&again).unwrap(),
+            frame
+        );
+
+        let snap = hub.gnss_integrity_json();
+        assert_eq!(snap["available"], true);
+        assert_eq!(snap["jamming_state"], 3);
+        assert_eq!(snap["system_errors"], 8);
+        let age = snap["age_ms"].as_u64().expect("快照应带 age_ms");
+        assert!(age < 5_000, "刚写入的快照年龄应很小，实际 {age} ms");
+        // 快照是缓存值加 age_ms，不把 age_ms 写回缓存
+        let snap2 = hub.gnss_integrity_json();
+        assert_eq!(snap2["jamming_state"], 3);
     }
 }

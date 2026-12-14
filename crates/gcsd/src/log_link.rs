@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 use server::frames::{Frame, LogEntry};
 use server::hub::Hub;
 use server::log_remote::LogRemoteCmd;
@@ -1231,7 +1231,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mav_core::mavlink::dialects::ardupilotmega::LOG_DATA_DATA;
+    use mav_core::mavlink::dialects::all::LOG_DATA_DATA;
 
     fn transfer(dir: &str) -> (LogTransfer, tokio::sync::mpsc::Receiver<MavMessage>) {
         let hub = Hub::new(64);

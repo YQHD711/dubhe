@@ -12,10 +12,12 @@
 pub mod counters;
 pub mod heartbeat;
 pub mod session;
+pub mod signing;
 pub mod streams;
 
 pub use counters::Counters;
 pub use session::{Incoming, MavSession, SessionConfig};
+pub use signing::{SigningCounters, SigningOptions, SigningStats};
 
 /// GCS 自身使用的 MAVLink 标识。
 ///
@@ -30,7 +32,7 @@ pub const GCS_MAV_TYPE: u8 = 6;
 /// （`mavlink::ardupilotmega::*`），避免版本漂移。
 pub use mavlink;
 pub use mavlink::MavlinkVersion;
-pub use mavlink::dialects::ardupilotmega::MavMessage;
+pub use mavlink::dialects::all::MavMessage;
 
 /// 一条收到的消息（带来源头与协议版本）。
 #[derive(Debug, Clone)]

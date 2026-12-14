@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gcsd::mavftp::{DATA_LEN, OP_ACK, OP_LIST, PACKET_LEN};
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega as apm;
+use mav_core::mavlink::dialects::all as apm;
 
 fn encode(seq: u16, session: u8, opcode: u8, offset: u32, data: &[u8]) -> MavMessage {
     let mut payload = [0u8; PACKET_LEN];

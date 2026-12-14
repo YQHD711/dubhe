@@ -1,7 +1,7 @@
 //! Rally 协议的 MAVLink 适配层：`mission::rally` 的纯结构 ↔ ardupilotmega 方言。
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega as apm;
+use mav_core::mavlink::dialects::all as apm;
 use tracing::warn;
 
 use apm::{PARAM_REQUEST_READ_DATA, PARAM_SET_DATA, PARAM_VALUE_DATA, RallyFlags};

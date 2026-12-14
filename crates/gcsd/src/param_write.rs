@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 use params::ParamIndex;
 use server::hub::Hub;
 use tokio::sync::Mutex;

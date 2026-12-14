@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mav_core::MavMessage;
-use mav_core::mavlink::dialects::ardupilotmega::*;
+use mav_core::mavlink::dialects::all::*;
 use server::hub::Hub;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn calibration_commands_map_to_themselves() {
-        use mav_core::mavlink::dialects::ardupilotmega::MavCmd;
+        use mav_core::mavlink::dialects::all::MavCmd;
         assert_eq!(mav_cmd_of(241), Some(MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION));
         assert_eq!(mav_cmd_of(42424), Some(MavCmd::MAV_CMD_DO_START_MAG_CAL));
         assert_eq!(mav_cmd_of(42426), Some(MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL));
@@ -227,7 +227,7 @@ mod tests {
     /// 谁照着注释"统一"一下就会让「拍照」按钮变成「录像」。两个方向都要钉住。
     #[test]
     fn digicam_is_203_and_video_is_not_mapped() {
-        use mav_core::mavlink::dialects::ardupilotmega::MavCmd;
+        use mav_core::mavlink::dialects::all::MavCmd;
         assert_eq!(
             mav_cmd_of(203),
             Some(MavCmd::MAV_CMD_DO_DIGICAM_CONTROL),
