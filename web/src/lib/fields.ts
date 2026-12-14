@@ -64,8 +64,12 @@ export const FIELDS: readonly FieldInfo[] = [
   { id: 44, name: 'press_abs', unit: 'hPa' }, //               SCALED_PRESSURE.press_abs
   { id: 45, name: 'press_alt', unit: 'm' }, //                 barometric formula 反算
   { id: 46, name: 'temp', unit: '°C' }, //                     SCALED_PRESSURE.temperature (厘摄氏度)
-  { id: 47, name: 'ekf_vel_ratio', unit: '-' }, //             TODO(unknown-spec) 占位，恒为 0
-  { id: 48, name: 'ekf_pos_horiz', unit: 'm' }, //             TODO(unknown-spec) 占位，恒为 0
+  // 47/48 来自 EKF_STATUS_REPORT 的 velocity_variance / pos_horiz_variance。
+  // **字段名里的 variance 是 MAVLink 的历史误称**：ArduPilot 的 getVariances() 实际
+  // 返回 sqrtF(velTestRatio)，即「创新检验比」——0 = 测量与 EKF 解完全一致，
+  // 1 = 滤波器能接受的最大不一致（超过即拒绝该测量）。量纲为 1，不是方差、也不是米。
+  { id: 47, name: 'ekf_vel_ratio', unit: '-' }, //             EKF 速度创新检验比
+  { id: 48, name: 'ekf_pos_horiz', unit: '-' }, //            EKF 水平位置创新检验比
   { id: 49, name: 'vibe_x', unit: 'm/s²' }, //                  VIBRATION.vibration_x
   { id: 50, name: 'vibe_y', unit: 'm/s²' }, //                  VIBRATION.vibration_y
   { id: 51, name: 'vibe_z', unit: 'm/s²' }, //                  VIBRATION.vibration_z
@@ -95,8 +99,14 @@ export const FIELDS: readonly FieldInfo[] = [
 /** 名字 → 字段定义。**改字段名时这里会自动跟上**，不再靠各处硬编码 id。 */
 export const FIELDS_BY_NAME = new Map(FIELDS.map((f) => [f.name, f]));
 
-/** 明确的不确定项（frames.md §3 末尾点名）——UI 上必须能容忍它们恒为 0 */
-export const UNKNOWN_SPEC_IDS: ReadonlySet<number> = new Set([43, 47, 48, 60]);
+/**
+ * 真正还没实现的字段——UI 上必须能容忍它们恒为 0。
+ *
+ * 47/48 曾在这里，但它们早已由 `EKF_STATUS_REPORT` 填入真实值（见上方注释）。
+ * 留在占位名单里会让字段表面板给它们打星号、鼠标悬停说「语义未定，恒为 0 属正常」，
+ * 而状态总览又在拿这两个数判红绿——同一份数据两处说法相反。
+ */
+export const UNKNOWN_SPEC_IDS: ReadonlySet<number> = new Set([43, 60]);
 
 const BY_ID: Map<number, FieldInfo> = new Map(FIELDS.map((f) => [f.id, f]));
 

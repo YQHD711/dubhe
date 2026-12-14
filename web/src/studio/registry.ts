@@ -441,14 +441,14 @@ export const PANELS: readonly PanelSpec[] = [
   },
   {
     type: 'def-stream-rates',
-    // 名字与 `streamrates`（流速率：目标/实际）区分开：那一个看实测 Hz，
-    // 这一个写参数。ArduPilot 4.6+ 已移除 SRn_*，所以标题里点明是 PX4 那套。
+    // 与 `streamrates`（流速率：目标/实际）区分开：那一个按 MAV_CMD_SET_MESSAGE_INTERVAL
+    // 逐条下发并看实测 Hz，这一个写飞控参数（SRx_ / MAVn_），只在开机时预置。
     title: '消息速率（参数）',
     defaultConfig: { def: 'stream-rates' },
     component: PanelEditor,
     highFrequency: false,
     group: '声明式面板',
-    description: '用参数设定各链路的消息频率（STREAM_* / MAV_n_RATE）'
+    description: '用参数设定各链路的消息频率（SRx_* / MAVn_*），重启飞控后生效'
   },
   {
     type: 'def-logging',
@@ -569,25 +569,49 @@ export const PANELS: readonly PanelSpec[] = [
 
 const BY_TYPE = new Map<string, PanelSpec>(PANELS.map((p) => [p.type, p]));
 
+/**
+ * 沿别名链一路解到底，带环保护。
+ *
+ * 别名表里**有链**：`def-motor-test → motortest → actuators`（先并入 motortest，
+ * 后来 motortest 又并入 actuators）。只解一跳的话，旧存档里的 `def-motor-test`
+ * 会落到一个已经不存在的 `motortest` 上，`getPanel` 返回 undefined ——
+ * 面板是一块空白，而 `panelMigration` 又只在「布局被写回」时才会跑到。
+ *
+ * 环保护：表是手写的，`a → b → a` 这种笔误会让解析死循环。撞到已见过的节点就停。
+ */
+export function resolveAlias(type: string): string {
+  const seen = new Set<string>([type]);
+  let cur = type;
+  for (;;) {
+    const next = PANEL_ALIASES[cur];
+    if (next === undefined || seen.has(next)) return cur;
+    seen.add(next);
+    cur = next;
+  }
+}
+
 export function getPanel(type: string): PanelSpec | undefined {
   const direct = BY_TYPE.get(type);
   if (direct !== undefined) return direct;
-  // 旧存档里的类型名：查别名再试一次
-  const alias = PANEL_ALIASES[type];
-  return alias === undefined ? undefined : BY_TYPE.get(alias);
+  // 旧存档里的类型名：沿别名链查到现在的面板
+  return BY_TYPE.get(resolveAlias(type));
 }
 
 /**
  * 这个类型是不是「已废弃但能自动接住」的。
  * 面板头部用它提示一句「已合并到 PID 调参」，
  * 让用户知道自己的布局被改过、为什么。
+ *
+ * 返回的是**链的终点**（真实存在的面板类型），不是第一跳 ——
+ * 提示「已合并到 motortest」而 motortest 早就没了，比不提示更糟。
  */
 export function aliasOf(type: string): string | undefined {
-  return PANEL_ALIASES[type];
+  const to = resolveAlias(type);
+  return to === type ? undefined : to;
 }
 
 export function panelTitle(type: string): string {
-  return BY_TYPE.get(type)?.title ?? BY_TYPE.get(PANEL_ALIASES[type] ?? '')?.title ?? type;
+  return BY_TYPE.get(type)?.title ?? BY_TYPE.get(resolveAlias(type))?.title ?? type;
 }
 
 /** 未知类型降级成第一个面板，避免导入一个别人写的布局后整页白屏 */

@@ -229,7 +229,9 @@
 
 <div class="rtk">
   <div class="head">
-    <span class="title">RTK 差分（NTRIP）</span>
+    <!-- 标题不写死数据源：本面板支持 NTRIP / 串口 / UDP / TCP 五种源，
+         选串口时标题仍写 NTRIP 会与下方「数据源」自相矛盾。 -->
+    <span class="title">RTK 差分</span>
     <span
       class="st"
       data-tone={streaming ? 'ok' : rtk.state === 'error' ? 'bad' : rtk.state === 'connecting' ? 'wait' : 'off'}

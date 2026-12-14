@@ -12,7 +12,15 @@
    * MC_* / MPC_*，所以 PX4 下走的是按量纲分类的兜底区间（见 rangeOf），面板上也如实标注。
    */
   import { onMount } from 'svelte';
-  import { acquireParams, getParamMeta, getParamValue, paramsState, submitWrite, writeStateOf } from '../paramsFeed';
+  import {
+    acquireParams,
+    getParamMeta,
+    getParamValue,
+    paramsState,
+    shortestF32,
+    submitWrite,
+    writeStateOf
+  } from '../paramsFeed';
   import InlineMd from '../InlineMd.svelte';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { PX4_PID_ANGLE, PX4_PID_LIMIT, PX4_PID_POS, PX4_PID_RATE } from '../../lib/paramNames';
@@ -149,15 +157,15 @@
     },
     {
       key: 'nav',
-      title: '④ 限幅（留待/自动的速度与角度上限）',
+      title: '④ 限幅（悬停/自动的速度与角度上限）',
       short: '限幅',
       when: '悬停或自动飞行时觉得太猛/太肉。**这层不是 PID**，是限幅值。',
       //
       // **`WPNAV_*` 在 ArduCopter 4.6+ 已被移除**（实测 SITL 4.7.2 拉参数：WPNAV_ 前缀 0 个）。
-      // 现在的对应物是 LOIT_*（留待模式）与 PSC_ANGLE_MAX（倾角限制）。
+      // 现在的对应物是 LOIT_*（悬停模式）与 PSC_ANGLE_MAX（倾角限制）。
       params: [
-        { name: 'LOIT_ACC_MAX_M', label: '留待最大加速度', hint: '留待模式水平加速度上限（cm/s²）' },
-        { name: 'LOIT_ANG_MAX', label: '留待最大倾角', hint: '留待模式倾角上限（度，0=用 ANGLE_MAX）' },
+        { name: 'LOIT_ACC_MAX_M', label: '悬停最大加速度', hint: '悬停模式水平加速度上限（cm/s²）' },
+        { name: 'LOIT_ANG_MAX', label: '悬停最大倾角', hint: '悬停模式倾角上限（度，0=用 ANGLE_MAX）' },
         { name: 'LOIT_BRK_ACC_M', label: '刹车加速度', hint: '松杆刹车的减速度上限（cm/s²）' },
         { name: 'LOIT_BRK_DELAY', label: '刹车延时', hint: '松杆到开始刹车的时间（秒）' },
         { name: 'LOIT_BRK_JRK_M', label: '刹车 jerk', hint: '刹车的加加速度上限，越小越平滑' }
@@ -439,7 +447,7 @@
                 onchange={(e) => onCommit(r, Number((e.currentTarget as HTMLInputElement).value))}
               />
               <span class="num" class:changing={r.draft !== null}>
-                {(r.draft ?? r.value ?? 0).toFixed(r.step < 0.01 ? 4 : 2)}
+                {shortestF32(r.draft ?? r.value ?? 0)}
               </span>
               <span class="st" class:ok={r.write === 'OK'} class:bad={r.write.startsWith('失败')}>{r.write}</span>
             </div>

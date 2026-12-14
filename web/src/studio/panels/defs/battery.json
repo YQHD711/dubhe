@@ -167,7 +167,7 @@
         {
           "param": "BAT1_V_CHARGED",
           "type": "number",
-          "unit": "V/节",
+          "unit": "V/cell",
           "min": 3,
           "max": 5,
           "step": 0.01,
@@ -176,7 +176,7 @@
         {
           "param": "BAT1_V_EMPTY",
           "type": "number",
-          "unit": "V/节",
+          "unit": "V/cell",
           "min": 2.5,
           "max": 4.5,
           "step": 0.01,

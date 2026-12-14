@@ -460,6 +460,11 @@ pub const FIELDS: &[FieldDef] = &[
         stat: Stat::Peak,
         digits: 1,
     },
+    // 47/48 来自 EKF_STATUS_REPORT 的 velocity_variance / pos_horiz_variance。
+    // **MAVLink 的 variance 是历史误称**：ArduPilot 的 getVariances() 实际返回
+    // sqrtF(velTestRatio) / sqrtF(posTestRatio)，即「创新检验比」——
+    // 0 = 测量与 EKF 解完全一致，1 = 滤波器能接受的最大不一致（超过即拒绝该测量）。
+    // 量纲为 1：不是方差、也不是米。日志侧 XKF4.SV/SP 是同一个量。
     FieldDef {
         id: 47,
         name: "ekf_vel_ratio",
@@ -471,8 +476,8 @@ pub const FIELDS: &[FieldDef] = &[
     FieldDef {
         id: 48,
         name: "ekf_pos_horiz",
-        unit: "m",
-        disp_unit: "m",
+        unit: "-",
+        disp_unit: "-",
         stat: Stat::Peak,
         digits: 2,
     },

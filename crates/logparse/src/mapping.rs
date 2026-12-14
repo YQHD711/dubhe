@@ -325,9 +325,20 @@ pub const MAPPINGS: &[FieldSource] = &[
         px4: &[s("vehicle_gps_position", "cog_rad")],
     },
     // ---- EKF 质量 ----
+    //
+    // 47/48 存的是**创新检验比**（0 = 测量与 EKF 解完全一致，1 = 滤波器能接受的最大
+    // 不一致，超过即拒绝该测量），不是方差——MAVLink 的 `*_variance` 是历史误称，
+    // ArduPilot 的 getVariances() 实际返回 `sqrtF(velTestRatio)`。
+    //
+    // 两个源都必须是**同一个量**，否则实时与离线分析会给出不同结论：
+    //   AP   XKF4.SV / SP        —— 与 EKF_STATUS_REPORT 同源（都走 getVariances）
+    //   PX4  *_test_ratio        —— ECL 的检验比，同样以 1 为接受/拒绝分界
+    //
+    // 不再把 SVT（空速方差）与 SH（高度）当作速度/水平位置的兜底：它们是**别的物理量**，
+    // 只在主字段缺席时才会被取到，届时会把「空速检验比」当成「速度检验比」报出去。
     FieldSource {
         target: "ekf_vel_ratio",
-        ap: &[s("XKF4", "SV"), s("XKF4", "SVT")],
+        ap: &[s("XKF4", "SV")],
         px4: &[
             s("estimator_status_0", "vel_test_ratio"),
             s("estimator_status", "vel_test_ratio"),
@@ -335,8 +346,11 @@ pub const MAPPINGS: &[FieldSource] = &[
     },
     FieldSource {
         target: "ekf_pos_horiz",
-        ap: &[s("XKF4", "SP"), s("XKF4", "SH")],
-        px4: &[s("vehicle_local_position", "eph")],
+        ap: &[s("XKF4", "SP")],
+        px4: &[
+            s("estimator_status_0", "pos_test_ratio"),
+            s("estimator_status", "pos_test_ratio"),
+        ],
     },
     // ---- 气压 / 温度 ----
     FieldSource {

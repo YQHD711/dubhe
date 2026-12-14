@@ -72,7 +72,7 @@
         {
           "param": "NAV_RCL_ACT",
           "type": "enum",
-          "help": "0=无动作 1=留待 2=返航 3=降落 4=终止"
+          "help": "0=无动作 1=悬停 2=返航 3=降落 4=终止"
         },
         {
           "param": "COM_RC_LOSS_T",
@@ -109,7 +109,7 @@
         {
           "param": "NAV_DLL_ACT",
           "type": "enum",
-          "help": "0=无动作 1=留待 2=返航 3=降落 4=终止"
+          "help": "0=无动作 1=悬停 2=返航 3=降落 4=终止"
         },
         {
           "param": "COM_DL_LOSS_T",

@@ -8,7 +8,7 @@
    * 阈值来源（写在这里，免得以后有人问"为什么 6 颗星"）：
    *   GPS 星数      < 6      ArduPilot 默认 GPS_HDOP_GOOD 与 EKF 的最低要求
    *   电池单节      < 3.5 V  3S/4S 通用的低压告警线（电芯数**按实测电压推断**，见 cellsSeen）
-   *   EKF 速度比    > 0.8    接近 1.0 表示 EKF 不信任速度估计，会拒绝解锁
+   *   EKF 检验比    > 1      创新检验比：0 = 测量与 EKF 解完全一致，1 = 滤波器拒绝该测量的阈值
    *   振动          > 30 m/s² ArduPilot 官方"需要做减振"的阈值
    */
   import { onMount } from 'svelte';
@@ -222,7 +222,7 @@
         '水平精度',
         fmt(eph, 1, ' m'),
         eph === null ? 'unknown' : eph > 3 ? 'bad' : eph > 1.5 ? 'warn' : 'ok',
-        'HDOP 换算的水平误差估计'
+        'GPS_RAW_INT.eph：接收机自报的水平位置不确定度'
       )
     ];
 
@@ -241,21 +241,23 @@
       ekfItem(16, '绝对水平位置', '需要 GPS/视觉定位；没有就只能在手动/自稳模式飞'),
       ekfItem(32, '绝对高度', '气压计或 GPS 高度是否可信')
     ];
-    const vr = zeroIsMissing(read(v, F_EKF_VR));
-    const ph = zeroIsMissing(read(v, F_EKF_PH));
+    // 检验比不能用 zeroIsMissing：0 是**合法值**（测量与 EKF 解完全一致），
+    // 把它当缺失会让最健康的状态显示成「—」。
+    const vr = read(v, F_EKF_VR);
+    const ph = read(v, F_EKF_PH);
     const ekfCells: Cell[] = [
       ...ekfCells2,
       cell(
-        '速度比',
+        '速度检验比',
         fmt(vr, 2),
-        vr === null ? 'unknown' : vr > 0.9 ? 'bad' : vr > 0.8 ? 'warn' : 'ok',
-        '接近 1.0 表示 EKF 不信任速度估计'
+        vr === null ? 'unknown' : vr > 1 ? 'bad' : vr > 0.8 ? 'warn' : 'ok',
+        '创新检验比：0 = 完全一致，1 = 滤波器拒绝该测量的阈值'
       ),
       cell(
-        '水平位置',
-        fmt(ph, 2, ' m'),
-        ph === null ? 'unknown' : ph > 2 ? 'bad' : ph > 1 ? 'warn' : 'ok',
-        'EKF 自估的位置不确定度'
+        '位置检验比',
+        fmt(ph, 2),
+        ph === null ? 'unknown' : ph > 1 ? 'bad' : ph > 0.8 ? 'warn' : 'ok',
+        '创新检验比：>1 表示水平位置测量已被拒绝'
       )
     ];
 

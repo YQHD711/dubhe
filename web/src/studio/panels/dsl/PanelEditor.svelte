@@ -22,6 +22,7 @@
     getParamMeta,
     getParamValue,
     paramsState,
+    shortestF32,
     submitWrite,
     writeStateOf,
     type WriteState
@@ -158,14 +159,15 @@
   const noteText = $derived(px4 ? (def?.px4Note ?? def?.note) : def?.note);
 
   /**
-   * 这份定义里**所有**可写参数，在当前固件上一个都读不到。
+   * 这份定义里**当前显示的那一组**参数，在当前固件上一个都读不到。
    *
-   * 判定要卡在「拉取已完成（stage === 'done'）」上，否则拉取途中每一行都是 null，
+   * 判据必须与 [`groups`] 用**同一组**参数：早先这里只认 `d.groups`，而 `groups`
+   * 会按实际取到的值改用 `altGroups`（ArduPilot 4.7 的 `SRx_*` → `MAVn_*`）。
+   * 两者不一致时，ArduPilot 4.7 上表单正常显示 MAVn_* 的同时，顶部却报
+   * 「固件里没有这些参数」——说的是另一套参数名，用户无从查证。
+   *
+   * 判定要卡在「已经收到过参数」上，否则拉取途中每一行都是 null，
    * 会误报成「固件没有这些参数」。
-   *
-   * 为什么需要这条：`SRx_*` 这类参数是**被固件版本移除**的（ArduPilot 4.6 起没有了），
-   * 但 pdef 里还在。原来的提示只说「检查链路是否连通，或等参数推完再改」——
-   * 链路明明是通的、参数也推完了，用户照着这句去查只会白费功夫。
    */
   const paramsGone = $derived.by(() => {
     const d = def;
@@ -175,8 +177,7 @@
     // 只是某一刻的快照，靠它当门禁会得到莫名其妙的 false。
     // 收到过参数（received > 0）就足以说明链路和参数通道都在工作。
     if (paramsState.received === 0) return false;
-    const gs = px4 && d.px4Groups !== undefined ? d.px4Groups : d.groups;
-    const items = gs
+    const items = groups
       .flatMap((g: GroupDef) => groupItems(g))
       .filter(
         (it: ItemDef) => it.type === 'number' || it.type === 'bool' || it.type === 'enum' || it.type === 'bitmask'
@@ -618,21 +619,24 @@
     return total > 0 && withValue === 0;
   }
 
+  /**
+   * 值的显示文本。**一律用 f32 最短往返表示**，与参数面板、编辑框同一口径。
+   *
+   * 原来按 `increment`/`step` 做 toFixed：ATC_RAT_PIT_D 真实值 0.0036、increment=0.001
+   * → 显示 0.004，而点开编辑框是 0.0036。同一行两个数，用户不知道该信哪个。
+   * increment 表达的是「有效精度」，不是「要四舍五入到几位」。
+   *
+   * `decimals` 是定义里显式要求的小数位（量测读数类），仍然尊重。
+   */
   function displayValue(it: ItemDef): string {
     const v = values[it.param];
     if (v === null || v === undefined) return '—';
     const meta = metas[it.param];
     if (meta?.values !== undefined) {
-      for (const o of meta.values) if (Math.abs(o.value - v) < 1e-9) return o.text + ' (' + v + ')';
+      for (const o of meta.values) if (Math.abs(o.value - v) < 1e-9) return o.text + ' (' + shortestF32(v) + ')';
     }
-    const inc = it.step ?? meta?.increment;
     if (it.decimals !== undefined) return v.toFixed(it.decimals);
-    if (inc !== undefined && inc > 0) {
-      const s = String(inc);
-      const dot = s.indexOf('.');
-      return v.toFixed(dot < 0 ? 0 : s.length - dot - 1);
-    }
-    return String(v);
+    return shortestF32(v);
   }
 
   function statusText(it: ItemDef): { text: string; cls: string } {

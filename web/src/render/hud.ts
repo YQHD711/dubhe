@@ -777,10 +777,10 @@ function drawStatusLine(
     });
   }
   if (cfg.statusEkf) {
-    // EKF 水平位置方差：<1 好，<4 可用，再大说明估计不可信
+    // EKF 位置创新检验比：<0.8 好，<1 可用，>1 说明该测量已被滤波器拒绝
     if (hasSeen(48)) {
       const e = v[48]!;
-      segs.push({ text: 'EKF ' + e.toFixed(2), color: e > 4 ? COLOR_WARN : e > 1 ? COLOR_TEXT : COLOR_ACCENT });
+      segs.push({ text: 'EKF ' + e.toFixed(2), color: e > 1 ? COLOR_WARN : e > 0.8 ? COLOR_TEXT : COLOR_ACCENT });
     } else {
       segs.push({ text: 'EKF —', color: COLOR_DIM });
     }

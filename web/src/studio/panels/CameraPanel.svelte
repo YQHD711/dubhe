@@ -3,7 +3,7 @@
    * 相机 / 云台面板（对应 MP 的 Camera Gimbal 页的简化版）。
    *
    * **只做两条命令**：
-   *   DO_DIGICAM_CONTROL(200)  触发一次拍照
+   *   DO_DIGICAM_CONTROL(203)  触发一次拍照
    *   DO_MOUNT_CONTROL(205)    云台指向（MAVLINK_TARGETING 模式）
    *
    * 不做预置位/跟随模式：那些依赖 RC 通道映射或飞控内部状态机，
@@ -44,7 +44,7 @@
             ' · ' +
             Math.round(l.elapsedMs) +
             ' ms';
-      if (l.command === 200 && l.result === 0 && l.error === '') shots++;
+      if (l.command === 203 && l.result === 0 && l.error === '') shots++;
     }
     mntType = getParamValue('MNT_TYPE');
     mntMode = getParamValue('MNT_DEFLT_MODE');
@@ -54,7 +54,7 @@
 
   /** DO_DIGICAM_CONTROL: param6=1 表示"立即拍摄"（其余参数留 0 由相机默认决定） */
   function shoot(): void {
-    sendCommand(200, { param6: 1 }, '拍照');
+    sendCommand(203, { param6: 1 }, '拍照');
   }
 
   /** DO_MOUNT_CONTROL: param1=pitch param2=roll param3=yaw param7=MAVLINK_TARGETING(2) */
@@ -94,9 +94,8 @@
       <span class="dim">本次会话已触发 {shots} 次</span>
     </div>
     <div class="hint">
-      触发的是 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。能不能真的拍取决于相机接线： 飞控侧要配
-      <code>CAM_TRIGG_TYPE</code>
-      / <code>CAM_DURATION</code>，相机侧要接快门线。 没有相机时这条命令会被飞控接受（result=0）但什么都不会发生。
+      下发 <strong>DO_DIGICAM_CONTROL(param6=1)</strong>。需飞控侧配置 <code>CAM_TRIGG_TYPE</code> /
+      <code>CAM_DURATION</code>，且相机接好快门线。未接相机时飞控仍回 result=0，但不会成像。
     </div>
   </div>
 
@@ -128,8 +127,8 @@
       <button class="big" disabled={busy} onclick={neutral}>回中</button>
     </div>
     <div class="hint">
-      俯仰按 MAVLink 约定：<strong>正数朝下</strong>。范围限制在 ±90°/±45°/±180°，
-      服务端也会拒掉超限值（避免把云台拧到机械限位后堵转）。
+      俯仰遵循 MAVLink 约定：<strong>正数朝下</strong>。超出 ±90°/±45°/±180°
+      的值会被服务端拒绝，防止云台顶到机械限位堵转。
     </div>
   </div>
 

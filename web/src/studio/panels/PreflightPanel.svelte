@@ -170,10 +170,13 @@
     });
 
     // 6) EKF
-    // 47 = ekf_vel_ratio，48 = ekf_pos_horiz；这两个字段在 SITL 上可能是 0（未填）
-    const ekfPos = hasSeen(48) ? v[48]! : -1;
+    // 48 = ekf_pos_horiz，存的是**创新检验比**（0 = 测量与 EKF 解完全一致，
+    // 1 = 滤波器能接受的最大不一致，超过即拒绝该测量），不是方差。
+    // 0 是合法值，所以「有没有数据」只能靠 hasSeen 判，不能靠 > 0。
+    const ekfSeen = hasSeen(48);
+    const ekfPos = ekfSeen ? v[48]! : -1;
     //
-    // PX4 通常不发 EKF_STATUS_REPORT，所以方差字段大概率为空（状态 unknown）。
+    // PX4 通常不发 EKF_STATUS_REPORT，所以这个字段大概率为空（状态 unknown）。
     // 这时不编一个「EKF 正常」，而是退化到**参数层判断**：EKF2_EN 有没有开、
     // 解锁前要求的卫星数是多少（EKF2_REQ_NSATS），并在 detail 里把话说清楚。
     const ekfOn = px4 ? p(PX4_PREFLIGHT.ekfEnable.name) : null;
@@ -181,31 +184,29 @@
     out.push({
       key: 'ekf',
       title: 'EKF',
-      level:
-        ekfPos >= 0
-          ? ekfPos < 1
-            ? 'pass'
-            : ekfPos < 4
-              ? 'warn'
-              : 'fail'
-          : px4
-            ? ekfOn === null
-              ? 'unknown'
-              : ekfOn === 0
-                ? 'fail'
-                : 'pass'
-            : 'unknown',
-      detail:
-        ekfPos >= 0
-          ? '水平位置方差 ' + ekfPos.toFixed(2)
-          : px4
-            ? '没有 EKF 方差遥测（部分固件不发 EKF_STATUS_REPORT）。参数层：EKF2_EN = ' +
-              (ekfOn ?? '读不到') +
-              '，解锁要求卫星 >= ' +
-              (ekfSats ?? '—') +
-              ' 颗'
-            : '没有 EKF 方差数据（这条链路不发 EKF_STATUS_REPORT）',
-      fix: '方差 >1 时等 EKF 收敛；持续 >4 检查 IMU/罗盘/振动'
+      level: ekfSeen
+        ? ekfPos < 0.8
+          ? 'pass'
+          : ekfPos < 1
+            ? 'warn'
+            : 'fail'
+        : px4
+          ? ekfOn === null
+            ? 'unknown'
+            : ekfOn === 0
+              ? 'fail'
+              : 'pass'
+          : 'unknown',
+      detail: ekfSeen
+        ? '位置检验比 ' + ekfPos.toFixed(2)
+        : px4
+          ? '无 EKF 检验比遥测（部分固件不发 EKF_STATUS_REPORT）。参数层：EKF2_EN = ' +
+            (ekfOn ?? '读不到') +
+            '，解锁要求卫星 >= ' +
+            (ekfSats ?? '—') +
+            ' 颗'
+          : '无 EKF 检验比数据（这条链路不发 EKF_STATUS_REPORT）',
+      fix: '检验比 >1 说明位置测量已被拒绝：等 EKF 收敛；持续超标检查 GPS/IMU/振动'
     });
 
     // 7) 振动

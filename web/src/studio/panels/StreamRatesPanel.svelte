@@ -2,18 +2,16 @@
   /**
    * 消息流速率：**我们请求的 Hz vs 实际收到的 Hz**，逐条消息对比。
    *
-   * ## 为什么不用 SRn_* 参数
+   * ## 为什么不用 SRx_* 参数
    *
-   * ArduCopter **4.6+ 移除了 `SRn_*` 参数流控**——实测 4.7.2 的 1351 个参数里
-   * `SRn_*` 一个都没有（只剩 `SRTL_*`，那是 SmartRTL 的）。
-   * 后端本来就用 `MAV_CMD_SET_MESSAGE_INTERVAL` 逐条请求，
+   * `SRx_*`（4.7+ 更名为 `MAVn_*`）是**开机时按组预置**的速率，改了要重启飞控才生效；
+   * 而且它是 ArduPilot 的内部分组，GCS 不知道 `SR1_POSITION` 具体包含哪几条消息，
+   * 按组只能对比总量。运行中逐条调整频率只有 `MAV_CMD_SET_MESSAGE_INTERVAL` 一条路。
    * 所以「目标频率」的真值是 `hello.streams` 那张表，不是飞控参数。
    *
    * ## 为什么逐消息比按组好
    *
-   * `SR1_POSITION` 这类组名是 ArduPilot **内部**的分组，GCS 不知道它包含哪几条消息，
-   * 所以按组只能对比总量。逐消息能直接看出「ATTITUDE 要 50 拿到 48」——
-   * 这才是调流速率时真正要看的东西。
+   * 逐消息能直接看出「ATTITUDE 要 50 拿到 48」——这才是调流速率时真正要看的东西。
    *
    * 实际频率来自 `rawFeed.msgStats()`，**只在订阅了「原始消息」时才有**（不订阅不统计，
    * 这是不给正常使用付代价的设计）。
@@ -122,14 +120,13 @@
   </div>
 
   <div class="warn">
-    <strong>调太高会打满数传带宽</strong>，表现是姿态数据延迟——看起来像飞控卡顿，实际是链路堵了。
-    改完看下面「实际」有没有跟上「请求」。
+    <strong>速率过高会占满数传带宽</strong>，表现为姿态数据延迟——看似飞控卡顿，实为链路拥塞。
+    调整后确认「实际」列是否跟上「请求」。
   </div>
   <div class="hint">
-    这里改的是 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+）：<b>逐条消息</b>指定间隔， 在「改」列输入 Hz
-    回车即可，<b>0 = 停发</b>。 ArduPilot 4.6/4.7 之后 <code>SRx_</code> 参数已经不是流控手段了（4.7 改名为
-    <code>MAVn_</code>， 只决定开机时按组预置多少），所以这一页不再走飞控参数。 重启飞控或重连链路之后，gcsd
-    会按内置流表重新下发一轮。
+    本页下发 <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>（ArduPilot 4.0+），<b>逐条消息</b>指定间隔：在「改」列输入 Hz
+    后回车，<b>0 = 停发</b>。飞控参数 <code>SRx_</code>（4.7+ 更名为 <code>MAVn_</code>）只在开机时按组预置，
+    需重启才生效，故本页不经过参数。飞控重启或链路重连后，gcsd 会按内置流表重新下发一轮。
   </div>
 
   {#if rows.length === 0}

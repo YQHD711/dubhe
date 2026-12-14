@@ -704,8 +704,13 @@
       <span class="tag">分组 {groupFilter}</span>
       <button class="tb" onclick={() => pickGroup(groupFilter)}>清除分组</button>
     {/if}
+    <!--
+      空闲时这里**不留常驻文字**。原来写的是「阶段 1 只读」，而参数写入早已实现
+      （beginEdit → 串行写队列 → params.set），用户每次打开都会看到一句与事实相反的话，
+      以为参数改不了。readOnlyHint 只在输入校验失败时出现，那时才需要占这个位置。
+    -->
     <span class="grow"></span>
-    <span class="stat" class:warn={readOnlyHint !== ''}>{readOnlyHint || '阶段 1 只读'}</span>
+    {#if readOnlyHint !== ''}<span class="stat warn">{readOnlyHint}</span>{/if}
   </div>
 
   <!--

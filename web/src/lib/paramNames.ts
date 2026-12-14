@@ -234,10 +234,10 @@ export const PX4_FAILSAFE: readonly PanelParam[] = [
   {
     name: 'NAV_RCL_ACT',
     label: '遥控丢失动作',
-    hint: '0=无动作 1=留待 2=返航 3=降落 4=终止（用飞控定义的失效动作编号）'
+    hint: '0=无动作 1=悬停 2=返航 3=降落 4=终止（用飞控定义的失效动作编号）'
   }, // 来自 px4-params-1.18.txt
   { name: 'COM_RC_LOSS_T', label: '遥控丢失判定', hint: '秒；多久没遥控算丢失' }, // 来自 px4-params-1.18.txt
-  { name: 'NAV_DLL_ACT', label: '数传丢失动作', hint: '0=无动作 1=留待 2=返航 3=降落 4=终止' }, // 来自 px4-params-1.18.txt
+  { name: 'NAV_DLL_ACT', label: '数传丢失动作', hint: '0=无动作 1=悬停 2=返航 3=降落 4=终止' }, // 来自 px4-params-1.18.txt
   { name: 'COM_DL_LOSS_T', label: '数传丢失判定', hint: '秒' }, // 来自 px4-params-1.18.txt
   { name: 'COM_FAIL_ACT_T', label: '失效动作延时', hint: '秒；判定失效后再等多久执行动作' }, // 来自 px4-params-1.18.txt
   { name: 'COM_OBL_RC_ACT', label: '失控保护动作', hint: '数据链失效时的保底动作编号' }, // 来自 px4-params-1.18.txt
@@ -300,7 +300,7 @@ export const PX4_RC_MAP: readonly PanelParam[] = [
   { name: 'RC_MAP_ARM_SW', label: '解锁开关', hint: '用开关解锁/上锁' }, // 来自 px4-params-1.18.txt
   { name: 'RC_MAP_KILL_SW', label: '紧急停机开关', hint: '一拨立即停机（危险开关）' }, // 来自 px4-params-1.18.txt
   { name: 'RC_MAP_OFFB_SW', label: '外部控制开关', hint: '切到 OFFBOARD（机载程序接管）' }, // 来自 px4-params-1.18.txt
-  { name: 'RC_MAP_LOITER_SW', label: '留待开关', hint: '切到 AUTO.LOITER' }, // 来自 px4-params-1.18.txt
+  { name: 'RC_MAP_LOITER_SW', label: '悬停开关', hint: '切到 AUTO.LOITER' }, // 来自 px4-params-1.18.txt
   { name: 'RC_MAP_RETURN_SW', label: '返航开关', hint: '切到 AUTO.RTL' }, // 来自 px4-params-1.18.txt
   { name: 'RC_CHAN_CNT', label: '通道数', hint: 'PPM/SBUS 输入的通道数量' } // 来自 px4-params-1.18.txt
 ];

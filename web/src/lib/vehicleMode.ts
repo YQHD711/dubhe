@@ -166,7 +166,7 @@ export function copterModeName(m: number): string {
  *   按错的编码解 -> main = 50593792 / 65536 = 772   <- main_mode 是 uint8，772 非法
  *   按正确的解 -> main = (0x03040000 >> 16) & 0xFF = 4 (AUTO)
  *                 sub  = (0x03040000 >> 24) & 0xFF = 3 (LOITER)
- *   -> AUTO.LOITER   <- 当时飞控确实在留待模式，对上了
+ *   -> AUTO.LOITER   <- 当时飞控确实在悬停模式，对上了
  * ```
  *
  * `MAIN_MODE_(x) = x << 16` 那句（QGC 头文件里确实这么写）是对的——
@@ -269,7 +269,7 @@ const PX4_MAIN_ZH: Record<number, string> = {
 const PX4_AUTO_ZH: Record<number, string> = {
   1: '待命',
   2: '起飞',
-  3: '留待',
+  3: '悬停',
   4: '任务',
   5: '返航',
   6: '降落',
@@ -361,7 +361,7 @@ const PX4_QUICK_MODES: readonly number[] = [
   px4CustomMode(2), // ALTCTL 定高
   px4CustomMode(3), // POSCTL 定点
   px4CustomMode(7), // STABILIZED 增稳
-  px4CustomMode(4, 3), // AUTO.LOITER 留待
+  px4CustomMode(4, 3), // AUTO.LOITER 悬停
   px4CustomMode(4, 4), // AUTO.MISSION 任务
   px4CustomMode(4, 5), // AUTO.RTL 返航
   px4CustomMode(4, 6) // AUTO.LAND 降落
