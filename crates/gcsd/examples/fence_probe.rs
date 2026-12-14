@@ -3,6 +3,9 @@
 //! 在写完整的多边形围栏之前先回答这一个问题 —— 如果 SITL 不认，
 //! 后面的协议、接线、地图编辑全是在一条死路上铺代码。
 //!
+//! 结论（已对照 ArduPilot 源码核实）：协议是通的，当时探针推 4 个点触发了
+//! `_total >= 5` 的下限，正解见 `mission::fence`（FENCE_TOTAL = 顶点数 + 2）。
+//!
 //! 用现成的 MavSession（不手搓帧）：它会处理心跳、v1/v2、序列号。
 //!
 //! 用法：cargo run -p gcsd --example fence_probe -- tcp:127.0.0.1:5760
@@ -129,15 +132,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  * STATUSTEXT: Invalid FENCE_TOTAL   <- 每推一个点回一条");
         println!("  * 但读回 FENCE_TOTAL 确实变成了推的点数");
         println!();
-        println!("两种写法都是同样的结果：");
-        println!("  a) 先把 FENCE_TOTAL 参数设成 N 再推点");
-        println!("  b) 不设 FENCE_TOTAL，直接推点（飞控会自己更新计数）");
+        println!("已读 ArduPilot 源码（libraries/AC_Fence/AC_PolyFence_loader.cpp）：");
+        println!("  * handle_msg_fence_point 要求 _total==0 或 _total>=5，");
+        println!("    否则直接回 Invalid FENCE_TOTAL —— 探针推 4 个点（2 个块 + 2 个闭合点）");
+        println!("    正好落进这个分支，不是协议走不通；");
+        println!("  * 还要求 packet.count == _total，所以必须先写 FENCE_TOTAL 再推点。");
         println!();
-        println!("推测：GCS_MAVLINK::handle_fence_point 会校验消息里的 count 字段");
-        println!("是否等于飞控当前的点数，不等就回 Invalid FENCE_TOTAL。");
-        println!("第一次上传时两者必定不等（一个 N 一个 0），所以这条路在");
-        println!("没有任何点的飞控上走不通。**要确认必须读 ArduPilot 源码**，");
-        println!("本机没有源码，所以这条结论只到\"现象\"为止。");
+        println!("正解见 crates/mission/src/fence.rs：FENCE_TOTAL = 顶点数 + 2（≥5），");
+        println!("先 PARAM_SET 再逐点推，每条 FENCE_POINT.count 带这个总数。");
     } else {
         println!("飞控回了 {acks} 个 FENCE_POINT，说明接受这套协议");
     }

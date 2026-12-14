@@ -517,6 +517,48 @@ export interface MissionErrorFrame {
   message: string;
 }
 
+/**
+ * 任务统计/变换/导入导出/模板答复帧（由 studio/missionFeed.ts 消费）。
+ *
+ * 它们的字段形状随请求变化（stats / transform / export / import / template 各自不同），
+ * 这里不做字段裁剪：**必须原样透传**，否则会被 default 分支降级成 unknown，
+ * missionFeed 永远收不到（stats 永远不显示、变换/模板点了没反应）。
+ */
+export interface MissionPassthroughFrame {
+  type:
+    | 'mission.stats.result'
+    | 'mission.transform.result'
+    | 'mission.export.result'
+    | 'mission.import.result'
+    | 'mission.template.result';
+  [k: string]: unknown;
+}
+
+export interface MissionTemplateParamInfo {
+  key: string;
+  label: string;
+  unit: string;
+  default: number;
+  min: number;
+  max: number;
+  integer: boolean;
+}
+
+export interface MissionTemplateInfo {
+  id: string;
+  name: string;
+  summary: string;
+  vehicles: string[];
+  params: MissionTemplateParamInfo[];
+}
+
+export interface MissionTemplatesFrame {
+  type: 'mission.templates.result';
+  /** 请求里筛选的机型；空串 = 全部 */
+  vehicle: string;
+  templates: MissionTemplateInfo[];
+}
+
 // ---------------------------------------------------------------------------
 // proto/rally.md / proto/fence.md：集结点与多边形围栏
 // ---------------------------------------------------------------------------
@@ -967,6 +1009,42 @@ export interface LogDownloadProgressFrame {
   message: string;
 }
 
+/**
+ * 机载日志删除结果（log.remote.erase 的应答，MAVFTP RemoveFile）。
+ *
+ * 只有飞控 ACK 才是 ok=true；NAK / 超时都是 ok=false 且在 message 里给原因。
+ * 删除不可撤销，界面在拿到这一帧之前不能让用户以为已经删掉了。
+ */
+/**
+ * 一个参数在日志里的取值历史（log.params.data）。
+ * points 是 [t_s, value]，t_s 相对日志起点；ULog 只有初始快照时是 [[0, value]]。
+ */
+export interface LogParamHistory {
+  name: string;
+  /** 飞行中改过（points 多于一条） */
+  changed: boolean;
+  points: [number, number][];
+}
+
+export interface LogParamsFrame {
+  type: 'log.params.data';
+  params: LogParamHistory[];
+  total: number;
+  changed: number;
+  /** 为什么没有/只有初始值（例如 ULog 只有 P 记录）；正常为空串 */
+  note: string;
+}
+
+export interface LogRemoteErasedFrame {
+  type: 'log.remote.erased';
+  id: number;
+  /** 飞控上的路径：/APM/LOGS/00000003.BIN 或 @MAV_LOG/<日期>/<文件> */
+  path: string;
+  ok: boolean;
+  /** 失败原因；成功为空串 */
+  message: string;
+}
+
 // ---------------------------------------------------------------------------
 // proto/command.md：命令通道（控制动作）
 // ---------------------------------------------------------------------------
@@ -1142,6 +1220,8 @@ export type ControlFrame =
   | MissionProgressFrame
   | MissionItemsFrame
   | MissionErrorFrame
+  | MissionPassthroughFrame
+  | MissionTemplatesFrame
   | RallyPointsFrame
   | RallyProgressFrame
   | RallyErrorFrame
@@ -1164,8 +1244,10 @@ export type ControlFrame =
   | LogSeriesFrame
   | LogAnalysisFrame
   | LogTrackFrame
+  | LogParamsFrame
   | LogRemoteEntriesFrame
   | LogDownloadProgressFrame
+  | LogRemoteErasedFrame
   | LogErrorFrame
   | CommandAckFrame
   | CommandErrorFrame
@@ -1812,6 +1894,39 @@ export function parseControlFrame(text: string): ControlFrame | null {
         name: str(o, 'name', ''),
         message: str(o, 'message', '')
       };
+    case 'log.params.data': {
+      const raw = Array.isArray(o.params) ? o.params : [];
+      const params: LogParamHistory[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const pts: [number, number][] = [];
+        if (Array.isArray(r.points)) {
+          for (const p of r.points) {
+            if (!Array.isArray(p) || p.length < 2) continue;
+            const t = Number(p[0]);
+            const v = Number(p[1]);
+            if (Number.isFinite(t) && Number.isFinite(v)) pts.push([t, v]);
+          }
+        }
+        params.push({ name: str(r, 'name', ''), changed: r.changed === true, points: pts });
+      }
+      return {
+        type: 'log.params.data',
+        params,
+        total: num(o, 'total', params.length),
+        changed: num(o, 'changed', params.filter((p) => p.changed).length),
+        note: str(o, 'note', '')
+      };
+    }
+    case 'log.remote.erased':
+      return {
+        type: 'log.remote.erased',
+        id: num(o, 'id', -1),
+        path: str(o, 'path', ''),
+        ok: o.ok === true,
+        message: str(o, 'message', '')
+      };
     case 'log.error':
       return { type: 'log.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
     case 'mission.progress': {
@@ -1862,6 +1977,53 @@ export function parseControlFrame(text: string): ControlFrame | null {
         }
       }
       return frame;
+    }
+    case 'mission.stats.result':
+    case 'mission.transform.result':
+    case 'mission.export.result':
+    case 'mission.import.result':
+    case 'mission.template.result':
+      return o as unknown as MissionPassthroughFrame;
+    case 'mission.templates.result': {
+      const def = (x: unknown): MissionTemplateInfo | null => {
+        if (x === null || typeof x !== 'object') return null;
+        const r = x as Record<string, unknown>;
+        const id = str(r, 'id', '');
+        if (id === '') return null;
+        const params: MissionTemplateParamInfo[] = [];
+        for (const p of Array.isArray(r.params) ? r.params : []) {
+          if (p === null || typeof p !== 'object') continue;
+          const pr = p as Record<string, unknown>;
+          const key = str(pr, 'key', '');
+          if (key === '') continue;
+          params.push({
+            key,
+            label: str(pr, 'label', key),
+            unit: str(pr, 'unit', ''),
+            default: num(pr, 'default', 0),
+            min: num(pr, 'min', 0),
+            max: num(pr, 'max', 0),
+            integer: pr.integer === true
+          });
+        }
+        const vehicles: string[] = [];
+        for (const v of Array.isArray(r.vehicles) ? r.vehicles : []) {
+          if (typeof v === 'string') vehicles.push(v);
+        }
+        return {
+          id,
+          name: str(r, 'name', id),
+          summary: str(r, 'summary', ''),
+          vehicles,
+          params
+        };
+      };
+      const templates: MissionTemplateInfo[] = [];
+      for (const t of Array.isArray(o.templates) ? o.templates : []) {
+        const d = def(t);
+        if (d !== null) templates.push(d);
+      }
+      return { type: 'mission.templates.result', vehicle: str(o, 'vehicle', ''), templates };
     }
     case 'mission.error':
       return { type: 'mission.error', code: str(o, 'code', 'unknown'), message: str(o, 'message', '') };
@@ -1960,7 +2122,12 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return {
         type: 'rally.progress',
         dir: str(o, 'dir', 'download') === 'upload' ? 'upload' : 'download',
-        stage: str(o, 'stage', 'running') === 'done' ? 'done' : str(o, 'stage', 'running') === 'failed' ? 'failed' : 'running',
+        stage:
+          str(o, 'stage', 'running') === 'done'
+            ? 'done'
+            : str(o, 'stage', 'running') === 'failed'
+              ? 'failed'
+              : 'running',
         received: num(o, 'received', 0),
         total: num(o, 'total', 0)
       };
@@ -1986,7 +2153,12 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return {
         type: 'fence.progress',
         dir: str(o, 'dir', 'download') === 'upload' ? 'upload' : 'download',
-        stage: str(o, 'stage', 'running') === 'done' ? 'done' : str(o, 'stage', 'running') === 'failed' ? 'failed' : 'running',
+        stage:
+          str(o, 'stage', 'running') === 'done'
+            ? 'done'
+            : str(o, 'stage', 'running') === 'failed'
+              ? 'failed'
+              : 'running',
         received: num(o, 'received', 0),
         total: num(o, 'total', 0)
       };
@@ -2119,6 +2291,11 @@ export function encodeLogSeries(
   return JSON.stringify(frame);
 }
 
+/** 请求已打开日志的参数变化历史（Log Viewer 的「参数」页签） */
+export function encodeLogParams(): string {
+  return JSON.stringify({ type: 'log.params' });
+}
+
 /**
  * 请求日志航迹。给了 `t0`/`t1` 就只要那一段——
  * 日志面板框选放大后，地图只显示对应的那截航迹（时间联动）。
@@ -2159,6 +2336,14 @@ export function encodeLogRemoteDownload(id: number): string {
 /** 取消正在进行的下载（没有下载时后端忽略，不是错误） */
 export function encodeLogRemoteCancel(): string {
   return JSON.stringify({ type: 'log.remote.cancel' });
+}
+
+/**
+ * 删除飞控上的一条机载日志（MAVFTP RemoveFile，**不可撤销**）。
+ * 调用前必须让用户二次确认；结果由 log.remote.erased 回来。
+ */
+export function encodeLogRemoteErase(id: number): string {
+  return JSON.stringify({ type: 'log.remote.erase', id });
 }
 
 export function encodeParamsSet(name: string, value: number): string {

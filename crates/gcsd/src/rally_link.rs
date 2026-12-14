@@ -32,23 +32,27 @@ fn flags_from_dialect(f: RallyFlags) -> u8 {
 pub fn tx_to_mavlink(tx: &RallyTx, sysid: u8, compid: u8) -> Option<MavMessage> {
     match tx {
         RallyTx::SetTotal(_) => None,
-        RallyTx::Fetch { idx } => Some(MavMessage::RALLY_FETCH_POINT(apm::RALLY_FETCH_POINT_DATA {
-            target_system: sysid,
-            target_component: compid,
-            idx: *idx,
-        })),
-        RallyTx::Point { idx, count, point } => Some(MavMessage::RALLY_POINT(apm::RALLY_POINT_DATA {
-            lat: mission::deg_to_int32(point.lat),
-            lng: mission::deg_to_int32(point.lng),
-            alt: point.alt,
-            break_alt: point.break_alt,
-            land_dir: point.land_dir,
-            target_system: sysid,
-            target_component: compid,
-            idx: *idx,
-            count: *count,
-            flags: flags_to_dialect(point.flags),
-        })),
+        RallyTx::Fetch { idx } => {
+            Some(MavMessage::RALLY_FETCH_POINT(apm::RALLY_FETCH_POINT_DATA {
+                target_system: sysid,
+                target_component: compid,
+                idx: *idx,
+            }))
+        }
+        RallyTx::Point { idx, count, point } => {
+            Some(MavMessage::RALLY_POINT(apm::RALLY_POINT_DATA {
+                lat: mission::deg_to_int32(point.lat),
+                lng: mission::deg_to_int32(point.lng),
+                alt: point.alt,
+                break_alt: point.break_alt,
+                land_dir: point.land_dir,
+                target_system: sysid,
+                target_component: compid,
+                idx: *idx,
+                count: *count,
+                flags: flags_to_dialect(point.flags),
+            }))
+        }
     }
 }
 
@@ -71,7 +75,12 @@ pub fn from_mavlink(msg: &MavMessage) -> Option<RallyMsg> {
             })
         }
         MavMessage::STATUSTEXT(d) => {
-            let text = d.text.to_str().unwrap_or("").trim_end_matches('\0').to_string();
+            let text = d
+                .text
+                .to_str()
+                .unwrap_or("")
+                .trim_end_matches('\0')
+                .to_string();
             if text.to_ascii_lowercase().contains("rally") {
                 Some(RallyMsg::Text(text))
             } else {
@@ -134,7 +143,11 @@ mod tests {
     fn point_roundtrips_coordinates_exactly_for_positive() {
         let p = pt(FLAG_FAVORABLE_WIND);
         let Some(MavMessage::RALLY_POINT(d)) = tx_to_mavlink(
-            &RallyTx::Point { idx: 0, count: 1, point: p },
+            &RallyTx::Point {
+                idx: 0,
+                count: 1,
+                point: p,
+            },
             1,
             1,
         ) else {
@@ -151,7 +164,11 @@ mod tests {
     fn negative_coordinates_roundtrip() {
         let p = RallyPoint::new(-33.8688, -70.6693, 10, 5, 0, FLAG_FAVORABLE_WIND).unwrap();
         let Some(MavMessage::RALLY_POINT(d)) = tx_to_mavlink(
-            &RallyTx::Point { idx: 1, count: 2, point: p },
+            &RallyTx::Point {
+                idx: 1,
+                count: 2,
+                point: p,
+            },
             1,
             1,
         ) else {
@@ -180,28 +197,31 @@ mod tests {
             FLAG_LAND_IMMEDIATELY
         );
         // 非法组合被回落成默认值而不是造出解码不了的枚举
-        assert_eq!(
-            flags_from_dialect(flags_to_dialect(0)),
-            FLAG_FAVORABLE_WIND
-        );
+        assert_eq!(flags_from_dialect(flags_to_dialect(0)), FLAG_FAVORABLE_WIND);
     }
 
     #[test]
     fn statustext_only_matches_rally_errors() {
-        let mk = |t: &str| MavMessage::STATUSTEXT(apm::STATUSTEXT_DATA {
-            severity: apm::MavSeverity::MAV_SEVERITY_WARNING,
-            text: t.into(),
-            ..Default::default()
-        });
-        assert!(matches!(from_mavlink(&mk("Bad rally point count")), Some(RallyMsg::Text(_))));
+        let mk = |t: &str| {
+            MavMessage::STATUSTEXT(apm::STATUSTEXT_DATA {
+                severity: apm::MavSeverity::MAV_SEVERITY_WARNING,
+                text: t.into(),
+            })
+        };
+        assert!(matches!(
+            from_mavlink(&mk("Bad rally point count")),
+            Some(RallyMsg::Text(_))
+        ));
         assert!(from_mavlink(&mk("Invalid FENCE_TOTAL")).is_none());
     }
 
     #[test]
     fn param_value_int_parses_name_and_rounds() {
-        let mut d = PARAM_VALUE_DATA::default();
-        d.param_id = "RALLY_TOTAL".into();
-        d.param_value = 4.0;
+        let d = PARAM_VALUE_DATA {
+            param_id: "RALLY_TOTAL".into(),
+            param_value: 4.0,
+            ..Default::default()
+        };
         assert_eq!(param_value_int(&d), ("RALLY_TOTAL".to_string(), 4));
     }
 }

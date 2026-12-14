@@ -20,7 +20,10 @@ pub type RallyTx = mpsc::Sender<RallyCmd>;
 /// `flags` 只允许单个合法枚举值（1/2/4），0 或缺省按默认 1（顺风降落）处理——
 /// 0 会让 rust-mavlink 解码回执时直接 InvalidEnum 丢帧。
 pub fn parse_points(v: &Value) -> Result<Vec<mission::rally::RallyPoint>, String> {
-    let arr = v.get("points").and_then(|x| x.as_array()).ok_or("缺 points 数组")?;
+    let arr = v
+        .get("points")
+        .and_then(|x| x.as_array())
+        .ok_or("缺 points 数组")?;
     if arr.is_empty() {
         return Err("points 为空：清空请用 rally.clear".to_string());
     }
@@ -86,7 +89,9 @@ mod tests {
         assert!(parse_points(&json!({})).is_err());
         assert!(parse_points(&json!({"points": [{"lat": 91.0, "lng": 0.0}]})).is_err());
         assert!(parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "flags": 5}]})).is_err());
-        assert!(parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "alt": 99999}]})).is_err());
+        assert!(
+            parse_points(&json!({"points": [{"lat": 0.0, "lng": 0.0, "alt": 99999}]})).is_err()
+        );
     }
 
     #[test]

@@ -44,9 +44,7 @@ export function ingestFenceFrame(frame: { type: string } & Record<string, unknow
     case 'fence.polygon': {
       const rp = frame.return_point as Record<string, unknown> | null | undefined;
       fencePolyState.returnPoint =
-        rp && typeof rp === 'object'
-          ? { lat: Number(rp.lat ?? 0), lon: Number(rp.lon ?? 0) }
-          : null;
+        rp && typeof rp === 'object' ? { lat: Number(rp.lat ?? 0), lon: Number(rp.lon ?? 0) } : null;
       const raw = Array.isArray(frame.vertices) ? frame.vertices : [];
       fencePolyState.vertices = raw.map((p) => {
         const r = p as Record<string, unknown>;
@@ -56,8 +54,7 @@ export function ingestFenceFrame(frame: { type: string } & Record<string, unknow
     }
     case 'fence.progress': {
       fencePolyState.dir = frame.dir === 'upload' ? 'upload' : 'download';
-      fencePolyState.stage =
-        frame.stage === 'done' ? 'done' : frame.stage === 'failed' ? 'failed' : 'running';
+      fencePolyState.stage = frame.stage === 'done' ? 'done' : frame.stage === 'failed' ? 'failed' : 'running';
       fencePolyState.received = Number(frame.received ?? 0);
       fencePolyState.total = Number(frame.total ?? 0);
       if (fencePolyState.stage === 'running') fencePolyState.error = '';

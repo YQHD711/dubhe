@@ -50,6 +50,7 @@ pub mod brief;
 mod error;
 mod format;
 pub mod mapping;
+pub mod params;
 mod parser;
 pub mod tlog;
 pub mod ulog;
@@ -64,7 +65,8 @@ pub use format::{
     HEAD_BYTE2, HEADER_LEN, TYPE_FMT, parse_value,
 };
 pub use parser::{
-    EventLevel, FileKind, LogFile, Message, ParseStats, TextEvent, parse_bytes, parse_file,
+    EventLevel, FileKind, LogFile, Message, ParamSample, ParseStats, TextEvent, parse_bytes,
+    parse_file,
 };
 
 /// 按魔数识别格式并解析（三种格式共用一条入口）。

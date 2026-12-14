@@ -8,14 +8,7 @@
    *   - 清空是把 RALLY_TOTAL 设成 0，不是发 count=0 的点
    */
   import { onMount } from 'svelte';
-  import {
-    ingestRallyFrame,
-    rallyState,
-    requestRallyClear,
-    requestRallyGet,
-    requestRallyUpload,
-    type RallyState
-  } from '../rallyFeed';
+  import { rallyState, requestRallyClear, requestRallyGet, requestRallyUpload, type RallyState } from '../rallyFeed';
   import type { RallyPointRaw } from '../../lib/decode';
 
   const REFRESH_MS = 400;
@@ -105,7 +98,11 @@
       note = '没有集结点：清空请用「清空飞控」';
       return;
     }
-    if (requestRallyUpload(draft.map(({ lat, lng, alt, break_alt, land_dir, flags }) => ({ lat, lng, alt, break_alt, land_dir, flags })))) {
+    if (
+      requestRallyUpload(
+        draft.map(({ lat, lng, alt, break_alt, land_dir, flags }) => ({ lat, lng, alt, break_alt, land_dir, flags }))
+      )
+    ) {
       dirty = false;
       note = '已下发：等飞控回读 RALLY_TOTAL 后逐条推送';
       refresh();
@@ -131,8 +128,7 @@
   });
 
   const busy = $derived(snap.stage === 'running');
-  const flagsText = (f: number) =>
-    f === 1 ? '顺风降落' : f === 2 ? '立即降落' : f === 4 ? '高度框有效' : String(f);
+  const flagsText = (f: number) => (f === 1 ? '顺风降落' : f === 2 ? '立即降落' : f === 4 ? '高度框有效' : String(f));
 </script>
 
 <div class="rl">
@@ -206,8 +202,8 @@
   </div>
 
   <div class="note">
-    清空 = 把 <code>RALLY_TOTAL</code> 写成 0；上传 = 先写 <code>RALLY_TOTAL</code> 等回读确认，再逐条推点。
-    飞控对 <code>RALLY_POINT</code> 没有回执，推完即完成。
+    清空 = 把 <code>RALLY_TOTAL</code> 写成 0；上传 = 先写 <code>RALLY_TOTAL</code> 等回读确认，再逐条推点。 飞控对
+    <code>RALLY_POINT</code> 没有回执，推完即完成。
   </div>
 </div>
 

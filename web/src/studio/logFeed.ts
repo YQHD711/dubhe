@@ -15,8 +15,10 @@ import {
   encodeLogClose,
   encodeLogList,
   encodeLogOpen,
+  encodeLogParams,
   encodeLogRemoteCancel,
   encodeLogRemoteDownload,
+  encodeLogRemoteErase,
   encodeLogRemoteList,
   encodeLogSeries,
   encodeLogTrack,
@@ -28,6 +30,7 @@ import {
   type LogFileInfo,
   type LogMessageInfo,
   type LogOpenedFrame,
+  type LogParamHistory,
   type LogRemoteEntry,
   type LogSeriesFrame,
   type LogTrackFrame
@@ -146,8 +149,28 @@ export const logState = {
   mapLinked: true,
   /** 曲线上的时间游标（绝对微秒）；null = 没有 */
   cursorUs: null as number | null,
+  /**
+   * 参数变化历史（log.params.data）。打开日志后自动请求一次。
+   * list 按参数名升序；changed 计数用于页签上的「改过 N 个」提示。
+   */
+  params: {
+    list: [] as LogParamHistory[],
+    total: 0,
+    changed: 0,
+    note: '',
+    loading: false
+  },
   /** 机载日志列表（log.remote.entries） */
-  remote: { entries: [] as LogRemoteEntry[], complete: false, loading: false, error: '' },
+  remote: {
+    entries: [] as LogRemoteEntry[],
+    complete: false,
+    loading: false,
+    error: '',
+    /** 正在等飞控回话的删除编号；-1 = 没有 */
+    erasing: -1,
+    /** 刚删掉的编号（成功反馈用）；-1 = 没有 */
+    erased: -1
+  },
   /** 下载进度（log.download.progress） */
   download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' } as LogDownloadState,
   /** 图上所有组（最多 3 组 / 共 6 条曲线） */
@@ -257,6 +280,7 @@ export function openFile(path: string): boolean {
   logState.series = [];
   logState.msg = '';
   logState.fields = [];
+  logState.params = { list: [], total: 0, changed: 0, note: '', loading: false };
   inflight = null;
   queue = [];
   seriesWindow = null;
@@ -286,10 +310,17 @@ export function requestTrack(): void {
   send(encodeLogTrack(2000));
 }
 
+/** 请求已打开日志的参数变化历史（log.params.data） */
+export function requestParams(): void {
+  logState.params.loading = true;
+  if (!send(encodeLogParams())) logState.params.loading = false;
+}
+
 /** 请求机载日志列表（走 LOG_REQUEST_LIST，必须有链路） */
 export function requestRemoteList(): void {
   logState.remote.loading = true;
   logState.remote.error = '';
+  logState.remote.erased = -1;
   // 发不出去就别让界面一直转圈：send() 已经把原因写进 logState.error 了。
   if (!send(encodeLogRemoteList())) logState.remote.loading = false;
 }
@@ -308,6 +339,17 @@ export function requestRemoteDownload(id: number): void {
 /** 取消进行中的下载（没有下载时服务端忽略，不是错误） */
 export function cancelRemoteDownload(): void {
   send(encodeLogRemoteCancel());
+}
+
+/**
+ * 删除飞控上的一条机载日志（不可撤销，调用前界面必须二次确认）。
+ * 结果由 log.remote.erased 回来：只有 ok=true 才把那一行从列表里去掉。
+ */
+export function requestRemoteErase(id: number): void {
+  logState.remote.erasing = id;
+  logState.remote.error = '';
+  logState.remote.erased = -1;
+  if (!send(encodeLogRemoteErase(id))) logState.remote.erasing = -1;
 }
 
 /**
@@ -843,6 +885,8 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
           : [];
       // 航迹随日志一起要：地图画的是这份日志飞过的路
       requestTrack();
+      // 参数变化历史也随日志一起要（「参数」页签直接可用）
+      requestParams();
       if (restored.length > 0) {
         logState.activeGroup = 0;
         setGroups(restored);
@@ -941,10 +985,38 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       if (frame.state === 'done' && !wasDone) requestList();
       return true;
     }
+    case 'log.params.data':
+      logState.params = {
+        list: frame.params,
+        total: frame.total,
+        changed: frame.changed,
+        note: frame.note,
+        loading: false
+      };
+      return true;
+    case 'log.remote.erased': {
+      logState.remote.erasing = -1;
+      if (frame.ok) {
+        logState.remote.entries = logState.remote.entries.filter((e) => e.id !== frame.id);
+        logState.remote.erased = frame.id;
+        logState.remote.error = '';
+      } else {
+        // 失败时**不能**把条目从列表里去掉：飞控没删掉，它还在。
+        logState.remote.erased = -1;
+        logState.remote.error = frame.message || '飞控没有确认删除';
+      }
+      return true;
+    }
     case 'log.error':
       logState.loading = false;
       // 机载列表超时/未支持也是走 log.error 回来的，别让界面一直转圈。
       logState.remote.loading = false;
+      // 删除被服务端预先拒绝（busy / not_found / denied）也是走 log.error：
+      // 不停掉 erasing，确认按钮会一直转圈。
+      if (logState.remote.erasing !== -1) {
+        logState.remote.erasing = -1;
+        logState.remote.error = frame.code + (frame.message ? '：' + frame.message : '');
+      }
       // 清理请求也可能失败：不停掉 loading，弹层会一直显示「正在检查」。
       if (logState.clean.loading) {
         logState.clean = {

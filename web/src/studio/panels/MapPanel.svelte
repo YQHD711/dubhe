@@ -74,6 +74,8 @@
   import { guidedState, onGuided, setGuidedPending } from '../guidedFeed';
   import { get, hasSeen } from '../../state/telemetry';
   import { AUTOPILOT_PX4, modeName, readAutopilot } from '../../lib/vehicleMode';
+  import { currentVehicleInfo } from '../../lib/vehicleInfo';
+  import type { MissionTemplateInfo } from '../../lib/decode';
   import type { PanelProps } from '../registry';
   import {
     ACTION_GROUPS,
@@ -95,6 +97,8 @@
     requestMissionExport,
     requestMissionImport,
     requestMissionStats,
+    requestMissionTemplates,
+    requestMissionTemplateApply,
     requestMissionTransform,
     submitUpload,
     type MissionIoFormat
@@ -602,7 +606,11 @@
       param4: number;
       current: boolean;
       autocontinue: boolean;
-    }
+    },
+    /** 任务模板目录（mission.templates.result，按机型筛选） */
+    templates: [] as MissionTemplateInfo[],
+    templatesLoading: false,
+    templatesError: ''
   });
 
   /**
@@ -798,7 +806,10 @@
       selectedItem: (() => {
         const hit = missionState.local.find((x) => x.seq === selected);
         return hit === undefined ? null : { ...hit };
-      })()
+      })(),
+      templates: missionState.templates.list,
+      templatesLoading: missionState.templates.loading,
+      templatesError: missionState.templates.error
     };
     selected = missionState.selected;
     const it = selectedItem;
@@ -1197,6 +1208,113 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 任务模板（GAP 3.7）：按机型筛选 + 参数化生成，几何/校验都在 Rust mission::template
+  // ---------------------------------------------------------------------------
+
+  let tplOpen = $state(false);
+  let tplVehicle = $state<'copter' | 'plane' | 'rover' | 'sub'>('copter');
+  let tplId = $state('');
+  let tplVals = $state<Record<string, number>>({});
+  let tplBusy = $state(false);
+  let tplNote = $state('');
+
+  const TPL_VEHICLES: { k: 'copter' | 'plane' | 'rover' | 'sub'; label: string }[] = [
+    { k: 'copter', label: '多旋翼' },
+    { k: 'plane', label: '固定翼' },
+    { k: 'rover', label: '地面车' },
+    { k: 'sub', label: '水下' }
+  ];
+
+  /** 当前模板定义（与 snap.templates 同步；列表换机型/刷新后自动失效） */
+  const tplDef = $derived(snap.templates.find((t) => t.id === tplId) ?? null);
+
+  /** 从飞控身份猜机型；没连飞控时默认多旋翼（用户可手动切） */
+  function detectVehicleKind(): 'copter' | 'plane' | 'rover' | 'sub' {
+    const v = currentVehicleInfo();
+    if (v === null) return 'copter';
+    const t = v.vehicle_type_name;
+    if (t === 'FixedWing' || t.startsWith('Vtol')) return 'plane';
+    if (t.includes('Rover') || t === 'SurfaceBoat') return 'rover';
+    if (t.includes('Sub')) return 'sub';
+    if (v.fw_name === 'ArduPlane') return 'plane';
+    if (v.fw_name === 'ArduRover' || v.fw_name === 'ArduBoat') return 'rover';
+    if (v.fw_name === 'ArduSub') return 'sub';
+    return 'copter';
+  }
+
+  function openTemplates(): void {
+    tplOpen = !tplOpen;
+    xformOpen = false;
+    fileOpen = false;
+    if (tplOpen) {
+      tplNote = '';
+      tplVehicle = detectVehicleKind();
+      requestMissionTemplates(tplVehicle);
+      refresh();
+    }
+  }
+
+  function pickTplVehicle(v: 'copter' | 'plane' | 'rover' | 'sub'): void {
+    tplVehicle = v;
+    tplId = '';
+    tplVals = {};
+    tplNote = '';
+    requestMissionTemplates(v);
+    refresh();
+  }
+
+  function selectTemplate(t: MissionTemplateInfo): void {
+    tplId = t.id;
+    const vals: Record<string, number> = {};
+    for (const p of t.params) vals[p.key] = p.default;
+    tplVals = vals;
+    tplNote = '';
+  }
+
+  async function applyTemplate(): Promise<void> {
+    const def = tplDef;
+    if (def === null || tplBusy) return;
+    if (missionState.touched && missionState.local.length > 0) {
+      const ok = window.confirm('生成模板会替换当前本地草稿（尚未上传的改动会丢失）。继续？');
+      if (!ok) return;
+    }
+    // 参考点：优先地图视野中心（用户刚平移到的位置）；全是 0 说明地图还没定位，退回 home
+    let center: { lat: number; lon: number } | null = null;
+    const mc = map?.center;
+    if (
+      mc !== undefined &&
+      Number.isFinite(mc.lat) &&
+      Number.isFinite(mc.lon) &&
+      (Math.abs(mc.lat) > 1e-6 || Math.abs(mc.lon) > 1e-6)
+    ) {
+      center = mc;
+    }
+    if (center === null && missionState.remoteHome !== null) {
+      center = { lat: missionState.remoteHome.lat, lon: missionState.remoteHome.lon };
+    }
+    if (center === null) {
+      tplNote = '地图还没有定位到有效位置：先平移到目标区域，或连接飞控取得 home 再生成。';
+      refresh();
+      return;
+    }
+    const values: Record<string, number> = {};
+    for (const p of def.params) values[p.key] = Number(tplVals[p.key] ?? p.default);
+    tplBusy = true;
+    tplNote = '';
+    refresh();
+    try {
+      const r = await requestMissionTemplateApply(def.id, tplVehicle, center, values);
+      tplNote = '已生成 ' + r.items.length + ' 条并替换本地草稿（要生效仍需「上传」）';
+      refresh();
+    } catch (err) {
+      tplNote = err instanceof Error ? err.message : String(err);
+    } finally {
+      tplBusy = false;
+      refresh();
+    }
+  }
+
   /**
    * 从飞控参数读估算速度/电池，读不到就传 0 —— Rust 侧会标"未知"并给默认值，
    * 不会拿默认值冒充飞控真值（proto/mission.md §6）。
@@ -1577,6 +1695,15 @@
       >
         编辑
       </button>
+      <!-- 任务模板：按机型筛选 + 参数化生成（几何/校验在 Rust mission::template） -->
+      <button
+        class="tb"
+        class:armed={tplOpen}
+        title="按机型挑选航线模板生成任务（计算在服务端）"
+        onclick={openTemplates}
+      >
+        模板
+      </button>
       <!-- 几何变换：整条航线一起平移/旋转/缩放/改高度，计算在 Rust -->
       <button
         class="tb"
@@ -1586,6 +1713,7 @@
         onclick={() => {
           xformOpen = !xformOpen;
           fileOpen = false;
+          tplOpen = false;
         }}
       >
         变换
@@ -1598,6 +1726,7 @@
           ioNote = '';
           fileOpen = !fileOpen;
           xformOpen = false;
+          tplOpen = false;
         }}
       >
         文件
@@ -1732,6 +1861,59 @@
         {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
         {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
         <div class="xf-tip dim">只改本地草稿；要生效仍需「上传」。</div>
+      </div>
+    {/if}
+
+    {#if tplOpen}
+      <!-- 任务模板：目录由 Rust mission::template 按机型筛选，生成也由 Rust 算几何 -->
+      <div class="xform filemenu tplmenu" role="dialog" aria-label="任务模板">
+        <div class="xf-h">
+          <b>任务模板</b>
+          <span class="grow"></span>
+          <button class="wc-x" title="关闭" onclick={() => (tplOpen = false)}>×</button>
+        </div>
+        <div class="xf-row">
+          <span>机型</span>
+          {#each TPL_VEHICLES as v (v.k)}
+            <button class="tbb" class:on={tplVehicle === v.k} onclick={() => pickTplVehicle(v.k)}>
+              {v.label}
+            </button>
+          {/each}
+        </div>
+        {#if snap.templatesLoading && snap.templates.length === 0}
+          <div class="xf-tip">正在读取模板…</div>
+        {:else if snap.templatesError !== ''}
+          <div class="xf-note">{snap.templatesError}</div>
+        {:else if snap.templates.length === 0}
+          <div class="xf-tip">这个机型暂时没有模板。</div>
+        {:else}
+          <div class="tpl-list">
+            {#each snap.templates as t (t.id)}
+              <button class="tpl-item" class:on={tplId === t.id} onclick={() => selectTemplate(t)}>
+                <b>{t.name}</b>
+                <span class="dim">{t.summary}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if tplDef !== null}
+          {#each tplDef.params as p (p.key)}
+            <label class="xf-row">
+              <span>{p.label}{p.unit === '' ? '' : '（' + p.unit + '）'}</span>
+              <input type="number" step={p.integer ? 1 : 'any'} min={p.min} max={p.max} bind:value={tplVals[p.key]} />
+            </label>
+          {/each}
+          <div class="xf-row">
+            <span></span>
+            <button class="tbb" disabled={tplBusy} onclick={() => void applyTemplate()}>
+              {tplBusy ? '生成中…' : '生成航线'}
+            </button>
+          </div>
+        {/if}
+        {#if tplDef !== null || snap.templates.length > 0}
+          <div class="xf-tip dim">参考点 = 地图当前中心（或 home）。生成会替换本地草稿，要生效仍需「上传」。</div>
+        {/if}
+        {#if tplNote !== ''}<div class="xf-note">{tplNote}</div>{/if}
       </div>
     {/if}
   </div>
@@ -2291,6 +2473,56 @@
   }
   .filemenu .xf-row .tbb {
     flex: 1;
+  }
+  /* 模板弹层：模板条目要带一句说明，纵向排开，选中项高亮 */
+  .tplmenu {
+    width: 24rem;
+  }
+  .tplmenu .xf-row .tbb {
+    flex: 0 0 auto;
+  }
+  .tpl-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 11rem;
+    overflow-y: auto;
+  }
+  .tpl-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    font: inherit;
+    font-size: 11px;
+    text-align: left;
+    color: #9ab8d4;
+    background: #0b131a;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 4px 7px;
+    cursor: pointer;
+  }
+  .tpl-item b {
+    font-weight: 600;
+    color: #cfe3f5;
+  }
+  .tpl-item .dim {
+    color: #5d7486;
+    line-height: 1.4;
+  }
+  .tpl-item.on {
+    background: #1b3550;
+    border-color: #2f5a86;
+  }
+  .tbb.on {
+    background: #1b3550;
+    color: #cfe3f5;
+    border-color: #2f5a86;
+  }
+  .tbb:disabled {
+    color: #5d7486;
+    cursor: not-allowed;
   }
   .xform {
     position: absolute;

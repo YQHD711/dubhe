@@ -34,6 +34,7 @@
     requestDelete,
     requestList,
     requestRemoteDownload,
+    requestRemoteErase,
     requestRemoteList,
     requestSeries,
     restoreView,
@@ -50,8 +51,11 @@
   let el: HTMLCanvasElement | undefined = $state();
   let plot: LogPlotHandle | null = null;
 
-  /** 侧栏页签：机载下载 / 本机文件 / 消息列表 */
-  let tab = $state<'remote' | 'files' | 'msgs'>('files');
+  /** 侧栏页签：机载下载 / 本机文件 / 消息列表 / 参数变化 */
+  let tab = $state<'remote' | 'files' | 'msgs' | 'params'>('files');
+  /** 参数页签的搜索框与「只看改过的」开关 */
+  let paramFilter = $state('');
+  let onlyChanged = $state(false);
   /** 主区域是否显示分析（否则显示曲线） */
   let showAnalysis = $state(false);
 
@@ -78,6 +82,8 @@
   /** 按保留天数清理的弹层 */
   let cleanOpen = $state(false);
   let cleanDays = $state('30');
+  /** 等待二次确认的机载日志编号（-1 = 没有）。机载删除不可撤销。 */
+  let confirmEraseId = $state(-1);
   /** 正在导入文件（大文件传输要几秒，按钮要转） */
   let importing = $state(false);
   /** 隐藏的 file input */
@@ -211,7 +217,21 @@
     activeGroup: 0,
     mapLinked: logState.mapLinked,
     analysis: logState.analysis,
-    remote: { entries: logState.remote.entries, complete: false, loading: false, error: '' },
+    params: {
+      list: [] as { name: string; changed: boolean; points: [number, number][] }[],
+      total: 0,
+      changed: 0,
+      note: '',
+      loading: false
+    },
+    remote: {
+      entries: logState.remote.entries,
+      complete: false,
+      loading: false,
+      error: '',
+      erasing: -1,
+      erased: -1
+    },
     download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' },
     clean: { ...logState.clean, candidates: logState.clean.candidates.map((c) => ({ ...c })) }
   });
@@ -244,6 +264,26 @@
   const dlPct = $derived(
     snap.download.total > 0 ? Math.min(100, (snap.download.received / snap.download.total) * 100) : 0
   );
+  /** 待确认删除的机载日志（列表刷新后没了就自动收起确认条） */
+  const eraseTarget = $derived(snap.remote.entries.find((e) => e.id === confirmEraseId) ?? null);
+
+  /** 参数页签的可见列表：搜索 + 只看改过的 */
+  const filteredParams = $derived.by(() => {
+    const q = paramFilter.trim().toLowerCase();
+    return snap.params.list.filter(
+      (p) => (!onlyChanged || p.changed) && (q === '' || p.name.toLowerCase().includes(q))
+    );
+  });
+
+  /** 参数值显示：整数不带小数，小数最多 4 位（避免 1.0000001 这种浮点尾巴） */
+  function fmtParamValue(v: number): string {
+    if (Number.isInteger(v) || Math.abs(v) >= 10000) return v.toFixed(0);
+    return String(+v.toFixed(4));
+  }
+
+  /** 新打开一份日志时自动跳到「消息」页签；只在路径真的变了时切一次，
+   *  否则用户点「参数」后 200 ms 就被 refresh 切回去（每 200 ms 轮询一次）。 */
+  let lastAutoTabPath = '';
 
   function refresh(): void {
     snap = {
@@ -279,11 +319,20 @@
       analysis: logState.analysis,
       // 每一项都重新建对象：logState.remote 是普通对象，直接塞引用的话
       // 它内部字段变化不一定能让本面板的 $state 快照刷新。
+      params: {
+        list: logState.params.list,
+        total: logState.params.total,
+        changed: logState.params.changed,
+        note: logState.params.note,
+        loading: logState.params.loading
+      },
       remote: {
         entries: logState.remote.entries,
         complete: logState.remote.complete,
         loading: logState.remote.loading,
-        error: logState.remote.error
+        error: logState.remote.error,
+        erasing: logState.remote.erasing,
+        erased: logState.remote.erased
       },
       download: { ...logState.download },
       clean: { ...logState.clean, candidates: logState.clean.candidates.map((c) => ({ ...c })) }
@@ -297,7 +346,10 @@
       // 不能把用户刚放大到的视图重置回全览
       plot.setSeries(logState.series, seriesKeepView);
     }
-    if (logState.path !== '') tab = 'msgs';
+    if (logState.path !== '' && logState.path !== lastAutoTabPath) {
+      lastAutoTabPath = logState.path;
+      tab = 'msgs';
+    }
   }
 
   /**
@@ -459,6 +511,7 @@
         <button class="tab" class:on={tab === 'remote'} onclick={() => (tab = 'remote')}>机载</button>
         <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>文件</button>
         <button class="tab" class:on={tab === 'msgs'} onclick={() => (tab = 'msgs')}>消息</button>
+        <button class="tab" class:on={tab === 'params'} onclick={() => (tab = 'params')}>参数</button>
       </div>
 
       {#if tab === 'remote'}
@@ -499,6 +552,37 @@
           <div class="note">已取消下载</div>
         {/if}
 
+        {#if snap.remote.erasing !== -1}
+          <div class="note">正在等飞控确认删除 #{snap.remote.erasing}…</div>
+        {:else if snap.remote.erased !== -1}
+          <div class="note ok">已从飞控删除 #{snap.remote.erased}</div>
+        {/if}
+        {#if snap.remote.error !== ''}
+          <div class="note err">机载日志：{snap.remote.error}</div>
+        {/if}
+
+        {#if eraseTarget !== null}
+          <div class="delbar">
+            <span>
+              删除机载日志 #{eraseTarget.id}（{formatBytes(eraseTarget.size)}{eraseTarget.time_utc > 0
+                ? ' · ' + fmtDate(eraseTarget.time_utc)
+                : ''}）？飞控上删掉后不可恢复。
+            </span>
+            <span class="grow"></span>
+            <button class="tb" onclick={() => (confirmEraseId = -1)}>取消</button>
+            <button
+              class="tb danger"
+              onclick={() => {
+                requestRemoteErase(eraseTarget.id);
+                confirmEraseId = -1;
+                refresh();
+              }}
+            >
+              确认删除
+            </button>
+          </div>
+        {/if}
+
         {#if !snap.remote.complete && snap.remote.entries.length > 0}
           <div class="note">列表不完整（飞控没有回全部条目，可能超时）——能看到的这份就是全部。</div>
         {/if}
@@ -519,6 +603,14 @@
               <span class="nm">#{e.id}{e.last ? ' ·最新' : ''}</span>
               <span class="meta">{e.time_utc > 0 ? fmtDate(e.time_utc) : '无对时'}</span>
               <span class="sub">{formatBytes(e.size)}</span>
+            </button>
+            <button
+              class="tb danger"
+              title="删除飞控上的这份日志（不可撤销）"
+              disabled={snap.remote.erasing !== -1 || downloading}
+              onclick={() => (confirmEraseId = e.id)}
+            >
+              删
             </button>
           </div>
         {/each}
@@ -625,7 +717,48 @@
             {/if}
           </div>
         {/if}
-      {:else}
+      {:else if tab === 'params'}
+        {#if snap.params.loading && snap.params.list.length === 0}
+          <div class="empty">读取参数记录…</div>
+        {:else if snap.params.list.length === 0}
+          <div class="empty">{snap.params.note || '这份日志里没有参数记录'}</div>
+        {:else}
+          <div class="sortbar">
+            <span class="dim">{snap.params.total} 个参数 · {snap.params.changed} 个改过</span>
+            <span class="grow"></span>
+            <button
+              class="tb"
+              class:on={onlyChanged}
+              title="只看飞行中变化过的参数"
+              onclick={() => (onlyChanged = !onlyChanged)}
+            >
+              只看改过
+            </button>
+          </div>
+          <input class="psearch" placeholder="搜索参数名…" bind:value={paramFilter} />
+          {#if snap.params.note !== ''}
+            <div class="note">{snap.params.note}</div>
+          {/if}
+          {#if filteredParams.length === 0}
+            <div class="empty">{onlyChanged ? '没有变化过的参数' : '没有匹配的参数'}</div>
+          {/if}
+          {#each filteredParams as p (p.name)}
+            <div class="prow">
+              <div class="ptop">
+                <span class="pname">{p.name}</span>
+                {#if p.changed}<span class="pchg">改过 {p.points.length - 1} 次</span>{/if}
+              </div>
+              <div class="pvals">
+                {#each p.points as [t, v], i (i)}
+                  {#if i > 0}<span class="parr">→</span>{/if}
+                  <span class="pval" class:on={p.changed}>{fmtParamValue(v)}</span>
+                  {#if i > 0}<span class="ptime">{t.toFixed(1)}s</span>{/if}
+                {/each}
+              </div>
+            </div>
+          {/each}
+        {/if}
+      {:else if tab === 'msgs'}
         {#if snap.messages.length === 0}
           <div class="empty">先打开一个日志文件</div>
         {/if}
@@ -1129,6 +1262,63 @@
     font-size: 11px;
     line-height: 1.6;
   }
+  /* ---- 参数变化页签（log.params.data）---- */
+  .psearch {
+    width: calc(100% - 12px);
+    margin: 4px 6px;
+    font: inherit;
+    font-size: 11px;
+    color: #c8d8e6;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 6px;
+  }
+  .prow {
+    padding: 3px 6px;
+    border-bottom: 1px solid #0d161e;
+    font-size: 11px;
+  }
+  .ptop {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pname {
+    color: #9fc3e0;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pchg {
+    margin-left: auto;
+    flex: none;
+    font-size: 10px;
+    color: #ffb020;
+    border: 1px solid #4a3a12;
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+  .pvals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px;
+    color: #8ea4b5;
+    margin-top: 1px;
+  }
+  .pval.on {
+    color: #f0f6fc;
+  }
+  .parr {
+    color: #4a6a82;
+  }
+  .ptime {
+    color: #5d7a91;
+    font-size: 10px;
+  }
+
   .main {
     flex: 1 1 auto;
     min-width: 0;

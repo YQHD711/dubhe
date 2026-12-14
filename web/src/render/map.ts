@@ -84,6 +84,8 @@ export interface MapHandle {
   readonly provider: Provider;
   /** 调试用只读视图：编辑态与航点数。canvas 里看不到，探针/排查需要它。 */
   readonly debug: { editEnabled: boolean; missionCount: number; hasHome: boolean };
+  /** 当前视野中心（WGS-84）。任务模板以它为参考点 */
+  readonly center: { lat: number; lon: number };
   setProvider(p: Provider): void;
   recenter(): void;
   /** 显式设置跟随（工具栏按钮用；拖动地图会自动置 false） */
@@ -244,6 +246,11 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
       },
       get follow() {
         return true;
+      },
+      // 降级分支没有渲染循环，视野中心恒等于初始中心
+      get center() {
+        const c = options.initialCenter ?? { lat: 39.9087, lon: 116.3975 };
+        return { lat: c.lat, lon: c.lon };
       },
       // 空实现也要满足接口（这个分支是浏览器不支持 canvas 时的降级）
       get debug() {
@@ -1652,6 +1659,9 @@ export function createMap(canvas: HTMLCanvasElement, options: MapOptions): MapHa
     },
     get provider() {
       return provider;
+    },
+    get center() {
+      return { lat: centerWgs.lat, lon: centerWgs.lon };
     },
     setProvider(p: Provider) {
       provider = p;

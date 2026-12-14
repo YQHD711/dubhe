@@ -164,6 +164,52 @@ pub fn items_json(items: &[mission::Waypoint]) -> Vec<Value> {
         .collect()
 }
 
+/// `mission.templates` / `mission.template.apply` 的机型字段。
+///
+/// 缺省或空串 = 不按机型筛选（只用于「列出模板」）；apply 时调用方要求必须给。
+pub fn parse_vehicle(v: &Value) -> Result<Option<mission::template::VehicleKind>, String> {
+    match v.get("vehicle").and_then(|x| x.as_str()) {
+        None => Ok(None),
+        Some(s) if s.trim().is_empty() || s == "all" => Ok(None),
+        Some(s) => mission::template::VehicleKind::parse(s).map(Some),
+    }
+}
+
+/// `mission.template.apply` 的 `values`：参数名 → 数字。缺省是空表（全用默认值）。
+pub fn parse_template_values(v: &Value) -> Result<std::collections::BTreeMap<String, f64>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(raw) = v.get("values") else {
+        return Ok(out);
+    };
+    let Some(obj) = raw.as_object() else {
+        return Err("values 必须是「参数名 → 数字」对象".to_string());
+    };
+    for (k, val) in obj {
+        let Some(n) = val.as_f64() else {
+            return Err(format!("参数 {k} 不是数字"));
+        };
+        out.insert(k.clone(), n);
+    }
+    Ok(out)
+}
+
+/// `mission.template.apply` 的参考点：`center: { lat, lon }`，必须给且不越界。
+pub fn parse_center(v: &Value) -> Result<(f64, f64), String> {
+    let c = v.get("center").ok_or("缺参考点 center（lat/lon）")?;
+    let lat = c
+        .get("lat")
+        .and_then(|x| x.as_f64())
+        .ok_or("center 缺 lat")?;
+    let lon = c
+        .get("lon")
+        .and_then(|x| x.as_f64())
+        .ok_or("center 缺 lon")?;
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err(format!("参考点经纬度越界：{lat},{lon}"));
+    }
+    Ok((lat, lon))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

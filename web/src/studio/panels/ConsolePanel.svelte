@@ -84,15 +84,19 @@
           onclick={() => {
             confirmConsolePending();
             refresh();
-          }}>确认执行</button
+          }}
         >
+          确认执行
+        </button>
         <button
           class="tb"
           onclick={() => {
             dismissConsolePending();
             refresh();
-          }}>取消</button
+          }}
         >
+          取消
+        </button>
       </div>
     </div>
   {/if}
@@ -111,8 +115,10 @@
         onclick={() => {
           requestConsoleExec(q);
           refresh();
-        }}>{q}</button
+        }}
       >
+        {q}
+      </button>
     {/each}
   </div>
 

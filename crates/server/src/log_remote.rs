@@ -16,6 +16,8 @@ pub enum LogRemoteCmd {
     Download { id: u16 },
     /// 取消正在进行的下载（LOG_REQUEST_END）。
     Cancel,
+    /// 删除飞控上指定 id 的日志文件（MAVFTP RemoveFile，不可撤销）。
+    Erase { id: u16 },
 }
 
 /// 命令发送端；链路任务持有接收端。

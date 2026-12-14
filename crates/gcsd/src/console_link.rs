@@ -154,7 +154,10 @@ pub fn classify(cmd: &str, confirm: bool) -> Decision {
             need_confirm("该命令会改变飞控状态，需要二次确认")
         };
     }
-    if ALLOW_PREFIX.iter().any(|p| norm == *p || norm.starts_with(&format!("{p} "))) {
+    if ALLOW_PREFIX
+        .iter()
+        .any(|p| norm == *p || norm.starts_with(&format!("{p} ")))
+    {
         return OK;
     }
     deny("命令不在白名单内（本控制台只放行只读诊断命令）")
@@ -270,7 +273,10 @@ impl Console {
         if self.output.len() > MAX_OUTPUT {
             // 保留尾部：用户关心的是刚发生的事，不是十分钟前的启动日志。
             let cut = self.output.len() - MAX_OUTPUT;
-            let cut = (0..=cut).rev().find(|i| self.output.is_char_boundary(*i)).unwrap_or(0);
+            let cut = (0..=cut)
+                .rev()
+                .find(|i| self.output.is_char_boundary(*i))
+                .unwrap_or(0);
             self.output.drain(..cut);
             self.dropped += cut;
         }
@@ -311,7 +317,10 @@ mod tests {
     #[test]
     fn read_only_commands_pass() {
         assert_eq!(classify("status", false).verdict, Verdict::Allow);
-        assert_eq!(classify("param show ARMING_CHECK", false).verdict, Verdict::Allow);
+        assert_eq!(
+            classify("param show ARMING_CHECK", false).verdict,
+            Verdict::Allow
+        );
         assert_eq!(classify("  dmesg  ", false).verdict, Verdict::Allow);
         assert_eq!(classify("mission", false).verdict, Verdict::Allow);
     }
@@ -322,7 +331,10 @@ mod tests {
         assert_eq!(d.verdict, Verdict::NeedConfirm);
         assert!(d.reason.contains("确认"));
         // 确认过之后放行
-        assert_eq!(classify("param set ARMING_CHECK 0", true).verdict, Verdict::Allow);
+        assert_eq!(
+            classify("param set ARMING_CHECK 0", true).verdict,
+            Verdict::Allow
+        );
         assert_eq!(classify("reboot", false).verdict, Verdict::NeedConfirm);
     }
 

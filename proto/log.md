@@ -87,6 +87,24 @@
 - `t0`/`t1` 回显窗口；缺省（等于 `null`）= 整段
 - `downsampled` 为真表示按 `max_points` 等间隔抽稀过
 
+### `log.params` —— 参数变化历史（Log Viewer「参数」页签）
+```json
+{ "type": "log.params" }
+```
+只对已经打开的日志有效；没打开时回 `log.error` / `not_found`。
+来源：DataFlash `PARM`、tlog `PARAM_VALUE`、ULog `P` 记录（只有初始快照，没有时间）。
+应答（`log.params.data`）：
+```json
+{ "type": "log.params.data",
+  "params": [ { "name": "ARMING_CHECK", "changed": true,
+                "points": [[0.0, 1.0], [42.5, 0.0]] } ],
+  "total": 812, "changed": 2, "note": "" }
+```
+- `points` 是 `[t_s, value]`：`t_s` 相对日志起点（秒）；ULog 只有初始值时是 `[[0, value]]`
+- 同一参数的相邻同值已合并（tlog 连接后 `PARAM_VALUE` 会全量重发，不去重会显示成"每个都变了"）
+- `changed = true` 表示飞行中改过（`points` 多于一条）
+- ULog 的 `note` 会说明「只有初始快照」；日志完全没有参数记录时 `params` 为空且 `note` 给原因
+
 ### `log.delete` —— 批量删除本机日志
 ```json
 { "type": "log.delete", "names": ["old.bin"] }
@@ -123,6 +141,18 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 ```json
 { "type": "log.remote.cancel" }
 ```
+
+### `log.remote.erase` —— 删除飞控上的一条机载日志
+```json
+{ "type": "log.remote.erase", "id": 3 }
+```
+走 MAVFTP `RemoveFile`（opcode 8），**不可撤销**，界面必须先二次确认并展示文件名/大小。
+- 只允许删日志目录里的文件：ArduPilot 固定 `/APM/LOGS/<id 补 8 位>.BIN`；
+  PX4 用列表阶段遍历出来的 `@MAV_LOG/<日期>/<文件>`（没列过表会回 `not_found`）。
+- 下载/列表/删除在途时回 `log.error` / `busy`。
+- 结果由 `log.remote.erased` 回来：**只有飞控 ACK 才是真删掉**，NAK/超时都算失败。
+- 路径类请求（Open/List/Remove）的 `size` 字段是**路径字节数，不含 NUL**：
+  ArduPilot 校验 `strnlen(data) == size`，把 NUL 算进去会被 NAK 3（InvalidDataSize）。
 
 ### `log.close`
 ```json
@@ -215,6 +245,15 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 - `done` 时 `name` 是落盘文件名（随后界面自己发 `log.list` 刷新），`message` 为空
 - `error` 时 `message` 说明原因（超时 / 序号错乱 / 写盘失败）
 
+### `log.remote.erased` —— 机载日志删除结果
+```json
+{ "type": "log.remote.erased", "id": 3, "path": "/APM/LOGS/00000003.BIN", "ok": true, "message": "" }
+```
+- `ok = true`：飞控 ACK 确认已删；界面把这条从列表里去掉
+- `ok = false`：飞控 NAK 或超时（重发 3 次仍无应答），`message` 是人话原因；
+  **条目必须留在列表里**（飞控上还在）
+- 服务端预先拒绝（`busy` / `not_found` / 路径不在白名单 `denied`）仍走 `log.error`
+
 ### `log.deleted`
 ```json
 { "type": "log.deleted", "removed": ["old.bin"], "failed": [ { "name": "x.bin", "reason": "文件正在被解析" } ] }
@@ -270,7 +309,8 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 5. 回放模式（`--source mcap:`）也能用日志通道：两者互不干扰（回放是遥测源，日志是文件分析）。
 6. **下载产物直接进日志目录**，所以下载完不用拷来拷去；但下载**不做**解压/转换 ——
    落盘的就是飞控发出来的字节，与 MP/QGC 下载到的东西逐字节一致。
-7. **写操作只有三个**：`log.delete`、`log.clean`、`/logs/import`，都只作用于日志目录。
+7. **本机写操作只有三个**：`log.delete`、`log.clean`、`/logs/import`，都只作用于日志目录。
+   唯一会改飞控存储的是 `log.remote.erase`（用户二次确认后发 MAVFTP RemoveFile，只删日志文件）。
    自动清理默认关闭（`log_retention_days = 0`）；开启后启动清一次、之后每 24h 一次。
 
 ### 0.1 三种格式的内存与耗时（实测，release）
@@ -306,7 +346,9 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 1. **ACK 的 `data` 没有 error 前缀** —— 只有 NAK 的 `data[0]` 才是错误码；
 2. **PX4 的 `BurstReadFile` 请求里 `size` 必须 ≤ 239** —— 固件只用它做合法性检查
    （`size > 239` → NAK 3），真正的长度由飞控按 35 KB 分段决定；
-3. **RESET 与 OPEN 必须串行** —— 等 RESET 的应答到了再发 OPEN，否则 PX4 回 103。
+3. **RESET 与 OPEN 必须串行** —— 等 RESET 的应答到了再发 OPEN，否则 PX4 回 103；
+4. **路径类请求的 `size` 不含 NUL** —— Open/List/Remove 的 `size` 是路径字节数，
+   ArduPilot 校验 `strnlen(data) == size`，多 1 字节回 NAK 3（InvalidDataSize）。
 
 回归口径：
 

@@ -80,6 +80,19 @@ impl EventLevel {
     }
 }
 
+/// 一条参数样本（时间 + 参数名 + 值）。
+///
+/// 与 `params`（最终快照）的区别：这里保留**每次出现**，用于回答
+/// 「这次飞行里哪些参数被改过、什么时候改的」。DataFlash 来自 `PARM` 记录，
+/// tlog 来自 `PARAM_VALUE` 消息；ULog 的 `P` 记录只有初始快照（没有时间）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamSample {
+    /// 微秒（DataFlash/ULog 为开机时间，tlog 为墙钟）
+    pub time_us: u64,
+    pub name: String,
+    pub value: f64,
+}
+
 /// 一条数据记录（不含 FMT）。
 ///
 /// 为什么只存"指向 blob 的窗口"而不是把字段展开成 HashMap：3~5 MB 的日志
@@ -148,6 +161,8 @@ pub struct LogFile {
     pub info: Vec<(String, String)>,
     /// 参数快照（DataFlash 的 `PARM`、ULog 的 `P` 记录），按名字排序。
     pub params: Vec<(String, f64)>,
+    /// 参数随时间的出现序列（按文件顺序）。见 [`ParamSample`]。
+    pub param_history: Vec<ParamSample>,
     /// 文本事件（DataFlash 的 `MSG`/`ERR`、ULog 的 `L` 记录），按时间排序。
     pub text: Vec<TextEvent>,
     /// 解析耗时（仅 `parse_file` 填充；`parse_bytes` 由调用方自己计时）。
@@ -367,6 +382,11 @@ impl LogFile {
                 )
             {
                 // 同名取最后一条：一次飞行里参数可能被改过，末值是落地时的状态
+                self.param_history.push(ParamSample {
+                    time_us: m.time_us,
+                    name: name.clone(),
+                    value,
+                });
                 params.insert(name, value);
             }
         }

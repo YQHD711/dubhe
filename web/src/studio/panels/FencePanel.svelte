@@ -330,7 +330,9 @@
         <span class="lbl">多边形围栏</span>
         <span class="pn">FENCE_POINT 兼容协议</span>
         <span class="grow"></span>
-        {#if poly.stage === 'running'}<span class="st">{poly.dir === 'upload' ? '上传' : '读取'}中 {poly.received}/{poly.total || '?'}</span>{/if}
+        {#if poly.stage === 'running'}<span class="st">
+            {poly.dir === 'upload' ? '上传' : '读取'}中 {poly.received}/{poly.total || '?'}
+          </span>{/if}
         <button class="tb" onclick={() => requestFenceGet()}>读取飞控</button>
       </div>
       {#if poly.error}<div class="hint bad">{poly.error}</div>{/if}
@@ -361,8 +363,12 @@
         <button class="tb" onclick={addVertex}>加顶点</button>
       </div>
       <div class="numrow">
-        <button class="tb" onclick={uploadPoly} disabled={poly.stage === 'running' || !poly.available}>上传多边形</button>
-        <button class="tb" onclick={clearPolyOnFc} disabled={poly.stage === 'running' || !poly.available}>清空多边形</button>
+        <button class="tb" onclick={uploadPoly} disabled={poly.stage === 'running' || !poly.available}>
+          上传多边形
+        </button>
+        <button class="tb" onclick={clearPolyOnFc} disabled={poly.stage === 'running' || !poly.available}>
+          清空多边形
+        </button>
         {#if polyDirty}<span class="hint">有未上传修改</span>{/if}
       </div>
       <div class="hint">
@@ -381,9 +387,9 @@
     </div>
   {:else}
     <div class="note">
-      多边形围栏走 <code>FENCE_POINT</code> 兼容协议（ArduPilot 4.x <code>handle_msg_fence_point</code>）：
-      上传前先写 <code>FENCE_TOTAL</code> 且必须等于「顶点数 + 2」，飞控对每条点<b>没有回执</b>，
-      出错只发 STATUSTEXT。
+      多边形围栏走 <code>FENCE_POINT</code> 兼容协议（ArduPilot 4.x <code>handle_msg_fence_point</code>）： 上传前先写
+      <code>FENCE_TOTAL</code>
+      且必须等于「顶点数 + 2」，飞控对每条点<b>没有回执</b>， 出错只发 STATUSTEXT。
     </div>
   {/if}
 </div>

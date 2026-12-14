@@ -48,7 +48,11 @@ pub const FLAG_LAND_IMMEDIATELY: u8 = 2;
 pub const FLAG_ALT_FRAME_VALID: u8 = 4;
 
 /// 允许的 flags 取值（方言是普通枚举，组合值会让解码失败）。
-pub const VALID_FLAGS: [u8; 3] = [FLAG_FAVORABLE_WIND, FLAG_LAND_IMMEDIATELY, FLAG_ALT_FRAME_VALID];
+pub const VALID_FLAGS: [u8; 3] = [
+    FLAG_FAVORABLE_WIND,
+    FLAG_LAND_IMMEDIATELY,
+    FLAG_ALT_FRAME_VALID,
+];
 
 /// 度 → 厘度，四舍五入并归一化到 0..36000。负数（-10°）要变成 35000 而不是 35990。
 pub fn cdeg(deg: f64) -> u16 {
@@ -56,7 +60,11 @@ pub fn cdeg(deg: f64) -> u16 {
         return 0;
     }
     let v = (deg * 100.0).round() % 36000.0;
-    if v < 0.0 { (v + 36000.0) as u16 } else { v as u16 }
+    if v < 0.0 {
+        (v + 36000.0) as u16
+    } else {
+        v as u16
+    }
 }
 
 /// 厘度 → 度
@@ -67,7 +75,14 @@ pub fn cdeg_to_deg(v: u16) -> f64 {
 impl RallyPoint {
     /// 构造时把明显越界的输入挡掉。越界的经纬度在链路上是 degE7 的 i32，
     /// 不校验会变成"飞到南太平洋"，而飞控不会替你拒绝。
-    pub fn new(lat: f64, lng: f64, alt: i16, break_alt: i16, land_dir: u16, flags: u8) -> Option<Self> {
+    pub fn new(
+        lat: f64,
+        lng: f64,
+        alt: i16,
+        break_alt: i16,
+        land_dir: u16,
+        flags: u8,
+    ) -> Option<Self> {
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
             return None;
         }
@@ -363,8 +378,14 @@ mod tests {
 
     #[test]
     fn rejects_flags_that_break_rust_mavlink_decoding() {
-        assert!(RallyPoint::new(47.0, 8.0, 80, 40, 0, 0).is_none(), "0 不在枚举里");
-        assert!(RallyPoint::new(47.0, 8.0, 80, 40, 0, 1 | 2).is_none(), "组合值解码会 InvalidEnum");
+        assert!(
+            RallyPoint::new(47.0, 8.0, 80, 40, 0, 0).is_none(),
+            "0 不在枚举里"
+        );
+        assert!(
+            RallyPoint::new(47.0, 8.0, 80, 40, 0, 1 | 2).is_none(),
+            "组合值解码会 InvalidEnum"
+        );
         assert!(RallyPoint::new(47.0, 8.0, 80, 40, 0, FLAG_LAND_IMMEDIATELY).is_some());
     }
 
@@ -411,13 +432,14 @@ mod tests {
             point: pt(47.0, 8.0),
         })
         .unwrap();
-        assert!(d
-            .on_message(RallyMsg::Point {
+        assert!(
+            d.on_message(RallyMsg::Point {
                 idx: 2,
                 count: 3,
                 point: pt(47.002, 8.0),
             })
-            .is_err());
+            .is_err()
+        );
         assert_eq!(d.progress(), (1, 3), "状态没被污染：仍然在等 1 号");
     }
 
@@ -437,9 +459,10 @@ mod tests {
     fn download_statustext_is_error_and_timeout_retries() {
         let mut d = Downloader::new(2);
         d.start();
-        assert!(d
-            .on_message(RallyMsg::Text("Failed to get rally point".into()))
-            .is_err());
+        assert!(
+            d.on_message(RallyMsg::Text("Failed to get rally point".into()))
+                .is_err()
+        );
         for _ in 0..MAX_RETRIES {
             assert_eq!(d.on_timeout(), Some(RallyTx::Fetch { idx: 0 }));
         }
@@ -451,7 +474,11 @@ mod tests {
     #[test]
     fn upload_sets_total_before_pushing_any_point() {
         let mut u = Uploader::new(pts(3));
-        assert_eq!(u.start().unwrap(), RallyTx::SetTotal(3), "必须先设 RALLY_TOTAL");
+        assert_eq!(
+            u.start().unwrap(),
+            RallyTx::SetTotal(3),
+            "必须先设 RALLY_TOTAL"
+        );
         assert_eq!(u.state(), State::Running);
         assert_eq!(u.next_point(), None, "参数没回读确认前不能推点");
     }

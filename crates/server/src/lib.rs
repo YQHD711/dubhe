@@ -1406,6 +1406,18 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 };
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            // 日志参数变化历史（Log Viewer 的「参数」页签）
+                            "log.params" => {
+                                if !authed { continue }
+                                let log = st.log.clone();
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::params(&log)
+                                }).await {
+                                    Ok(v) => v,
+                                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             "log.close" => {
                                 if !authed { continue }
                                 let out = crate::log_ws::close(&st.log);
@@ -1430,13 +1442,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             //
                             // 命令要交给**持有链路会话的一端**（gcsd 的链路任务）：
                             // target_system 与 MAVLink 版本只有它知道。
-                            "log.remote.list" | "log.remote.download" | "log.remote.cancel" => {
+                            "log.remote.list" | "log.remote.download" | "log.remote.cancel"
+                            | "log.remote.erase" => {
                                 if !authed { continue }
                                 let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
                                 let cmd = match kind {
                                     "log.remote.list" => crate::log_remote::LogRemoteCmd::List,
                                     "log.remote.cancel" => crate::log_remote::LogRemoteCmd::Cancel,
-                                    _ => {
+                                    k => {
                                         let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(u64::MAX);
                                         if id > u64::from(u16::MAX) {
                                             let out = json!({"type":"log.error","code":"not_found",
@@ -1444,7 +1457,11 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                             if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                                             continue;
                                         }
-                                        crate::log_remote::LogRemoteCmd::Download { id: id as u16 }
+                                        if k == "log.remote.erase" {
+                                            crate::log_remote::LogRemoteCmd::Erase { id: id as u16 }
+                                        } else {
+                                            crate::log_remote::LogRemoteCmd::Download { id: id as u16 }
+                                        }
                                     }
                                 };
                                 if let Err(code) = st.hub.submit_log_remote(cmd) {
@@ -1529,6 +1546,54 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     }))
                                     .collect();
                                 let out = json!({"type":"mission.transform.result","items": out_items});
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- 任务模板（GAP 3.7）：目录与参数化生成，纯计算 ----
+                            //
+                            // 与 transformation 同型但返回的是新航线：模板逻辑在
+                            // mission::template（按机型筛选、大圆几何、越界报错）。
+                            "mission.templates" => {
+                                if !authed { continue }
+                                let vehicle = match crate::mission_cmd::parse_vehicle(&v) {
+                                    Ok(x) => x,
+                                    Err(e) => {
+                                        let out = json!({"type":"mission.error","code":"bad_request","message":e});
+                                        if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                        continue;
+                                    }
+                                };
+                                let list = mission::template::list(vehicle);
+                                let out = json!({
+                                    "type": "mission.templates.result",
+                                    "vehicle": vehicle.map(|x| x.as_str()),
+                                    "templates": list,
+                                });
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "mission.template.apply" => {
+                                if !authed { continue }
+                                let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let out = match (
+                                    crate::mission_cmd::parse_vehicle(&v),
+                                    crate::mission_cmd::parse_center(&v),
+                                    crate::mission_cmd::parse_template_values(&v),
+                                ) {
+                                    (Ok(Some(vehicle)), Ok(center), Ok(values)) => {
+                                        match mission::template::instantiate(&id, vehicle, center, &values) {
+                                            Ok(items) => json!({
+                                                "type": "mission.template.result",
+                                                "id": id,
+                                                "items": crate::mission_cmd::items_json(&items),
+                                            }),
+                                            Err(e) => json!({"type":"mission.error","code":"bad_request","message":e}),
+                                        }
+                                    }
+                                    (Ok(None), _, _) => json!({"type":"mission.error","code":"bad_request",
+                                        "message":"缺 vehicle（copter / plane / rover / sub）"}),
+                                    (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                                        json!({"type":"mission.error","code":"bad_request","message":e})
+                                    }
+                                };
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // ---- 任务文件 / KML（纯计算，不碰飞控）----

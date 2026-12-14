@@ -30,6 +30,8 @@ pub const OP_RESET: u8 = 2;
 pub const OP_LIST: u8 = 3;
 pub const OP_OPEN_RO: u8 = 4;
 pub const OP_READ: u8 = 5;
+/// 删除单个文件（`MAVFTP_OP_RemoveFile`）。
+pub const OP_REMOVE: u8 = 8;
 /// 一次请求、连续回多个包。读大文件必须用它。
 pub const OP_BURST_READ: u8 = 15;
 pub const OP_ACK: u8 = 128;
@@ -149,6 +151,29 @@ fn encode(
     )
 }
 
+/// 构造一条**带路径**的请求（OpenFileRO / ListDirectory / RemoveFile）。
+///
+/// `data` 末尾保留 NUL 终止符（两个固件都靠它找字符串结尾），但 `size` 填的是
+/// **路径字节数（不含 NUL）**：
+///
+/// * ArduPilot `GCS_FTP.cpp` 校验 `strnlen(data) == size`，把 NUL 算进去会被回
+///   `InvalidDataSize(3)` —— 打开、列目录、删除全部失败；
+/// * PX4 只看 NUL 结尾并检查 `size <= 239`，这个口径同样合法；
+/// * QGC 的 `_fillRequestDataWithString` 也是 `size = strnlen(...)`。
+fn encode_path(
+    target: (u8, u8),
+    seq: u16,
+    session: u8,
+    opcode: u8,
+    offset: u32,
+    path: &str,
+) -> MavMessage {
+    let mut data = path.as_bytes().to_vec();
+    data.push(0);
+    let size = path.len().min(DATA_LEN) as u8;
+    encode_sized(target, seq, session, opcode, 0, offset, &data, size)
+}
+
 /// 同 `encode`，但 `size` 字段由调用方指定。
 ///
 /// **PX4 的 `BurstReadFile` 用 `size` 字段表示「要读多少字节」**
@@ -239,9 +264,7 @@ impl FtpDownload {
     /// 以只读方式打开文件；应答里带文件长度。
     pub fn open(&mut self) -> MavMessage {
         let seq = self.next_seq();
-        let mut data = self.path.as_bytes().to_vec();
-        data.push(0); // 路径以 NUL 结尾
-        encode(self.target, seq, self.session, OP_OPEN_RO, 0, 0, &data)
+        encode_path(self.target, seq, self.session, OP_OPEN_RO, 0, &self.path)
     }
 
     pub fn terminate(&mut self) -> MavMessage {
@@ -527,6 +550,26 @@ mod tests {
         assert_eq!(d.buf, vec![0xa3, 0x95, 0x00, 0xff, 0x01, 0x7f]);
         assert!(d.is_done());
     }
+
+    /// 路径类请求（Open/List/Remove）的 `size` 必须是**路径字节数，不含 NUL**。
+    /// ArduPilot 会校验 `strnlen(data) == size`；多算了 NUL 就回 NAK 3。
+    #[test]
+    fn path_requests_size_excludes_nul_terminator() {
+        let path = "/APM/LOGS/00000003.BIN";
+        let msgs = [
+            FtpDownload::new(path.into(), (1, 1)).open(),
+            list_request(path, 0, 1, 0, (1, 1)),
+            remove_request(path, 1, 0, (1, 1)),
+        ];
+        for m in msgs {
+            let MavMessage::FILE_TRANSFER_PROTOCOL(ft) = m else {
+                panic!("应当是 FILE_TRANSFER_PROTOCOL");
+            };
+            assert_eq!(usize::from(ft.payload[4]), path.len());
+            assert_eq!(&ft.payload[12..12 + path.len()], path.as_bytes());
+            assert_eq!(ft.payload[12 + path.len()], 0);
+        }
+    }
 }
 /// 构造一条 `ListDirectory` 请求。`offset` 是**条目序号**（不是字节偏移）。
 pub fn list_request(
@@ -536,9 +579,14 @@ pub fn list_request(
     session: u8,
     target: (u8, u8),
 ) -> MavMessage {
-    let mut data = path.as_bytes().to_vec();
-    data.push(0);
-    encode(target, seq, session, OP_LIST, 0, offset, &data)
+    encode_path(target, seq, session, OP_LIST, offset, path)
+}
+
+/// 构造一条 `RemoveFile` 请求（删除飞控上的单个文件）。
+///
+/// 删除没有撤销：调用方必须先让用户确认，并只允许删除日志目录里的文件。
+pub fn remove_request(path: &str, seq: u16, session: u8, target: (u8, u8)) -> MavMessage {
+    encode_path(target, seq, session, OP_REMOVE, 0, path)
 }
 
 /// 一个目录项。

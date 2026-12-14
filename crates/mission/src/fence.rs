@@ -45,10 +45,16 @@ impl PolyFence {
     pub fn validate(&self) -> Result<(), String> {
         let v = self.vertices.len();
         if v < Self::MIN_VERTICES {
-            return Err(format!("多边形至少需要 {} 个顶点（当前 {v} 个）", Self::MIN_VERTICES));
+            return Err(format!(
+                "多边形至少需要 {} 个顶点（当前 {v} 个）",
+                Self::MIN_VERTICES
+            ));
         }
         if v > Self::MAX_VERTICES {
-            return Err(format!("多边形最多 {} 个顶点（当前 {v} 个）", Self::MAX_VERTICES));
+            return Err(format!(
+                "多边形最多 {} 个顶点（当前 {v} 个）",
+                Self::MAX_VERTICES
+            ));
         }
         Ok(())
     }
@@ -265,7 +271,10 @@ impl Downloader {
                     return Err(format!("回执 idx={idx} 与期望 {} 不符", self.next));
                 }
                 if count != self.total {
-                    return Err(format!("飞控回执 count={count} 与 FENCE_TOTAL={} 不符", self.total));
+                    return Err(format!(
+                        "飞控回执 count={count} 与 FENCE_TOTAL={} 不符",
+                        self.total
+                    ));
                 }
                 self.retries = 0;
                 if idx == 0 {
@@ -309,20 +318,30 @@ mod tests {
             })
             .collect();
         PolyFence {
-            return_point: FencePoint { lat: 47.0, lng: 8.0 },
+            return_point: FencePoint {
+                lat: 47.0,
+                lng: 8.0,
+            },
             vertices,
         }
     }
 
     #[test]
     fn total_includes_return_point_and_closing_point() {
-        assert_eq!(poly(4).total(), 6, "4 个顶点 = 6 条 FENCE_POINT（与 AP 论坛一致）");
+        assert_eq!(
+            poly(4).total(),
+            6,
+            "4 个顶点 = 6 条 FENCE_POINT（与 AP 论坛一致）"
+        );
         assert_eq!(poly(3).total(), 5);
     }
 
     #[test]
     fn rejects_too_few_or_too_many_vertices() {
-        assert!(Uploader::new(poly(2)).start().is_err(), "少于 3 个顶点飞控会 Invalid FENCE_TOTAL");
+        assert!(
+            Uploader::new(poly(2)).start().is_err(),
+            "少于 3 个顶点飞控会 Invalid FENCE_TOTAL"
+        );
         assert!(Uploader::new(poly(254)).start().is_err());
         assert!(Uploader::new(poly(3)).start().is_ok());
     }
@@ -338,7 +357,11 @@ mod tests {
             assert_eq!(count, 5);
             idxs.push(idx);
         }
-        assert_eq!(idxs, vec![0, 1, 2, 3, 4], "0=return point，1..=3=顶点，4=闭合点");
+        assert_eq!(
+            idxs,
+            vec![0, 1, 2, 3, 4],
+            "0=return point，1..=3=顶点，4=闭合点"
+        );
         assert_eq!(u.state(), State::Done);
     }
 
@@ -384,7 +407,10 @@ mod tests {
                 .on_message(FenceMsg::Point {
                     idx: i,
                     count: 5,
-                    point: FencePoint { lat: 3.0 + i as f32, lng: 4.0 },
+                    point: FencePoint {
+                        lat: 3.0 + i as f32,
+                        lng: 4.0,
+                    },
                 })
                 .unwrap();
             if i == 3 {
@@ -420,13 +446,14 @@ mod tests {
     fn download_count_mismatch_is_rejected() {
         let mut d = Downloader::new(5);
         d.start();
-        assert!(d
-            .on_message(FenceMsg::Point {
+        assert!(
+            d.on_message(FenceMsg::Point {
                 idx: 0,
                 count: 6,
                 point: FencePoint { lat: 0.0, lng: 0.0 },
             })
-            .is_err());
+            .is_err()
+        );
     }
 
     #[test]

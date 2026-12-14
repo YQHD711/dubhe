@@ -628,6 +628,59 @@ pub fn track(state: &LogState, max_points: usize, window: Option<(u64, u64)>) ->
         "t0":window.map(|w| w.0),"t1":window.map(|w| w.1)})
 }
 
+/// 日志里的参数变化历史（`log.params` 的应答）。
+///
+/// 输出按参数名升序：`[{ name, changed, points: [[t_s, value], ...] }]`。
+/// 时间换算成**相对日志起点**的秒：tlog 的时间是墙钟微秒，直接给绝对秒
+/// 是 1.7e9 这种对界面没意义的数；DataFlash 的开机时间也统一成从 0 起。
+/// 没有参数记录时 `params` 为空并在 `note` 里说明原因（不假装"参数是空的"）。
+pub fn params(state: &LogState) -> Value {
+    let guard = state.current.lock().expect("log lock");
+    let Some(cur) = guard.as_ref() else {
+        return json!({"type":"log.error","code":"not_found","message":"还没有打开日志"});
+    };
+    let log = &cur.log;
+    let history = logparse::params::history(log);
+    // 时间零点：日志起始时间；日志没有带时间的记录时退到最早的参数样本。
+    let t0 = log
+        .time_range_us()
+        .map(|(lo, _)| lo)
+        .or_else(|| {
+            history
+                .iter()
+                .flat_map(|h| h.points.iter().map(|p| p.0))
+                .min()
+        })
+        .unwrap_or(0);
+    let total = history.len();
+    let mut changed = 0usize;
+    let out: Vec<Value> = history
+        .iter()
+        .map(|h| {
+            if h.changed() {
+                changed += 1;
+            }
+            let points: Vec<Value> = h
+                .points
+                .iter()
+                .map(|(t, v)| json!([t.saturating_sub(t0) as f64 / 1e6, v]))
+                .collect();
+            json!({"name": h.name, "changed": h.changed(), "points": points})
+        })
+        .collect();
+    let note = if total == 0 {
+        match log.kind {
+            logparse::FileKind::Ulog => "这份 ULog 里没有参数记录（P 记录为空）",
+            _ => "这份日志里没有参数记录（没有 PARM / PARAM_VALUE 消息）",
+        }
+    } else if log.kind == logparse::FileKind::Ulog {
+        "ULog 的参数只有初始快照（P 记录），没有改参时间"
+    } else {
+        ""
+    };
+    json!({"type":"log.params.data","params": out,"total": total,"changed": changed,"note": note})
+}
+
 pub fn close(state: &LogState) -> Value {
     *state.current.lock().expect("log lock") = None;
     json!({"type":"log.closed"})

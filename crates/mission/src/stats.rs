@@ -27,7 +27,7 @@ pub fn has_position(command: u16) -> bool {
     )
 }
 
-fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+pub(crate) fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let d_lat = (lat2 - lat1).to_radians();
     let d_lon = (lon2 - lon1).to_radians();
     let la1 = lat1.to_radians();
@@ -47,7 +47,7 @@ fn bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 /// 大圆目标点：从 (lat,lon) 沿 bearing 走 distance 米。旋转/缩放都靠它。
-fn destination(lat: f64, lon: f64, bearing: f64, distance_m: f64) -> (f64, f64) {
+pub(crate) fn destination(lat: f64, lon: f64, bearing: f64, distance_m: f64) -> (f64, f64) {
     let la1 = lat.to_radians();
     let lo1 = lon.to_radians();
     let br = bearing.to_radians();
@@ -58,7 +58,7 @@ fn destination(lat: f64, lon: f64, bearing: f64, distance_m: f64) -> (f64, f64) 
 }
 
 /// 局部平面平移（米 → 度）。任务尺度（几公里）下误差远小于接受半径，够用。
-fn offset_m(lat: f64, lon: f64, north_m: f64, east_m: f64) -> (f64, f64) {
+pub(crate) fn offset_m(lat: f64, lon: f64, north_m: f64, east_m: f64) -> (f64, f64) {
     let d_lat = north_m / M_PER_DEG_LAT;
     let cos_lat = (lat.to_radians()).cos().max(1e-6);
     let d_lon = east_m / (M_PER_DEG_LON_EQ * cos_lat);

@@ -145,6 +145,21 @@ pub enum Frame {
         /// error 时是原因
         message: String,
     },
+
+    /// 机载日志删除结果（log.remote.erase 的应答）。
+    ///
+    /// 删除走 MAVFTP RemoveFile：飞控 ACK 才算删掉，NAK / 超时都必须明说
+    /// 「没删掉」，不能让界面把没回应当成已删除。
+    #[serde(rename = "log.remote.erased")]
+    LogRemoteErased {
+        id: u16,
+        /// 飞控上的文件路径（/APM/LOGS/00000003.BIN 或 @MAV_LOG/<日期>/<文件>）
+        path: String,
+        /// true = 飞控 ACK 确认删除；false = 失败（见 message）
+        ok: bool,
+        /// 失败原因；成功为空串
+        message: String,
+    },
 }
 
 /// 飞行概览的数值部分。

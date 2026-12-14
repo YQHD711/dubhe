@@ -57,6 +57,14 @@ const MAX_LOG_BYTES: u32 = 300 * 1024 * 1024;
 /// 进度帧的最小间隔：每 90 字节发一帧会把 WS 打满。
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
+/// 一次 `RemoveFile` 等应答的超时（QGC 的 ack 超时是 1 s，这里略放宽）。
+const ERASE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// 删除请求最多重发几次。重发用**同一个 seq**：ArduPilot 对重复的
+/// (seq, session) 会把上一条应答原样重发，不会把删除做两遍。
+const ERASE_MAX_RETRY: u32 = 3;
+/// 删除请求的 seq（固定值即可：同一时刻只有一个删除在途，重发也复用它）。
+const ERASE_SEQ: u16 = 1;
+
 /// 一个目录的 LIST 应答"还剩多少没到"的静默判据。
 /// PX4 的目录项一条几十字节，一个目录的应答通常就是一个包、几十毫秒就到；
 /// 等 150 ms 无新包即可推进（旧代码死等 800 ms × 20 个目录 ≈ 16 s）。
@@ -131,6 +139,16 @@ pub struct LogTransfer {
     /// （实测 890360 vs 574861），所以只能靠 MAVFTP 遍历目录拿到真实路径，
     /// 再按遍历顺序编号 —— 下载时直接查这张表。
     px4_paths: std::collections::HashMap<u16, String>,
+    /// 正在进行的机载日志删除（MAVFTP RemoveFile）。同一时刻只允许一个。
+    erase: Option<Erase>,
+}
+
+/// 一次 `RemoveFile` 请求的状态：路径 + 超时重传。
+struct Erase {
+    id: u16,
+    path: String,
+    sent_at: Instant,
+    retries: u32,
 }
 
 /// PX4 的日志文件名是时间（`22_46_43.ulg`），与 `LOG_ENTRY.id` **没有对应关系**，
@@ -179,6 +197,7 @@ impl LogTransfer {
             ftp_started: Instant::now(),
             resolve: None,
             px4_paths: std::collections::HashMap::new(),
+            erase: None,
         }
     }
 
@@ -193,6 +212,10 @@ impl LogTransfer {
             LogRemoteCmd::List => {
                 if self.download.is_some() {
                     self.log_error("busy", "正在下载日志，先取消或等它下完");
+                    return;
+                }
+                if self.erase.is_some() {
+                    self.log_error("busy", "正在删除机载日志，等它回话再列");
                     return;
                 }
                 self.entries.clear();
@@ -220,6 +243,10 @@ impl LogTransfer {
             LogRemoteCmd::Download { id } => {
                 if self.download.is_some() {
                     self.log_error("busy", "已经有一份日志在下载");
+                    return;
+                }
+                if self.erase.is_some() {
+                    self.log_error("busy", "正在删除机载日志，等它回话再下");
                     return;
                 }
                 let Some(e) = self.entries.iter().find(|x| x.id == id).copied() else {
@@ -300,11 +327,63 @@ impl LogTransfer {
                     self.emit_progress(0, 0, 0, "cancelled", String::new(), String::new());
                 }
             }
+            LogRemoteCmd::Erase { id } => {
+                // 删除走 MAVFTP 的一问一答，但它与下载共用同一条
+                // FILE_TRANSFER_PROTOCOL 收包路径：任何传输在途都不能开始，
+                // 否则应答会被 FTP/列表状态机当成自己的包吃掉。
+                if self.erase.is_some() {
+                    self.log_error("busy", "已经有一条删除请求在等飞控回话");
+                    return;
+                }
+                if self.download.is_some()
+                    || self.ftp.is_some()
+                    || self.resolve.is_some()
+                    || self.listing.is_some()
+                {
+                    self.log_error("busy", "正在传日志，等它结束或先取消再删");
+                    return;
+                }
+                let Some(e) = self.entries.iter().find(|x| x.id == id).copied() else {
+                    self.log_error("not_found", "列表里没有这个编号：先点「列出机载日志」");
+                    return;
+                };
+                let is_px4 = self.hub.vehicle_autopilot() == Some(12);
+                let path = if is_px4 {
+                    let Some(p) = self.px4_paths.get(&id).cloned() else {
+                        self.log_error("not_found", "PX4 的日志路径还没建好：先点「列出机载日志」");
+                        return;
+                    };
+                    p
+                } else {
+                    format!("/APM/LOGS/{id:08}.BIN")
+                };
+                // 纵深防御：路径只能落在日志目录里，且只认日志后缀。
+                // 路径不是用户直接给的（AP 按 id 拼、PX4 查列表表），但删文件
+                // 没有撤销，宁可多一道闸。
+                if !erase_path_allowed(&path, is_px4) {
+                    self.log_error("denied", &format!("拒绝删除日志目录以外的路径：{path}"));
+                    return;
+                }
+                let req = crate::mavftp::remove_request(&path, ERASE_SEQ, 0, (self.sysid, 1));
+                let _ = self.out.send(req).await;
+                info!(id, size = e.size, path = %path, "请求删除机载日志（MAVFTP RemoveFile）");
+                self.erase = Some(Erase {
+                    id,
+                    path,
+                    sent_at: Instant::now(),
+                    retries: 0,
+                });
+            }
         }
     }
 
     /// 消费一条入站消息。返回 true 表示这条消息属于日志传输。
     pub async fn on_message(&mut self, msg: &MavMessage) -> bool {
+        // 删除应答必须最先认领：它也是 FILE_TRANSFER_PROTOCOL，若落在 FTP 下载
+        // 状态机或被别的分支吃掉，界面就永远等不到「删没删掉」。
+        if self.erase.is_some() && self.on_erase_reply(msg) {
+            return true;
+        }
         // PX4 的「按大小找路径」阶段：先把 LIST 的应答吃掉
         if self.resolve.is_some() && self.on_resolve_reply(msg) {
             return true;
@@ -437,6 +516,33 @@ impl LogTransfer {
 
     /// 1 Hz 心跳式超时检查（链路的 sec tick 调用）。
     pub async fn tick(&mut self) {
+        // ---- MAVFTP 删除（单发单收，独立于下载状态机）----
+        let erase_due = self
+            .erase
+            .as_ref()
+            .is_some_and(|er| er.sent_at.elapsed() >= ERASE_TIMEOUT);
+        if erase_due {
+            let exhausted = self
+                .erase
+                .as_ref()
+                .is_some_and(|er| er.retries >= ERASE_MAX_RETRY);
+            if exhausted {
+                let er = self.erase.take().expect("上面刚确认过 Some");
+                warn!(id = er.id, path = %er.path, "删除机载日志超时：飞控没有回 ACK/NAK");
+                self.emit_erased(er.id, er.path, false, "飞控没有回应删除请求（超时）".into());
+            } else {
+                let (id, retries, path) = {
+                    let er = self.erase.as_mut().expect("上面刚确认过 Some");
+                    er.retries += 1;
+                    er.sent_at = Instant::now();
+                    (er.id, er.retries, er.path.clone())
+                };
+                let req = crate::mavftp::remove_request(&path, ERASE_SEQ, 0, (self.sysid, 1));
+                let _ = self.out.send(req).await;
+                debug!(id, retry = retries, "重发 RemoveFile");
+            }
+            return;
+        }
         if self.resolve.is_some() {
             if self.resolve_ready() {
                 self.advance_resolve().await;
@@ -918,6 +1024,46 @@ impl LogTransfer {
         let _ = self.out.send(req).await;
     }
 
+    /// 处理 `RemoveFile` 的应答（ACK / NAK）。
+    ///
+    /// **只有 ACK 才算删掉**：ArduPilot 的 RemoveFile 成功回 ACK（size 0），
+    /// 失败回 NAK（data[0] 是错误码）；PX4 同样成功 ACK、失败 NAK。
+    /// 超时/NAK 一律回报 `ok: false`，绝不把「没回话」说成已删除。
+    fn on_erase_reply(&mut self, msg: &MavMessage) -> bool {
+        let Some(rep) = crate::mavftp::parse_reply(msg) else {
+            return false;
+        };
+        if rep.req_opcode != crate::mavftp::OP_REMOVE {
+            return false;
+        }
+        let Some(er) = self.erase.take() else {
+            return false;
+        };
+        if rep.opcode == crate::mavftp::OP_ACK {
+            self.entries.retain(|e| e.id != er.id);
+            self.px4_paths.remove(&er.id);
+            info!(id = er.id, path = %er.path, "机载日志已删除");
+            self.emit_erased(er.id, er.path, true, String::new());
+            return true;
+        }
+        let reason = erase_nak_reason(rep.error, rep.data.first().copied());
+        warn!(id = er.id, path = %er.path, nak = rep.error, "飞控拒绝删除：{reason}");
+        self.emit_erased(er.id, er.path, false, reason);
+        true
+    }
+
+    fn emit_erased(&self, id: u16, path: String, ok: bool, message: String) {
+        self.hub.broadcast_control(
+            Frame::LogRemoteErased {
+                id,
+                path,
+                ok,
+                message,
+            }
+            .to_text(),
+        );
+    }
+
     fn emit_progress(
         &self,
         id: u16,
@@ -944,6 +1090,40 @@ impl LogTransfer {
         self.hub.broadcast_control(
             serde_json::json!({"type":"log.error","code":code,"message":message}).to_string(),
         );
+    }
+}
+
+/// 删除路径白名单：只允许日志目录下的日志文件。
+///
+/// ArduPilot 的日志固定是 `/APM/LOGS/<id 补 8 位>.BIN`；
+/// PX4 是从 `@MAV_LOG` 遍历出来的 `.ulg`/`.bin`。
+fn erase_path_allowed(path: &str, is_px4: bool) -> bool {
+    if path.contains("..") || path.contains('\0') || path.contains('\\') {
+        return false;
+    }
+    if is_px4 {
+        path.starts_with("@MAV_LOG/") && (path.ends_with(".ulg") || path.ends_with(".bin"))
+    } else {
+        path.starts_with("/APM/LOGS/") && path.ends_with(".BIN")
+    }
+}
+
+/// MAVFTP NAK 错误码 → 人话。两个固件的错误码表一致（见 ArduPilot `GCS.h` 的
+/// `FTP_ERROR` 与 PX4 `mavlink_ftp.hpp` 的 `ErrorCode`）。
+fn erase_nak_reason(code: u8, errno: Option<u8>) -> String {
+    match code {
+        2 => match errno {
+            Some(e) => format!("飞控拒绝删除（errno {e}）"),
+            None => "飞控拒绝删除".into(),
+        },
+        3 => "飞控认为请求格式不合法（路径长度不对）".into(),
+        4 | 5 => "FTP 会话冲突（可能有别的地面站正连着飞控）".into(),
+        6 => "文件提前结束".into(),
+        7 => "飞控不支持删除指令".into(),
+        8 => "同名文件或目录已存在".into(),
+        9 => "飞控禁止删除这个文件（受保护）".into(),
+        10 => "飞控上找不到这个文件（可能已经删掉了）".into(),
+        n => format!("飞控返回 FTP 错误码 {n}"),
     }
 }
 
@@ -1111,6 +1291,134 @@ mod tests {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+
+    /// 构造一条 MAVFTP 应答（ACK / NAK）。
+    fn ftp_reply(opcode: u8, req_opcode: u8, error: u8) -> MavMessage {
+        let mut payload = [0u8; crate::mavftp::PACKET_LEN];
+        payload[3] = opcode;
+        payload[5] = req_opcode;
+        if opcode == crate::mavftp::OP_NAK {
+            payload[4] = 1;
+            payload[12] = error;
+        }
+        MavMessage::FILE_TRANSFER_PROTOCOL(FILE_TRANSFER_PROTOCOL_DATA {
+            target_network: 0,
+            target_system: 1,
+            target_component: 1,
+            payload,
+        })
+    }
+
+    fn one_entry(id: u16, size: u32) -> Vec<Entry> {
+        vec![Entry {
+            id,
+            size,
+            time_utc: 0,
+            last: true,
+        }]
+    }
+
+    /// 没列过表就删：拒绝且不发任何包。
+    #[tokio::test]
+    async fn erase_without_listing_is_rejected() {
+        let (mut t, mut rx) = transfer(".");
+        t.entries.clear();
+        t.submit(LogRemoteCmd::Erase { id: 3 }).await;
+        assert!(rx.try_recv().is_err(), "不该发出 RemoveFile");
+        assert!(t.erase.is_none());
+    }
+
+    /// 删除请求的载荷：opcode=RemoveFile、路径 NUL 结尾、**size 不含 NUL**
+    /// （ArduPilot 校验 strnlen(data) == size，多 1 字节就 NAK InvalidDataSize）。
+    #[tokio::test]
+    async fn erase_sends_remove_request_with_exact_path_size() {
+        let (mut t, mut rx) = transfer(".");
+        t.entries = one_entry(3, 1024);
+        t.submit(LogRemoteCmd::Erase { id: 3 }).await;
+        let Some(MavMessage::FILE_TRANSFER_PROTOCOL(ft)) = rx.recv().await else {
+            panic!("没有发出 RemoveFile");
+        };
+        let payload = &ft.payload;
+        assert_eq!(payload[3], crate::mavftp::OP_REMOVE);
+        assert_eq!(payload[5], 0, "请求的 req_opcode 字段应为 0");
+        let path = "/APM/LOGS/00000003.BIN";
+        assert_eq!(
+            usize::from(payload[4]),
+            path.len(),
+            "size 不能把 NUL 算进去"
+        );
+        assert_eq!(&payload[12..12 + path.len()], path.as_bytes());
+        assert_eq!(payload[12 + path.len()], 0, "路径必须以 NUL 结尾");
+        assert!(t.erase.is_some(), "要记下在等的这次删除");
+    }
+
+    /// 飞控 ACK：列表里摘掉这条，状态清空，消息被认领。
+    #[tokio::test]
+    async fn erase_ack_removes_entry_from_list() {
+        let (mut t, _rx) = transfer(".");
+        t.entries = one_entry(5, 2048);
+        t.submit(LogRemoteCmd::Erase { id: 5 }).await;
+        let reply = ftp_reply(crate::mavftp::OP_ACK, crate::mavftp::OP_REMOVE, 0);
+        assert!(t.on_message(&reply).await);
+        assert!(t.erase.is_none());
+        assert!(t.entries.is_empty(), "删掉的那条不能还留在列表里");
+    }
+
+    /// 飞控 NAK：明确失败，条目保留（界面不能假装删掉了）。
+    #[tokio::test]
+    async fn erase_nak_keeps_entry_and_clears_pending() {
+        let (mut t, _rx) = transfer(".");
+        t.entries = one_entry(5, 2048);
+        t.submit(LogRemoteCmd::Erase { id: 5 }).await;
+        let reply = ftp_reply(crate::mavftp::OP_NAK, crate::mavftp::OP_REMOVE, 9);
+        assert!(t.on_message(&reply).await);
+        assert!(t.erase.is_none());
+        assert_eq!(t.entries.len(), 1, "没删掉就必须还在列表里");
+    }
+
+    /// 超时重发用同一个 seq（飞控据此把重复请求折叠），重试用尽后清状态。
+    #[tokio::test]
+    async fn erase_timeout_retries_same_seq_then_gives_up() {
+        let (mut t, mut rx) = transfer(".");
+        t.entries = one_entry(1, 10);
+        t.submit(LogRemoteCmd::Erase { id: 1 }).await;
+        let Some(MavMessage::FILE_TRANSFER_PROTOCOL(first)) = rx.recv().await else {
+            panic!("没有发出首包");
+        };
+        let first_seq = u16::from_le_bytes([first.payload[0], first.payload[1]]);
+        for _ in 0..ERASE_MAX_RETRY {
+            t.erase.as_mut().expect("仍在等应答").sent_at =
+                Instant::now() - ERASE_TIMEOUT - Duration::from_millis(1);
+            t.tick().await;
+            let Some(MavMessage::FILE_TRANSFER_PROTOCOL(again)) = rx.try_recv().ok() else {
+                panic!("超时后应重发 RemoveFile");
+            };
+            assert_eq!(
+                u16::from_le_bytes([again.payload[0], again.payload[1]]),
+                first_seq
+            );
+            assert_eq!(again.payload[3], crate::mavftp::OP_REMOVE);
+            assert!(t.erase.is_some(), "还没到重试上限");
+        }
+        t.erase.as_mut().expect("仍在等应答").sent_at =
+            Instant::now() - ERASE_TIMEOUT - Duration::from_millis(1);
+        t.tick().await;
+        assert!(t.erase.is_none(), "重试用尽应放弃");
+        assert_eq!(t.entries.len(), 1, "超时不算删掉，列表保留");
+        assert!(rx.try_recv().is_err(), "放弃后不再发请求");
+    }
+
+    /// 白名单：只有日志目录下的日志文件能删。
+    #[test]
+    fn erase_path_whitelist() {
+        assert!(erase_path_allowed("/APM/LOGS/00000003.BIN", false));
+        assert!(!erase_path_allowed("/APM/LOGS/../../secret.BIN", false));
+        assert!(!erase_path_allowed("/APM/LOGS/00000003.bin", false));
+        assert!(!erase_path_allowed("/APM/other/1.BIN", false));
+        assert!(erase_path_allowed("@MAV_LOG/2026-01-02/22_46_43.ulg", true));
+        assert!(!erase_path_allowed("@MAV_LOG/../../etc/passwd", true));
+        assert!(!erase_path_allowed("@MAV_LOG/x.txt", true));
     }
 
     /// 飞控报的偏移跳变（中间丢了）：按飞控的偏移对齐，不留空洞。

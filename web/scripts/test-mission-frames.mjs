@@ -20,8 +20,11 @@ import {
   onMissionResult,
   requestMissionExport,
   requestMissionImport,
+  requestMissionTemplateApply,
+  requestMissionTemplates,
   setMissionTransport
 } from '../src/studio/missionFeed.ts';
+import { parseControlFrame } from '../src/lib/decode.ts';
 
 function item(seq, lat, lon, command = 16) {
   return {
@@ -161,5 +164,70 @@ test('import：服务端错误会 reject，不会悬到超时', async () => {
   const p = requestMissionImport('json', '{}');
   ingestMissionFrame({ type: 'mission.error', code: 'bad_request', message: '不是 RGCS 任务文件' });
   await assert.rejects(p, /不是 RGCS 任务文件/);
+  setMissionTransport(null);
+});
+
+test('parseControlFrame 透传 mission.*.result（回归：switch 漏 case 时会掉成 unknown）', () => {
+  const types = [
+    'mission.stats.result',
+    'mission.transform.result',
+    'mission.export.result',
+    'mission.import.result',
+    'mission.template.result'
+  ];
+  for (const type of types) {
+    const f = parseControlFrame(JSON.stringify({ type, items: [{ seq: 0 }], note: '' }));
+    assert.equal(f.type, type, type + ' 必须原样透传，不能被降级成 unknown');
+  }
+});
+
+test('mission.templates.result 裁剪模板目录，并结束 loading', () => {
+  setMissionTransport(() => true);
+  assert.equal(requestMissionTemplates('copter'), true);
+  assert.equal(missionState.templates.loading, true);
+  const f = parseControlFrame(
+    JSON.stringify({
+      type: 'mission.templates.result',
+      vehicle: 'copter',
+      templates: [
+        {
+          id: 'copter_loop',
+          name: '环绕巡检',
+          summary: '绕一点画圆',
+          vehicles: ['copter'],
+          params: [{ key: 'radius', label: '半径', unit: 'm', default: 50, min: 5, max: 500, integer: false }]
+        },
+        { id: '', name: '坏条目应被跳过' }
+      ]
+    })
+  );
+  assert.equal(ingestMissionFrame(f), true);
+  assert.equal(missionState.templates.loading, false);
+  assert.equal(missionState.templates.vehicle, 'copter');
+  assert.equal(missionState.templates.list.length, 1, '缺 id 的条目要跳过');
+  assert.equal(missionState.templates.list[0].params[0].key, 'radius');
+  setMissionTransport(null);
+});
+
+test('template.apply：结果写回本地草稿（1 基 seq）并 resolve items', async () => {
+  setMissionTransport(() => true);
+  const p = requestMissionTemplateApply('copter_loop', 'copter', { lat: 47.0, lon: 8.0 }, { radius: 40 });
+  assert.equal(missionState.touched, true, '前面的导入用例已经把草稿标脏，这里不重置');
+  const f = parseControlFrame(
+    JSON.stringify({
+      type: 'mission.template.result',
+      id: 'copter_loop',
+      items: [item(0, 47.0, 8.0, 22), item(1, 47.001, 8.0), item(2, 47.0, 8.001)]
+    })
+  );
+  ingestMissionFrame(f);
+  const r = await p;
+  assert.equal(r.items.length, 3);
+  assert.deepEqual(
+    missionState.local.map((x) => x.seq),
+    [1, 2, 3],
+    '本地草稿必须 1 基（seq=0 是 home 占位）'
+  );
+  assert.equal(missionState.touched, true);
   setMissionTransport(null);
 });

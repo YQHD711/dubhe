@@ -279,6 +279,15 @@ pub fn parse_to_logfile(buf: &[u8]) -> crate::parser::LogFile {
                     text,
                 });
             }
+            if name == "PARAM_VALUE"
+                && let Some((pname, value)) = param_value_of(&msg)
+            {
+                lf.param_history.push(crate::parser::ParamSample {
+                    time_us,
+                    name: pname,
+                    value,
+                });
+            }
         }
         pos += frame_len;
     }
@@ -454,8 +463,44 @@ pub fn to_logfile(t: &Tlog, elapsed: Option<std::time::Duration>) -> crate::pars
         });
     }
     lf.text.sort_by_key(|x| x.time_us);
+    // ---- 4b) PARAM_VALUE → 参数样本（单趟路径不再保留消息对象，只能在这里摘）----
+    // 去重交给 `params::history`（同一参数连续同值只留一条）。
+    for e in &t.entries {
+        if e.name != "PARAM_VALUE" {
+            continue;
+        }
+        let get = |k: &str| {
+            e.fields
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(k))
+                .map(|(_, v)| v.as_str())
+        };
+        let Some(pname) = get("param_id").map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(value) = get("param_value").and_then(|v| v.parse::<f64>().ok()) else {
+            continue;
+        };
+        lf.param_history.push(crate::parser::ParamSample {
+            time_us: e.time_us,
+            name: pname.to_string(),
+            value,
+        });
+    }
     lf.elapsed = elapsed;
     lf
+}
+
+/// 从 `PARAM_VALUE` 消息里取（参数名, 值）。名是 `char[16]` 字段，
+/// 值在 `param_value`（f32）里；取不到任何一个就返回 None。
+fn param_value_of(msg: &MavMessage) -> Option<(String, f64)> {
+    let v = serde_json::to_value(msg).ok()?;
+    let pname = v.get("param_id")?.as_str()?.trim();
+    if pname.is_empty() {
+        return None;
+    }
+    let value = v.get("param_value")?.as_f64()?;
+    Some((pname.to_string(), value))
 }
 
 /// STATUSTEXT 的 severity → 级别。

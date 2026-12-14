@@ -18,13 +18,20 @@ pub enum FenceCmd {
 pub type FenceTx = mpsc::Sender<FenceCmd>;
 
 fn point(v: &Value, what: &str) -> Result<FencePoint, String> {
-    let lat = v.get("lat").and_then(|x| x.as_f64()).ok_or_else(|| format!("{what} 缺 lat"))?;
+    let lat = v
+        .get("lat")
+        .and_then(|x| x.as_f64())
+        .ok_or_else(|| format!("{what} 缺 lat"))?;
     let lon = v
         .get("lon")
         .or_else(|| v.get("lng"))
         .and_then(|x| x.as_f64())
         .ok_or_else(|| format!("{what} 缺 lon"))?;
-    if !lat.is_finite() || !lon.is_finite() || !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+    if !lat.is_finite()
+        || !lon.is_finite()
+        || !(-90.0..=90.0).contains(&lat)
+        || !(-180.0..=180.0).contains(&lon)
+    {
         return Err(format!("{what} 经纬度越界：{lat},{lon}"));
     }
     Ok(FencePoint {
@@ -93,7 +100,10 @@ mod tests {
 
     #[test]
     fn rejects_short_or_bad_polygon() {
-        assert!(parse_polygon(&json!({"vertices": [{"lat": 0, "lon": 0}, {"lat": 0, "lon": 1}]})).is_err());
+        assert!(
+            parse_polygon(&json!({"vertices": [{"lat": 0, "lon": 0}, {"lat": 0, "lon": 1}]}))
+                .is_err()
+        );
         assert!(parse_polygon(&json!({"vertices": []})).is_err());
         assert!(parse_polygon(&json!({})).is_err());
         assert!(parse_polygon(&json!({"vertices": [{"lat": 91, "lon": 0}]})).is_err());

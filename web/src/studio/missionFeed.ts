@@ -14,6 +14,8 @@
  * 前端绝对不能自己 ×1e7——两处换算必然有一处错。
  */
 
+import type { MissionTemplateInfo } from '../lib/decode.ts';
+
 export interface MissionItem {
   seq: number;
   command: number;
@@ -61,7 +63,15 @@ export const missionState = {
   /** 任务统计（由 Rust mission::stats 计算，null = 还没算/没有航点） */
   stats: null as MissionStatsResult | null,
   /** 统计请求的版本号：每次编辑 +1，用来丢弃过期答复 */
-  statsRev: 0
+  statsRev: 0,
+  /** 任务模板目录（mission.templates.result）与筛选状态 */
+  templates: {
+    list: [] as MissionTemplateInfo[],
+    /** 上次筛选的机型；空串 = 全部 */
+    vehicle: '',
+    loading: false,
+    error: ''
+  }
 };
 
 /** 任务文件 / KML 的两种格式（proto/mission.md）。 */
@@ -286,6 +296,8 @@ interface PendingIo<T> {
 
 let pendingExport: PendingIo<string> | null = null;
 let pendingImport: PendingIo<{ items: MissionItem[]; note: string }> | null = null;
+/** 模板生成（mission.template.apply）的一次性等待，与导出/导入同一套超时与拒绝口径 */
+let pendingApply: PendingIo<{ items: MissionItem[] }> | null = null;
 
 function rejectPendingIo(reason: string): void {
   if (pendingExport !== null) {
@@ -297,6 +309,12 @@ function rejectPendingIo(reason: string): void {
   if (pendingImport !== null) {
     const p = pendingImport;
     pendingImport = null;
+    clearTimeout(p.timer);
+    p.reject(new Error(reason));
+  }
+  if (pendingApply !== null) {
+    const p = pendingApply;
+    pendingApply = null;
     clearTimeout(p.timer);
     p.reject(new Error(reason));
   }
@@ -361,6 +379,49 @@ export function requestMissionTransform(op: {
   const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
   const home = missionState.remoteHome === null ? null : { ...missionState.remoteHome };
   return send({ type: 'mission.transform', items, op, home });
+}
+
+/** 请求某个机型可用的任务模板目录（vehicle 为空串 = 全部） */
+export function requestMissionTemplates(vehicle: string): boolean {
+  missionState.templates.loading = true;
+  missionState.templates.error = '';
+  const ok = send({ type: 'mission.templates', vehicle });
+  if (!ok) {
+    missionState.templates.loading = false;
+    missionState.templates.error = '没有可用的连接';
+  }
+  return ok;
+}
+
+/**
+ * 按模板生成一条航线（Rust 算几何；结果由 mission.template.result 写回本地草稿）。
+ *
+ * 与导出/导入同型：一次性动作，用 Promise 把结果交给调用方；超时 8 s。
+ */
+export function requestMissionTemplateApply(
+  id: string,
+  vehicle: string,
+  center: { lat: number; lon: number },
+  values: Record<string, number>
+): Promise<{ items: MissionItem[] }> {
+  return new Promise((resolve, reject) => {
+    if (pendingApply !== null) {
+      reject(new Error('上一次生成还没结束'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (pendingApply !== null && pendingApply.timer === timer) {
+        pendingApply = null;
+        reject(new Error('生成超时（服务端没有答复）'));
+      }
+    }, IO_TIMEOUT_MS);
+    pendingApply = { format: 'json', resolve, reject, timer };
+    if (!send({ type: 'mission.template.apply', id, vehicle, center, values })) {
+      clearTimeout(timer);
+      pendingApply = null;
+      reject(new Error('没有可用的连接'));
+    }
+  });
 }
 
 /** 导出本地草稿。`kml` 只含几何，`json` 是完整任务文件。 */
@@ -569,6 +630,36 @@ export function ingestMissionFrame(frame: { type: string } & Record<string, unkn
       // 这里 +1 还原，否则选中/编辑会全部错位一格。
       missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
       missionState.touched = true;
+      notifyResult();
+      return true;
+    }
+    case 'mission.templates.result': {
+      missionState.templates = {
+        list: Array.isArray(frame.templates) ? (frame.templates as MissionTemplateInfo[]) : [],
+        vehicle: typeof frame.vehicle === 'string' ? frame.vehicle : '',
+        loading: false,
+        error: ''
+      };
+      notifyResult();
+      return true;
+    }
+    case 'mission.template.result': {
+      const raw = Array.isArray(frame.items) ? frame.items : [];
+      const items: MissionItem[] = [];
+      for (const it of raw) {
+        if (it === null || typeof it !== 'object') continue;
+        const parsed = parseItem(it as Record<string, unknown>);
+        if (parsed !== null) items.push(parsed);
+      }
+      // 服务端 seq 是 0..N-1；本地草稿是 1..N（与 transform/import 同一条规则）
+      missionState.local = items.map((it, i) => ({ ...it, seq: i + 1 }));
+      missionState.touched = true;
+      if (pendingApply !== null) {
+        const p = pendingApply;
+        pendingApply = null;
+        clearTimeout(p.timer);
+        p.resolve({ items: missionState.local.map((it) => ({ ...it })) });
+      }
       notifyResult();
       return true;
     }

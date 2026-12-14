@@ -34,7 +34,9 @@ import {
   logState,
   openFile,
   requestAnalysis,
+  requestParams,
   requestRemoteDownload,
+  requestRemoteErase,
   requestRemoteList,
   setLogTransport
 } from '../src/studio/logFeed.ts';
@@ -403,9 +405,10 @@ test('log.opened 把格式摘要写进状态；analysis 仍然为空', () => {
   assert.equal(logState.analysis, null);
   assert.equal(logState.loading, false);
   // messages 为空 → 没有可请求的曲线，不该凭空发 log.series；
-  // 但**航迹要发**：地图跟着日志走（见 log.track）
-  assert.equal(sent.length, 1, '打开日志后应当只发且必发一条 log.track');
+  // 但**航迹与参数变化历史都要发**：地图跟着日志走，参数页签要整条时间线
+  assert.equal(sent.length, 2, '打开日志后应当发 log.track 与 log.params');
   assert.equal(JSON.parse(sent[0]).type, 'log.track');
+  assert.equal(JSON.parse(sent[1]).type, 'log.params');
 });
 
 test('log.remote.entries 落到 remote 并结束 loading', () => {
@@ -436,4 +439,96 @@ test('没有链路时：请求只记 error，不抛', () => {
   // requestRemoteDownload 先把进度清成 starting，界面据此显示「准备中」
   assert.equal(logState.download.state, 'starting');
   assert.equal(logState.download.id, 1);
+});
+
+test('删除机载日志：只有 ok=true 才移除条目，失败保留并记原因', () => {
+  const sent = recordSent();
+  ingestLogFrame({
+    type: 'log.remote.entries',
+    entries: [{ id: 5, size: 4096, time_utc: 0, last: true }],
+    complete: true
+  });
+  requestRemoteErase(5);
+  const req = JSON.parse(sent[sent.length - 1]);
+  assert.equal(req.type, 'log.remote.erase');
+  assert.equal(req.id, 5);
+  assert.equal(logState.remote.erasing, 5, '确认后到答复前要显示「正在删」');
+
+  // 失败：飞控没删掉，条目必须还在
+  ingestLogFrame(
+    parseControlFrame(
+      JSON.stringify({
+        type: 'log.remote.erased',
+        id: 5,
+        path: '/APM/LOGS/00000005.BIN',
+        ok: false,
+        message: '飞控说文件不存在'
+      })
+    )
+  );
+  assert.equal(logState.remote.erasing, -1);
+  assert.equal(
+    logState.remote.entries.some((e) => e.id === 5),
+    true,
+    '删除失败不能把条目从列表里抹掉'
+  );
+  assert.match(logState.remote.error, /文件不存在/);
+
+  // 再删一次并成功：条目才移除
+  requestRemoteErase(5);
+  ingestLogFrame(
+    parseControlFrame(
+      JSON.stringify({
+        type: 'log.remote.erased',
+        id: 5,
+        path: '/APM/LOGS/00000005.BIN',
+        ok: true,
+        message: ''
+      })
+    )
+  );
+  assert.equal(
+    logState.remote.entries.some((e) => e.id === 5),
+    false
+  );
+  assert.equal(logState.remote.erased, 5);
+  assert.equal(logState.remote.error, '');
+});
+
+test('log.params 请求与答复：坏点跳过，缺 total 用条数兜底', () => {
+  const sent = recordSent();
+  requestParams();
+  assert.equal(JSON.parse(sent[sent.length - 1]).type, 'log.params');
+  assert.equal(logState.params.loading, true);
+
+  const f = parseControlFrame(
+    JSON.stringify({
+      type: 'log.params.data',
+      params: [
+        {
+          name: 'ATC_RAT_RLL_P',
+          changed: true,
+          points: [
+            [0, 0.135],
+            ['x', 1],
+            [12.5, 0.2]
+          ]
+        },
+        null,
+        { name: 'STATIC', changed: false, points: 'bad' }
+      ],
+      note: '仅初始快照'
+    })
+  );
+  assert.equal(f.type, 'log.params.data');
+  assert.equal(ingestLogFrame(f), true);
+  assert.equal(logState.params.loading, false);
+  assert.equal(logState.params.total, 2, '缺 total 时退回参数条数');
+  assert.equal(logState.params.changed, 1, '缺 changed 时按条目统计');
+  assert.equal(logState.params.note, '仅初始快照');
+  assert.deepEqual(logState.params.list[0].points, [
+    [0, 0.135],
+    [12.5, 0.2]
+  ]);
+  assert.deepEqual(logState.params.list[1].points, []);
 });

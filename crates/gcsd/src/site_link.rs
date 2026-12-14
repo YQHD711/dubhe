@@ -22,16 +22,20 @@ const WAIT_TIMEOUT: Duration = Duration::from_millis(1500);
 const MAX_RETRIES: u32 = 3;
 const RALLY_TOTAL: &str = "RALLY_TOTAL";
 
+// 不装箱：Send 装的是整条 MavMessage（~300 B），但每个动作数组只有 1–3 条、
+// 当帧就被 apply_site_actions 取走发出去；改成 Box 反而是每帧一次堆分配。
+#[allow(clippy::large_enum_variant)]
 pub enum Action {
     Send(MavMessage),
     Broadcast(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+/// 等的是围栏/集结点共用的 `*_TOTAL` 参数的哪一步：读回、写、清零。
 enum WaitKind {
-    ReadTotal,
-    SetTotal,
-    ClearTotal,
+    Read,
+    Set,
+    Clear,
 }
 
 struct Wait {
@@ -120,14 +124,16 @@ impl SiteLink {
         match cmd {
             server::rally_cmd::RallyCmd::Download => {
                 self.rally_wait = Some(Wait {
-                    kind: WaitKind::ReadTotal,
+                    kind: WaitKind::Read,
                     expect: 0,
                     since: now,
                     retries: 0,
                 });
                 vec![
                     Action::Send(rally_link::param_read_msg(RALLY_TOTAL, self.sysid)),
-                    bcast(json!({"type":"rally.progress","dir":"download","stage":"running","received":0,"total":0})),
+                    bcast(
+                        json!({"type":"rally.progress","dir":"download","stage":"running","received":0,"total":0}),
+                    ),
                 ]
             }
             server::rally_cmd::RallyCmd::Upload(points) => {
@@ -140,28 +146,36 @@ impl SiteLink {
                         self.rally_points = points;
                         self.rally_sent = 0;
                         self.rally_wait = Some(Wait {
-                            kind: WaitKind::SetTotal,
+                            kind: WaitKind::Set,
                             expect: n,
                             since: now,
                             retries: 0,
                         });
                         vec![
-                            Action::Send(rally_link::param_set_msg(RALLY_TOTAL, f32::from(n), self.sysid)),
-                            bcast(json!({"type":"rally.progress","dir":"upload","stage":"running","received":0,"total":n})),
+                            Action::Send(rally_link::param_set_msg(
+                                RALLY_TOTAL,
+                                f32::from(n),
+                                self.sysid,
+                            )),
+                            bcast(
+                                json!({"type":"rally.progress","dir":"upload","stage":"running","received":0,"total":n}),
+                            ),
                         ]
                     }
                 }
             }
             server::rally_cmd::RallyCmd::Clear => {
                 self.rally_wait = Some(Wait {
-                    kind: WaitKind::ClearTotal,
+                    kind: WaitKind::Clear,
                     expect: 0,
                     since: now,
                     retries: 0,
                 });
                 vec![
                     Action::Send(rally_link::param_set_msg(RALLY_TOTAL, 0.0, self.sysid)),
-                    bcast(json!({"type":"rally.progress","dir":"upload","stage":"running","received":0,"total":0})),
+                    bcast(
+                        json!({"type":"rally.progress","dir":"upload","stage":"running","received":0,"total":0}),
+                    ),
                 ]
             }
         }
@@ -174,7 +188,7 @@ impl SiteLink {
         match cmd {
             server::fence_cmd::FenceCmd::Download => {
                 self.fence_wait = Some(Wait {
-                    kind: WaitKind::ReadTotal,
+                    kind: WaitKind::Read,
                     expect: 0,
                     since: now,
                     retries: 0,
@@ -184,7 +198,9 @@ impl SiteLink {
                         fence_link::FENCE_TOTAL_PARAM,
                         self.sysid,
                     )),
-                    bcast(json!({"type":"fence.progress","dir":"download","stage":"running","received":0,"total":0})),
+                    bcast(
+                        json!({"type":"fence.progress","dir":"download","stage":"running","received":0,"total":0}),
+                    ),
                 ]
             }
             server::fence_cmd::FenceCmd::Set(fence) => {
@@ -197,7 +213,7 @@ impl SiteLink {
                         self.fence_poly = Some(fence);
                         self.fence_sent = 0;
                         self.fence_wait = Some(Wait {
-                            kind: WaitKind::SetTotal,
+                            kind: WaitKind::Set,
                             expect: n,
                             since: now,
                             retries: 0,
@@ -208,14 +224,16 @@ impl SiteLink {
                                 f32::from(n),
                                 self.sysid,
                             )),
-                            bcast(json!({"type":"fence.progress","dir":"upload","stage":"running","received":0,"total":n})),
+                            bcast(
+                                json!({"type":"fence.progress","dir":"upload","stage":"running","received":0,"total":n}),
+                            ),
                         ]
                     }
                 }
             }
             server::fence_cmd::FenceCmd::Clear => {
                 self.fence_wait = Some(Wait {
-                    kind: WaitKind::ClearTotal,
+                    kind: WaitKind::Clear,
                     expect: 0,
                     since: now,
                     retries: 0,
@@ -226,7 +244,9 @@ impl SiteLink {
                         0.0,
                         self.sysid,
                     )),
-                    bcast(json!({"type":"fence.progress","dir":"upload","stage":"running","received":0,"total":0})),
+                    bcast(
+                        json!({"type":"fence.progress","dir":"upload","stage":"running","received":0,"total":0}),
+                    ),
                 ]
             }
         }
@@ -249,12 +269,14 @@ impl SiteLink {
             return Vec::new();
         };
         match w.kind {
-            WaitKind::ReadTotal => {
+            WaitKind::Read => {
                 let mut dl = mr::Downloader::new(value);
                 match dl.start() {
                     None => vec![
                         bcast(json!({"type":"rally.points","points":[]})),
-                        bcast(json!({"type":"rally.progress","dir":"download","stage":"done","received":0,"total":0})),
+                        bcast(
+                            json!({"type":"rally.progress","dir":"download","stage":"done","received":0,"total":0}),
+                        ),
                     ],
                     Some(tx) => {
                         self.rally_dl = Some(RallyDl { dl, since: now });
@@ -264,7 +286,7 @@ impl SiteLink {
                     }
                 }
             }
-            WaitKind::SetTotal => {
+            WaitKind::Set => {
                 if value != w.expect {
                     self.rally_ul = None;
                     self.rally_points.clear();
@@ -283,13 +305,19 @@ impl SiteLink {
                 }
                 Vec::new()
             }
-            WaitKind::ClearTotal => {
+            WaitKind::Clear => {
                 if value != 0 {
-                    return vec![err("rally", "rejected", &format!("清空后 RALLY_TOTAL={value}"))];
+                    return vec![err(
+                        "rally",
+                        "rejected",
+                        &format!("清空后 RALLY_TOTAL={value}"),
+                    )];
                 }
                 vec![
                     bcast(json!({"type":"rally.points","points":[]})),
-                    bcast(json!({"type":"rally.progress","dir":"upload","stage":"done","received":0,"total":0})),
+                    bcast(
+                        json!({"type":"rally.progress","dir":"upload","stage":"done","received":0,"total":0}),
+                    ),
                 ]
             }
         }
@@ -300,12 +328,14 @@ impl SiteLink {
             return Vec::new();
         };
         match w.kind {
-            WaitKind::ReadTotal => {
+            WaitKind::Read => {
                 let mut dl = mf::Downloader::new(value);
                 match dl.start() {
                     None => vec![
                         bcast(json!({"type":"fence.polygon","return_point":null,"vertices":[]})),
-                        bcast(json!({"type":"fence.progress","dir":"download","stage":"done","received":0,"total":0})),
+                        bcast(
+                            json!({"type":"fence.progress","dir":"download","stage":"done","received":0,"total":0}),
+                        ),
                     ],
                     Some(tx) => {
                         self.fence_dl = Some(FenceDl { dl, since: now });
@@ -315,7 +345,7 @@ impl SiteLink {
                     }
                 }
             }
-            WaitKind::SetTotal => {
+            WaitKind::Set => {
                 if value != w.expect {
                     self.fence_ul = None;
                     self.fence_poly = None;
@@ -334,13 +364,19 @@ impl SiteLink {
                 }
                 Vec::new()
             }
-            WaitKind::ClearTotal => {
+            WaitKind::Clear => {
                 if value != 0 {
-                    return vec![err("fence", "rejected", &format!("清空后 FENCE_TOTAL={value}"))];
+                    return vec![err(
+                        "fence",
+                        "rejected",
+                        &format!("清空后 FENCE_TOTAL={value}"),
+                    )];
                 }
                 vec![
                     bcast(json!({"type":"fence.polygon","return_point":null,"vertices":[]})),
-                    bcast(json!({"type":"fence.progress","dir":"upload","stage":"done","received":0,"total":0})),
+                    bcast(
+                        json!({"type":"fence.progress","dir":"upload","stage":"done","received":0,"total":0}),
+                    ),
                 ]
             }
         }
@@ -350,7 +386,12 @@ impl SiteLink {
 
     pub fn on_mav(&mut self, msg: &MavMessage, now: Instant) -> Vec<Action> {
         if let MavMessage::STATUSTEXT(d) = msg {
-            let text = d.text.to_str().unwrap_or("").trim_end_matches('\0').to_string();
+            let text = d
+                .text
+                .to_str()
+                .unwrap_or("")
+                .trim_end_matches('\0')
+                .to_string();
             let low = text.to_ascii_lowercase();
             if low.contains("rally") && (low.contains("bad") || low.contains("fail")) {
                 self.rally_dl = None;
@@ -386,8 +427,12 @@ impl SiteLink {
                     let pts = self.rally_dl.take().expect("checked").dl.into_points();
                     let n = pts.len();
                     vec![
-                        bcast(json!({"type":"rally.points","points":server::rally_cmd::points_json(&pts)})),
-                        bcast(json!({"type":"rally.progress","dir":"download","stage":"done","received":n,"total":n})),
+                        bcast(
+                            json!({"type":"rally.points","points":server::rally_cmd::points_json(&pts)}),
+                        ),
+                        bcast(
+                            json!({"type":"rally.progress","dir":"download","stage":"done","received":n,"total":n}),
+                        ),
                     ]
                 }
                 Err(e) => {
@@ -422,7 +467,9 @@ impl SiteLink {
                             "return_point": rp.as_ref().map(to_j),
                             "vertices": vs.iter().map(to_j).collect::<Vec<_>>(),
                         })),
-                        bcast(json!({"type":"fence.progress","dir":"download","stage":"done","received":n,"total":n})),
+                        bcast(
+                            json!({"type":"fence.progress","dir":"download","stage":"done","received":n,"total":n}),
+                        ),
                     ]
                 }
                 Err(e) => {
@@ -457,7 +504,9 @@ impl SiteLink {
                 let n = pts.len();
                 self.rally_ul = None;
                 self.rally_sent = 0;
-                out.push(bcast(json!({"type":"rally.points","points":server::rally_cmd::points_json(&pts)})));
+                out.push(bcast(
+                    json!({"type":"rally.points","points":server::rally_cmd::points_json(&pts)}),
+                ));
                 out.push(bcast(json!({"type":"rally.progress","dir":"upload","stage":"done","received":n,"total":n})));
             }
         }
@@ -582,9 +631,9 @@ impl SiteLink {
             fence_link::FENCE_TOTAL_PARAM
         };
         let action = match w.kind {
-            WaitKind::ReadTotal => rally_link::param_read_msg(param, self.sysid),
-            WaitKind::SetTotal => rally_link::param_set_msg(param, f32::from(w.expect), self.sysid),
-            WaitKind::ClearTotal => rally_link::param_set_msg(param, 0.0, self.sysid),
+            WaitKind::Read => rally_link::param_read_msg(param, self.sysid),
+            WaitKind::Set => rally_link::param_set_msg(param, f32::from(w.expect), self.sysid),
+            WaitKind::Clear => rally_link::param_set_msg(param, 0.0, self.sysid),
         };
         vec![Action::Send(action)]
     }
@@ -610,7 +659,9 @@ mod tests {
     }
 
     fn has_send(actions: &[Action], pred: impl Fn(&MavMessage) -> bool) -> bool {
-        actions.iter().any(|a| matches!(a, Action::Send(m) if pred(m)))
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::Send(m) if pred(m)))
     }
 
     fn has_cast(actions: &[Action], needle: &str) -> bool {
@@ -624,12 +675,21 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         let a = s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_REQUEST_READ(_))));
-        assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_FETCH_POINT(_))));
+        assert!(has_send(&a, |m| matches!(
+            m,
+            MavMessage::PARAM_REQUEST_READ(_)
+        )));
+        assert!(!has_send(&a, |m| matches!(
+            m,
+            MavMessage::RALLY_FETCH_POINT(_)
+        )));
         // 飞控回 RALLY_TOTAL=0：直接完成且不发 FETCH
         let a = s.on_param("RALLY_TOTAL", 0, now);
         assert!(has_cast(&a, "\"rally.points\""));
-        assert!(!has_send(&a, |m| matches!(m, MavMessage::RALLY_FETCH_POINT(_))));
+        assert!(!has_send(&a, |m| matches!(
+            m,
+            MavMessage::RALLY_FETCH_POINT(_)
+        )));
     }
 
     #[test]
@@ -638,20 +698,25 @@ mod tests {
         let mut s = SiteLink::new();
         s.submit_rally(server::rally_cmd::RallyCmd::Download, now);
         let a = s.on_param("RALLY_TOTAL", 1, now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::RALLY_FETCH_POINT(d) if d.idx == 0)));
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::RALLY_FETCH_POINT(d) if d.idx == 0)
+        ));
         let a = s.on_mav(
-            &MavMessage::RALLY_POINT(mav_core::mavlink::dialects::ardupilotmega::RALLY_POINT_DATA {
-                lat: 470_000_000,
-                lng: 80_000_000,
-                alt: 80,
-                break_alt: 40,
-                land_dir: 9000,
-                target_system: 1,
-                target_component: 1,
-                idx: 0,
-                count: 1,
-                flags: mav_core::mavlink::dialects::ardupilotmega::RallyFlags::FAVORABLE_WIND,
-            }),
+            &MavMessage::RALLY_POINT(
+                mav_core::mavlink::dialects::ardupilotmega::RALLY_POINT_DATA {
+                    lat: 470_000_000,
+                    lng: 80_000_000,
+                    alt: 80,
+                    break_alt: 40,
+                    land_dir: 9000,
+                    target_system: 1,
+                    target_component: 1,
+                    idx: 0,
+                    count: 1,
+                    flags: mav_core::mavlink::dialects::ardupilotmega::RallyFlags::FAVORABLE_WIND,
+                },
+            ),
             now,
         );
         assert!(has_cast(&a, "\"rally.points\""));
@@ -662,7 +727,10 @@ mod tests {
     fn rally_upload_waits_for_total_ack_then_pushes_points_one_per_tick() {
         let now = t0();
         let mut s = SiteLink::new();
-        let a = s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0), rp(47.1)]), now);
+        let a = s.submit_rally(
+            server::rally_cmd::RallyCmd::Upload(vec![rp(47.0), rp(47.1)]),
+            now,
+        );
         assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_SET(_))));
         // 参数回读前 tick 不推点
         let a = s.tick(now);
@@ -671,9 +739,15 @@ mod tests {
         let a = s.on_param("RALLY_TOTAL", 2, now);
         assert!(a.is_empty());
         let a = s.tick(now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 0 && d.count == 2)));
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 0 && d.count == 2)
+        ));
         let a = s.tick(now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 1 && d.count == 2)));
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::RALLY_POINT(d) if d.idx == 1 && d.count == 2)
+        ));
         assert!(has_cast(&a, "\"done\""));
     }
 
@@ -684,7 +758,7 @@ mod tests {
         s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0)]), now);
         let a = s.on_param("RALLY_TOTAL", 0, now);
         assert!(has_cast(&a, "rally.error"));
-        assert!(s.rally_busy() == false, "失败后要能立刻再试");
+        assert!(!s.rally_busy(), "失败后要能立刻再试");
     }
 
     #[test]
@@ -692,7 +766,10 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         let a = s.submit_rally(server::rally_cmd::RallyCmd::Clear, now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_SET(d) if d.param_value == 0.0)));
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::PARAM_SET(d) if d.param_value == 0.0)
+        ));
         let a = s.on_param("RALLY_TOTAL", 0, now);
         assert!(has_cast(&a, "\"rally.points\""));
     }
@@ -706,7 +783,10 @@ mod tests {
         let mut at = later;
         for _ in 0..MAX_RETRIES {
             let a = s.tick(at);
-            assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_REQUEST_READ(_))));
+            assert!(has_send(&a, |m| matches!(
+                m,
+                MavMessage::PARAM_REQUEST_READ(_)
+            )));
             at += WAIT_TIMEOUT + Duration::from_millis(1);
         }
         let a = s.tick(at);
@@ -728,16 +808,31 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         let poly = mf::PolyFence {
-            return_point: mf::FencePoint { lat: 47.0, lng: 8.0 },
-            vertices: vec![mf::FencePoint { lat: 47.0, lng: 8.0 }; 3],
+            return_point: mf::FencePoint {
+                lat: 47.0,
+                lng: 8.0,
+            },
+            vertices: vec![
+                mf::FencePoint {
+                    lat: 47.0,
+                    lng: 8.0
+                };
+                3
+            ],
         };
         let a = s.submit_fence(server::fence_cmd::FenceCmd::Set(poly), now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::PARAM_SET(d) if d.param_value == 5.0)));
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::PARAM_SET(d) if d.param_value == 5.0)
+        ));
         let a = s.on_param("FENCE_TOTAL", 5, now);
         assert!(a.is_empty());
         // 第一个 tick 推 idx=0
         let a = s.tick(now);
-        assert!(has_send(&a, |m| matches!(m, MavMessage::FENCE_POINT(d) if d.idx == 0 && d.count == 5)));
+        assert!(has_send(
+            &a,
+            |m| matches!(m, MavMessage::FENCE_POINT(d) if d.idx == 0 && d.count == 5)
+        ));
     }
 
     #[test]
@@ -745,11 +840,13 @@ mod tests {
         let now = t0();
         let mut s = SiteLink::new();
         s.submit_rally(server::rally_cmd::RallyCmd::Upload(vec![rp(47.0)]), now);
-        let msg = MavMessage::STATUSTEXT(mav_core::mavlink::dialects::ardupilotmega::STATUSTEXT_DATA {
-            severity: mav_core::mavlink::dialects::ardupilotmega::MavSeverity::MAV_SEVERITY_WARNING,
-            text: "Bad rally point count".into(),
-            ..Default::default()
-        });
+        let msg = MavMessage::STATUSTEXT(
+            mav_core::mavlink::dialects::ardupilotmega::STATUSTEXT_DATA {
+                severity:
+                    mav_core::mavlink::dialects::ardupilotmega::MavSeverity::MAV_SEVERITY_WARNING,
+                text: "Bad rally point count".into(),
+            },
+        );
         let a = s.on_mav(&msg, now);
         assert!(has_cast(&a, "rally.error"));
         assert!(!s.rally_busy());

@@ -1,126 +1,137 @@
-# P1 第二梯队：已完成 / 待接线清单
+# P1 第二梯队：完成状态与接线记录
 
 > 背景：P0（第一梯队）与 P1 由两条并行开发线同时推进，共用同一棵工作树。
-> 为避免互相覆盖，P1 这一轮**只落新文件**，所有需要改共享文件
-> （`crates/mission/src/lib.rs`、`crates/server/src/lib.rs`、`mission_cmd.rs`、
-> `web/src/studio/registry.ts`、`MapPanel.svelte`、`LogPanel.svelte`）的接线
-> 留到 P0 提交之后。
+> P1 第一轮只落了新文件；之后 P0 提交完毕，接线由第二批完成。
 >
-> 日期：2026-12-14
+> 日期：2026-12-14　状态：**本文件列出的各项均已接线并有测试覆盖**（见各节「最终状态」）。
 
 ---
 
-## 1. Rally 集结点（GAP 3.2）—— 协议层完成
+## 1. Rally 集结点（GAP 3.2）—— ✅ 已完成
 
 **已落**
 
 | 文件 | 内容 |
 |---|---|
-| `crates/mission/src/rally.rs` | 下载/上传状态机 + 点结构 + 厘度归一，**10 条单测全绿** |
+| `crates/mission/src/rally.rs` | 下载/上传状态机 + 点结构 + 厘度归一 |
+| `crates/gcsd/src/rally_link.rs` | `RALLY_POINT`/`RALLY_FETCH_POINT` ↔ `rally::RallyMsg/RallyTx` |
+| `crates/server/src/rally_cmd.rs` | `RallyCmd { Download, Upload(Vec<RallyPoint>), Clear }` |
+| `web/src/studio/rallyFeed.ts` + `RallyPanel.svelte` | 前端状态、请求与面板（已在 `registry.ts` 注册） |
 | `proto/rally.md` | 协议契约：idx 从 0、`count=0` 即清空、总数只能从 0 号回执读出 |
 
-**待接线（按依赖顺序）**
+**最终状态**：`rally.get` / `rally.upload` / `rally.clear` 三条帧 + `rally.points` 广播已接通；
+`gcsd` 的 `rally_link` 与 `server` 的 `rally_cmd` 均有单测。面板已进「规划」预设与「链路诊断」。
 
-1. `crates/mission/src/lib.rs` 加一行 `pub mod rally;`
-2. 新建 `crates/gcsd/src/rally_link.rs`：`RALLY_POINT`/`RALLY_FETCH_POINT` ↔ `rally::RallyMsg/RallyTx`
-   - `lat/lng` 用 `mission::deg_to_int32` / `int32_to_deg`（**向零截断**，见 PITFALLS B1）
-   - `land_dir` 已是 u16 厘度，不要再乘 100
-   - `flags` 在方言里是 `RallyFlags` 位标志类型，需要 `bits() as u8` 与 `from_bits_truncate`
-3. `crates/gcsd/src/lib.rs`：仿 `mission` 那段建 `rally` 命令通道 + `rally_idle` 超时 tick
-4. `crates/server/src/rally_cmd.rs`：`RallyCmd { Download, Upload(Vec<RallyPoint>), Clear }`
-5. `crates/server/src/lib.rs`：`rally.get` / `rally.upload` / `rally.clear` 三条帧 + `rally.points` 广播
-6. `crates/server/src/hub.rs`：`set_rally` / `submit_rally`（仿 `set_mission`）
-7. 前端：`web/src/studio/rallyFeed.ts` + `RallyPanel.svelte`，在 `registry.ts` 注册
+**接线时要注意的协议事实**（`proto/rally.md` §7）
 
-**必须先验的三件事**（`proto/rally.md` §7）：空列表是否回 `count=0`、上传是否回显、
-`count=0` 是否真清空。建议先写 `crates/gcsd/examples/rally_probe.rs`（照抄 `fence_probe.rs`）。
+- `lat/lng` 走 `mission::deg_to_int32` / `int32_to_deg`（向零截断，见 PITFALLS B1）；
+- `land_dir` 已是 u16 厘度，不要再乘 100；
+- `flags` 在方言里是 `RallyFlags` 位标志类型，`bits() as u8` / `from_bits_truncate`。
 
 ---
 
-## 2. MAVLink Console（GAP 5.1）—— 守门逻辑完成
+## 2. MAVLink Console（GAP 5.1）—— ✅ 已完成
 
 **已落**
 
 | 文件 | 内容 |
 |---|---|
-| `crates/gcsd/src/console_link.rs` | 三档判定（Allow/NeedConfirm/Deny）+ 70 字节分片 + 输出环形缓冲 + ANSI 剥离，**12 条单测全绿** |
+| `crates/gcsd/src/console_link.rs` | 三档判定（Allow/NeedConfirm/Deny）+ 70 字节分片 + 输出环形缓冲 + ANSI 剥离 |
+| `web/src/studio/panels/ConsolePanel.svelte` | 单行输入 + 等宽输出 + NeedConfirm 二次确认（带 `confirm: true` 重发） |
+| `proto/console.md` | 帧契约：`console.exec` / `console.clear` ↔ `console.output` / `console.need_confirm` / `console.denied` |
 
 **为什么先做判定再做终端**：`SERIAL_CONTROL` 直通 nsh，一条 `param set` 能改掉解锁检查。
 白名单是 allowlist（未知命令一律拒绝），且**必须**同时拒绝 shell 元字符 ——
-否则 `status; param set ARMING_CHECK 0` 会绕过前缀判定（已有对应用例）。
+否则 `status; param set ARMING_CHECK 0` 会绕过前缀判定。
 
-**待接线**
-
-1. `crates/gcsd/src/lib.rs` 加 `mod console_link;`
-2. pump 里建 `console` 会话；每 100 ms tick 调 `next_chunk()` 发 `SERIAL_CONTROL`
-   （`device = SERIAL_CONTROL_DEV_SHELL(10)`，`flags = RESPOND | EXCLUSIVE`，`timeout = 0`）
-3. 入站 `SERIAL_CONTROL` 的 `data[0..count]` 喂 `on_rx()`
-4. `crates/server/src/lib.rs`：`console.exec { cmd, confirm }` / `console.clear`，
-   把 `on_rx` 的新增文本作为 `console.output` 推给订阅的客户端
-5. 前端 `ConsolePanel.svelte`：单行输入 + 等宽输出 + `NeedConfirm` 弹二次确认
-   （确认后重发同一命令并带 `confirm: true`）
-
-**注意**：`Deny` 的原因文案要原样展示给用户 ——「命令不在白名单内」比「失败」有用得多。
+**最终状态**：收发于 `gcsd` pump（`SERIAL_CONTROL_DEV_SHELL(10)`，`flags = RESPOND | EXCLUSIVE`）；
+`console.exec` 经 `hub` 到前端。`Deny` 原因原样展示给用户。面板已收进「链路诊断」预设。
 
 ---
 
-## 3. 多边形围栏（GAP 3.1）—— 阻塞点已定位，待接线
+## 3. 多边形围栏（GAP 3.1）—— ✅ 已完成
 
-**已有**：`crates/mission/src/fence.rs`（状态机 + 4 条单测）、
-`crates/gcsd/examples/fence_probe.rs`（探针 + 现象记录）。
+**已落**：`crates/mission/src/fence.rs`、`crates/gcsd/src/fence_link.rs`、
+`crates/server/src/fence_cmd.rs`、`web/src/studio/fenceFeed.ts` + `FencePanel.svelte`、`proto/fence.md`。
 
-**探针结论**（`fence_probe.rs` 末尾）：ArduCopter SITL 4.x 对每个推来的点都回
-`STATUSTEXT: Invalid FENCE_TOTAL`，但读回 `FENCE_TOTAL` 确实变成了推的点数。
-两种写法（先设参数 / 不设参数）结果相同。推测 `handle_fence_point` 校验消息里的
-`count` 是否等于飞控**当前**点数，首次上传必然不等。
+**探针结论的更正**（原先记的是猜测，已对照 ArduPilot 4.6.0-beta1 源码否决）：
 
-**下一步（必须先做，否则后面全是死路）**
+`libraries/AC_Fence/AC_PolyFence_loader.cpp::handle_msg_fence_point`：
 
-1. 读 ArduPilot 源码确认判据：`GCS_Common.cpp::handle_fence_point`（本机无源码，需联网取）
-2. 若确认「不能通过 FENCE_POINT 改总数」，则改为：先 `PARAM_SET FENCE_TOTAL=N` →
-   等 `PARAM_VALUE` 回显 → 再推点 → 最后读回 `FENCE_TOTAL` 与抽查 1 个点核对
-3. 接线：`crates/gcsd/src/fence_link.rs` + `server` 的 `fence.upload` / `fence.get`
-4. 前端：`FencePanel.svelte` 加多边形编辑（现有圆围栏是参数式，多边形要地图点选）
+1. `_total != 0 && _total < 5` → `Invalid FENCE_TOTAL` 直接 return；
+2. `packet.count != _total` → `Invalid fence point, bad count (… vs …)`；
+3. `packet.idx >= _total` → `index past total`。
 
----
+`AC_PolyFence_loader` 里 `FENCE_TOTAL` 是"顶点数 + 两个闭合点（return point / 收尾点）"，
+3 个顶点的三角形 total 就是 5。旧探针推 4 个点，正好 4 < 5，被第 1 条挡住 ——
+**不是协议走不通，是 off-by-two**。
 
-## 4. 机载日志目录 / 删除（GAP 4.2）—— 待做
+**正确流程**（`mission::fence` 实现）：`FENCE_TOTAL = 顶点数 + 2`（≥5）→ `PARAM_SET` 写
+`FENCE_TOTAL` → 等 `PARAM_VALUE` 回读一致 → 逐点推 `FENCE_POINT`（每条 `count` 都带这个总数）
+→ 读回 `FENCE_TOTAL` 与抽查一个点核对。清空是把 `FENCE_TOTAL` 写成 0。
 
-**已有**：`crates/gcsd/src/mavftp.rs`（下载实现，日志导入链路在用）。
-
-**待做**
-
-1. `mavftp.rs` 补 `list_dir()`（`MAVFTP_OP_ListDirectory`）与 `remove()`（`MAVFTP_OP_TerminateSession`? 不，
-   删除走 `MAVFTP_OP_RemoveFile`），解析返回的目录项（含大小、时间）
-2. `crates/server/src/lib.rs`：`log.remote.list` / `log.remote.erase` 两条帧
-   —— 注意 `proto/log.md` 里 `log.remote.*` 已有下载相关帧，命名要接上，别造第二套
-3. 前端：**不要改 `LogPanel.svelte`**（P0 正在改日志排序/清理），新建
-   `RemoteLogPanel.svelte`，P0 合并后再决定是否并进 LogPanel
-4. 删除必须二次确认 + 展示文件名与大小（机上日志删了就没了）
+`crates/gcsd/examples/fence_probe.rs` 的尾部注释已同步更正。
 
 ---
 
-## 5. 本轮**没动**的两项（与 P0 文件冲突）
+## 4. 机载日志目录 / 删除（GAP 4.2）—— ✅ 已完成
 
-| 项 | 冲突文件 | 原因 |
-|---|---|---|
-| 任务模板（GAP 3.7） | `MapPanel.svelte`、`missionFeed.ts` | P0 的 KML 导入导出与任务文件 Open/Save 正在改这两个文件 |
-| Log Viewer 参数变化 tab + GPS 轨迹（GAP 4.1） | `LogPanel.svelte` | P0 的日志按日期/大小排序与自动清理正在改它 |
+**已落**：`crates/gcsd/src/mavftp.rs`、`crates/gcsd/src/log_link.rs`、`crates/server/src/log_remote.rs`、
+`proto/log.md`、前端 `logFeed.ts` + `LogPanel.svelte` 的「机载」页签。
 
-P0 合并后再做，届时可直接复用 `missionFeed.ts` 已有的 `onMissionResult` 订阅模式。
+**MAVFTP 协议要点**（已对照 ArduPilot `libraries/GCS_MAVLink/GCS_FTP.cpp` 与 PX4 源码核实）：
+
+- `ListDirectory`(3) / `OpenFileRO`(4) / `CreateFile`(6) / `RemoveFile`(8) / `RemoveDirectory`(10)：
+  ArduPilot 对路径类请求校验 `strnlen(data) == request.size && request.size != 0`，
+  所以 **`size` 必须等于路径字节数、不含结尾 NUL**（多算 NUL 会被 NAK 3 `InvalidDataSize`）。
+  PX4 用 `_data_as_cstring` 看 NUL 结尾，同一口径合法。`mavftp::encode_path` 统一了这一处。
+- `RemoveFile` 不需要先开 session；成功回 ACK（size 0），失败回 NAK，`data[0]` 是错误码
+  （Fail=1, FailErrno=2, InvalidDataSize=3, InvalidSession=4, NoSessionsAvailable=5,
+  EndOfFile=6, UnknownCommand=7, FileExists=8, FileProtected=9, FileNotFound=10）。
+- 超时重发用**同一个 seq**：ArduPilot 对重复 `(seq, session)` 重请求会原样重发上一条应答，
+  不会把删除做两遍（实现里 `ERASE_SEQ = 1`）。
+- 路径白名单：ArduPilot 只接受 `/APM/LOGS/<8位数字>.BIN`；PX4 只接受 `@MAV_LOG/` 下的 `.ulg/.bin`。
+- 只有 ACK 才把条目从列表移除；NAK / 超时 / `log.error` 都保留条目并显示原因。
+
+**改名说明**：原计划新建 `RemoteLogPanel.svelte`，实际并进了 `LogPanel.svelte` 的「机载」页签
+（P0 已提交，共享文件不再冲突），删除后条目立即从列表消失。
 
 ---
 
-## 6. 如何验证本轮产物（模块尚未注册进 crate）
+## 5. 本轮补上的两项（原先与 P0 共享文件而推迟）—— ✅ 已完成
 
-两个文件都刻意写成**零外部依赖**，可以脱离 crate 单独编译测试：
+| 项 | 落点 |
+|---|---|
+| 任务模板（GAP 3.7） | Rust `crates/mission/src/template.rs`（5 个模板、按机型筛选、参数校验与几何生成）；`server` 的 `mission.templates` / `mission.template.apply`；前端 `missionFeed.ts` + `MapPanel.svelte`「模板」弹层 |
+| Log Viewer 参数变化 tab（GAP 4.1） | Rust `crates/logparse/src/params.rs`（DataFlash `PARM` / tlog `PARAM_VALUE` / ULog `P` 三种来源，相邻同值去重）；`server` 的 `log.params`；前端 `logFeed.ts` + `LogPanel.svelte`「参数」页签（搜索、只看改过、`→` 值变化链） |
+
+GPS 轨迹地图视图（GAP 4.1 的另一半）此前已由 `log.track` + `log_ws::track` + `MapPanel` 实现，
+本轮未改。
+
+**顺带修的两个既有 bug**
+
+1. `mavftp` 路径类请求的 `size` 原先含结尾 NUL（`data.len()`），在 ArduPilot 上会被 NAK 3 ——
+   新增 `encode_path` 并用单测 `path_requests_size_excludes_nul_terminator` 锁住。
+2. 前端 `parseControlFrame` 的 `switch` 漏了 `mission.stats.result` / `mission.transform.result` /
+   `mission.export.result` / `mission.import.result` / `mission.template.result` 五个 case，
+   全部落进 `default` 降级成 `unknown`；已加 `MissionPassthroughFrame` 透传，并补了回归测试。
+
+---
+
+## 6. 如何验证
 
 ```bash
-rustc --test --edition 2021 -o /tmp/rally_test.exe crates/mission/src/rally.rs && /tmp/rally_test.exe
-rustc --test --edition 2021 -o /tmp/console_test.exe crates/gcsd/src/console_link.rs && /tmp/console_test.exe
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+pnpm --dir web check
+pnpm --dir web lint
+pnpm --dir web format:check
+pnpm --dir web test
+pnpm --dir web build
+node scripts/check-proto-types.mjs
+node scripts/check-frame-fields.mjs
+node scripts/check-doc-counts.mjs
 ```
 
-期望：`10 passed` / `12 passed`。
-
-注册进 crate 之后（第 1、2 节的第 1 步），改跑 `cargo test -p mission -p gcsd`，
-届时这两组用例会自动并入现有 28 + 49 的计数。
+`scripts/check-raw-contract.mjs` 需要先起服务端并连上 WS，不属于静态门禁。

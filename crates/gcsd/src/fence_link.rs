@@ -7,24 +7,26 @@ use mav_core::mavlink::dialects::ardupilotmega as apm;
 
 use mission::fence::{FenceMsg, FencePoint, FenceTx};
 
-const TARGET_COMPONENT: u8 = 1;
-
 pub fn tx_to_mavlink(tx: &FenceTx, sysid: u8, compid: u8) -> Option<MavMessage> {
     match tx {
         FenceTx::SetTotal(_) => None,
-        FenceTx::Fetch { idx } => Some(MavMessage::FENCE_FETCH_POINT(apm::FENCE_FETCH_POINT_DATA {
-            target_system: sysid,
-            target_component: compid,
-            idx: *idx,
-        })),
-        FenceTx::Point { idx, count, point } => Some(MavMessage::FENCE_POINT(apm::FENCE_POINT_DATA {
-            lat: point.lat,
-            lng: point.lng,
-            target_system: sysid,
-            target_component: compid,
-            idx: *idx,
-            count: *count,
-        })),
+        FenceTx::Fetch { idx } => {
+            Some(MavMessage::FENCE_FETCH_POINT(apm::FENCE_FETCH_POINT_DATA {
+                target_system: sysid,
+                target_component: compid,
+                idx: *idx,
+            }))
+        }
+        FenceTx::Point { idx, count, point } => {
+            Some(MavMessage::FENCE_POINT(apm::FENCE_POINT_DATA {
+                lat: point.lat,
+                lng: point.lng,
+                target_system: sysid,
+                target_component: compid,
+                idx: *idx,
+                count: *count,
+            }))
+        }
     }
 }
 
@@ -39,7 +41,12 @@ pub fn from_mavlink(msg: &MavMessage) -> Option<FenceMsg> {
             },
         }),
         MavMessage::STATUSTEXT(d) => {
-            let text = d.text.to_str().unwrap_or("").trim_end_matches('\0').to_string();
+            let text = d
+                .text
+                .to_str()
+                .unwrap_or("")
+                .trim_end_matches('\0')
+                .to_string();
             let low = text.to_ascii_lowercase();
             if low.contains("fence") {
                 Some(FenceMsg::Text(text))
@@ -72,7 +79,17 @@ mod tests {
         };
         assert_eq!((d.idx, d.count, d.target_system), (3, 6, 1));
         let back = from_mavlink(&MavMessage::FENCE_POINT(d)).unwrap();
-        assert_eq!(back, FenceMsg::Point { idx: 3, count: 6, point: FencePoint { lat: 47.3978, lng: 8.5456 } });
+        assert_eq!(
+            back,
+            FenceMsg::Point {
+                idx: 3,
+                count: 6,
+                point: FencePoint {
+                    lat: 47.3978,
+                    lng: 8.5456
+                }
+            }
+        );
     }
 
     #[test]
@@ -87,11 +104,12 @@ mod tests {
 
     #[test]
     fn statustext_only_matches_fence_errors() {
-        let mk = |t: &str| MavMessage::STATUSTEXT(apm::STATUSTEXT_DATA {
-            severity: apm::MavSeverity::MAV_SEVERITY_WARNING,
-            text: t.into(),
-            ..Default::default()
-        });
+        let mk = |t: &str| {
+            MavMessage::STATUSTEXT(apm::STATUSTEXT_DATA {
+                severity: apm::MavSeverity::MAV_SEVERITY_WARNING,
+                text: t.into(),
+            })
+        };
         assert!(matches!(
             from_mavlink(&mk("Invalid fence point, bad count (6 vs 5)")),
             Some(FenceMsg::Text(_))
