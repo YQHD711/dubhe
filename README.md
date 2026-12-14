@@ -18,6 +18,7 @@
 
 - **Rust 内核**：13 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
+- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、18 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、任务上下传、命令白名单与 ACK。
 - **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放。
@@ -47,7 +48,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 |---|---:|---|
 | **核心版 Core** | 11 | 飞行监控、地图、任务与动作、参数、原始消息、数值表、RTK、GPS 完整性 |
 | **标准版 Standard** | 39 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
-| **拓展版 Extended**（默认） | 47 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、MCAP/Foxglove、站内 AI |
+| **拓展版 Extended**（默认） | 47 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、站内 AI |
 
 **47 个面板**（含 14 个声明式项），**18 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 调试分析 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
 
@@ -105,7 +106,7 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 定位与安全 | RTK / NTRIP、RTCM 注入、RTK 数据面；GPS 完整性（GNSS_INTEGRITY）、MAVLink v2 签名、围栏与失效保护参数面板 |
 | 视频与载荷 | RTSP-over-TCP H.264 → WebCodecs 解码、截图、全屏、重连、按需关键帧；相机 / 云台 / 载荷命令 |
 | 专业调校 | PID / 带宽分析、频谱与 IMU 振动、消息流率、参数调校、舵机 / 继电器全量配置、串口 / DShot 直通、MAVLink Console |
-| 扩展 | MCP 工具层、站内 AI 助手、Foxglove 实时端点、MCAP 录制与回放、`.tlog` 录制 |
+| 扩展 | MCP 工具层、站内 AI 助手、MCAP 录制与回放、`.tlog` 录制。内置 Studio 工作台不依赖外部软件；Foxglove WebSocket 端点 / MCAP 外部打开仅作为可选的对外互通 |
 | 界面 | 47 个面板、18 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
 
 ## 架构
