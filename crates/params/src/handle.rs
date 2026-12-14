@@ -458,6 +458,32 @@ impl ParamsHandle {
         self.inner.fetch_req.store(false, Ordering::Release);
     }
 
+    /// 链路切到**另一台飞控**时清空参数值表。
+    ///
+    /// 为什么不能只靠 [`ParamsHandle::reset_for_new_link`]：那个方法只复位进度
+    /// （`received`/`total`/`stage`），参数值本身是刻意保留的 —— 注释里写的
+    /// 「值由 handle 保留到新链路覆盖」，在**同一台飞控掉线重连**时是对的：
+    /// 界面不会闪空白，重连后新值逐条覆盖。
+    ///
+    /// 但换飞控时这条假设不成立：新飞控不会发旧飞控的参数，覆盖不掉的旧值就
+    /// 永远留在表里。实测（2026-12-14）：ArduCopter SITL(`tcp:`) 切到 PX4 真机
+    /// (`serial:`) 后，参数表里同时存在 `FRAME_CLASS`/`FRAME_TYPE`/`SERVO1_FUNCTION`
+    /// （ArduPilot）与 `SYS_AUTOSTART`/`CA_ROTOR_COUNT`/`COM_FLTMODE1`（PX4），
+    /// 2503 条里 1304 条是上一台的残留 —— 覆盖率 48%、满屏「暂无参数说明」，
+    /// 而且「重新拉取」按钮也清不掉（它只置 `fetch_req` 标志位），只有重启进程才行。
+    ///
+    /// 调用方负责判断「是否换了飞控」：gcsd 用**端点是否变化**作为判据
+    /// （`tcp:...:5760` → `serial:COM14`），这样同一端点上的抖动重连仍走保留路径。
+    pub fn clear_values(&self) {
+        let mut guard = match self.inner.values.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clear();
+        self.inner.received.store(0, Ordering::Relaxed);
+        self.inner.total.store(0, Ordering::Relaxed);
+    }
+
     /// 链路任务侧：同步状态机的进度与阶段。
     pub fn set_progress(&self, progress: ParamsProgress) {
         self.inner
@@ -650,6 +676,36 @@ mod coverage_tests {
         assert_eq!(c.pdef_stale, 0);
         assert!((c.ratio - 1.0).abs() < 1e-6);
         assert!(!c.is_below(0.8));
+    }
+
+    /// 换飞控时必须清空 —— 否则旧参数永远等不到覆盖。
+    ///
+    /// 这就是 2026-12-14 现场那个 bug 的最小复现：SITL(ArduPilot) 切到 PX4 真机，
+    /// 参数表里同时有 FRAME_CLASS 与 SYS_AUTOSTART，2503 条里 1304 条是残留。
+    #[test]
+    fn clear_values_drops_previous_vehicle_params() {
+        let h = handle_with_pdef();
+        push(&h, "PSC_POSXY_P", 0); // 上一台飞控的参数
+        push(&h, "PSC_POSZ_P", 1);
+        push(&h, "WPNAV_SPEED", 2);
+        assert_eq!(h.coverage().fw_count, 3);
+
+        h.clear_values();
+
+        assert_eq!(h.coverage().fw_count, 0, "清空后不该再有上一台飞控的参数");
+        let p = h.progress();
+        assert_eq!(
+            (p.received, p.total),
+            (0, 0),
+            "进度必须一起归零，否则界面会显示上一台的 1199/1199"
+        );
+
+        // 新飞控只报自己的一条：表里不能混进旧名
+        push(&h, "PSC_NE_POS_P", 10);
+        let c = h.coverage();
+        assert_eq!(c.fw_count, 1);
+        assert_eq!(c.matched, 0, "新固件的名字本就不在旧 pdef 里");
+        assert_eq!(c.missing_samples, vec!["PSC_NE_POS_P".to_string()]);
     }
 
     #[test]

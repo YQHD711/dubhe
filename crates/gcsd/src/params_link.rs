@@ -12,14 +12,25 @@ use params::{IncomingParam, ParamRequest, ParamType};
 ///
 /// 注意 `param_id` 是 16 字节定长字符数组，用 `to_str()` 取到第一个 NUL 之前的部分；
 /// 尾部可能带 NUL 填充，这里一并去掉。
-pub fn incoming_from_value(d: &PARAM_VALUE_DATA) -> IncomingParam {
+///
+/// **返回 `None` 表示这条帧不是参数**：PX4 在响应 `PARAM_REQUEST_LIST` 时会先发一条
+/// hash 校验帧（`param_index = -1`、`param_id = "_HASH_CHECK"`），用于让地面站判断
+/// 本地缓存是否还有效。它不是可读写参数：混进参数表会多出一行没有元数据的
+/// `_HASH_CHECK`，覆盖率也永远到不了 100%（实测 1199/1200 = 99.9%）。
+///
+/// 只按名字过滤、**不按 `index == -1` 过滤**：`PARAM_REQUEST_READ` 的单条应答
+/// 同样是 `index = -1`，那些是真实参数，必须保留。
+pub fn incoming_from_value(d: &PARAM_VALUE_DATA) -> Option<IncomingParam> {
     let name = d
         .param_id
         .to_str()
         .unwrap_or_default()
         .trim_end_matches('\0')
         .to_string();
-    IncomingParam {
+    if name == "_HASH_CHECK" {
+        return None;
+    }
+    Some(IncomingParam {
         name,
         value: d.param_value,
         // MavParamType 是 #[repr(u32)] 字段枚举，窄化成 u8 就是 MAV_PARAM_TYPE_*
@@ -27,7 +38,7 @@ pub fn incoming_from_value(d: &PARAM_VALUE_DATA) -> IncomingParam {
         // 单条读取的应答里 param_index = 0xFFFF（-1），服务层会按"只按名字记账"处理
         index: d.param_index,
         count: d.param_count,
-    }
+    })
 }
 
 /// 内部请求 → MAVLink 消息。
@@ -72,12 +83,44 @@ mod tests {
             param_count: 1370,
             param_index: 42,
         };
-        let p = incoming_from_value(&d);
+        let p = incoming_from_value(&d).expect("普通参数不该被过滤");
         assert_eq!(p.name, "ATC_RAT_RLL_P");
         assert_eq!(p.param_type, ParamType::Real32);
         assert_eq!(p.index, 42);
         assert_eq!(p.count, 1370);
         assert!((p.value - 0.135).abs() < 1e-6);
+    }
+
+    /// PX4 的 hash 校验帧不是参数：混进参数表会多一行 `_HASH_CHECK`，
+    /// 覆盖率永远到不了 100%（实测 1199/1200）。
+    #[test]
+    fn hash_check_frame_is_not_a_param() {
+        let d = PARAM_VALUE_DATA {
+            param_id: "_HASH_CHECK".into(),
+            param_value: 12345.0,
+            param_type: MavParamType::MAV_PARAM_TYPE_UINT32,
+            param_count: 1199,
+            param_index: u16::MAX, // -1
+        };
+        assert!(
+            incoming_from_value(&d).is_none(),
+            "_HASH_CHECK 是校验帧，不该进参数表"
+        );
+    }
+
+    /// 单条读取的应答同样是 `index = -1`，但它是真实参数，不能一起滤掉。
+    #[test]
+    fn single_read_with_index_minus_one_is_kept() {
+        let d = PARAM_VALUE_DATA {
+            param_id: "SYS_AUTOSTART".into(),
+            param_value: 4001.0,
+            param_type: MavParamType::MAV_PARAM_TYPE_INT32,
+            param_count: 1199,
+            param_index: u16::MAX,
+        };
+        let p = incoming_from_value(&d).expect("单条读取应答是真参数");
+        assert_eq!(p.name, "SYS_AUTOSTART");
+        assert_eq!(p.index, u16::MAX);
     }
 
     #[test]
@@ -89,7 +132,7 @@ mod tests {
             param_count: 1370,
             param_index: u16::MAX, // -1
         };
-        let p = incoming_from_value(&d);
+        let p = incoming_from_value(&d).expect("单条读取应答是真参数，不能按 index=-1 过滤");
         assert_eq!(p.index, u16::MAX);
         assert_eq!(p.param_type, ParamType::I16);
     }

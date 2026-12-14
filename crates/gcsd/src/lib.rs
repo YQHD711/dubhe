@@ -303,6 +303,9 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     } else {
         let mut ep = transport::Endpoint::from_str(&args.source)?;
         info!(endpoint = %ep, "链路端点");
+        // 上一轮建链用的端点。用来区分「同一台飞控掉线重连」与「换了一台飞控」：
+        // 前者要保留参数值（界面不闪空白），后者必须清空（旧参数永远等不到覆盖）。
+        let mut last_ep: Option<String> = None;
         let hub = hub.clone();
         let params = params.clone();
         let delay = Duration::from_secs_f64(args.reconnect_delay.max(0.2));
@@ -385,6 +388,24 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
                 info!(endpoint = %ep, "链路已建立");
                 remember_link(&data_dir_sup, &ep);
                 hub.set_link_phase("connected", &ep.to_string());
+
+                // 换飞控时先清参数值表。
+                //
+                // `pump` 里的 `reset_for_new_link()` 只复位进度、刻意保留参数值，
+                // 那是为「同一台飞控掉线重连、界面不闪空白」服务的。换飞控时旧值
+                // 永远等不到覆盖 —— 实测 SITL(ArduPilot) 切到 PX4 真机后，表里
+                // 同时有 FRAME_CLASS 与 SYS_AUTOSTART，2503 条里 1304 条是残留。
+                //
+                // 判据用端点：它是「换了一台设备」最可靠的信号，而同一端点的
+                // 抖动重连不会被误清。
+                let ep_now = ep.to_string();
+                if last_ep.as_deref() != Some(ep_now.as_str()) {
+                    if let Some(h) = params.as_ref() {
+                        h.clear_values();
+                        tracing::info!(endpoint = %ep_now, "端点变化，已清空上一台飞控的参数值");
+                    }
+                    last_ep = Some(ep_now);
+                }
 
                 match pump(
                     io,
@@ -1346,19 +1367,21 @@ async fn pump(
                                 published_info = Some(info);
                             }
                         }
-                        // 参数：喂状态机 + 更新给 server 的快照
-                        if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
-                            (param_svc.as_mut(), params_handle.as_ref(), &f.msg)
-                        {
-                            let incoming = params_link::incoming_from_value(d);
-                            svc.on_param_value(incoming.clone());
-                            // 写入回执：名字匹配 pending 才算（飞控会周期性重发全部参数）
-                            if let Some(w) = writer.as_ref() {
-                                w.on_value(&incoming.name, incoming.value).await;
+                            // 参数：喂状态机 + 更新给 server 的快照
+                            if let (Some(svc), Some(handle), MavMessage::PARAM_VALUE(d)) =
+                                (param_svc.as_mut(), params_handle.as_ref(), &f.msg)
+                            {
+                                // `None` = 不是参数（PX4 的 `_HASH_CHECK` 校验帧），见 params_link。
+                                if let Some(incoming) = params_link::incoming_from_value(d) {
+                                    svc.on_param_value(incoming.clone());
+                                    // 写入回执：名字匹配 pending 才算（飞控会周期性重发全部参数）
+                                    if let Some(w) = writer.as_ref() {
+                                        w.on_value(&incoming.name, incoming.value).await;
+                                    }
+                                    handle.publish(incoming);
+                                    handle.set_progress(progress_of(svc, handle.progress().total));
+                                }
                             }
-                            handle.publish(incoming);
-                            handle.set_progress(progress_of(svc, handle.progress().total));
-                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         warn!(skipped = n, "聚合跟不上，丢弃旧帧");
