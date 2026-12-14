@@ -218,12 +218,25 @@ async fn mcp_handler(
         );
     }
     let text = String::from_utf8_lossy(&body).to_string();
-    match agent::mcp::handle_line(&ctx, &text) {
-        Some(out) => (
+    // `handle_line` 是同步的，而 `log.brief` / `log.series` / `tuning.analyze`
+    // 会读整个日志文件再解析（82 MB 量级、数百毫秒）。直接在 async handler 里调用
+    // 会占住 tokio worker —— WS 推送跑在同一个 runtime 上，于是「分析一份日志」
+    // 会让实时遥测跟着卡顿。同一能力在 `/logs/import`（本文件上方）走的就是
+    // `spawn_blocking`，这里对齐。
+    //
+    // `Ctx` 里全是 `Arc`，克隆一份移进阻塞线程即可。
+    let out = tokio::task::spawn_blocking(move || agent::mcp::handle_line(&ctx, &text)).await;
+    match out {
+        Ok(Some(line)) => (
             axum::http::StatusCode::OK,
-            ([("content-type", "application/json")], out).into_response(),
+            ([("content-type", "application/json")], line).into_response(),
         ),
-        None => (axum::http::StatusCode::ACCEPTED, "".into_response()),
+        // 通知没有响应体（规范如此）
+        Ok(None) => (axum::http::StatusCode::ACCEPTED, "".into_response()),
+        Err(_) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "MCP 处理任务异常".into_response(),
+        ),
     }
 }
 

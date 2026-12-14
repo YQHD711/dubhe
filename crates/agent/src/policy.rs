@@ -29,6 +29,7 @@ pub const NEEDS_CONFIRM: &[u16] = &[
 pub const TOKEN_TTL: Duration = Duration::from_secs(60);
 
 struct Pending {
+    tool: String,
     args_hash: u64,
     issued: Instant,
 }
@@ -87,27 +88,32 @@ impl Policy {
     }
 
     /// 发一个令牌（人批准之后调用；v1 由前端按钮触发）。
-    pub fn issue(&self, tool: &str, args: &Value) -> String {
-        // 令牌也绑定工具名：防止拿 command.send 的令牌去走别的高危路径
-        let seed = hash_args(args) ^ hash_args(&Value::String(tool.to_string()));
-        let token = format!(
-            "{:016x}",
-            seed ^ (Instant::now().elapsed().as_nanos() as u64)
-        );
+    pub fn issue(&self, tool: &str, args: &Value) -> Result<String, String> {
+        // 令牌必须**不可预测**：它就是「人已经看过并批准了这一次调用」的凭证。
+        // 早先用 `Instant::now().elapsed().as_nanos()` 当随机源 —— 那是「自进程启动
+        // 以来的纳秒数」，开机头几秒里几乎恒等于 0，令牌实际退化成
+        // `hash(tool) ^ hash(args)`，任何知道参数的人都能自己算出来，两步确认白做。
+        // 这里直接取操作系统 CSPRNG 的 128 bit。
+        let mut raw = [0u8; 16];
+        getrandom::fill(&mut raw)
+            .map_err(|e| format!("操作系统随机源不可用，无法签发确认令牌：{e}"))?;
+        let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         g.retain(|_, p| p.issued.elapsed() < TOKEN_TTL); // 顺手清理过期
         g.insert(
             token.clone(),
             Pending {
+                tool: tool.to_string(),
                 args_hash: hash_args(args),
                 issued: Instant::now(),
             },
         );
-        token
+        Ok(token)
     }
 
     /// 校验并**消费**令牌（一次性）。
-    pub fn consume(&self, token: &str, args: &Value) -> Result<(), String> {
+    pub fn consume(&self, token: &str, tool: &str, args: &Value) -> Result<(), String> {
         let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let Some(p) = g.remove(token) else {
             return Err("confirm_token 无效或已被使用".into());
@@ -116,6 +122,13 @@ impl Policy {
             return Err(format!(
                 "confirm_token 已过期（{} 秒）",
                 TOKEN_TTL.as_secs()
+            ));
+        }
+        // 工具名也要核：令牌是一次批准，不是通用入场券。
+        if p.tool != tool {
+            return Err(format!(
+                "confirm_token 是为 {} 签发的，不能用于 {tool}",
+                p.tool
             ));
         }
         if p.args_hash != hash_args(args) {
@@ -134,10 +147,10 @@ mod tests {
     fn token_is_bound_to_args() {
         let p = Policy::default();
         let a = json!({"command": 400, "param1": 0});
-        let t = p.issue("command.send", &a);
+        let t = p.issue("command.send", &a).expect("随机源可用");
         // 换参数 -> 令牌作废
         let b = json!({"command": 400, "param1": 1});
-        assert!(p.consume(&t, &b).is_err());
+        assert!(p.consume(&t, "command.send", &b).is_err());
     }
 
     /// 回归钉：带令牌的第二次请求，其 args 里多了一个 confirm_token 字段，
@@ -146,18 +159,51 @@ mod tests {
     fn token_survives_the_token_field_itself() {
         let p = Policy::default();
         let a = json!({"command": 400, "param1": 1});
-        let t = p.issue("command.send", &a);
+        let t = p.issue("command.send", &a).expect("随机源可用");
         let b = json!({"command": 400, "param1": 1, "confirm_token": t.clone()});
-        assert!(p.consume(&t, &b).is_ok(), "带回令牌本身不该让哈希失配");
+        assert!(
+            p.consume(&t, "command.send", &b).is_ok(),
+            "带回令牌本身不该让哈希失配"
+        );
     }
 
     #[test]
     fn token_is_single_use() {
         let p = Policy::default();
         let a = json!({"command": 21});
-        let t = p.issue("command.send", &a);
-        assert!(p.consume(&t, &a).is_ok());
-        assert!(p.consume(&t, &a).is_err(), "令牌必须一次性");
+        let t = p.issue("command.send", &a).expect("随机源可用");
+        assert!(p.consume(&t, "command.send", &a).is_ok());
+        assert!(p.consume(&t, "command.send", &a).is_err(), "令牌必须一次性");
+    }
+
+    /// 令牌不能被「算」出来：同一份参数连发两次必须得到两个不同的令牌，
+    /// 且都不是参数哈希的函数。
+    #[test]
+    fn tokens_are_unguessable_and_unique() {
+        let p = Policy::default();
+        let a = json!({"command": 400, "param1": 1});
+        let t1 = p.issue("command.send", &a).expect("随机源可用");
+        let t2 = p.issue("command.send", &a).expect("随机源可用");
+        assert_ne!(t1, t2, "相同参数的两次签发必须不同");
+        assert_eq!(t1.len(), 32, "128 bit 十六进制");
+        // 旧实现下 t1 == hash(args)^hash(tool)，也就是 16 位十六进制且可复算
+        let guess = format!(
+            "{:016x}",
+            hash_args(&a) ^ hash_args(&Value::String("command.send".into()))
+        );
+        assert_ne!(t1, guess, "令牌不能退化成参数的确定性函数");
+    }
+
+    /// 令牌是一次批准，不是通用入场券：换工具必须作废。
+    #[test]
+    fn token_is_bound_to_the_tool() {
+        let p = Policy::default();
+        let a = json!({"command": 400, "param1": 1});
+        let t = p.issue("command.send", &a).expect("随机源可用");
+        assert!(
+            p.consume(&t, "actuator.test", &a).is_err(),
+            "command.send 的令牌不能拿去喂 actuator.test"
+        );
     }
 
     #[test]

@@ -15,6 +15,9 @@ workspace = true
 [dependencies]
 mav-core = { workspace = true }
 mission = { workspace = true }
+# MAVLink 方言枚举的 FromPrimitive：把 wire 上的 u16/u8 还原成 MavCmd / MavFrame，
+# 比手抄映射表完整（手抄表漏掉的命令会被兜底成别的命令）。
+num-traits = { workspace = true }
 transport = { workspace = true }
 telemetry = { workspace = true }
 server = { workspace = true }

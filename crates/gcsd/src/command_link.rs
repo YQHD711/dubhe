@@ -159,7 +159,11 @@ fn mav_cmd_of(v: u16) -> Option<MavCmd> {
         179 => MavCmd::MAV_CMD_DO_SET_HOME,
         181 => MavCmd::MAV_CMD_DO_SET_RELAY,
         183 => MavCmd::MAV_CMD_DO_SET_SERVO,
-        200 => MavCmd::MAV_CMD_DO_DIGICAM_CONTROL,
+        // 白名单里的编号**就是 MAVLink 的真实编号**，不做内部重映射。
+        // 曾经这里把 200 映射到 DO_DIGICAM_CONTROL（真实值 203，200 是 DO_CONTROL_VIDEO），
+        // 行为是对的——mavlink crate 按枚举实际值编码——但白名单、界面文案与线上编号
+        // 三处不一致，谁照着文案「统一」一下就会发出另一条命令。
+        203 => MavCmd::MAV_CMD_DO_DIGICAM_CONTROL,
         // MAV_CMD_DO_MOUNT_CONTROL 已被 MAVLink 标为 deprecated（2020-01，推荐
         // DO_GIMBAL_MANAGER_PITCHYAW），但白名单 205 必须保留：现场大量老云台
         // 只认这一条，它的 7 个参数位就是老接口本身。这里显式允许而不是静默忽略。
@@ -214,5 +218,24 @@ mod tests {
         // 185 = DO_FLIGHTTERMINATION，绝不能被映射成任何东西
         assert!(mav_cmd_of(185).is_none());
         assert!(mav_cmd_of(0).is_none());
+    }
+
+    /// 拍照命令的编号是 **203**，不是 200。
+    ///
+    /// 200 是 `MAV_CMD_DO_CONTROL_VIDEO`（开始/停止录像），与拍照是两件事。
+    /// 白名单的注释曾经写成 `200, // DO_DIGICAM_CONTROL` —— 编号与注释自相矛盾，
+    /// 谁照着注释"统一"一下就会让「拍照」按钮变成「录像」。两个方向都要钉住。
+    #[test]
+    fn digicam_is_203_and_video_is_not_mapped() {
+        use mav_core::mavlink::dialects::ardupilotmega::MavCmd;
+        assert_eq!(
+            mav_cmd_of(203),
+            Some(MavCmd::MAV_CMD_DO_DIGICAM_CONTROL),
+            "203 才是 DO_DIGICAM_CONTROL"
+        );
+        assert!(
+            mav_cmd_of(200).is_none(),
+            "200 是 DO_CONTROL_VIDEO，白名单里没有它，也不该被映射"
+        );
     }
 }

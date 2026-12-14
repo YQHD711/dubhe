@@ -16,6 +16,7 @@ tuning = { workspace = true }
 telemetry = { workspace = true }
 ureq = { workspace = true }
 tracing = { workspace = true }
+getrandom = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

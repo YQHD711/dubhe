@@ -4,23 +4,27 @@
 //!
 //! agent::Backend 是**同步** trait（工具调用是普通函数，不是 async），
 //! 而 Hub 的快照与解锁状态是 async（要拿 tokio Mutex）。在 async 上下文里
-//! block_on 会直接死锁，所以这里起一个 100 ms 的后台任务把两个值刷新进
-//! 普通 Mutex / Atomic，工具侧只读缓存。
+//! block_on 会直接死锁，所以这里起一个 100 ms 的后台任务把快照刷新进
+//! 普通 Mutex，工具侧只读缓存。
 //!
 //! 100 ms 的依据：遥测帧本来就是 10 Hz 推的，比这更快的快照没有意义，
 //! 而工具是给人提问用的，延迟 100 ms 无感。
+//!
+//! ## 缓存里**没有**解锁状态
+//!
+//! 解锁状态是危险动作的判据（电机测试必须在未解锁时、校准/重启不能在解锁时），
+//! 它不能有 100 ms 的陈旧窗口 —— 用户刚推油门解锁，模型恰好发出 `actuator.test`，
+//! 电机就带着桨转起来。所以它走 Hub 的无锁实时镜像 `armed_now()`，不进缓存。
 
 use agent::Backend;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tuning::Firmware;
 
 struct Cache {
     snap: Mutex<Value>,
     link: Mutex<Value>,
-    armed: AtomicBool,
 }
 
 pub struct HubBackend {
@@ -78,8 +82,9 @@ impl Backend for HubBackend {
         self.hub.submit_command(command, params)
     }
 
+    /// 危险动作的判据：读 Hub 的**实时**无锁镜像，不读缓存（理由见模块文档）。
     fn armed(&self) -> bool {
-        self.cache.armed.load(Ordering::Relaxed)
+        self.hub.armed_now()
     }
 
     fn log_dir(&self) -> PathBuf {
@@ -161,7 +166,6 @@ pub fn make(
     let cache = Arc::new(Cache {
         snap: Mutex::new(json!({"link": {"phase": "starting"}})),
         link: Mutex::new(json!({"phase": "starting"})),
-        armed: AtomicBool::new(false),
     });
 
     {
@@ -172,7 +176,6 @@ pub fn make(
             loop {
                 tick.tick().await;
                 let snap = hub.snapshot_json().await;
-                let armed = hub.is_armed().await;
                 let link = snap.get("link").cloned().unwrap_or(Value::Null);
                 if let Ok(mut g) = cache.snap.lock() {
                     *g = snap;
@@ -180,7 +183,6 @@ pub fn make(
                 if let Ok(mut g) = cache.link.lock() {
                     *g = link;
                 }
-                cache.armed.store(armed, Ordering::Relaxed);
             }
         });
     }

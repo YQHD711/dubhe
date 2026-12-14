@@ -236,12 +236,15 @@ fn guided_goto(ctx: &Ctx, args: &Value) -> ToolResult {
     if !ctx.policy.dangerous_allowed() {
         match args.get("confirm_token").and_then(|v| v.as_str()) {
             Some(t) => {
-                if let Err(e) = ctx.policy.consume(t, args) {
+                if let Err(e) = ctx.policy.consume(t, "guided.goto", args) {
                     return ToolResult::err(e);
                 }
             }
             None => {
-                let tok = ctx.policy.issue("guided.goto", args);
+                let tok = match ctx.policy.issue("guided.goto", args) {
+                    Ok(t) => t,
+                    Err(e) => return ToolResult::err(e),
+                };
                 return ToolResult::ok(&json!({
                     "status": "confirm_required", "confirm_token": tok, "ttl_s": 60,
                     "target": {"lat": lat, "lon": lon, "alt_m": alt},
@@ -278,12 +281,15 @@ fn actuator_test(ctx: &Ctx, args: &Value) -> ToolResult {
     if !ctx.policy.dangerous_allowed() {
         match args.get("confirm_token").and_then(|v| v.as_str()) {
             Some(t) => {
-                if let Err(e) = ctx.policy.consume(t, args) {
+                if let Err(e) = ctx.policy.consume(t, "actuator.test", args) {
                     return ToolResult::err(e);
                 }
             }
             None => {
-                let tok = ctx.policy.issue("actuator.test", args);
+                let tok = match ctx.policy.issue("actuator.test", args) {
+                    Ok(t) => t,
+                    Err(e) => return ToolResult::err(e),
+                };
                 return ToolResult::ok(&json!({
                     "status": "confirm_required", "confirm_token": tok, "ttl_s": 60,
                     "message": "会真的让电机转动。确认桨已拆、function 与 value 无误后带回 confirm_token。"
@@ -470,12 +476,15 @@ fn command_send(ctx: &Ctx, args: &Value) -> ToolResult {
     if Policy::needs_confirm(cmd) && !ctx.policy.dangerous_allowed() {
         match args.get("confirm_token").and_then(|v| v.as_str()) {
             Some(t) => {
-                if let Err(e) = ctx.policy.consume(t, args) {
+                if let Err(e) = ctx.policy.consume(t, "command.send", args) {
                     return ToolResult::err(e);
                 }
             }
             None => {
-                let tok = ctx.policy.issue("command.send", args);
+                let tok = match ctx.policy.issue("command.send", args) {
+                    Ok(t) => t,
+                    Err(e) => return ToolResult::err(e),
+                };
                 return ToolResult::ok(&json!({
                     "status": "confirm_required",
                     "confirm_token": tok,

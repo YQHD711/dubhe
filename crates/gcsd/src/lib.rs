@@ -84,6 +84,64 @@ pub fn init_tracing() {
         .try_init();
 }
 
+/// 数据目录预检：把「`--data-dir` 指错了」这件事在启动时一次说清楚。
+///
+/// ## 为什么需要它
+///
+/// `--data-dir` 指错（指向空目录，或 sidecar 的 cwd 落空）时，后果是**分散且滞后**的：
+/// 瓦片代理读不到 `providers.yaml` → 地图空白；参数通道读不到 `apm.pdef.xml` →
+/// 参数面板全是英文裸名、没有范围与枚举。每一条各自会打一条 warn，但用户看到的现象
+/// 与真正的原因隔着好几层，基本连不起来。
+///
+/// 这里在启动时把缺的东西一次列全，并给出修法。
+fn preflight_data_dir(
+    data_dir: &std::path::Path,
+    pdef: &std::path::Path,
+    px4: &std::path::Path,
+    no_params: bool,
+) {
+    if !data_dir.is_dir() {
+        warn!(
+            dir = %data_dir.display(),
+            "数据目录不存在：瓦片缓存、日志、参数表都会落空。请检查 --data-dir"
+        );
+        return;
+    }
+    let mut missing: Vec<String> = Vec::new();
+    if !data_dir.join("providers.yaml").is_file() {
+        missing.push("providers.yaml（瓦片数据源；缺了地图是空白的）".to_string());
+    }
+    if !no_params {
+        if !pdef.is_file() {
+            missing.push(format!(
+                "{}（ArduPilot 参数元数据；缺了参数面板没有中文名/范围/枚举）",
+                pdef.display()
+            ));
+        }
+        if !px4.is_file() {
+            missing.push(format!(
+                "{}（PX4 参数元数据；缺了只影响 PX4 固件的显示）",
+                px4.display()
+            ));
+        }
+    }
+    if missing.is_empty() {
+        info!(dir = %data_dir.display(), "数据目录预检通过");
+        return;
+    }
+    warn!(
+        dir = %data_dir.display(),
+        count = missing.len(),
+        "数据目录缺 {} 个文件：{}",
+        missing.len(),
+        missing.join("；")
+    );
+    warn!(
+        "如果这是意料之外的，多半是 --data-dir 指错了：默认值是相对进程 cwd 的 data/，\
+         而桌面壳的 sidecar cwd 是 desktop/。给一个显式的绝对路径即可"
+    );
+}
+
 /// 启动后端。**不返回**，除非 serve 结束或出错。
 pub async fn run(args: RunConfig) -> anyhow::Result<()> {
     // **最先 bind**：端口被占用时不要让后面的 pdef 加载 / 录制 / 链路任务白跑，
@@ -111,6 +169,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         tracing::warn!(dir = %data_dir.display(), error = %e, "数据目录建不了，缓存/日志可能写不进去");
     }
     tracing::info!(dir = %data_dir.display(), "数据目录");
+    preflight_data_dir(&data_dir, &pdef_path, &px4_path, args.no_params);
 
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
@@ -608,7 +667,19 @@ fn send_mission_tx(
     // 下载进度条的分母（MISSION_COUNT 报的条数）。上传时传 0 即可。
     total: u16,
 ) {
-    let msg = mission_link::to_mavlink(tx, 1, 0);
+    let msg = match mission_link::to_mavlink(tx, 1, 0) {
+        Ok(m) => m,
+        Err(e) => {
+            // 编码不出来就**不发**。发一条「别的消息」比不发危险得多：
+            // 未知命令以前会被兜底成 NAV_WAYPOINT，飞控照着「飞到这一个点」执行。
+            tracing::error!("{e}");
+            hub.broadcast_control(
+                serde_json::json!({"type":"mission.error","code":"unsupported","message":e})
+                    .to_string(),
+            );
+            return;
+        }
+    };
     // 诊断用：把要发的东西打出来，否则"上传成功但坐标变 0"这种问题无从定位
     match &msg {
         mav_core::MavMessage::MISSION_ITEM_INT(d) => tracing::info!(
@@ -1375,6 +1446,13 @@ async fn pump(
                             hub.broadcast_control(
                                 serde_json::json!({"type":"mission.error","code":"busy",
                                  "message":"已有任务传输在进行"}).to_string());
+                        } else if let Err(e) = mission_link::validate(&items) {
+                            // 整批预检：有一条编码不出来就**在发 MISSION_COUNT 之前**拒绝，
+                            // 否则飞控里会留下一个半截任务。
+                            tracing::error!("任务上传被拒绝：{e}");
+                            hub.broadcast_control(
+                                serde_json::json!({"type":"mission.error","code":"unsupported",
+                                 "message":e}).to_string());
                         } else {
                             let mut u = mission::transfer::Uploader::with_items(items);
                             let tx = u.start();

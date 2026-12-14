@@ -57,12 +57,24 @@ pub struct MavSession {
     version: Arc<AtomicU8>,
     counters: Arc<Counters>,
     tasks: Vec<JoinHandle<()>>,
+    /// 「延迟 200 ms 后请求数据流」那个任务的句柄。
+    ///
+    /// 它是从读循环里 spawn 出去的，拿不到 `tasks` 的可变借用，所以单独放一个槽，
+    /// 由读循环写、`Drop` 读并 abort。不这么做的话会话销毁后它还会多活 200 ms，
+    /// 并且手里攥着一份 `out_tx` 克隆 —— 链路已经重连，新会话的发送队列与它无关，
+    /// 但旧任务仍会在到期后往一个已死的通道里发一轮。
+    stream_task: Arc<std::sync::Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl Drop for MavSession {
     fn drop(&mut self) {
         for t in &self.tasks {
             t.abort();
+        }
+        if let Ok(mut slot) = self.stream_task.lock() {
+            if let Some(t) = slot.take() {
+                t.abort();
+            }
         }
     }
 }
@@ -78,6 +90,8 @@ impl MavSession {
         let version = Arc::new(AtomicU8::new(version_to_u8(cfg.initial_version)));
         let counters = Arc::new(Counters::new());
         let mut tasks = Vec::new();
+        let stream_task: Arc<std::sync::Mutex<Option<JoinHandle<()>>>> =
+            Arc::new(std::sync::Mutex::new(None));
 
         // ---- 读取任务 ----
         let streams_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -87,6 +101,7 @@ impl MavSession {
             let version = version.clone();
             let streams_done = streams_requested.clone();
             let streams_tx = out_tx.clone();
+            let stream_task = stream_task.clone();
             let want_streams = cfg.request_streams;
             let mut reader = mavlink::AsyncMavlinkReader::new(reader);
             tasks.push(tokio::spawn(async move {
@@ -114,7 +129,8 @@ impl MavSession {
                                     {
                                         let tx = streams_tx.clone();
                                         let target = header.system_id as u8;
-                                        tokio::spawn(async move {
+                                        // 句柄存进槽里，`Drop` 才 abort 得到（见字段注释）
+                                        let handle = tokio::spawn(async move {
                                             // 稍等一下，别和飞控刚连接时的参数同步抢带宽
                                             tokio::time::sleep(Duration::from_millis(200)).await;
                                             for m in
@@ -129,6 +145,14 @@ impl MavSession {
                                                 "已通过 MAV_CMD_SET_MESSAGE_INTERVAL 请求数据流"
                                             );
                                         });
+                                        if let Ok(mut slot) = stream_task.lock() {
+                                            // 理论上只会有一次（streams_done 已置位），
+                                            // 真出现第二次就把前一个先停掉，不留并行任务
+                                            if let Some(old) = slot.take() {
+                                                old.abort();
+                                            }
+                                            *slot = Some(handle);
+                                        }
                                     }
                                     debug!(
                                         sysid = header.system_id,
@@ -200,6 +224,7 @@ impl MavSession {
             version,
             counters,
             tasks,
+            stream_task,
         }
     }
 

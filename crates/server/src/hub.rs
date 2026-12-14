@@ -38,6 +38,21 @@ pub struct RawMsg {
     pub json: Arc<String>,
 }
 
+/// raw 帧的线上形状（`proto/raw.md`）。直接 `#[derive(Serialize)]` 写成文本，
+/// 不再经 `json!` 搭一棵 Value 树再 `to_string()` —— 那条路径在 50 Hz 下每条消息
+/// 都要多分配并释放一整棵中间树。
+#[derive(serde::Serialize)]
+struct RawPayload<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    msg: &'a str,
+    sysid: u8,
+    compid: u8,
+    seq: u8,
+    t: f64,
+    fields: &'a serde_json::Map<String, serde_json::Value>,
+}
+
 /// 链路控制命令。
 ///
 /// 为什么不是「只发一个 source 字符串」：断开和连接是同一类命令。
@@ -154,6 +169,8 @@ pub struct Hub {
     pub drop_frames: AtomicU64,
     pub clients: AtomicU64,
     no_subscriber_logged: std::sync::atomic::AtomicBool,
+    /// 推送循环是否已启动。`spawn_pusher` 用它做幂等，避免重复调用启动多个循环。
+    pusher_started: std::sync::atomic::AtomicBool,
     /// 链路阶段（idle / connecting / connected / disconnected）。
     link_state: std::sync::Mutex<LinkState>,
     /// 链路身份（MAVLink 版本 / sysid / compid）。心跳学到之前全是 0。
@@ -171,6 +188,13 @@ pub struct Hub {
     /// 这里保留 f64 原值，由 1 Hz 的 `stats` 帧带给前端画轨迹。
     /// 飞机图标仍可用 f32（1 米的抖动看不出来），轨迹不行。
     last_pos: std::sync::Mutex<Option<(f64, f64)>>,
+    /// 解锁状态的无锁镜像（字段 36）。
+    ///
+    /// 为什么要有：agent 的 `Backend::armed()` 是**同步** trait，而危险动作的判定
+    /// （电机测试必须在未解锁时、校准/重启不能在解锁时）不能容忍任何陈旧窗口 ——
+    /// 用户刚推油门解锁，模型恰好发出 `actuator.test`，电机就带着桨转起来。
+    /// `update()` 是唯一的摄入点，在那里顺手写一次，读侧完全不需要锁。
+    armed_now: std::sync::atomic::AtomicBool,
 }
 
 impl Hub {
@@ -196,11 +220,13 @@ impl Hub {
             drop_frames: AtomicU64::new(0),
             clients: AtomicU64::new(0),
             no_subscriber_logged: std::sync::atomic::AtomicBool::new(false),
+            pusher_started: std::sync::atomic::AtomicBool::new(false),
             link_state: std::sync::Mutex::new(LinkState::default()),
             identity: std::sync::Mutex::new(LinkIdentity::default()),
             last_hb: std::sync::Mutex::new(None),
             rtcm_dropped: AtomicU64::new(0),
             last_pos: std::sync::Mutex::new(None),
+            armed_now: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -424,7 +450,15 @@ impl Hub {
     pub async fn update(&self, msg: &mav_core::MavMessage) {
         let mut st = self.state.lock().await;
         st.on_message(msg);
+        self.sync_armed(&st);
         self.rx_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 把解锁状态刷进无锁镜像。持锁时顺手调，不额外加锁。
+    fn sync_armed(&self, st: &Aggregator) {
+        let armed = st.is_valid(36) && st.value(36) > 0.5;
+        self.armed_now
+            .store(armed, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// 只读访问聚合器（`recorder` 做 `/gcs/telemetry` 全量镜像时用）。
@@ -440,6 +474,7 @@ impl Hub {
     pub async fn set_fields(&self, f: impl FnOnce(&mut Aggregator)) {
         let mut st = self.state.lock().await;
         f(&mut st);
+        self.sync_armed(&st);
     }
 
     pub fn subscribe_frames(&self) -> broadcast::Receiver<Arc<Bytes>> {
@@ -631,6 +666,13 @@ impl Hub {
         g.is_valid(36) && g.value(36) > 0.5
     }
 
+    /// 同步读解锁状态（无锁、实时）。
+    ///
+    /// 危险动作的判定必须走这个，不要走任何带延迟的缓存：见 `armed_now` 字段的说明。
+    pub fn armed_now(&self) -> bool {
+        self.armed_now.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     ///
     /// 当前飞行模式编号（遥测字段 37 = `custom_mode`）。`None` = 还没收到心跳。
     ///
@@ -686,6 +728,8 @@ impl Hub {
                 "rx_frames": self.rx_frames.load(std::sync::atomic::Ordering::Relaxed),
                 "drop_frames": self.drop_frames.load(std::sync::atomic::Ordering::Relaxed),
                 "clients": self.clients.load(std::sync::atomic::Ordering::Relaxed),
+                "raw_serialized": self.raw_serialized.load(std::sync::atomic::Ordering::Relaxed),
+                "push_count": self.push_count.load(std::sync::atomic::Ordering::Relaxed),
                 "uptime_s": (self.uptime_s() * 10.0).round() / 10.0,
             },
         })
@@ -845,12 +889,16 @@ impl Hub {
         if self.raw.receiver_count() == 0 {
             return;
         }
+        // 这条路径在 50 Hz 消息流下每条都走，所以只做**两趟**：
+        //   1. `to_value`：把消息摊成 Map —— 必须有这一趟，因为要摘掉 "type" 键；
+        //   2. `to_string`：把组装好的结构体直接写成文本。
+        // 原来这里还有 `as_object().clone()`（整份 Map 深拷贝）和 `json!` 重建
+        // （再搭一棵 Value 树）再加 `.to_string()`，等于同一份数据转换四次。
         let Ok(value) = serde_json::to_value(msg) else {
             return;
         };
-        let mut obj = match value.as_object() {
-            Some(o) => o.clone(),
-            None => return,
+        let serde_json::Value::Object(mut obj) = value else {
+            return;
         };
         // mavlink 的 serde 形状是扁平的，消息名放在 "type" 键里（见 mav-core/tests/json_shape.rs）。
         // 但我们的控制帧也用 "type"，所以这里取出来改名成 "msg"。
@@ -863,22 +911,25 @@ impl Hub {
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
         let sysid = header.system_id.min(255) as u8;
-        let payload = serde_json::json!({
-            "type": "raw",
-            "msg": name,
-            "sysid": sysid,
-            "compid": header.component_id,
-            "seq": header.sequence,
-            "t": t,
-            "fields": obj,
-        });
+        let payload = RawPayload {
+            kind: "raw",
+            msg: &name,
+            sysid,
+            compid: header.component_id,
+            seq: header.sequence,
+            t,
+            fields: &obj,
+        };
+        let Ok(text) = serde_json::to_string(&payload) else {
+            return;
+        };
         self.raw_serialized.fetch_add(1, Ordering::Relaxed);
         let _ = self.raw.send(RawMsg {
             name,
             sysid,
             compid: header.component_id,
             t,
-            json: Arc::new(payload.to_string()),
+            json: Arc::new(text),
         });
     }
 
@@ -897,7 +948,14 @@ impl Hub {
     }
 
     /// 推送循环：定频把 dirty 字段编码成一帧广播。
+    ///
+    /// **幂等**：重复调用不会启动第二个循环。两个循环各自从同一个 dirty 掩码取数，
+    /// 会让帧序号交错、推送频率翻倍，而症状是「帧率偶尔翻倍」这种很难定位的问题。
     pub fn spawn_pusher(self: &Arc<Self>, push_hz: f32) {
+        if self.pusher_started.swap(true, Ordering::SeqCst) {
+            warn!("推送循环已在运行，忽略重复的 spawn_pusher");
+            return;
+        }
         let hub = self.clone();
         tokio::spawn(async move {
             let period = std::time::Duration::from_secs_f32(1.0 / push_hz.max(1.0));
@@ -948,4 +1006,96 @@ fn now_unix() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|x| x.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// raw 帧的线上形状（`proto/raw.md` §3）。
+    ///
+    /// 这条路径为了性能从「`json!` 搭树 + to_string」改成了直接 `#[derive(Serialize)]`。
+    /// 形状一变，Raw Messages 面板会静默坏掉（字段拿不到、或者消息名跑到 fields 里），
+    /// 而这类错误在界面上只表现为「少了一列」——所以用测试把形状钉住。
+    #[tokio::test]
+    async fn raw_frame_keeps_its_wire_shape() {
+        use mav_core::mavlink::dialects::ardupilotmega::{ATTITUDE_DATA, MavMessage};
+
+        let hub = Hub::new(8);
+        let mut rx = hub.subscribe_raw();
+        let msg = MavMessage::ATTITUDE(ATTITUDE_DATA {
+            time_boot_ms: 123,
+            roll: 0.5,
+            pitch: -0.25,
+            yaw: 1.0,
+            rollspeed: 0.0,
+            pitchspeed: 0.0,
+            yawspeed: 0.0,
+        });
+        let header = mav_core::mavlink::MavHeader {
+            system_id: 7,
+            component_id: 1,
+            sequence: 42,
+        };
+        hub.publish_raw(&header, &msg);
+
+        let got = rx.try_recv().expect("应收到一条 raw 帧");
+        assert_eq!(got.name, "ATTITUDE");
+        assert_eq!(got.sysid, 7);
+        assert_eq!(got.compid, 1);
+
+        let v: serde_json::Value = serde_json::from_str(&got.json).expect("raw 帧必须是合法 JSON");
+        assert_eq!(v["type"], "raw", "顶层 type 必须是 raw（不能被消息名覆盖）");
+        assert_eq!(v["msg"], "ATTITUDE", "消息名要放在 msg 键");
+        assert_eq!(v["sysid"], 7);
+        assert_eq!(v["compid"], 1);
+        assert_eq!(v["seq"], 42);
+        assert!(v["t"].as_f64().is_some(), "t 必须是数字");
+        // fields 里是**纯字段表**：消息名已经被摘走，不能再出现 type 键
+        let fields = v["fields"].as_object().expect("fields 必须是对象");
+        assert!(!fields.contains_key("type"), "fields 里不应再有 type 键");
+        assert_eq!(fields.len(), 7, "ATTITUDE 有 7 个字段");
+        assert!((fields["roll"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(fields["time_boot_ms"].as_u64(), Some(123));
+    }
+
+    /// 没有订阅者时**不序列化**（`proto/raw.md` §4 规则 1）。
+    /// 计数器不增长就是这条规则的直接证据。
+    #[tokio::test]
+    async fn no_subscriber_means_no_serialization() {
+        use mav_core::mavlink::dialects::ardupilotmega::{ATTITUDE_DATA, MavMessage};
+
+        let hub = Hub::new(8);
+        let msg = MavMessage::ATTITUDE(ATTITUDE_DATA::default());
+        let header = mav_core::mavlink::MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 0,
+        };
+        hub.publish_raw(&header, &msg);
+        assert_eq!(hub.raw_serialized.load(Ordering::Relaxed), 0);
+
+        let _rx = hub.subscribe_raw();
+        hub.publish_raw(&header, &msg);
+        assert_eq!(hub.raw_serialized.load(Ordering::Relaxed), 1);
+    }
+
+    /// `armed_now()` 必须与聚合器里的字段 36 同步。
+    ///
+    /// 这是危险动作的判据（电机测试必须在未解锁时），它以前走 agent_bridge 的
+    /// 100 ms 缓存 —— 用户在这 100 ms 里解锁，模型恰好发出 `actuator.test`，
+    /// 电机就带着桨转。用测试钉住「写进去立刻读得到」。
+    #[tokio::test]
+    async fn armed_now_tracks_the_aggregator_without_lag() {
+        let hub = Hub::new(8);
+        assert!(!hub.armed_now(), "没收到过遥测时不能报成已解锁");
+
+        hub.set_fields(|st| st.set(36, 1.0)).await;
+        assert!(hub.armed_now(), "写入后必须立刻可见");
+        assert!(hub.is_armed().await, "两条读路径必须一致");
+
+        hub.set_fields(|st| st.set(36, 0.0)).await;
+        assert!(!hub.armed_now(), "上锁后必须立刻可见");
+        assert!(!hub.is_armed().await);
+    }
 }

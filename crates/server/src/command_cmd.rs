@@ -31,7 +31,7 @@ pub const ALLOWED: &[u16] = &[
     300,   // MISSION_START
     21,    // NAV_LAND
     22,    // NAV_TAKEOFF
-    200,   // DO_DIGICAM_CONTROL   触发拍照（相机快门）
+    203,   // DO_DIGICAM_CONTROL   触发拍照（相机快门）
     205,   // DO_MOUNT_CONTROL     云台角度（pitch/roll/yaw）
     183,   // DO_SET_SERVO         临时设置某个舵机通道的 PWM（执行器测试）
     181,   // DO_SET_RELAY         设置某个 Relay 的通断（执行器测试）
@@ -403,6 +403,22 @@ mod tests {
         assert!(parse(&json!({"command": 185})).is_err());
         // 看起来无害的也不行
         assert!(parse(&json!({"command": 178})).is_err());
+    }
+
+    /// 拍照是 203；200 是 `DO_CONTROL_VIDEO`（录像），**不在白名单里**。
+    ///
+    /// 白名单注释曾写成 `200, // DO_DIGICAM_CONTROL`，编号与含义自相矛盾。
+    /// 这条测试把两个方向都钉住：203 放行、200 拒绝。
+    #[test]
+    fn camera_shutter_is_203_not_200() {
+        assert!(
+            parse(&json!({"command": 203, "param6": 1})).is_ok(),
+            "203 = DO_DIGICAM_CONTROL，拍照"
+        );
+        assert!(
+            parse(&json!({"command": 200})).is_err(),
+            "200 = DO_CONTROL_VIDEO（录像），不能当拍照放行"
+        );
     }
 
     #[test]

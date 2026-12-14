@@ -16,6 +16,7 @@ use mav_core::MavMessage;
 use mav_core::mavlink::dialects::ardupilotmega::*;
 use mission::Waypoint;
 use mission::transfer::{MissionMsg, MissionTx};
+use num_traits::FromPrimitive;
 
 /// 把收到的 MAVLink 消息转成任务状态机能懂的形式。不是任务消息就返回 `None`。
 pub fn from_mavlink(msg: &MavMessage) -> Option<MissionMsg> {
@@ -49,8 +50,15 @@ pub fn from_mavlink(msg: &MavMessage) -> Option<MissionMsg> {
 }
 
 /// 把状态机要发的东西转成 MAVLink 消息。
-pub fn to_mavlink(tx: &MissionTx, target_system: u8, target_component: u8) -> MavMessage {
-    match tx {
+///
+/// 编码不出来（未知命令编号 / 未知坐标系编号）时返回 `Err`，**绝不替换成一条别的
+/// 消息发出去**。上传前应先调 [`validate`] 整批过一遍。
+pub fn to_mavlink(
+    tx: &MissionTx,
+    target_system: u8,
+    target_component: u8,
+) -> Result<MavMessage, String> {
+    Ok(match tx {
         MissionTx::RequestList => MavMessage::MISSION_REQUEST_LIST(MISSION_REQUEST_LIST_DATA {
             target_system,
             target_component,
@@ -67,61 +75,73 @@ pub fn to_mavlink(tx: &MissionTx, target_system: u8, target_component: u8) -> Ma
             target_system,
             target_component,
         }),
-        MissionTx::Item { item } => MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
-            seq: item.seq,
-            command: mav_cmd_of(item.command),
-            frame: mav_frame_of(item.frame),
-            x: mission::deg_to_int32(item.lat),
-            y: mission::deg_to_int32(item.lon),
-            z: item.alt as f32,
-            param1: item.param1,
-            param2: item.param2,
-            param3: item.param3,
-            param4: item.param4,
-            current: u8::from(item.current),
-            autocontinue: u8::from(item.autocontinue),
-            target_system,
-            target_component,
-        }),
-    }
+        MissionTx::Item { item } => {
+            let command = mav_cmd_of(item.command).ok_or_else(|| {
+                format!(
+                    "第 {} 条航点的命令编号 {} 不在 MAVLink 枚举里，拒绝上传",
+                    item.seq, item.command
+                )
+            })?;
+            let frame = mav_frame_of(item.frame).ok_or_else(|| {
+                format!(
+                    "第 {} 条航点的坐标系编号 {} 不在 MAVLink 枚举里，拒绝上传",
+                    item.seq, item.frame
+                )
+            })?;
+            MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
+                seq: item.seq,
+                command,
+                frame,
+                x: mission::deg_to_int32(item.lat),
+                y: mission::deg_to_int32(item.lon),
+                z: item.alt as f32,
+                param1: item.param1,
+                param2: item.param2,
+                param3: item.param3,
+                param4: item.param4,
+                current: u8::from(item.current),
+                autocontinue: u8::from(item.autocontinue),
+                target_system,
+                target_component,
+            })
+        }
+    })
 }
 
-/// `MavCmd` 是 #[repr(u16)] 的 C 枚举，`as u16` 就是 wire 值；反向要防未知值。
-fn mav_cmd_of(v: u16) -> MavCmd {
-    // 直接用 transmute 不安全（未知值 = UB）。这里用 from 的替代：serde 不支持，
-    // 所以走"已知值映射 + 默认"。未知名保留为 NAV_WAYPOINT 是错的，但 MavCmd 没有
-    // "未知"变体；因此对未知命令我们回 NAV_WAYPOINT 并在调用方日志里告警（见 upload 处）。
-    match v {
-        16 => MavCmd::MAV_CMD_NAV_WAYPOINT,
-        17 => MavCmd::MAV_CMD_NAV_LOITER_UNLIM,
-        18 => MavCmd::MAV_CMD_NAV_LOITER_TURNS,
-        19 => MavCmd::MAV_CMD_NAV_LOITER_TIME,
-        20 => MavCmd::MAV_CMD_NAV_RETURN_TO_LAUNCH,
-        21 => MavCmd::MAV_CMD_NAV_LAND,
-        22 => MavCmd::MAV_CMD_NAV_TAKEOFF,
-        82 => MavCmd::MAV_CMD_NAV_SPLINE_WAYPOINT,
-        112 => MavCmd::MAV_CMD_CONDITION_DELAY,
-        177 => MavCmd::MAV_CMD_DO_JUMP,
-        178 => MavCmd::MAV_CMD_DO_CHANGE_SPEED,
-        179 => MavCmd::MAV_CMD_DO_SET_HOME,
-        181 => MavCmd::MAV_CMD_DO_SET_RELAY,
-        183 => MavCmd::MAV_CMD_DO_SET_SERVO,
-        189 => MavCmd::MAV_CMD_DO_LAND_START,
-        300 => MavCmd::MAV_CMD_MISSION_START,
-        _ => MavCmd::MAV_CMD_NAV_WAYPOINT,
+/// 上传前把整条任务过一遍：有任何一条编码不出来的航点就**整批拒绝**。
+///
+/// 为什么必须在开始之前查：上传一旦发出 `MISSION_COUNT`，飞控就已经进入接收状态，
+/// 中途失败会在飞控里留下一个半截任务。
+pub fn validate(items: &[Waypoint]) -> Result<(), String> {
+    for item in items {
+        if mav_cmd_of(item.command).is_none() {
+            return Err(format!(
+                "第 {} 条航点的命令编号 {} 不在 MAVLink 枚举里",
+                item.seq, item.command
+            ));
+        }
+        if mav_frame_of(item.frame).is_none() {
+            return Err(format!(
+                "第 {} 条航点的坐标系编号 {} 不在 MAVLink 枚举里",
+                item.seq, item.frame
+            ));
+        }
     }
+    Ok(())
 }
 
-fn mav_frame_of(v: u8) -> MavFrame {
-    match v {
-        0 => MavFrame::MAV_FRAME_GLOBAL,
-        1 => MavFrame::MAV_FRAME_LOCAL_NED,
-        3 => MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT,
-        5 => MavFrame::MAV_FRAME_GLOBAL_INT,
-        6 => MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
-        7 => MavFrame::MAV_FRAME_LOCAL_OFFSET_NED,
-        _ => MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
-    }
+/// `MavCmd` 是 `#[repr(u16)]` 的 C 枚举，`as u16` 就是 wire 值；反向要防未知值。
+///
+/// 用方言自己的 `FromPrimitive` 而不是手抄一张映射表：手抄表只覆盖我们当时想到的
+/// 十几个命令，漏掉的那个会被兜底成 `NAV_WAYPOINT` —— 飞控照着「飞到这一个点」
+/// 执行，而界面上显示的还是原来那条命令。同 crate 的 `command_link.rs` 对同类
+/// 情况是**拒绝发送**，两份判据必须一致。
+fn mav_cmd_of(v: u16) -> Option<MavCmd> {
+    MavCmd::from_u16(v)
+}
+
+fn mav_frame_of(v: u8) -> Option<MavFrame> {
+    MavFrame::from_u8(v)
 }
 
 #[cfg(test)]
@@ -148,12 +168,59 @@ mod tests {
         };
         assert_eq!(item.seq, 3);
         // 转回去必须**逐位相同**（阶段 3 的验收要求）
-        let MavMessage::MISSION_ITEM_INT(back) = to_mavlink(&MissionTx::Item { item }, 1, 0) else {
+        let MavMessage::MISSION_ITEM_INT(back) =
+            to_mavlink(&MissionTx::Item { item }, 1, 0).expect("已知命令必须能编码")
+        else {
             panic!("应转成 MISSION_ITEM_INT");
         };
         assert_eq!(back.x, 473_977_419);
         assert_eq!(back.y, 85_455_939);
         assert_eq!(back.seq, 3);
+    }
+
+    /// 回归钉：手抄映射表漏掉的命令（这里是 205 = DO_MOUNT_CONTROL）以前会被
+    /// 兜底成 NAV_WAYPOINT 悄悄发出去，飞控照着「飞到这一个点」执行。
+    #[test]
+    fn dialect_commands_survive_instead_of_being_rewritten() {
+        let item = Waypoint::from_int(0, 205 /* MAV_CMD_DO_MOUNT_CONTROL */, 6, 0, 0, 0.0);
+        let MavMessage::MISSION_ITEM_INT(d) =
+            to_mavlink(&MissionTx::Item { item }, 1, 0).expect("205 在方言枚举里")
+        else {
+            panic!("应转成 MISSION_ITEM_INT");
+        };
+        assert_eq!(
+            d.command,
+            MavCmd::MAV_CMD_DO_MOUNT_CONTROL,
+            "不能被改写成 NAV_WAYPOINT"
+        );
+    }
+
+    /// 未知编号必须**拒绝**，不能替换成一条别的命令发出去。
+    #[test]
+    fn unknown_command_is_rejected_not_rewritten() {
+        let item = Waypoint::from_int(7, 60000 /* 方言里没有 */, 6, 0, 0, 0.0);
+        let err = to_mavlink(&MissionTx::Item { item: item.clone() }, 1, 0)
+            .expect_err("未知命令必须拒绝");
+        assert!(err.contains("60000") && err.contains("7"), "{err}");
+        assert!(validate(&[item]).is_err(), "上传前校验也要拦住");
+    }
+
+    #[test]
+    fn unknown_frame_is_rejected_not_rewritten() {
+        let item = Waypoint::from_int(2, 16, 200 /* 方言里没有 */, 0, 0, 0.0);
+        assert!(
+            to_mavlink(&MissionTx::Item { item: item.clone() }, 1, 0).is_err(),
+            "坐标系被改写等于偷偷换掉高度基准"
+        );
+        assert!(validate(&[item]).is_err());
+    }
+
+    #[test]
+    fn validate_accepts_an_ordinary_mission() {
+        let items: Vec<Waypoint> = (0..3)
+            .map(|i| Waypoint::from_int(i, 16, 6, 0, 0, 0.0))
+            .collect();
+        assert!(validate(&items).is_ok());
     }
 
     #[test]
