@@ -1,7 +1,8 @@
 # 接入 Foxglove：方案、协议依据与落地现状
 
 > 版本：v4.0（2026-12-06，据「recorder crate 已落地」重写）
-> 状态：**路线 A/B 的底座已实现**（`crates/recorder`）；gcsd 接线未做
+> 状态：**已落地并可启用**（`crates/recorder` + gcsd 接线，拓展版 `domain-recorder`）：`--record <path.mcap>` 录制、`--foxglove-listen <addr>` 提供只读实时 WebSocket。
+> 当前接入范围（2026-12-15 核对）：2 个通道 —— `/gcs/telemetry`（10 Hz 全量有效字段快照，60 个遥测字段，JSON Schema `rgcs.Telemetry`）与 `/gcs/status`（链路状态变化：link / endpoint / mavlink_version，Schema `rgcs.LinkStatus`）；参数、任务、原始 MAVLink、事件消息等尚未接入。
 > 协议权威来源：`G:\RGCS\.tmp\ws-spec.md`（Foxglove WebSocket protocol v1，677 行）
 > 配套契约：`proto/foxglove.md`
 
