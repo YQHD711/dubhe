@@ -50,7 +50,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 
 **`main` 分支在 v0.4.0 之后（尚未发版）**：
 
-- 新增原生 **PX4 飞行回顾**（`px4_review`，仅 `.ulg`）：PX4 Flight Review 风格的总览、12 项自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU 曲线；**只读接入本机 PX4 日志目录（`QGroundControl/Logs`，界面统一称「PX4 日志」）**（`log.qgc.list/open`，不复制/不修改原文件；文件页新增「PX4 日志（只读）」来源，同时列 49 个 `.ulg` + 2 个 `.bin`，按解析出的日志类型自动匹配：`.ulg` → PX4 飞行回顾、`.bin` → AP 飞行概要与 17 个 AP 工具；工具页也按类型自动筛选并选中）；工具页 18 项（已上线 15 / 规划中 3）、面板 50 不变；**新增第 22 套预设「PX4 日志回顾」**（日志面板默认打开「PX4 日志（只读）」列表；打开日志自动显示匹配的 PX4 回顾 / AP 概要，右侧大曲线；原「日志分析」预设保留）；MCP 增 `analysis.px4_review`（分析 15 / 总计 30）；详见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md) §3.2.1/§7.6/§7.8；
+- 新增原生 **PX4 飞行回顾**（`px4_review`，仅 `.ulg`）：PX4 Flight Review 风格的总览、12 项自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU 曲线；**只读接入本机 PX4 日志目录（`QGroundControl/Logs`，界面统一称「PX4 日志」）**（`log.qgc.list/open`，不复制/不修改原文件；文件页新增「PX4 日志（只读）」来源，同时列 49 个 `.ulg` + 2 个 `.bin`，按解析出的日志类型自动匹配：`.ulg` → PX4 飞行回顾、`.bin` → AP 飞行概要与 17 个 AP 工具；工具页也按类型自动筛选并选中）；工具页 18 项（已上线 15 / 规划中 3）、面板 50 不变；**新增第 22 套预设「PX4 日志回顾」**（日志面板默认打开「PX4 日志（只读）」列表；打开日志自动显示匹配的 PX4 回顾 / AP 概要，右侧大曲线；原「日志分析」预设保留）；MCP 增 `analysis.px4_review`（分析 15 / 总计 30）；**图表可单独放大**：所有分析图表（PX4 回顾 18 张 + AP 14 个工具共 61 处）右上角 ⤢ → 全应用遮罩弹层，手势与「日志分析」大曲线 Plot 同级（左键框选放大 / 右键或 Shift 平移 / 滚轮缩放 / 双击或按钮复位 / 触屏双指缩放单指平移 / 悬浮读数 / Y 自适应）；PX4 回顾按当前可见时间区间向后端重算高分辨率（`px4_review` 的 `time_start_s/time_end_s/max_points=2000`，只更新弹层，主界面总览/检查/窗口不变；AP 工具弹层本地缩放）；同时修掉左侧栏 5 个页签被滚动条截掉的裁剪问题；详见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md) §3.2.1/§7.6/§7.8/§7.9；
 
 功能盘点与对标缺口见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9，其中 4 项为明确不做）。
 
@@ -156,7 +156,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 |---|---|---|
 | Rust 测试 | `cargo test --workspace --offline` | **972 passed / 0 failed / 2 ignored** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **294 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **327 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |

@@ -1588,3 +1588,13 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 1. **mtime 单位不同**：`log.list`/`logState.files.mtime` 是 Unix **秒**，`log.qgc.list` 的 `mtime` 是 **毫秒**。LogPanel 的 `fmtDate(t)` 按秒格式化，QGC 条目要传 `fmtDate(e.mtime / 1000)`，否则日期变成 1970 或 NaN。
 2. **扩展名只用于徽标，类型以魔数为准**：QGC Logs 目录里 `.ulg` 是 PX4、`.bin` 是 ArduPilot；列表徽标按扩展名先显示，但打开后 `log.opened.kind` 由 `parse_any_file` 按内容魔数决定，主区/工具页自动匹配以实际 kind 为准；`.tlog`/`.px4`/大写扩展名不进 QGC 只读列表也不允许 `log.qgc.open`。
 3. **「分析」主区按 kind 分流**：`showAnalysis && tab==='files'` 时 `ulog` 渲染 Px4ReviewView（自身自动运行），其它走现有 AP 概览并需 `requestAnalysis()`；`打开文件→自动显示匹配分析` 只对文件页列表点击生效（`pendingAutoAnalysis`），工具页 QGC 下拉/恢复日志仍走原逻辑。
+
+---
+
+### F30. 图表弹层放大 / PX4 高分辨率 / 侧栏裁剪（2026-12-15）
+
+1. **弹层不是重画主图**：`AnalysisChart` 主图仍用原 props 的 xMin/xMax/yMin/yMax/height；弹层单独维护 view/baseSeries/loaded series；任何手势只能改弹层，不能写回主图 props（E2E 用 `canvas.toDataURL` 对比主图前后一致）。
+2. **PX4 高分辨率必须是辅助请求**：弹层缩放不能调用 `runAnalysis('px4_review', …)`——那会改 `analysisState.current['px4_review']` 并取消/替换主结果（总览/检查/区间会变）。用 `runAuxAnalysis` 独立 `aux-…` reqId/job，**不套 `mergeTimeWindowParams`**（全局框选可能不等于弹层可见区间），参数显式给 `time_start_s/time_end_s/max_points:2000`；辅助结果只取 `charts`，主 `data`/主 job 不动；取消/取代/关闭/复位/主 data 变化要 invalidate 迟到结果。
+3. **xLog 图表**：AP 频谱/波特图的缩放/平移/框选在 log10 域做算术（`toDomainX/fromDomainX`），读数与范围仍显示 Hz；别把 Hz 本身线性缩放（10–1000 Hz 会全挤在左端）。
+4. **侧栏 5 页签裁剪根因**：`.side` 240px 扣掉 16px 滚动条只剩 224px；`.tab { flex:1 1 auto }` 按内容宽起算合计 240px → 最后一个「工具」被挤出且无横向滚动。改 `flex:1 1 0; min-width:0; padding:1px 2px`（`.tabs gap:1px`）后 5 个各 43px 完整；`.srctab { flex:1 0 auto }` + `.srctabs flex-wrap:wrap` 让来源按钮窄时换行不截字。
+5. **`series` prop 变化自动关弹层**：主分析重跑/切日志/时间窗变化后旧弹层数据不再对应，关闭并 `onmodalclose` 取消在途 aux；不要静默显示旧图。

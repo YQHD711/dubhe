@@ -237,6 +237,13 @@
 - **计数/测试**：预设 21→**22**；面板仍 50；`check-doc-counts` 预设 22（14 处）通过；`test-edition` 12/12（21→22）；`test-presets` 108→**114/114**；前端 `pnpm test` **294**；README/SUMMARY/STUDIO/DEVELOPMENT/GAP-MP-QGC/MP-PLUGINS-COMPARISON/ACCEPTANCE §44 同步。
 - **E2E**：`.tmp/px4-panel-e2e.mjs` **54 PASS/0 FAIL**（含预设断言；改名后文案）；`.tmp/px4-panel-preset-e2e.mjs` **8 PASS/0 FAIL**（切 `px4-log` → PX4 日志来源 51 行；QGC `.ulg`→PX4 回顾、`.bin`→AP 概要；切「日志分析」→RGCS 来源）；`.tmp/px4-panel-binsonly-e2e.mjs` **18 PASS/0 FAIL**；QGC 51 文件 sha256/size/mtime 不变；无 console error。
 
+### 7.9 图表单独放大（弹层 + 缩放 + PX4 按视口高分辨率）+ 侧栏裁剪修复（2026-12-15 /grill-me 确认）
+
+- **需求确认（7 问）**：单图放大成全应用视口遮罩弹层（不做左右切换；Esc/×/点遮罩关）；共用 `AnalysisChart` 升级（PX4 18 图 + AP 11 视图 61 处）；手势与「日志分析」大曲线 Plot 同级（左键框选/右键或 Shift 平移/滚轮缩放/双击复位/触屏 pinch+单指平移/Y 自适应/悬浮读数/复位按钮与范围）；PX4 缩放后按可见时间区间向后端重取高分辨率（`max_points=2000`，只更新弹层，主界面不变；AP 本地缩放）；顺手修侧栏 5 页签裁剪。
+- **实现**：`AnalysisChart.svelte` 新增 `button.chart-expand`、`.chart-modal`（title/legend/plot/canvas/hint/range/status/tip）、props `label/loadRange/onmodalclose/onreset`、手势与悬浮读数（主图 draw/范围不变）；`chartZoom.ts` 纯函数 + `test-chart-zoom.mjs` 33 单测；`analysisFeed.svelte.ts` 新增 `runAuxAnalysis/cancelAuxAnalysis`（独立 aux job/reqId，不改 `current[tool]`、不套全局时间窗，断线/取消/迟到/清理）；`Px4ReviewView.svelte` 18 个纯 series builder + `CHART_LABELS` + `LOAD_RANGE`（夹主窗口→aux `px4_review` time 区间+2000→同 builder）；`LogPanel.svelte` 仅侧栏 CSS（`.tab flex:1 1 0; min-width:0`、来源可换行；1440/1280/896 下 tabs scrollWidth=clientWidth=224、5 页签完整、来源完整）。
+- **验证**：前端 **327 passed**（294+33 chart-zoom）；preset 114/114；edition 12/12；svelte-check 0/7 既有 warning；lint/format/build OK；Rust **972 passed/2 ignored**、clippy/fmt OK（后端未改）；真实 E2E `.tmp/px4-chart-zoom-e2e.mjs` **41 PASS**（18 图；缩放后 aux `max_points=2000`→vibration 2000 点 > 主图全段 1600；主界面 mainSnap 深比较不变、主 WS payload sha256 不变；取消/防抖/重跑关弹层；AP 流统计本地缩放无 aux；无 console error）；独立 harness **63 PASS**；aux harness **26 PASS**；回归 panel 54 + preset 8 + binsonly 18；合计本轮复跑 **184 PASS/0 FAIL**。
+- **限制**：aux 仍复用完整 `px4_review`（多算 summary/checks 但丢弃；防抖 220ms；无新后端协议）；AP 弹层本地缩放；弹层无上一张/下一张；触屏为合成事件验证，未真机；高分辨率失败路径由 mock 覆盖；仍 50 面板/22 预设/18 工具。
+
 ## 8. 参考
 
 - 审计报告：`.tmp/webtools/audit.md`（上游 `6a1e594` 行号 + 线上 2026-12-15 HEAD）。

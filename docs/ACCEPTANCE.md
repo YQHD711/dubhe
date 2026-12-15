@@ -1472,3 +1472,45 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - `.tmp/px4-panel-preset-e2e.mjs`：**8 PASS / 0 FAIL**（全新 profile、无日志）：切「PX4 日志回顾」→ 文件页来源= `PX4 日志（只读）`、51 行；点 QGC `.ulg` 自动 PX4 回顾、点 `.bin` 自动 AP 概要；关日志切「日志分析」→ 默认 RGCS 来源。
 - `.tmp/px4-panel-binsonly-e2e.mjs`：**18 PASS / 0 FAIL**（`RGCS_QGC_LOG_DIR` 仅 2 `.bin` 目录）：PX4 下拉禁用提示、文件页 2 条 `.bin` 自动 AP 概要、config 写回、未打开日志 18 项。
 - 静态：`pnpm check` 0 errors / 7 既有 warning；eslint 0；prettier OK；build OK；`pnpm test` 294 passed；预设 114/114；edition 12/12；`check-doc-counts` 预设 22 通过；Rust 侧未改逻辑（server 错误文案更新，见最终全量门禁）。
+
+---
+
+## 45. 图表单独放大（弹层 + 缩放 + PX4 按视口高分辨率）+ 侧栏裁剪修复（2026-12-15，/grill-me 逐题确认）
+
+### 45.1 用户确认（7 问 + 最终确认，全部按推荐/用户选择）
+
+1. 每张图表右上角放大按钮 ⤢ → **全应用视口遮罩弹层**（约 92vw×86vh）；**不做上一张/下一张**；Esc / × / 点遮罩关闭。
+2. **共用 AnalysisChart 一起升级**：PX4 飞行回顾 18 张图 + 所有使用它的 AP 分析工具（11 个视图 61 处）都获得单图放大；AP 工具原图/原逻辑不变。
+3. 交互照「日志分析」大曲线 Plot：左键拖拽框选放大、右键/Shift/中键拖拽平移、滚轮以指针为中心缩放、双击复位、触屏单指平移/双指缩放；Y 按当前可见 x 自动适配；鼠标悬浮读数（x + 各序列值）与十字线/数据点；手势提示 + 复位按钮 + 当前 x 范围。
+4. **PX4 高分辨率**：缩放/平移/框选释放后防抖 ~220ms，对当前可见时间区间调用同一 `px4_review`（`time_start_s/time_end_s` 夹当前主分析窗口，`max_points=2000`）取高分辨率曲线，**只替换弹层该图**；主界面总览/检查/原分析窗口/主作业不变；复位回主数据；失败保留本地缩放并提示；迟到结果/取消丢弃。
+5. 高分辨率只给 PX4 回顾；AP 工具弹层用已加载数据本地缩放（不重跑各自算法）。
+6. 顺手修侧栏裁剪（截图里「工具」页签被右侧滚动条截掉）。「图标」确认为图表右上角放大按钮 ⤢。
+
+### 45.2 实现
+
+- **`AnalysisChart.svelte`**（8.3KB→~42KB；主图 draw/原有范围/尺寸逻辑保持，仅新增）：`button.chart-expand`（仅 hasData；绝对定位在 `.chead` 右上、预留 23px）；`.chart-modal`（`role=dialog aria-modal=true`，backdrop+panel、`.chart-modal-title/legend/plot/canvas/hint/close/reset`、`.chart-range`、`.chart-zoom-status`、`.chart-tip`）；新增 props `label`（弹层标题）、`loadRange`、`onmodalclose`、`onreset`；`series` 变化自动关弹层。状态文案：`本地缩放` / `正在获取高分辨率…` / `高分辨率 · N 点` / `高分辨率获取失败，已保留本地缩放`。
+- **`chartZoom.ts`**（纯函数）+ **`test-chart-zoom.mjs`**（33 个 Node 单测，已加入 `web/package.json` test 脚本）：`toDomainX/fromDomainX/dataDomain/narrowDomain/minSpanFor/isFullRange/clampDomain/zoomAround/panBy/pixelToDomain/domainToPixel/boxSelectionToRange/nearestSampleIndex/visibleYRange/formatValue/formatTick/trimZeros/formatReadout/formatRange`；xLog 图在 log10 域缩放/平移/框选（读数仍 Hz）；选择框阈值 5px；Y 用可见点 min/max+6% padding（显式 yMin/yMax 作为硬边界，与主图一致）。
+- **`analysisFeed.svelte.ts`** 新增辅助请求：`runAuxAnalysis(tool, params) -> {reqId, promise}`、`cancelAuxAnalysis(reqId)`、`AuxAnalysisError`、`AuxAnalysisHandle`。独立 `aux-<tool>-…` reqId + 独立 job 进 `analysisState.jobs`；**绝不改 `current[tool]`、不取消主作业**；显式 params 原样发送（不套全局时间框选 `mergeTimeWindowParams`）；result/error 更新 job 后 resolve/reject；断线 reject `disconnected`；取消 reject `cancelled`；reset 清理；已结束 aux job 仅保留最近 1 个；主流程行为不变。
+- **`Px4ReviewView.svelte`**：18 张图 series builder 抽成纯函数（主界面用主 `data.charts`，弹层高分辨率用 aux `data.charts` 同一 builder）；`CHART_LABELS` 18 个中文标题（姿态：实测 vs 设定 / 高度 / 垂速 / 速度 / 电池电压 / 电流 / 功率 / 剩余电量 / 已消耗电量 / 执行器 / accel / gyro / EKF 创新比 / GPS 卫星 / 精度 / fix_type / RC 通道 / RSSI / CPU·RAM）；`LOAD_RANGE` 18 个稳定回调 → `loadAuxRange` 夹主分析窗口 → `runAuxAnalysis('px4_review',{time_start_s,time_end_s,max_points:2000})` → 同 builder 取 series，返回 aux `window.start_s/end_s`；新请求 cancel 旧 aux；弹层关闭/复位/主 `data` 变化（重跑/切日志/时间窗）取消并关闭/复位；只影响弹层。
+- **`LogPanel.svelte`**（仅侧栏 CSS，25 行）：`.tabs { gap:1px; min-width:0; flex-wrap:nowrap }`、`.tab { flex:1 1 0; min-width:0; box-sizing:border-box; padding:1px 2px; text-align:center }`（原 `flex:1 1 auto` 内容合计 240px > 224px 内容宽，最后一个「工具」被挤出）；`.srctabs` 可换行、`.srctab { flex:1 0 auto; padding:2px 3px }`。实测 1440×900 / 1280×800 / 896×414：`tabs.scrollWidth=clientWidth=224`、5 页签各 43px、最后右缘 229<231；来源两按钮 79/122 完整；`.side` 无横向溢出。
+
+### 45.3 验证（最终，2026-12-15）
+
+| 项 | 结果 |
+|---|---|
+| 前端 `pnpm test` | **327 passed / 0 failed**（294 基线 + 33 `test-chart-zoom.mjs`；无 skip/todo；~47s） |
+| `test-presets` / `test-edition` | 114/114；12/12（预设 22 套） |
+| `pnpm check` / lint / format / build | 0 errors / 7 既有 warning（3 文件既有）；eslint 0；prettier OK；build OK |
+| Rust workspace / clippy / fmt | **972 passed / 0 failed / 2 ignored**；`clippy -p logtools -p server -p agent --all-targets -D warnings` 0；`cargo fmt --all --check` 通过（后端逻辑未改） |
+| **真实 E2E `.tmp/px4-chart-zoom-e2e.mjs`**（真实 gcsd+dist+QGC log_16；41 PASS/0 FAIL） | 18 个 `.chart-expand`、18 个弹层标题唯一=label、dialog/aria-modal/body 锁、×/Esc/点遮罩关；accel 图滚轮 121.29–209.17→142–186.99，状态 本地缩放→正在获取高分辨率…→**高分辨率 · 6000 点**，aux params `{time_start_s:141.997,time_end_s:186.995,max_points:2000}`，aux vibration.t_s=2000 > 主图全段 1600；右键/Shift 平移、双击/按钮复位、左键框选 152.07–176.67（aux 2000）、悬浮 `.chart-tip` x=163.72 / accel X -1.811 / Y -1.242 / Z -8.795；**主界面全程 mainSnap 深比较不变**（15 卡/12 检查/summary/区间/18 主图 canvas/path/runbar；主 WS 请求/结果各 1 次、payload sha256 不变；aux 全 `aux-` 前缀/2000/显式区间；无主 cancel/error）；滚轮后 <220ms 关闭不发 aux；aux 在途点复位发 cancel 给 aux 且无迟到高分辨率；弹层开着点重新分析→自动关弹层、body 恢复、主结果 1→2 仍 18 图/12 检查；AP 工具（RGCS .bin→流统计 2 图）弹层滚轮/框选/复位纯本地、0 个 log.analyze/cancel 帧；无 console error。 |
+| **独立 harness `.tmp/chart-zoom-e2e.mjs`**（Vite mock + Edge 真实鼠标/滚轮/键盘/触摸；**63 PASS/0 FAIL**） | 弹层 92vw×86vh、滚轮锚点、反向框选、右键/Shift/中键平移、双击/按钮复位、悬浮读数格式化、xLog（10 Hz 处 tip≈9.998）、AP 本地缩放、触屏 pinch+单指平移、loadRange 成功(2000 点)/reject/null/slow 迟到丢弃/再次操作 invalidate/重开/卸载/缩回全范围、onmodalclose/onreset、series 变化自动关、主图 canvas 打开前/手势后/复位/失败后 `toDataURL` 完全一致；无 console error。 |
+| 辅助请求 harness `.tmp/px4-aux-test.mjs`（view 代理） | 26 PASS/0 FAIL：不改 current/主 job；主 result 不 settle aux；cancel/断线/无连接/reset/迟到忽略/清理/主 cancel 隔离。 |
+| 回归 E2E | `px4-panel-e2e` 54 PASS、`px4-panel-preset-e2e` 8 PASS、`px4-panel-binsonly-e2e` 18 PASS（+ 真实图表 41 + harness 63 = **184 PASS/0 FAIL** 本轮复跑；无 console error） |
+| 截屏/记录 | `.tmp/px4-chart-zoom-test/`（01–06 png、chart-zoom-e2e.log、SUMMARY.md）、`.tmp/chart-zoom-test/`（01–07 png、SUMMARY.md）、`.tmp/lead-*-e2e.log` |
+
+### 45.4 限制/说明
+
+- 高分辨率仅 PX4 回顾（后端仍只复用 `px4_review`，无新增协议/命令；aux 会完整算一次 px4_review 的 summary/checks 但只取 charts，约 0.1–0.5s/次；防抖 220ms）；AP 工具弹层本地缩放已加载 ≤1600 点，不重跑各自算法（频率/参数轴本地缩放，xLog 在 log10 域）。
+- 弹层初始范围 = 该图数据域（若主图有 xMin/xMax 则收窄到该区间；PX4=主分析窗口）；复位回此范围；弹层不做上一张/下一张；不改主界面分析窗口；不新增面板/预设/工具（仍 50 面板/22 预设/18 工具）。
+- 触屏手势在 Edge headless 的 Pointer Events 合成下验证；未在真实 Android 设备触摸复测；高分辨率真实失败路径（后端 error/空数据）由 mock harness 覆盖；真实 E2E 未人为制造后端故障。
+- 版本：本轮作为本地预览 **v0.4.2** 重打 Windows Extended 安装包并覆盖安装（git tag/GitHub Release 未发）；Android 未重打。
