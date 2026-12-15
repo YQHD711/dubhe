@@ -2,14 +2,14 @@
 
 > 状态：与 `docs/NATIVE-ANALYSIS.md` 配套。v1 只实现 `log.analyze` / `.cancel` 与 progress/result/error 四类帧；全部只读分析，不写飞控。
 >
-> **实现状态（2026-12-15）**：一期 6 个 + 二期 8 个共 14 个工具已上线（`crates/logtools`）：一期 `magfit`、`filter_review`、`pid_review`、`filter_tool`、`hardware_report`、`log_finder`；二期 `stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`。各工具 `data` 的精确 schema/参数见对应模块头注释与 `crates/logtools/tests/fixtures/<tool>/` 的参考元数据；这里只约定信封与工具 id。`hardware_report` 也可由前端读 `.param` 文本后用 `params.param_text` 传入；`log_finder` 忽略当前日志快照、由 server 扫描 `--log-dir`（不接受客户端路径）。DFU 见 `proto/firmware.md` §8；OSD 见 `proto/osd.md`。
+> **实现状态（2026-12-15）**：一期 6 个 + 二期 8 个共 14 个工具已上线（`crates/logtools`）：一期 `magfit`、`filter_review`、`pid_review`、`filter_tool`、`hardware_report`、`log_finder`；二期 `stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`；v0.4.0 后新增 PX4 ULog 原生的 `px4_review`（仅 `.ulg`，见 §3.2）。各工具 `data` 的精确 schema/参数见对应模块头注释与 `crates/logtools/tests/fixtures/<tool>/` 的参考元数据；这里只约定信封与工具 id。`hardware_report` 也可由前端读 `.param` 文本后用 `params.param_text` 传入；`log_finder` 忽略当前日志快照、由 server 扫描 `--log-dir`（不接受客户端路径）。DFU 见 `proto/firmware.md` §8；OSD 见 `proto/osd.md`。
 
 ## 0. 范围
 
-- 服务于「日志分析」面板的「分析工具」页签（17 个日志/参数上下文工具）。
+- 服务于「日志分析」面板的「分析工具」页签（18 个工具：17 个 ArduPilot WebTools 对标 + 1 个 PX4 飞行回顾）。
 - 需要先通过 WS 鉴权（与 `log.open` 相同）；`domain-logtools` 关闭的发行版回 `log.error`（`not_supported`）。
 - 分析在已打开日志的**快照**上运行；切换日志不会把结果串到新日志上。
-- 只支持 ArduPilot DataFlash `.bin` 的深度分析在 `data.kind` 中返回 `bin`；对 `.tlog`/`.ulg` 请求返回 `code: "not_bin"`。
+- 只支持 ArduPilot DataFlash `.bin` 的深度分析在 `data.kind` 中返回 `bin`；对 `.tlog`/`.ulg` 请求返回 `code: "not_bin"`。仅支持 PX4 ULog 的 `px4_review` 对非 `.ulg` 返回 `code: "not_ulog"`。
 
 ## 1. 命令
 
@@ -48,6 +48,7 @@
 |---|---|
 | `no_log` | 还没有打开日志（需要日志的工具） |
 | `not_bin` | 当前日志不是 DataFlash `.bin`，而该工具只对标 `.bin` |
+| `not_ulog` | 当前日志不是 PX4 ULog `.ulg`（`px4_review` 仅支持 `.ulg`） |
 | `unsupported` | 未知工具 / 该发行版未实现 |
 | `bad_params` | 参数缺失或越界（message 指明字段） |
 | `cancelled` | 用户取消 |
@@ -73,6 +74,7 @@
 | `log_finder` | 日志目录（服务端 log-dir，不接受客户端路径；无需当前日志） | `{directory, groups:[{hardware_id,logs,param_changes,total_param_diff}], other_files, summary, warnings}` |
 | `dfu`（非 WS；固件面板 REST 流程，见 `proto/firmware.md` 扩展） | `.bin/.hex` + USB DFU 设备 | 进度/结果帧在 firmware.* 族内扩展 |
 | `osd` | 走 RGCS 参数/链路命令（`osd.get`/`osd.set` 可后续定义为 params.* 的包装） | 见 `proto/params.md` 扩展与 OSD 面板文档 |
+| `px4_review` | `.ulg`（PX4 ULog）；`time_start_s?`, `time_end_s?`（原始日志秒）, `max_points?` | `log`, `window`, `summary`, `modes`, `checks`, `events`, `charts`, `warnings`（见 §3.2 与模块头） |
 
 > 说明：OSD 与 DFU 属于硬件写路径，不走只读 `log.analyze`：OSD 用 `osd.*`（`proto/osd.md`），DFU 用 `firmware.dfu.*` REST/`firmware.*` 状态帧（`proto/firmware.md` §8）。
 
@@ -90,6 +92,13 @@
 | `analytic_tune` | `.bin`（SIDD/SIDP） | `vehicle/axis/time_window/fft/freq_hz/measured/predicted/open_loop/coherence/metrics/params/candidates/recommendation/warnings` |
 
 完整 schema、参数、单位、差异均在各模块头注释与 fixtures README；`docs/NATIVE-ANALYSIS.md` §7.3 记录黄金数值。`rotation_check`/`geofence_generator` 可完全无日志使用；`scurve_tool`/`kinematic_tool`/`thrust_expo` 为参数型，无日志也可运行。
+
+### 3.2 PX4 飞行回顾 `px4_review`（仅 `.ulg`，v0.4.0 后新增）
+
+- 输入：当前打开的 PX4 ULog 快照（`require_ulog`；非 `.ulg` → `not_ulog`）；`params.time_start_s/time_end_s` 为 ULog 原始时间秒（与曲线/时间区间同坐标，可省略任一端），`max_points` 200..=2000。
+- 输出 `data`（schema=1, kind=`px4_review`）：`log{kind,start_s,end_s,duration_s,info,records,topics,param_count,parse}`、`window`、`summary{duration_s,armed_s,flight_s,mode_count,max_altitude_m,min_altitude_m,max_horizontal_speed_mps,max_climb_mps,max_sink_mps,distance_m,battery,actuators,vibration,ekf,gps,rc,cpu,events}`、`modes[]`、`checks[]`（固定 id：`log_integrity, arming, attitude_tracking, battery, vibration, actuators, ekf_innovation, gps, cpu, text_events, failsafe, modes`；severity ok/info/warn/error）、`events.text[]`、`charts{attitude,altitude,velocity,battery,actuators,vibration,ekf,gps,rc,cpu}`（每组可为 null；每序列/channels 同长度 ≤ max_points）、`warnings[]`。
+- 口径：高度 `-vehicle_local_position.z`（相对 EKF 原点，向上为正）、`vz=-vz`；`armed_s` 取 `actuator_armed.armed` 或 `arming_state==2`，`flight_s` 取 `land_detected.landed==0`（零阶保持并集）；振动/削波取 `vehicle_imu_status_0` 优先、回退 `estimator_status*.vibe`、加速度/陀螺取 `sensor_combined`；EKF 取 `estimator_status*` 的 `*_test_ratio`；模式按来源分表（`commander_state.main_state` 旧表；`vehicle_status.nav_state` 有 `nav_state_timestamp` 用 PX4 1.14+ 新表，否则旧表）；failsafe 优先 `vehicle_status.failsafe`，仅缺失时回退 `failsafe_flags`（排除 `mode_req_*` 等常驻位）。完整字段/阈值/差异见 `crates/logtools/src/px4_review.rs` 模块头与 `crates/logtools/tests/fixtures/px4_review/README.md`。
+- 原生实现，不调用/代理 logs.px4.io；参考口径为 Flight Review 的公开绘图/字段与 pyulog 独立重算（详见 `docs/NATIVE-ANALYSIS.md` §7.6）。
 
 ## 4. 前端处理约定
 

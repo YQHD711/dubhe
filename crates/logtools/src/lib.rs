@@ -24,6 +24,7 @@ pub mod kinematic_tool;
 pub mod log_finder;
 pub mod magfit;
 pub mod pid_review;
+pub mod px4_review;
 pub mod rotation_check;
 pub mod scurve_tool;
 pub mod stream_stats;
@@ -53,6 +54,8 @@ pub const TOOLS: &[&str] = &[
     "geofence_generator",
     "thrust_expo",
     "analytic_tune",
+    // PX4 ULog 日志回顾（v0.4.0 之后新增；仅 .ulg）
+    "px4_review",
 ];
 
 /// 分析错误；`code()` 直接映射 `log.analyze.error.code`（见 proto/analysis.md）。
@@ -64,6 +67,8 @@ pub enum ToolError {
     NeedsLog,
     #[error("该分析仅支持 ArduPilot DataFlash .bin（当前日志是 {0}）")]
     NotDataFlash(String),
+    #[error("该分析仅支持 PX4 ULog (.ulg) 日志（当前日志是 {0}）")]
+    NotUlog(String),
     #[error("{0}")]
     BadParams(String),
     #[error("已取消")]
@@ -78,6 +83,7 @@ impl ToolError {
             Self::UnknownTool(_) => "unsupported",
             Self::NeedsLog => "no_log",
             Self::NotDataFlash(_) => "not_bin",
+            Self::NotUlog(_) => "not_ulog",
             Self::BadParams(_) => "bad_params",
             Self::Cancelled => "cancelled",
             Self::Internal(_) => "internal",
@@ -119,6 +125,15 @@ pub fn require_dataflash(log: Option<Arc<LogFile>>) -> Result<Arc<LogFile>, Tool
     let lf = log.ok_or(ToolError::NeedsLog)?;
     if lf.kind != FileKind::DataFlash {
         return Err(ToolError::NotDataFlash(lf.kind.as_str().to_string()));
+    }
+    Ok(lf)
+}
+
+/// 取一份 PX4 ULog 日志快照并要求 `kind == ulog`（仅 PX4 飞行回顾使用）。
+pub fn require_ulog(log: Option<Arc<LogFile>>) -> Result<Arc<LogFile>, ToolError> {
+    let lf = log.ok_or(ToolError::NeedsLog)?;
+    if lf.kind != FileKind::Ulog {
+        return Err(ToolError::NotUlog(lf.kind.as_str().to_string()));
     }
     Ok(lf)
 }
@@ -198,6 +213,11 @@ pub fn run(
         "kinematic_tool" => kinematic_tool::run(log.as_deref(), params, ctl),
         "thrust_expo" => thrust_expo::run(log.as_deref(), params, ctl),
         "geofence_generator" => geofence_generator::run(log.as_deref(), params, ctl),
+        // ---- PX4 ULog 飞行回顾（仅 .ulg）----
+        "px4_review" => {
+            let lf = require_ulog(log)?;
+            px4_review::run(&lf, params, ctl)
+        }
         "log_finder" => Err(ToolError::BadParams(
             "log_finder 需要日志目录参数，请通过 server 的 log.analyze（server 会传入日志目录）调用".into(),
         )),

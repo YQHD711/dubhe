@@ -28,6 +28,7 @@
   import LogFinderView from './LogFinderView.svelte';
   import MagfitView from './MagfitView.svelte';
   import PidReviewView from './PidReviewView.svelte';
+  import Px4ReviewView from './Px4ReviewView.svelte';
   import RotationCheckView from './RotationCheckView.svelte';
   import ScurveView from './ScurveView.svelte';
   import StreamStatsView from './StreamStatsView.svelte';
@@ -68,7 +69,9 @@
     airspeed_fit: AirspeedFitView,
     geofence_generator: GeofenceView,
     thrust_expo: ThrustExpoView,
-    analytic_tune: AnalyticTuneView
+    analytic_tune: AnalyticTuneView,
+    // PX4 ULog
+    px4_review: Px4ReviewView
   };
   const View = $derived(VIEWS[tool]);
 </script>

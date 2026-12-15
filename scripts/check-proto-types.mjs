@@ -19,9 +19,9 @@ const ignore = new Set([
   // proto/analysis.md / proto/agent.md 的工具 id 表（不是 WS 帧）：logtools 的 14 个 tool id
   'magfit', 'filter_review', 'pid_review', 'filter_tool', 'hardware_report', 'log_finder',
   'stream_stats', 'rotation_check', 'scurve_tool', 'kinematic_tool', 'airspeed_fit',
-  'geofence_generator', 'thrust_expo', 'analytic_tune',
+  'geofence_generator', 'thrust_expo', 'analytic_tune', 'px4_review',
   // 错误码表（`| `code` | 含义 |`）也不是帧类型；错误码在脚本第 4 步单独核对
-  'unsupported', 'no_log', 'not_bin', 'bad_params', 'parse_error', 'cancelled', 'internal',
+  'unsupported', 'no_log', 'not_bin', 'not_ulog', 'bad_params', 'parse_error', 'cancelled', 'internal',
   'disconnected', 'bad_request'
 ]);
 

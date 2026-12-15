@@ -1,6 +1,6 @@
 /**
  * 原生分析工具的前端纯逻辑单测：
- *   1. 目录 17 项、id 唯一、分期/分类齐全；
+ *   1. 目录 18 项（17 WebTools 对标 + PX4 飞行回顾）、id 唯一、分期/分类齐全；
  *   2. 搜索过滤；
  *   3. decode.ts 对 log.analyze.* 三帧的归一化。
  */
@@ -19,14 +19,15 @@ import {
   analysisStatus,
   analysisLogHint,
   DATAFLASH_REQUIRED,
+  ULOG_REQUIRED,
   TIME_WINDOW_TOOLS
 } from '../src/studio/analysisCatalog.ts';
 import { clampTimeWindow, isFullWindow, mergeTimeWindowParams, validTimeWindow } from '../src/studio/analysisWindow.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
 
-test('目录 17 项、id 唯一、分类合法、分期 6/8/3', () => {
-  assert.equal(ANALYSIS_TOOLS.length, 17);
-  assert.equal(new Set(ANALYSIS_TOOLS.map((t) => t.id)).size, 17);
+test('目录 18 项、id 唯一、分类合法、分期 6/9/3', () => {
+  assert.equal(ANALYSIS_TOOLS.length, 18);
+  assert.equal(new Set(ANALYSIS_TOOLS.map((t) => t.id)).size, 18);
   const counts = { 1: 0, 2: 0, 3: 0 };
   for (const t of ANALYSIS_TOOLS) {
     counts[t.phase] += 1;
@@ -34,11 +35,11 @@ test('目录 17 项、id 唯一、分类合法、分期 6/8/3', () => {
     assert.ok(t.name.length > 0 && t.english.length > 0 && t.summary.length > 0, t.id);
     assert.equal(ANALYSIS_BY_ID[t.id], t);
   }
-  assert.deepEqual(counts, { 1: 6, 2: 8, 3: 3 });
+  assert.deepEqual(counts, { 1: 6, 2: 9, 3: 3 });
   assert.deepEqual(PHASE_LABEL, { 1: '一期', 2: '二期', 3: '三期' });
 });
 
-test('工具总览：所有分类都非空，17 项全部落组', () => {
+test('工具总览：所有分类都非空，18 项全部落组', () => {
   const groups = buildAnalysisGroups(ANALYSIS_TOOLS, '');
   assert.deepEqual(
     groups.map((g) => g.name),
@@ -46,7 +47,7 @@ test('工具总览：所有分类都非空，17 项全部落组', () => {
   );
   assert.equal(
     groups.reduce((n, g) => n + g.tools.length, 0),
-    17
+    18
   );
 });
 
@@ -93,8 +94,8 @@ test('decode: log.analyze.progress/result/error 归一化', () => {
   assert.equal(bad.tool, '');
   assert.deepEqual(bad.data, {});
 });
-test('状态标识：已上线 14 / 规划中 3；规划项有说明与替代工具；必需日志给出提示', () => {
-  assert.equal(ANALYSIS_READY_COUNT, 14);
+test('状态标识：已上线 15 / 规划中 3；规划项有说明与替代工具；必需日志给出提示', () => {
+  assert.equal(ANALYSIS_READY_COUNT, 15);
   assert.equal(ANALYSIS_PLANNED_COUNT, 3);
   assert.deepEqual(STATUS_LABEL, { ready: '已上线', planned: '规划中' });
   const planned = ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'planned');
@@ -106,7 +107,7 @@ test('状态标识：已上线 14 / 规划中 3；规划项有说明与替代工
       assert.equal(analysisStatus(ANALYSIS_BY_ID[a].phase), 'ready', t.id + '→' + a);
     }
   }
-  assert.equal(ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'ready').length, 14);
+  assert.equal(ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'ready').length, 15);
   // 需要 .bin 的工具：没日志 / 非 .bin 时给出明确提示；有 .bin 不提示；可选/纯参数工具不提示
   assert.ok(analysisLogHint('magfit', '', 'dataflash').includes('请先在「文件」页打开'));
   assert.ok(analysisLogHint('stream_stats', 'x.bin', 'tlog').includes('仅支持 ArduPilot DataFlash'));
@@ -114,6 +115,14 @@ test('状态标识：已上线 14 / 规划中 3；规划项有说明与替代工
   assert.equal(analysisLogHint('filter_tool', '', 'dataflash'), '');
   assert.equal(analysisLogHint('scurve_tool', '', ''), '');
   for (const id of DATAFLASH_REQUIRED) assert.equal(analysisStatus(ANALYSIS_BY_ID[id].phase), 'ready', id);
+  // PX4 飞行回顾：ULog-only；缺日志/非 .ulg 给提示；.ulg 不提示；DataFlash 工具遇到 .ulg 会指路到它
+  assert.deepEqual([...ULOG_REQUIRED], ['px4_review']);
+  assert.equal(analysisStatus(ANALYSIS_BY_ID.px4_review.phase), 'ready');
+  assert.ok(analysisLogHint('px4_review', '', 'dataflash').includes('QGC 日志'));
+  assert.ok(analysisLogHint('px4_review', 'x.bin', 'dataflash').includes('仅支持 PX4 ULog'));
+  assert.equal(analysisLogHint('px4_review', 'x.ulg', 'ulog'), '');
+  assert.ok(analysisLogHint('magfit', 'x.ulg', 'ulog').includes('PX4 飞行回顾'));
+  assert.ok(TIME_WINDOW_TOOLS.has('px4_review'));
 });
 
 test('每个工具都有具体操作提示，不只是复述一句话概述', () => {
@@ -150,6 +159,7 @@ test('时间窗只注入支持的工具；表单显式填写优先；开关关�
     'filter_review',
     'magfit',
     'pid_review',
+    'px4_review',
     'stream_stats'
   ]);
   const range = { startS: 12.3456789, endS: 34.5 };

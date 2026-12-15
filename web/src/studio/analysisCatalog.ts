@@ -1,10 +1,10 @@
 /**
- * RGCS 原生「分析工具」目录（对标 ArduPilot WebTools 的 17 个日志/参数上下文工具）。
+ * RGCS 原生「分析工具」目录：17 个 ArduPilot WebTools 对标工具 + 1 个 PX4 ULog 原生的「PX4 飞行回顾」= 18 个。
  *
- * 注意：这些工具全部是 RGCS 自己的 Rust 算法 + Svelte 视图，不内嵌 WebTools。
+ * 注意：这些工具全部是 RGCS 自己的 Rust 算法 + Svelte 视图，不内嵌 WebTools / logs.px4.io。
  * 工具 id 与 `crates/logtools` / `proto/analysis.md` 的 `tool` 对齐；分期见 docs/NATIVE-ANALYSIS.md。
  * DFULoader 在固件面板、OSD 在「OSD 屏幕」面板、TelemetryDashboard/SimpleGCS 是独立实时面板，
- * 不在此目录（17 + 4 = 21）。
+ * 不在此目录（18 + 3 = 21 个 WebTools 对标项）。
  */
 
 export type AnalysisCategory = '日志复盘' | '调校与滤波' | '规划与检查';
@@ -53,6 +53,15 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     phase: 1,
     summary: '从日志或参数文件生成硬件概览、固件/板卡识别、参数集提取（全量/变更/最小）与传感器偏移。',
     hint: '可直接用当前 .bin，也可另行选择一个 .param 文本（后者不依赖已打开日志）。三套参数集用途不同：全部=归档、仅变更=换机迁移、最小集=去掉校准项后的可复用基线；报告只识别与导出，不会把参数写回飞控。离线环境下固件版本核对会跳过，界面会明说。'
+  },
+  {
+    id: 'px4_review',
+    name: 'PX4 飞行回顾',
+    english: 'PX4 Flight Review',
+    category: '日志复盘',
+    phase: 2,
+    summary: 'PX4 ULog (.ulg) 原生飞行回顾：总览、自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS 曲线。',
+    hint: '仅支持 PX4 ULog（.ulg）：可直接用上方「QGC 日志」只读选择本机 QGroundControl/Logs 里的 .ulg，或在文件页打开/导入。先看总览与自动检查，再按警告定位姿态/电池/振动/执行器等曲线；检查阈值是 RGCS 启发式，不替代试飞。缺 topic 会明确说没有数据；时间区间只分析框选段；结果只读，可复制/下载 JSON。'
   },
   {
     id: 'stream_stats',
@@ -245,8 +254,12 @@ export const TIME_WINDOW_TOOLS: ReadonlySet<string> = new Set([
   'pid_review',
   'stream_stats',
   'airspeed_fit',
-  'analytic_tune'
+  'analytic_tune',
+  'px4_review'
 ]);
+
+/** 这些工具只支持 PX4 ULog (.ulg)；需要 QGC 日志或 .ulg 文件。 */
+export const ULOG_REQUIRED: ReadonlySet<string> = new Set(['px4_review']);
 
 /** 这些工具必须先在「文件」页打开一份 ArduPilot DataFlash .bin 日志。 */
 export const DATAFLASH_REQUIRED: ReadonlySet<string> = new Set([
@@ -260,10 +273,20 @@ export const DATAFLASH_REQUIRED: ReadonlySet<string> = new Set([
 
 /** 已上线工具在日志不可用时的统一提示；不需要日志/可选日志的工具返回空串。 */
 export function analysisLogHint(tool: string, logPath: string, logKind: string): string {
+  if (ULOG_REQUIRED.has(tool)) {
+    if (logPath === '')
+      return '该工具需要 PX4 ULog 日志：可在上方「QGC 日志」里选一份 .ulg，或先在「文件」页打开/导入 .ulg。';
+    if (logKind !== 'ulog')
+      return 'PX4 飞行回顾仅支持 PX4 ULog (.ulg)；当前日志不是 .ulg。请换一份 PX4 日志，或用上方「QGC 日志」下拉选择。';
+    return '';
+  }
   if (!DATAFLASH_REQUIRED.has(tool)) return '';
   if (logPath === '') return '该工具需要日志：请先在「文件」页打开一份 ArduPilot DataFlash .bin 日志。';
-  if (logKind !== 'dataflash')
+  if (logKind !== 'dataflash') {
+    if (logKind === 'ulog')
+      return '该工具仅支持 ArduPilot DataFlash .bin；当前是 PX4 ULog，请改用「PX4 飞行回顾」，或在「文件」页换一份 .bin 日志。';
     return '该工具仅支持 ArduPilot DataFlash .bin；当前日志不是 .bin，请在「文件」页换一份日志。';
+  }
   return '';
 }
 

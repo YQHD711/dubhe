@@ -427,7 +427,9 @@
     }
     if (logState.path !== '' && logState.path !== lastAutoTabPath) {
       lastAutoTabPath = logState.path;
-      tab = 'msgs';
+      // 在「工具」页里从 QGC 下拉选日志时保持在工具页（PX4 飞行回顾会自动重跑）；
+      // 其它页签打开新日志仍按原行为切到「消息」。
+      if (tab !== 'analysis') tab = 'msgs';
     }
   }
 
