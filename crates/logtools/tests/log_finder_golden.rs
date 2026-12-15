@@ -271,7 +271,9 @@ fn golden_scan_filtered() {
     assert_eq!(other.len(), 1);
     assert_eq!(other[0]["name"], json!("notes.txt"));
     assert_eq!(other[0]["rel_path"], json!("notes.txt"));
-    assert_eq!(other[0]["size"], json!(11));
+    // notes.txt 是文本文件：不同平台按 .gitattributes 检出为 LF 或 CRLF，不能写死字节数。
+    let notes_len = fs::metadata(logs_dir().join("notes.txt")).unwrap().len();
+    assert_eq!(other[0]["size"], json!(notes_len));
     assert!(other[0]["mtime"].as_i64().unwrap() > 0);
 
     // 分组按 hardware_id 字典序（RGCS 确定性排序；参考为插入顺序，见模块头差异说明）。
