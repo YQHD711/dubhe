@@ -1,7 +1,7 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，18 套）：
+ * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，20 套）：
  *
  *   1. **每列最多 2 块面板**。三块竖排在 1080p 上每块只剩 ~280 px 高，
  *      面板内部两行表格就开始滚动条打架——原「传感器调校」一屏 9 块正是这么挤的。
@@ -80,8 +80,7 @@ function plotSeries(windowS: number) {
   };
 }
 
-/** 完整的 18 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
-/** 完整的 18 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
+/** 完整的 20 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
 export const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
@@ -270,21 +269,43 @@ export const RAW_PRESETS: readonly Preset[] = [
     })
   },
   {
+    id: 'serial',
+    name: '串口与直通',
+    group: '调校与诊断',
+    summary: 'MAVLink Console + 串口 / DShot 直通：nsh 终端与 TELEM/GPS/SERIAL 或 BLHeli 4way 原始字节调试',
+    build: () => ({
+      version: 1,
+      name: '串口与直通',
+      // 两块都是「原始字节 / 终端」形态，各占一半宽度、同屏对照：左边看 nsh 回显，右边切串口或 DShot 直通。
+      root: row([0.5, 0.5], [panel('console'), panel('passthrough')])
+    })
+  },
+  {
+    id: 'ros',
+    name: 'ROS 2 数据',
+    group: '调校与诊断',
+    summary: 'ROS 2 数据源 + 飞控曲线：图像/栅格/激光/点云/诊断与飞控遥测同屏核对',
+    build: () => ({
+      version: 1,
+      name: 'ROS 2 数据',
+      // ROS 面板内部左侧是 topic 列表、右侧才是富数据视图，需要整列高度；配一条飞控曲线做同屏对照。
+      root: row([0.5, 0.5], [panel('ros'), panel('plot', plotSeries(60))])
+    })
+  },
+  {
     id: 'debug',
     name: '调试分析',
     group: '调校与诊断',
-    summary: '原始消息 + 长窗曲线 + 参数 + 消息速率参数 + 串口/DShot 直通：协议/参数不对时的主战场',
+    summary: '原始消息 + 长窗曲线 + 参数 + 消息速率参数：协议/参数不对时的主战场',
     build: () => ({
       version: 1,
       name: '调试分析',
-      // 左半是"看进来的字节"，右半是"改出去的参数"，中间只留一条分隔条。
-      // 数值表这块（原来的第三列）已经挪到「链路诊断」——这里不放重复信息。
+      // 左半是「看进来的字节」，右半是「改出去的参数」；ROS 与直通已各有专用预设，这里不再混入。
       root: row(
-        [0.36, 0.34, 0.3],
+        [0.5, 0.5],
         [
           col([0.56, 0.44], [panel('raw'), panel('plot', plotSeries(60))]),
-          col([0.38, 0.3, 0.32], [panel('params'), panel('def-stream-rates'), panel('ros')]),
-          panel('passthrough')
+          col([0.6, 0.4], [panel('params'), panel('def-stream-rates')])
         ]
       )
     })
@@ -435,7 +456,7 @@ export const RAW_PRESETS: readonly Preset[] = [
   }
 ];
 
-/** 全部 18 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
+/** 全部 20 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
 /**
  * 对外只给**一屏单列**版本。
  *
@@ -549,7 +570,7 @@ export function buildPresets(presets: readonly Preset[], isEnabled: (type: strin
   return out;
 }
 
-/** 对外只暴露当前发行版可用的预设（default extended 下仍是全部 18 套，行为不变） */
+/** 对外只暴露当前发行版可用的预设（default extended 下全部 20 套） */
 export const PRESETS: readonly Preset[] = buildPresets(RAW_PRESETS, isPanelEnabled);
 
 export function presetById(id: string): Preset | undefined {

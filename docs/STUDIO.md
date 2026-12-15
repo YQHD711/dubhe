@@ -77,7 +77,7 @@
 - 只有两种节点：`split`（含 sizes）与 `panel`（含 type + config）
 - 拖拽分屏、拖动分隔条改 sizes、关面板、换面板类型
 - 布局存 `localStorage` + 可导出/导入 JSON + 可放 URL（`?layout=<base64>`）方便分享
-- **预设布局**：18 套，按"我现在要干什么"分 5 组（下拉里是 optgroup），
+- **预设布局**：20 套，按"我现在要干什么"分 5 组（下拉里是 optgroup），
   声明在 `web/src/studio/presets.ts`：
 
   | 组 | 预设 |

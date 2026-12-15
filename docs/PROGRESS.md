@@ -884,4 +884,12 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 - 测试：Rust 646 passed；前端 265 passed（`test-ros.mjs` 8 项）；Edge headless + 假 Foxglove Bridge 真实浏览器冒烟 6 项通过（图像像素、栅格、扫描、点云、文本、无异常）。
 - 边界：Raw 预览对超过 4096 项的原始数组仍截断；富数据单条 16 MiB；点云绘制最多抽样 40000 点；未在真实 ROS 2 环境实测。
 
+## 2026-12-15（续）：预设布局优化（18 → 20 套）
+
+- 新增两套场景化预设：**串口与直通**（`console` + `passthrough`，两列同屏）与 **ROS 2 数据**（`ros` + `plot`，ROS 富数据视图与飞控曲线对照）。
+- 「调试分析」恢复为 4 块 2×2：`raw` / `plot` / `params` / `def-stream-rates`，不再把 ROS 与直通面板挤进同一屏。
+- 预设总数 18 → 20；所有预设继续满足 2–6 块、每块 ≥240×140 px、最多 2 层 split、每层等分等密度回归（`test-presets` 103/103）；三档裁剪、每面板至少一个预设收留。
+- 文档同步：README、SUMMARY、ACCEPTANCE、DEVELOPMENT、GAP、STUDIO、MP-PLUGINS-COMPARISON 预设数改为 20；`check-doc-counts` 通过。
+
+
 

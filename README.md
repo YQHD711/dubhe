@@ -18,7 +18,7 @@
 
 - **Rust 内核**：13 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
-- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、18 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
+- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、20 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、任务上下传、命令白名单与 ACK。
@@ -52,7 +52,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 | **标准版 Standard** | 39 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
 | **拓展版 Extended**（默认） | 48 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
 
-**48 个面板**（含 14 个声明式项），**18 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 调试分析 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
+**48 个面板**（含 14 个声明式项），**20 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 串口与直通 / ROS 2 数据 / 调试分析 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
 
 其中 **14 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK 与 GPS 完整性三档标配；视频属于标准版与拓展版。
 面板分配以根目录 [editions.json](editions.json) 为单一真源，详见 [docs/EDITIONS.md](docs/EDITIONS.md)。
@@ -110,7 +110,7 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 专业调校 | PID / 带宽分析、频谱与 IMU 振动、消息流率、参数调校、舵机 / 继电器全量配置、串口 / DShot 直通、MAVLink Console |
 | ROS 2 接入 | 拓展版内置只读 Foxglove Bridge 客户端：频道发现 / 订阅、`ros2msg` + CDR / JSON 解码；按 schema 自动切换图像 / 压缩图像 / 栅格地图 / 激光扫描 / 点云（三向投影）/ 文本 / 日志 / 诊断专用视图，另有完整 Raw JSON 树与数值曲线（专用视图载荷上限 16 MiB；每频道页面 ≤10 Hz、保留最近 300 样本）；只订阅不发布，数据在 RGCS 内部处理 |
 | 扩展 | MCP 工具层、站内 AI 助手、MCAP 录制与回放、`.tlog` 录制。内置 Studio 工作台不依赖外部软件；Foxglove WebSocket 端点 / MCAP 外部打开仅作为可选的对外互通 |
-| 界面 | 48 个面板、18 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
+| 界面 | 48 个面板、20 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
 
 ## 架构
 
