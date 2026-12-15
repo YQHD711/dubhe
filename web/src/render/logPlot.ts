@@ -53,6 +53,11 @@ export interface LogPlotStats {
   points: number;
   spanS: number;
   split: boolean;
+  /** 有可画的数据点（没有时 all/min/max 是 0..1 的占位值，不能当日志时间范围用） */
+  hasData: boolean;
+  /** 全览的绝对日志时间（秒），给分析页的时间轴框选做区间基线 */
+  allFromS: number;
+  allToS: number;
   viewFromS: number;
   viewToS: number;
 }
@@ -140,6 +145,9 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     points: 0,
     spanS: 0,
     split: false,
+    hasData: false,
+    allFromS: 0,
+    allToS: 0,
     viewFromS: 0,
     viewToS: 0
   };
@@ -288,6 +296,7 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COLOR_BG;
     ctx.fillRect(0, 0, cssW, cssH);
+    stats.hasData = series.some((s) => s.count > 0);
 
     if (series.length === 0) {
       ctx.fillStyle = COLOR_DIM;
@@ -551,6 +560,8 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
     stats.points = totalPoints;
     stats.spanS = spanS;
     stats.split = splitAxis;
+    stats.allFromS = all.min / 1e6;
+    stats.allToS = all.max / 1e6;
     stats.viewFromS = (x0 - all.min) / 1e6;
     stats.viewToS = (x1 - all.min) / 1e6;
   }
@@ -859,6 +870,9 @@ export function createLogPlot(canvas: HTMLCanvasElement, hooks: LogPlotHooks = {
       out.points = stats.points;
       out.spanS = stats.spanS;
       out.split = stats.split;
+      out.hasData = stats.hasData;
+      out.allFromS = stats.allFromS;
+      out.allToS = stats.allToS;
       out.viewFromS = stats.viewFromS;
       out.viewToS = stats.viewToS;
     },

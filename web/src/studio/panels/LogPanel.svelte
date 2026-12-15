@@ -28,6 +28,7 @@
     buildAnalysisGroups
   } from '../analysisCatalog';
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
+  import { setAnalysisFullRange, setAnalysisWindow, syncAnalysisWindowLog } from '../analysisWindow.svelte.ts';
   import type { LogSeries } from '../logFeed';
   import {
     addSeriesGroup,
@@ -358,6 +359,8 @@
   let lastAutoTabPath = '';
 
   function refresh(): void {
+    // 换日志就把上一次的框选区间丢掉；200 ms 轮询里同一个路径是幂等的
+    syncAnalysisWindowLog(logState.path);
     snap = {
       available: logState.available,
       files: logState.files,
@@ -436,6 +439,8 @@
    */
   let viewTimer = 0;
   function onViewChange(t0: number, t1: number): void {
+    // 曲线上框选/平移/缩放 → 分析页时间轴同步；双击回全览时 setAnalysisWindow 会清掉选区。
+    setAnalysisWindow(t0 / 1e6, t1 / 1e6);
     window.clearTimeout(viewTimer);
     viewTimer = window.setTimeout(() => {
       requestViewport(t0, t1);
@@ -456,6 +461,9 @@
       points: 0,
       spanS: 0,
       split: false,
+      hasData: false,
+      allFromS: 0,
+      allToS: 0,
       viewFromS: 0,
       viewToS: 0
     };
@@ -464,6 +472,8 @@
       if (el !== undefined) setPointsBudget(el.getBoundingClientRect().width);
       refresh();
       p.readStats(stats);
+      // 没有数据点时 all 是 0..1 的占位值，不能当日志时间范围发出去
+      if (stats.hasData) setAnalysisFullRange(stats.allFromS, stats.allToS);
       fps = Math.round(stats.fps);
       drawMs = Math.round(stats.drawMs * 100) / 100;
       shownPoints = stats.points;
@@ -945,7 +955,16 @@
 
     <div class="main">
       {#if tab === 'analysis'}
-        <AnalysisToolView tool={analysisTool} logPath={snap.path} logKind={snap.kind} onpick={pickAnalysisTool} />
+        <AnalysisToolView
+          tool={analysisTool}
+          logPath={snap.path}
+          logKind={snap.kind}
+          onpick={pickAnalysisTool}
+          onplot={() => {
+            tab = 'files';
+            showAnalysis = false;
+          }}
+        />
       {:else if showAnalysis}
         <div class="an">
           {#if snap.analysis === null}

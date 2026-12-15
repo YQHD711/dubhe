@@ -138,7 +138,7 @@
 - [x] 原生「OSD 屏幕」：Rust 模型/校验/离线 JSON/.param/MAVLink 状态机 + hub/gcsd 链路 + WS `osd.*` + `OsdPanel` 原生面板；离线编辑/导出完整；在线读写用 mock 飞控 + 真实 gcsd/WS 跑通 E2E（真机未测）。
 - [x] 原生 USB DFU：`crates/firmware` 协议层 + DfuSe + nusb 后端 + server API + `DfuPanel`（固件面板入口）；协议/mock 25 项通过；本机无 DFU 设备（枚举返回空）；真机擦写未测。
 - [x] 分档：新增 `osd` 面板 → **12 / 41 / 50**；预设 21 套（`setup` 预设加入 OSD）；`check-doc-counts` 通过；`test-edition` / `test-presets` 108/108 通过。
-- [x] 验证（截至二期）：Rust workspace **933 passed / 0 failed / 2 ignored**；前端 **278 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
+- [x] 验证（截至二期）：Rust workspace **933 passed / 0 failed / 2 ignored**；前端 **281 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
 - [x] 二期 8 个（2026-12-15）：`stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`；对应 8 个原生视图，真实 WebTools 黄金（AnalyticTune 为合成合法 SIDD/SIDP 日志，因真实日志无 SysID 记录），见 §7.3。
 - [ ] 三期 5 个（AILogAnalyzer、VideoOverlay、TelemetryDashboard、SimpleGCS、SysID；继续按本文档的同一约定实现）。
 
@@ -189,6 +189,13 @@
 - 已上线工具头部常驻「原生本地计算 · 只读分析；导出/送入参数/下发需显式确认」；需要 `.bin` 的工具在无日志或非 `.bin` 时给黄色提示。
 - 三期规划项点开为「尚未实现」说明页：计划内容、前提提示、可先用的已上线工具（可点击切换），并注明已上线 14（一期 6 + 二期 8）/ 规划中 3；不再出现「先交付一期 8 个」旧文案。
 - 单测 `web/scripts/test-analysis.mjs` 5 项；前端全量 **278 passed**。
+
+### 7.5 时间区间框选与逐工具提示（2026-12-15）
+
+- 工具页顶部新增时间轴：可拖拽新建区间、拖中间平移、拖两端微调，显示起止/时长；也可「清除」或关掉「应用时间区间」。曲线面板左键框选/平移/缩放得到的视口会同步到这里，双击复位视为未框选。
+- 区间只对后端明确支持 `time_start_s` / `time_end_s` 的 6 个工具注入（MAGFit、FilterReview、PIDReview、StreamStats、AirspeedFit、AnalyticTune）；工具表单里已显式填写的时间优先，其余工具不会收到这两个参数。换日志/关日志自动清空，避免把上一份日志的时间窗发给新日志。
+- 17 个工具各有独立的具体使用提示（前提、看什么、结果边界），规划项也保留「尚未实现」页的提示；时间轴旁明确标出当前工具是否使用时间窗。
+- 单测 `web/scripts/test-analysis.mjs` 增至 8 项；前端全量 **281 passed**，svelte-check 0 error / 7 既有 warning。
 
 ## 8. 参考
 

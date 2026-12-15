@@ -18,8 +18,10 @@ import {
   STATUS_LABEL,
   analysisStatus,
   analysisLogHint,
-  DATAFLASH_REQUIRED
+  DATAFLASH_REQUIRED,
+  TIME_WINDOW_TOOLS
 } from '../src/studio/analysisCatalog.ts';
+import { clampTimeWindow, isFullWindow, mergeTimeWindowParams, validTimeWindow } from '../src/studio/analysisWindow.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
 
 test('目录 17 项、id 唯一、分类合法、分期 6/8/3', () => {
@@ -112,4 +114,60 @@ test('状态标识：已上线 14 / 规划中 3；规划项有说明与替代工
   assert.equal(analysisLogHint('filter_tool', '', 'dataflash'), '');
   assert.equal(analysisLogHint('scurve_tool', '', ''), '');
   for (const id of DATAFLASH_REQUIRED) assert.equal(analysisStatus(ANALYSIS_BY_ID[id].phase), 'ready', id);
+});
+
+test('每个工具都有具体操作提示，不只是复述一句话概述', () => {
+  for (const t of ANALYSIS_TOOLS) {
+    assert.ok(t.hint.length >= 40, t.id + ' 提示过短');
+    assert.notEqual(t.hint, t.summary, t.id + ' 提示不能等于概述');
+    assert.ok(!t.hint.includes('TODO') && !t.hint.includes('待补'), t.id + ' 提示不能是占位');
+  }
+  // 提示要拆成至少两句：一句讲前提/操作，一句讲看什么或边界
+  for (const t of ANALYSIS_TOOLS) {
+    const clauses = t.hint.split(/[。；;]/).filter((s) => s.trim().length > 4);
+    assert.ok(clauses.length >= 2, t.id + ' 提示过于笼统');
+  }
+});
+
+test('框选时间窗：有效性、夹取、整段不等同框选', () => {
+  assert.equal(validTimeWindow(null), false);
+  assert.equal(validTimeWindow({ startS: 10, endS: 10 }), false);
+  assert.equal(validTimeWindow({ startS: -1, endS: 10 }), false);
+  assert.equal(validTimeWindow({ startS: 10, endS: 12 }), true);
+  assert.deepEqual(clampTimeWindow({ startS: 100, endS: 200 }, { startS: 120, endS: 180 }), {
+    startS: 120,
+    endS: 180
+  });
+  assert.equal(clampTimeWindow({ startS: 300, endS: 400 }, { startS: 120, endS: 180 }), null);
+  assert.equal(isFullWindow({ startS: 0, endS: 100 }, { startS: 0, endS: 100 }), true);
+  assert.equal(isFullWindow({ startS: 5, endS: 100 }, { startS: 0, endS: 100 }), false);
+});
+
+test('时间窗只注入支持的工具；表单显式填写优先；开关关闭不注入', () => {
+  assert.deepEqual([...TIME_WINDOW_TOOLS].sort(), [
+    'airspeed_fit',
+    'analytic_tune',
+    'filter_review',
+    'magfit',
+    'pid_review',
+    'stream_stats'
+  ]);
+  const range = { startS: 12.3456789, endS: 34.5 };
+  assert.deepEqual(mergeTimeWindowParams('magfit', { fits: ['offsets'] }, range, true), {
+    fits: ['offsets'],
+    time_start_s: 12.345679,
+    time_end_s: 34.5
+  });
+  // 表单里手填的时间是用户意图，不能被全局框选覆盖
+  assert.deepEqual(mergeTimeWindowParams('magfit', { time_start_s: 1, time_end_s: 2 }, range, true), {
+    time_start_s: 1,
+    time_end_s: 2
+  });
+  assert.deepEqual(mergeTimeWindowParams('magfit', { time_start_s: 1 }, range, true), {
+    time_start_s: 1
+  });
+  assert.deepEqual(mergeTimeWindowParams('magfit', {}, range, false), {});
+  assert.deepEqual(mergeTimeWindowParams('filter_tool', {}, range, true), {});
+  assert.deepEqual(mergeTimeWindowParams('magfit', {}, null, true), {});
+  assert.deepEqual(mergeTimeWindowParams('magfit', {}, { startS: 2, endS: 2 }, true), {});
 });

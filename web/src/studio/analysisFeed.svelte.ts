@@ -5,6 +5,8 @@
  * 每工具一个当前作业，所以这里直接用 Svelte rune（.svelte.ts）让工具视图自动刷新。
  */
 import type { ControlFrame } from '../lib/decode';
+import { analysisWindowState } from './analysisWindow.svelte.ts';
+import { mergeTimeWindowParams } from './analysisWindow.ts';
 
 export interface AnalysisJobView {
   reqId: string;
@@ -90,7 +92,9 @@ export function runAnalysis(tool: string, params: Record<string, unknown> = {}):
     job.error = '没有可用的连接（gcsd 未连接）';
     return reqId;
   }
-  if (!transport(JSON.stringify({ type: 'log.analyze', req_id: reqId, tool, params }))) {
+  // 框选区间是全局意图，但只对后端支持时间窗的工具生效；表单里显式填写的时间优先。
+  const finalParams = mergeTimeWindowParams(tool, params, analysisWindowState.range, analysisWindowState.enabled);
+  if (!transport(JSON.stringify({ type: 'log.analyze', req_id: reqId, tool, params: finalParams }))) {
     job.status = 'error';
     job.code = 'send_failed';
     job.error = '控制帧发送失败';

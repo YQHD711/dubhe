@@ -7,9 +7,17 @@
     ANALYSIS_READY_COUNT,
     PHASE_LABEL,
     STATUS_LABEL,
+    TIME_WINDOW_TOOLS,
     analysisLogHint,
     analysisStatus
   } from '../../analysisCatalog';
+  import {
+    analysisWindowState,
+    clearAnalysisWindow,
+    setAnalysisWindow,
+    setAnalysisWindowEnabled
+  } from '../../analysisWindow.svelte.ts';
+  import TimeRangeBrush from './TimeRangeBrush.svelte';
   import AirspeedFitView from './AirspeedFitView.svelte';
   import AnalyticTuneView from './AnalyticTuneView.svelte';
   import FilterReviewView from './FilterReviewView.svelte';
@@ -29,12 +37,21 @@
     tool,
     logPath,
     logKind,
-    onpick
-  }: { tool: string; logPath: string; logKind: string; onpick?: (tool: string) => void } = $props();
+    onpick,
+    onplot
+  }: {
+    tool: string;
+    logPath: string;
+    logKind: string;
+    onpick?: (tool: string) => void;
+    onplot?: () => void;
+  } = $props();
 
   const def = $derived(ANALYSIS_BY_ID[tool]);
   const status = $derived(def ? analysisStatus(def.phase) : 'ready');
   const logHint = $derived(def ? analysisLogHint(def.id, logPath, logKind) : '');
+  /** 只有后端接受 time_start_s/time_end_s 的工具才显示"已应用"状态。 */
+  const usesWindow = $derived(TIME_WINDOW_TOOLS.has(tool));
   const VIEWS: Record<string, Component<{ logPath: string; logKind: string }>> = {
     // 一期
     magfit: MagfitView,
@@ -87,6 +104,45 @@
         <span class="hmain">尚未实现：下面列出计划内容与可先用的已上线工具；此页面不会发起任何计算或写入。</span>
       </div>
     {/if}
+    {#if status === 'ready' && def !== undefined}
+      <div class="atv-window">
+        <TimeRangeBrush
+          full={analysisWindowState.full}
+          range={analysisWindowState.range}
+          onselect={(a, b) => setAnalysisWindow(a, b)}
+          onclear={clearAnalysisWindow}
+        />
+        <div class="atv-window-row">
+          <label class="apply" title="关闭后区间仍保留显示，但不会传给分析作业">
+            <input
+              type="checkbox"
+              checked={analysisWindowState.enabled}
+              onchange={(e) => setAnalysisWindowEnabled(e.currentTarget.checked)}
+            />
+            应用时间区间
+          </label>
+          <button class="clear" disabled={analysisWindowState.range === null} onclick={clearAnalysisWindow}>
+            清除
+          </button>
+          {#if analysisWindowState.full === null && onplot}
+            <button class="clear" onclick={onplot}>去曲线页框选</button>
+          {/if}
+          <span
+            class="scope"
+            class:on={usesWindow && analysisWindowState.range !== null && analysisWindowState.enabled}
+          >
+            {#if !usesWindow}
+              本工具不使用时间窗（输入说明见下方）
+            {:else if analysisWindowState.enabled && analysisWindowState.range !== null}
+              本工具下次运行将使用此区间 · 表单里显式填写的时间优先
+            {:else}
+              本工具支持时间窗 · 当前未应用
+            {/if}
+          </span>
+        </div>
+        <div class="atv-usage"><span class="u-label">使用提示</span><span>{def.hint}</span></div>
+      </div>
+    {/if}
     {#if View}
       <View {logPath} {logKind} />
     {:else}
@@ -95,6 +151,7 @@
           <div class="soon-pill">规划中 · {PHASE_LABEL[def.phase]}</div>
           <div class="soon-title">「{def.name}」尚未实现</div>
           <div class="soon-sum">{def.summary}</div>
+          <div class="soon-usage"><b>使用提示</b>{def.hint}</div>
           {#if def.planned_features?.length}
             <div class="soon-card">
               <div class="soon-ph">计划包含</div>
@@ -238,6 +295,80 @@
   }
   .hsub {
     color: #8a7b5c;
+  }
+  /* ---- 时间框选 + 每个工具的具体提示 ---- */
+  .atv-window {
+    flex: 0 0 auto;
+    background: #080d13;
+  }
+  .atv-window-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    padding: 3px 10px 4px;
+    font-size: 10.5px;
+    color: #5d7486;
+  }
+  .apply {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .apply input {
+    width: 12px;
+    height: 12px;
+    margin: 0;
+    accent-color: #35d07f;
+  }
+  .clear {
+    font: inherit;
+    font-size: 10.5px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 1px 7px;
+    cursor: pointer;
+  }
+  .clear:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .scope {
+    color: #5d7486;
+  }
+  .scope.on {
+    color: #4fd68b;
+  }
+  .atv-usage {
+    display: flex;
+    gap: 6px;
+    padding: 4px 10px 6px;
+    border-top: 1px solid #101a24;
+    font-size: 10.5px;
+    line-height: 1.6;
+    color: #8ea4b5;
+  }
+  .u-label {
+    flex: 0 0 auto;
+    color: #6fa8d8;
+  }
+  .soon-usage {
+    width: 100%;
+    text-align: left;
+    color: #a9bbc9;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 6px;
+    padding: 7px 11px;
+    font-size: 11.5px;
+    line-height: 1.7;
+  }
+  .soon-usage b {
+    color: #6fa8d8;
+    margin-right: 7px;
   }
   .atv-soon {
     flex: 1 1 auto;
