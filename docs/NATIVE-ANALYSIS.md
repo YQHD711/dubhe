@@ -96,6 +96,18 @@
 
 > 说明：`stream_stats`/`airspeed_fit`/`analytic_tune` 为日志型（需当前 `.bin` 快照）；`rotation_check`/`scurve_tool`/`kinematic_tool`/`thrust_expo`/`geofence_generator` 为参数/输入型（可选读当前日志参数或 GPS 点，无日志也可独立运行）。各模块头注释有完整参数、schema、单位与差异；各 fixtures 存真实参考元数据、SHA-256、容差。
 
+### 3.2.1 PX4 飞行回顾 `px4_review`（v0.4.0 后新增，已上线）
+
+对标 PX4 Flight Review（logs.px4.io）的**原生**实现：不嵌/不代理/不上传；Rust 直接解析 logparse 的 PX4 ULog 快照（`.ulg` only；非 `.ulg` 返回 `not_ulog`），Svelte 原生视图 `Px4ReviewView.svelte`，在「日志分析→工具→日志复盘」第 1 个 PX4 入口（工具总数 18 = 17 WebTools 对标 + 1 PX4；已上线 15、规划中 3；**不新增面板，12/41/50 与 21 预设不变**）。
+
+- **QGC Logs 只读接入**（`proto/log.md`）：服务端自动识别 `RGCS_QGC_LOG_DIR` 或 `%USERPROFILE%\Documents\QGroundControl\Logs`（Unix `$HOME/Documents/QGroundControl/Logs`）；WS `log.qgc.list` 只列一层 `.ulg`（mtime 毫秒、降序、≤500）；`log.qgc.open {name}` 校验纯文件名/`.ulg`/目录内普通文件后只读解析并设为 current（回 `log.opened` + `source:"qgc"`）；不复制/不移动/不删除/不改原文件；`log.delete`/`log.clean` 不会触及。前端 `logState.qgc` + `requestQgcList()` / `openQgcLog(name)`；在工具页选择后**留在工具页**自动重跑 PX4 回顾（LogPanel 只在非 analysis 页签时才自动切「消息」）。
+- **输出**（`schema=1, kind="px4_review"`）：`log{start_s,end_s,duration_s,info,records,topics,param_count,parse}`、`window`、`summary{duration_s,armed_s,flight_s,mode_count,max_altitude_m,min_altitude_m,max_horizontal_speed_mps,max_climb_mps,max_sink_mps,distance_m,altitude_source,battery,actuators,vibration,ekf,gps,rc,cpu,events}`、`modes[]`、`checks[]`（固定 12 项：`log_integrity, arming, attitude_tracking, battery, vibration, actuators, ekf_innovation, gps, cpu, text_events, failsafe, modes`）、`events.text[]`（error>warn>info 取 50 条再按时间升序）、`charts{attitude,altitude,velocity,battery,actuators,vibration,ekf,gps,rc,cpu}`（各 null 或对象；每序列/通道同长度 ≤ `max_points`，默认 1600、200..2000）、`warnings[]`。完整字段/口径见 `crates/logtools/src/px4_review.rs` 模块头。
+- **输入**：`time_start_s/time_end_s`（ULog 原始日志秒，与曲线/时间区间同坐标；可只给一端；夹到日志范围，空窗/越界/非数字→`bad_params`）、`max_points`。工具已加入 `TIME_WINDOW_TOOLS`（第 7 个），工具页时间轴可框选一段分析。
+- **关键口径**（经独立审计核对）：高度 `alt=-vehicle_local_position.z`（相对 EKF 原点，向上为正）、`vz_up=-vz`；`armed_s` 零阶保持并集（`actuator_armed.armed` 优先，否则 `arming_state==2`），`flight_s`（`land_detected.landed==0`）；`distance_m` 为相邻局部 (x,y) 距离和；battery `cells`=有效 `voltage_cell_v[i]`（max>0.5）数，全 0→0/未知；actuator 优先 `actuator_motors`（只算有任意有限 |v|>0.001 的通道，**过滤 NaN**；log40/log11→4 通道），否则 `actuator_outputs`（max>2 视 PWM µs，`clamp((v-1000)/10,0,100)`；sample.ulg→8 通道全 0）；振动取 `vehicle_imu_status_0`/`estimator_status*.vibe` + `sensor_combined`（accel RMS/max、gyro max）；EKF 取 `estimator_status*.*_test_ratio`（>1 warn，>5 error）；GPS/RC/CPU（load/ram ×100）；`failsafe_triggered` **只以 `vehicle_status.failsafe`（+`failsafe_and_user_took_over`）非零为准**，仅字段缺失才回退 `failsafe_flags` 且排除 `mode_req_*`、`auto_mission_missing`、`offboard_control_signal_lost`、`global/home_position_invalid*`（否则真实日志会全误报）；模式按来源分表：`commander_state.main_state` 用 commander 表；`vehicle_status.nav_state` 有 `nav_state_timestamp`（PX4 1.14+）用新表（14 OFFBOARD / 18 AUTO_LAND / 15 STAB / 10 ACRO…），否则旧表；topic 别名同时支持 `X` 与 `X_0`。
+- **自动检查阈值**（RGCS 启发式，界面/模块头/fixtures README 均标明，不替代试飞）：姿态 RMS≤2°/max≤10° ok、≤5°/≤25° warn、否则 error（≥10 对样本，优先解锁区间）；电池最低电芯 <3.5V warn、<3.2V error，最低剩余 <20% warn、<10% error；振动 clip>0 或 accel metric/vibe>30 warn；执行器饱和≥5% 或通道不均衡≥15% warn、≥20%/≥30% error；EKF max ratio>1 warn、>5 error；GPS 无 3D 定位/min_sats<6/max_eph>5m warn；CPU max≥80% warn、≥95% error；文本错误>0 warn；failsafe true warn；其它 ok/info。
+- **参考与验证**：本机 `pyulog`（Flight Review 同款解析库）独立重算（`fixtures/px4_review/reference.py` + `golden.json`，3 份真实日志：sample.ulg 旧固件 / px4-log40.ulg 新固件无 GPS / px4-log11.ulg 带 GPS；9 cases 含整段与时间窗）→ 逐项 0 差异；独立审计再用自写 pyulog 参考对 3 仓库日志 + 4 时间窗 + 8 份额外 QGC 日志 + 16 边界/参数用例 → **全部 0 差异**；13 份唯一 QGC 日志抽查无 panic/NaN/Infinity。参考口径来自 PX4 ULog 话题语义与 Flight Review 的公开绘图/规则思路（`app/plot_app/configured_plots.py`、`config_tables.flight_modes_table`），**未复制其代码、未起 Flight Review 服务、未上传任何日志到 logs.px4.io**。
+- **未做/限制**：无 GPS 地图/OSD 叠加、无 FFT/PSD/热力图/参数对比/多窗口/PDF/HTML 报告/上传；检查阈值为启发式；仅 `.ulg`；旧固件/回退路径（旧 nav 表、failsafe_flags 回退、manual_control_setpoint 回退、events>50、合成日志）主要靠模块内 11 个单测；QGC 日志全量 49 份只抽查 13 份（+3 仓库样本），其余由相同字段/别名逻辑覆盖；`golden.json` 7.78MB 较大。
+
 ### 3.3 三期（5）
 
 | 工具 | 原生形态 |
@@ -140,6 +152,7 @@
 - [x] 分档：新增 `osd` 面板 → **12 / 41 / 50**；预设 21 套（`setup` 预设加入 OSD）；`check-doc-counts` 通过；`test-edition` / `test-presets` 108/108 通过。
 - [x] 验证（截至二期）：Rust workspace **933 passed / 0 failed / 2 ignored**；前端 **281 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
 - [x] 二期 8 个（2026-12-15）：`stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`；对应 8 个原生视图，真实 WebTools 黄金（AnalyticTune 为合成合法 SIDD/SIDP 日志，因真实日志无 SysID 记录），见 §7.3。
+- [x] **v0.4.0 后新增**：PX4 飞行回顾 `px4_review`（仅 `.ulg`，Rust 原生 + `Px4ReviewView`；QGC Logs 只读入口 `log.qgc.*`；MCP `analysis.px4_review`）；三份真实 ULog + pyulog 独立参考 0 差异；独立审计 13 份 QGC 日志/边界 0 差异；详见 §7.6。
 - [ ] 三期 5 个（AILogAnalyzer、VideoOverlay、TelemetryDashboard、SimpleGCS、SysID；继续按本文档的同一约定实现）。
 
 ### 7.1 黄金对标（真实 WebTools 参考）
@@ -197,6 +210,15 @@
 - 17 个工具各有独立的具体使用提示（前提、看什么、结果边界），规划项也保留「尚未实现」页的提示；时间轴旁明确标出当前工具是否使用时间窗。
 - 单测 `web/scripts/test-analysis.mjs` 增至 8 项；前端全量 **281 passed**，svelte-check 0 error / 7 既有 warning。
 
+### 7.6 PX4 飞行回顾与 QGC Logs 只读接入（v0.4.0 后新增，2026-12-15）
+
+- **入口**：日志分析→工具→日志复盘新增「PX4 飞行回顾」（`px4_review`，仅 `.ulg`）；QGC 日志下拉只读列出 `C:\Users\asus1\Documents\QGroundControl\Logs` 的 49 个 `.ulg`（0.15–22 MB，2025/2026），选择后留在工具页并自动分析。工具目录 18 项 / 已上线 15 / 规划中 3；面板 50、预设 21 不变。
+- **交付**：`crates/logtools/src/px4_review.rs`（约 180 KB，含 11 个模块内单测）、`crates/logtools/tests/px4_review_golden.rs`（10 个测试）、`fixtures/px4_review/`（3 份真实 ULog 12.7MB + golden 7.78MB + reference.py + README）、`web/src/studio/panels/analysis/Px4ReviewView.svelte`；server `log.qgc.list/open`（`log_ws.rs`/`lib.rs`，8 个 QGC 单测）、前端 `logFeed.ts`（`logState.qgc` + `requestQgcList/openQgcLog` + 11 个 Node 用例 `test-qgc-feed.mjs`）、`proto/log.md` QGC 章节、`proto/analysis.md` `px4_review`/`not_ulog`；MCP 同步 `analysis.px4_review`（分析工具 14→15、总工具 29→30）。
+- **独立审计**（`.tmp/px4_review_audit.md`）：自写 pyulog 参考 vs Rust 实际，3 仓库日志整段 + 4 时间窗 + 8 额外 QGC 日志 + 16 边界用例的 summary 全字段 / modes / events / 12 checks severity / 10 charts 每个采样点 / 抽稀下标 / labels / unit / null 列 **全部 0 差异**；golden expected vs 参考 vs 实际三方 0 差异；13 份唯一 QGC 日志 + 3 仓库样本无 panic/NaN/Infinity；真实区分度：log_48 `vehicle_status.failsafe` 非零→warn（唯一）、log_43/48/50 battery error、log_100 attitude error（真实偏差 max 50.64°）、log_37/58/81 nav_state=15→STAB、log40→OFFBOARD→AUTO_LAND→POSCTL。
+- **审计修正**（已修并验证）：modes 旧/新/commander 三套枚举分源分表（原按旧表会把 14 当 AUTO_PRECLAND）；failsafe 不从 `failsafe_flags.mode_req_*` 等常驻位推断；`actuator_motors.control[4..]` NaN 通道过滤；多实例 `X`/`X_0` 别名；时间基准 `time_range_us`；`voltage_cell_v` 全 0→cells=0/串数未知；`golden` round-trip 1 ULP（serde_json 默认解析）改为容差比较；golden 失败不再 dump 整份 JSON；clippy 18 条清零、fmt、补 11 个 lib 单测与 README；view `cells=0` 显示“串数未知”。
+- **真实界面 E2E**（view 代理 Edge headless + 真实 gcsd + 真实 QGC 日志，30 PASS/0 FAIL）：QGC log_40（2026-12-02）自动完成 ~0.7–0.9s，15 卡/12 检查/15 canvas；2025 `log_16`（GPS 23–26 颗 / eph≤0.67 / fix 3·3D）切换自动重跑、18 canvas；`sample.ulg` 旧固件 9 canvas + 缺 battery/GPS/RC 提示；`px4-log11.ulg` 全段与时间框选 11.79–21.90s（结果窗口 1446.23–1456.33s，62.4→10.1s，12 检查/18 canvas）；`.bin` 正确提示非 ULog；QGC 下拉选择后留在工具页；下载名 `PX4Review_px4-log11.json`（去 `.ulg`）；无 console error。
+- **未验证/限制**：无 GPS 地图/OSD 叠加、无 FFT/PSD/热力图/参数对比/多窗口/PDF 报告/上传；检查阈值属 RGCS 启发式，不替代试飞；仅 `.ulg`；旧固件/回退路径主要靠单测（真实日志未全部触发）；13/49 份 QGC 日志抽查；参考为源码级/本地 pyulog，未起 Flight Review 服务、未上传 logs.px4.io；`golden.json` 7.78MB 较大。
+
 ## 8. 参考
 
 - 审计报告：`.tmp/webtools/audit.md`（上游 `6a1e594` 行号 + 线上 2026-12-15 HEAD）。
@@ -225,6 +247,7 @@
 | `crates/logtools/src/geofence_generator.rs` | `GeofenceGenerator/GeofenceGenerator.js`、`index.html` | 几何校验/简化/QGC WPL 110/RGCS 围栏 JSON；不移植 Overpass/Leaflet；修正上游自交/经度 wrap bug |
 | `crates/logtools/src/thrust_expo.rs` | `ThrustExpo/ThrustExpo.js`、`index.html`、`ThrustExpo.css`、`params.json` | 推力表拟合/悬停/建议参数；修正 `.param` MOT_SPIN_MIN 不生效 bug；固定 expo 确定性 |
 | `crates/logtools/src/analytic_tune.rs` | `AnalyticTune/AnalyticTune.js`、`index.html`、`params.json`、`modules/fft.js` | 频响/闭环预测/候选/启发式指标（指标为 RGCS 扩展）；合成合法 DataFlash 黄金（无真实 SysID 日志）；修正上游数组越界/长度 bug |
+| `crates/logtools/src/px4_review.rs` | PX4 ULog 话题语义 + Flight Review 公开绘图/规则（`app/plot_app/configured_plots.py`、`config_tables.flight_modes_table`，BSD-3-Clause，仅参考不复制）；本机 pyulog 1.2.4 独立参考 | PX4 飞行回顾：12 checks/10 图表/modes 三套枚举分源/NaN 过滤/failsafe；不内嵌 Flight Review/pyulog/不上传 |
 | `crates/logtools/tests/fixtures/*` | 上述参考页面（Edge headless 真实输出） | 参考版本/日志 SHA-256/容差/期望值随 fixture 保存；参考页面与 WebTools 源码不随 RGCS 分发。 |
 
 其他随算法保留的第三方数据/许可：WMM 系数（NOAA，公有领域）；ArduPilot 参数元数据（GPL-3.0）；FFT/矩阵/四元数等数学为自行实现，不引入其 JS 库。`nusb` 为 MIT OR Apache-2.0，与 GPL 兼容；`osd_meta.json` 的内容仅参数范围/步进，无上游 UI 资源。

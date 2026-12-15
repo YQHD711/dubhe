@@ -1377,3 +1377,39 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **真机验证**：修复前 `received=0 / total=0`；修复后 `参数拉取结束 received=1062 total=1062 elapsed_ms=10204`，WS `params.progress {stage:"done", received:1062, total:1062}`、`params.coverage {fw_count:1062, matched:1062, ratio:1}`（覆盖率 100%，无缺失参数）。写特征日志确认选中 `49535343-8841-43f4-a8d4-ecbe34729bb3`。
 - **回归**：新增 4 个 BLE 单测（BM70 选对透传特征、write_type 按属性、NUS/HM-10 不回归、无透传特征报错）；`cargo test -p transport` 13/13 通过；`cargo clippy -p transport -p gcsd --all-targets -D warnings` 与 `cargo fmt --check` 通过。
 - **交付**：需重新安装/替换 `gcsd` 二进制才对安装版生效（源码改动已就绪）。
+
+---
+
+## 42. PX4 飞行回顾原生实现与 QGC Logs 只读接入（v0.4.0 后新增，2026-12-15）
+
+按用户按钮确认的方案（单工具、完整首版、QGC Logs 只读、本地 pyulog 参考不上传、复用时间区间+JSON）落地；**不内嵌/不代理 logs.px4.io，不向外部上传任何日志**。设计/口径见 NATIVE-ANALYSIS §3.2.1、§7.6、§9；协议见 `proto/analysis.md` §3.2、`proto/log.md`、`proto/agent.md`。
+
+### 42.1 交付
+
+- **`crates/logtools/src/px4_review.rs`**：Rust 原生 PX4 ULog 飞行回顾（约 180KB；11 个模块内单测）；`logtools::run("px4_review")` 经 `require_ulog`（非 `.ulg` → `not_ulog`）。
+- **`crates/logtools/tests/px4_review_golden.rs` + `fixtures/px4_review/`**：10 个测试；3 份真实 ULog（`sample.ulg` 旧固件、`px4-log40.ulg` 新固件无 GPS、`px4-log11.ulg` 带 GPS；共 12.7MB）+ `golden.json`（7.78MB，9 cases）+ `reference.py`（pyulog 独立参考）+ README；整段/时间窗/错误参数/not_ulog/no_log/取消/抽稀/非有限/旧新固件/模式/failsafe。
+- **`web/src/studio/panels/analysis/Px4ReviewView.svelte`**：原生视图（总览卡片、自动检查、模式、事件、10 组 AnalysisChart、缺数据提示、复制/下载 JSON、QGC 只读选择器）；已注册进 `AnalysisToolView`，目录加入 `px4_review`（日志复盘第 2 位），`ULOG_REQUIRED` 提示：DataFlash 工具遇 `.ulg` 会指路到 PX4 飞行回顾；`TIME_WINDOW_TOOLS` 加入 `px4_review`。
+- **QGC Logs 只读**：`crates/server/src/log_ws.rs`（自动识别 `RGCS_QGC_LOG_DIR` / `%USERPROFILE%\Documents\QGroundControl\Logs` / `$HOME/Documents/QGroundControl/Logs`；`list_qgc` 只列 `.ulg`、mtime 毫秒降序 ≤500；`open_qgc` 纯文件名+`.ulg`+普通文件校验、只读解析、`log.opened` + `source:"qgc"`；不复制/不移动/不删除/不改原文件）；`crates/server/src/lib.rs` 接线 `log.qgc.list` / `log.qgc.open`；`web/src/studio/logFeed.ts` 新增 `logState.qgc`、`requestQgcList()`、`openQgcLog(name)` 与 `log.qgc.list` 帧处理；`web/scripts/test-qgc-feed.mjs` 11 例。
+- **工具页交互**：QGC 下拉选 `.ulg` 后保持在「工具」页并自动重跑（`LogPanel` 仅在非 analysis 页签才自动切「消息」）；导出文件名去 `.ulg`（`PX4Review_px4-log11.json`）；`battery.cells=0` 显示“串数未知”。
+- **MCP**：新增 `analysis.px4_review`（`crates/agent/src/{analysis,lib,mcp,tools}.rs`、`scripts/mcp-probe.mjs`）；分析工具 14→15、总工具 29→30；`proto/agent.md` / `docs/AGENT-MCP.md` 同步。
+- **不改分档/面板**：面板仍 **12 / 41 / 50**、预设 21；工具页 **18 项**（已上线 **15** / 规划中 3）。
+
+### 42.2 验证（2026-12-15 实测）
+
+| 项 | 结果 |
+|---|---|
+| Rust workspace 全量 | **971 passed / 0 failed / 2 ignored**（v0.4.0 的 941 → +30：logtools lib +11、px4 golden +10、server QGC +9；agent 仍 22） |
+| `cargo test -p logtools` | 243 passed（lib 152 + 集成 91；其中 px4 lib 11 + golden 10）；`cargo test -p server` 183 + 3 perf；`cargo test -p agent` 22 |
+| clippy / fmt | `cargo clippy -p logtools -p server -p agent --all-targets -- -D warnings` 0 告警；`cargo fmt --all -- --check` 通过 |
+| 前端 | `pnpm test` **292 passed / 0 failed**（281 → +11 `test-qgc-feed.mjs`；`test-analysis` 8 项已更新为 18 工具/15 已上线）；`pnpm check` 0 errors（7 既有 warning）；eslint/prettier/build 通过 |
+| 契约 | `check-doc-counts`（面板 50、defs 19、预设 21）、`check-proto-types`（忽略工具/错误码表的误报后）等全部通过 |
+| **独立 pyulog 审计**（`.tmp/px4_review_audit.md`） | 自写 pyulog 参考 vs Rust 实际：3 仓库日志整段 + 4 时间窗 + 8 额外 QGC 日志 + 16 边界/参数用例的 summary 全字段/modes/events/12 checks severity/10 charts 每个采样点/抽稀下标/labels/unit/null 列 **0 差异**；golden vs 参考 vs 实际三方 0 差异；13 份唯一 QGC + 3 仓库日志无 panic/NaN/Infinity |
+| 真实界面 E2E（Edge headless + 真实 gcsd + QGC 日志，30 PASS/0 FAIL） | QGC log_40（2026-12-02）自动完成 ~0.7–0.9s，15 卡/12 检查/15 canvas，模式 `OFFBOARD #14 → AUTO_LAND #18 → POSCTL #2`；2025 `log_16`（GPS 23–26 颗、eph≤0.67、fix 3·3D）切换自动重跑、18 canvas；`sample.ulg` 旧固件 9 canvas + 缺 battery/GPS/RC 提示；`px4-log11.ulg` 全段 + 时间框选 11.79–21.90s→结果 1446.23–1456.33s（62.4→10.1s，12 检查/18 canvas）；`.bin` 正确提示非 ULog；QGC 选择后留工具页；下载名 `PX4Review_px4-log11.json`；无 console error |
+
+### 42.3 关键口径/审计修正
+
+- **modes 三套枚举分源**：`commander_state.main_state` → commander 表；`vehicle_status.nav_state` 含 `nav_state_timestamp`（PX4 1.14+）→ 新表（14 OFFBOARD、18 AUTO_LAND、15 STAB、10 ACRO…）；否则旧表；修复旧表把 log40 映射成 AUTO_PRECLAND/EXTERNAL2 的错。
+- **failsafe**：只以 `vehicle_status.failsafe`（+`failsafe_and_user_took_over`）非零为准；仅字段缺失时才回退 `failsafe_flags` 并排除 `mode_req_*`、`auto_mission_missing`、`offboard_control_signal_lost`、`global/home_position_invalid*`；否则几乎全部真实飞行误报。真实日志仅 log_48 触发 warn。
+- **NaN 通道**：`actuator_motors.control[4..]` 常为 NaN；只计有任意有限 |v|>0.001 的通道（log40/log11→4），全部统计先滤非有限；`sample.ulg` 回退 `actuator_outputs` → PWM µs、8 通道全 0。
+- **时间/数值**：时间用 `lf.time_range_us()/1e6`（非 pyulog start_timestamp）；`alt=-z`、`vz_up=-vz`；`cells=0` 表示 `voltage_cell_v` 全 0（未知）；`serde_json` 默认解析 1 ULP 往返差 → golden round-trip 改容差比较（不改输出）；clippy 18 条清零、fmt、补 11 个 lib 单测与 README。
+- **未验证/限制**：无 GPS 地图/OSD 叠加、无 FFT/PSD/热力图/参数对比/多窗口/PDF 报告/上传；检查阈值属 RGCS 启发式、不替代试飞；仅 `.ulg`；旧固件/回退路径（旧 nav 表、failsafe_flags 回退、manual_control_setpoint 回退、events>50）主要靠合成单测；QGC 49 份日志抽查 13 份；参考为源码级 + 本地 pyulog（未起 Flight Review 服务、未上传 logs.px4.io）；`golden.json` 7.78MB 较大。

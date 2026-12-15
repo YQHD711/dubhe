@@ -20,7 +20,7 @@
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
 - **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、21 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
-- **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 的效果——日志分析面板「工具」页签已含 14 个原生工具：一期 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器；二期流统计、旋转检查、S 曲线规划、运动学工具、空速拟合、地理围栏生成器、推力曲线、解析调参（三期 AI/视频/实时/SysID 在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
+- **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 与 PX4 Flight Review 的效果——日志分析面板「工具」页签已含 15 个原生工具（含 PX4 飞行回顾 `.ulg` 原生分析 + QGC Logs 只读入口）：一期 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器；二期流统计、旋转检查、S 曲线规划、运动学工具、空速拟合、地理围栏生成器、推力曲线、解析调参（三期 AI/视频/实时/SysID 在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、**全量数值表**（78 项归一化快照 + 全部已收到消息的原始字段，数组逐项展开、非数值一并展示、可按消息/字段过滤）、任务上下传、命令白名单与 ACK。
 - **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放。
@@ -37,7 +37,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 **v0.4.0 新内容（相对 v0.3.0）**：
 
 - **原生日志分析工具套件**（标准版/拓展版）：一期 6 个（MAGFit、FilterReview、PIDReview、FilterTool、HardwareReport、LogFinder）+ 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）共 14 个原生工具（Rust 算法 + 真实黄金对标 + 原生视图）；工具页支持时间区间框选与逐工具提示；OSD 屏幕与原生 USB DFU；见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)；
-- **MCP**：14 个分析工具接入为 `analysis.<id>`（总计 29 个只读 MCP 工具）；补齐 Claude Code / Codex / Cursor 三端接入配置；见 [proto/agent.md](proto/agent.md) 与 [docs/MCP-CLIENT-SETUP.md](docs/MCP-CLIENT-SETUP.md)；
+- **MCP**：15 个分析工具接入为 `analysis.<id>`（含 PX4 飞行回顾；总计 30 个只读 MCP 工具）；补齐 Claude Code / Codex / Cursor 三端接入配置；见 [proto/agent.md](proto/agent.md) 与 [docs/MCP-CLIENT-SETUP.md](docs/MCP-CLIENT-SETUP.md)；
 - **蓝牙修复**：识别 Microchip BM70/RN4870 透传服务、按属性选 write type、正确唤醒与整帧写入；修复 T10 连上但参数拉不到（真机 1062/1062 参数）；
 - **任务格式互导**：QGC `.plan` / Mission Planner `.waypoints` 导入导出；
 - MAVLink v2 消息签名与设置界面（协议层 + 状态广播 + 防重放水位落盘）；
@@ -47,6 +47,10 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 - 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、专用视图、Raw 树与数值曲线；
 - 预设优化：新增串口与直通、ROS 2 数据专用布局（21 套预设）；
 - 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键；安装包/APK 归档统一 `RGCS-*`）。
+
+**`main` 分支在 v0.4.0 之后（尚未发版）**：
+
+- 新增原生 **PX4 飞行回顾**（`px4_review`，仅 `.ulg`）：PX4 Flight Review 风格的总览、12 项自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU 曲线；**只读接入本机 QGC Logs 目录**（`log.qgc.list/open`，不复制/不修改原文件）；工具页 18 项（已上线 15 / 规划中 3）、面板 50 不变；MCP 增 `analysis.px4_review`（分析 15 / 总计 30）；详见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md) §3.2.1/§7.6；
 
 功能盘点与对标缺口见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9，其中 4 项为明确不做）。
 
@@ -150,9 +154,9 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **941 passed / 0 failed / 2 ignored** |
+| Rust 测试 | `cargo test --workspace --offline` | **971 passed / 0 failed / 2 ignored** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **281 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **292 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |

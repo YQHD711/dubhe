@@ -1568,3 +1568,14 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 先 dump **全部 BLE 特征 UUID + 属性**（已固化为一条 info 日志），
 对照模组官方 GATT 文档确认数据出口，再查写方向日志。
 **只声明 "写出一帧" 不等于数据到了对端** —— 特征选错时写照样成功。
+
+---
+
+### F28. PX4 飞行回顾（ULog）几个会静默算错的坑（2026-12-15，独立审计发现）
+
+1. **nav_state 不是一套枚举**：PX4 1.14 起 `vehicle_status.nav_state` 改号（14=OFFBOARD、18=AUTO_LAND、15=STAB、10=ACRO…），旧号 14 是 AUTO_PRECLAND；`commander_state.main_state` 又是另一套。`px4_review` 按来源分表：commander→commander 表；nav_state 有 `nav_state_timestamp` → 新表，否则旧表。只看数字不认版本会把 log40 的 `OFFBOARD→AUTO_LAND→POSCTL` 显示成 `AUTO_PRECLAND→EXTERNAL2→POSCTL`。
+2. **`failsafe_flags` 的 `mode_req_*` 是模式需求位，不是失效保护**：真实飞行常整段为 true；`auto_mission_missing`/`offboard_control_signal_lost` 也常恒真。`failsafe_triggered` 只信 `vehicle_status.failsafe`（+`failsafe_and_user_took_over`）；仅该字段缺失时才回退 `failsafe_flags` 并排除上述常驻位与无 GPS 日志里的 `global/home_position_invalid*`。
+3. **`actuator_motors.control[4..]` 常见 NaN**（log40/16/43/100）：通道数只按有任意有限 |v|>0.001 的算；均值/极值/不均衡/饱和先滤非有限，否则 NaN 污染整份 JSON。旧 `sample.ulg` 无 motors → 回退 `actuator_outputs`（PWM µs，900µs→0%，noutputs=8）。
+4. **多实例 topic 名**：logparse 对 ULog 多实例常用 `_0/_1` 后缀（`estimator_status_0`、`vehicle_imu_status_0`、`actuator_outputs_0`），单实例无后缀；别名要同时覆盖 `X` 与 `X_0`。
+5. **时间基准**：`log.start_s/end_s` 用 `lf.time_range_us()/1e6`（各 topic timestamp min/max），不要用 pyulog 的 `start_timestamp`（文件头）；sample.ulg 起点是 2.07s（commander_state 时间戳）而非 0。
+6. **`serde_json` 默认不做 float_roundtrip**：f64 写字符串再读回有 1 ULP 差，`assert_eq!(reparsed, out)` 会假失败。测试里 round-trip 只硬断言能解析且无裸 NaN/Infinity，数值用容差比较；别为此开全局 feature 或改输出精度。
