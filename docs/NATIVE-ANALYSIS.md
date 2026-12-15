@@ -138,7 +138,7 @@
 - [x] 原生「OSD 屏幕」：Rust 模型/校验/离线 JSON/.param/MAVLink 状态机 + hub/gcsd 链路 + WS `osd.*` + `OsdPanel` 原生面板；离线编辑/导出完整；在线读写用 mock 飞控 + 真实 gcsd/WS 跑通 E2E（真机未测）。
 - [x] 原生 USB DFU：`crates/firmware` 协议层 + DfuSe + nusb 后端 + server API + `DfuPanel`（固件面板入口）；协议/mock 25 项通过；本机无 DFU 设备（枚举返回空）；真机擦写未测。
 - [x] 分档：新增 `osd` 面板 → **12 / 41 / 50**；预设 21 套（`setup` 预设加入 OSD）；`check-doc-counts` 通过；`test-edition` / `test-presets` 108/108 通过。
-- [x] 验证（截至二期）：Rust workspace **933 passed / 0 failed / 2 ignored**；前端 **277 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
+- [x] 验证（截至二期）：Rust workspace **933 passed / 0 failed / 2 ignored**；前端 **278 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
 - [x] 二期 8 个（2026-12-15）：`stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`；对应 8 个原生视图，真实 WebTools 黄金（AnalyticTune 为合成合法 SIDD/SIDP 日志，因真实日志无 SysID 记录），见 §7.3。
 - [ ] 三期 5 个（AILogAnalyzer、VideoOverlay、TelemetryDashboard、SimpleGCS、SysID；继续按本文档的同一约定实现）。
 
@@ -182,6 +182,13 @@
 **真实界面 E2E（Edge headless + gcsd + 真实日志 `sample.bin` + 合成 SIDD 日志）**：8 个二期工具全部从「日志分析→工具」点开并出结果——StreamStats 完成 91 ms；AirspeedFit 43 ms；RotationCheck 自动运行 2 ms；Geofence 示例多边形生成（`.waypoints`/`fence.polygon.set` 文本可见）；ThrustExpo；SCurve 85 ms；Kinematic 2 ms；AnalyticTune 在真实 sample 上按预期给出缺 SIDD 的错误，在合成日志上 44 ms 出候选/指标/曲线。截图 `e2e-analytictune.png`（.tmp，不入库）。
 
 **二期未验证/限制（摘要，详见各模块头与 fixtures 的 README）**：StreamStats 未移植 `.tlog`；RotationCheck SVG 为固定视角，日志方向为 PARM 末值，自定义朝向日志为合成单测；SCurve 未实现 ARC_WAYPOINT/调速分支（上游页面同样未暴露）；Kinematic 未做 plane 子页、无限 jerk 为近似；AirspeedFit 仅 sample.bin 有真实空速数据、未接 Open-Meteo/METAR；Geofence 不接在线地图/Overpass、`.param` 只写 FENCE_ENABLE/FENCE_TYPE、单包含多边形才能 `rgcs_polygon`、跨 ±180° 不保证；ThrustExpo 固定 expo 确定性/乱序表与上游有意差异；AnalyticTune 无真实 SysID 飞行日志黄金、指标/建议为 RGCS 扩展的启发式（advisory，须实飞验证）。
+
+### 7.4 状态标识与提示（2026-12-15）
+
+- 侧栏显示 `已上线 14 / 规划中 3`；一期、二期工具不再带阶段徽标，统一显示「已上线」；三期 3 项显示「规划中」并弱化。
+- 已上线工具头部常驻「原生本地计算 · 只读分析；导出/送入参数/下发需显式确认」；需要 `.bin` 的工具在无日志或非 `.bin` 时给黄色提示。
+- 三期规划项点开为「尚未实现」说明页：计划内容、前提提示、可先用的已上线工具（可点击切换），并注明已上线 14（一期 6 + 二期 8）/ 规划中 3；不再出现「先交付一期 8 个」旧文案。
+- 单测 `web/scripts/test-analysis.mjs` 5 项；前端全量 **278 passed**。
 
 ## 8. 参考
 

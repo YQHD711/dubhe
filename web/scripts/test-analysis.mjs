@@ -12,7 +12,13 @@ import {
   ANALYSIS_CATEGORIES,
   ANALYSIS_BY_ID,
   buildAnalysisGroups,
-  PHASE_LABEL
+  PHASE_LABEL,
+  ANALYSIS_READY_COUNT,
+  ANALYSIS_PLANNED_COUNT,
+  STATUS_LABEL,
+  analysisStatus,
+  analysisLogHint,
+  DATAFLASH_REQUIRED
 } from '../src/studio/analysisCatalog.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
 
@@ -84,4 +90,26 @@ test('decode: log.analyze.progress/result/error 归一化', () => {
   assert.equal(bad.elapsed_ms, 0);
   assert.equal(bad.tool, '');
   assert.deepEqual(bad.data, {});
+});
+test('状态标识：已上线 14 / 规划中 3；规划项有说明与替代工具；必需日志给出提示', () => {
+  assert.equal(ANALYSIS_READY_COUNT, 14);
+  assert.equal(ANALYSIS_PLANNED_COUNT, 3);
+  assert.deepEqual(STATUS_LABEL, { ready: '已上线', planned: '规划中' });
+  const planned = ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'planned');
+  assert.deepEqual(planned.map((t) => t.id).sort(), ['ai_log_analyzer', 'sys_id', 'video_overlay']);
+  for (const t of planned) {
+    assert.ok((t.planned_features?.length ?? 0) >= 2, t.id + ' 计划内容');
+    assert.ok((t.planned_note?.length ?? 0) > 0, t.id + ' 提示');
+    for (const a of t.alternatives ?? []) {
+      assert.equal(analysisStatus(ANALYSIS_BY_ID[a].phase), 'ready', t.id + '→' + a);
+    }
+  }
+  assert.equal(ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'ready').length, 14);
+  // 需要 .bin 的工具：没日志 / 非 .bin 时给出明确提示；有 .bin 不提示；可选/纯参数工具不提示
+  assert.ok(analysisLogHint('magfit', '', 'dataflash').includes('请先在「文件」页打开'));
+  assert.ok(analysisLogHint('stream_stats', 'x.bin', 'tlog').includes('仅支持 ArduPilot DataFlash'));
+  assert.equal(analysisLogHint('magfit', 'x.bin', 'dataflash'), '');
+  assert.equal(analysisLogHint('filter_tool', '', 'dataflash'), '');
+  assert.equal(analysisLogHint('scurve_tool', '', ''), '');
+  for (const id of DATAFLASH_REQUIRED) assert.equal(analysisStatus(ANALYSIS_BY_ID[id].phase), 'ready', id);
 });

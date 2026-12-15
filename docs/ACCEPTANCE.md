@@ -1266,7 +1266,7 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 | Rust workspace 全量 | **814 passed / 0 failed / 2 ignored**（原 660 → +154；含 logtools 103、OSD 23、DFU/firmware +33 等） |
 | `cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` | 通过（OSD 模块对若干纯风格 lint 局部 allow，详见 osd.rs 顶部） |
 | `cargo fmt --all -- --check` | 通过 |
-| 前端全量 `pnpm test` | **277 passed / 0 failed**（原 273 → +4 `test-analysis.mjs`；edition/presets 更新后 108/108） |
+| 前端全量 `pnpm test` | **278 passed / 0 failed**（原 273 → +5 `test-analysis.mjs`；edition/presets 更新后 108/108） |
 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors（7 个既有 CSS warning）/ lint 通过 / 格式通过 / 构建通过 |
 | `node scripts/check-doc-counts.mjs` | 通过：面板 50、声明式 14、defs 19、预设 21 |
 | 黄金参考 | 全部真实 WebTools（upstream `6a1e594`）在 Edge headless + CDP 跑出；元数据/日志 SHA-256/容差在 fixtures；数值/导出见 NATIVE-ANALYSIS §7.1 |
@@ -1306,7 +1306,7 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 | Rust workspace 全量 | **933 passed / 0 failed / 2 ignored**（一期 814 → +119） |
 | `cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --all -- --check` | 通过 |
-| 前端 `pnpm test` | **277 passed / 0 failed**（二期未新增 JS 单测；视图由 svelte-check/eslint/真实界面覆盖） |
+| 前端 `pnpm test` | **278 passed / 0 failed**（二期未新增 JS 单测；状态标识更新 +1；视图由 svelte-check/eslint/真实界面覆盖） |
 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors（7 个既有 warning）/ 通过 / 通过 / 通过 |
 | 文档计数 | 通过：面板 50、声明式 14、defs 19、预设 21 |
 | 真实黄金对标 | 二期 8 工具均以真实 WebTools（upstream `6a1e594`，Edge headless）为参考；AnalyticTune 因真实日志无 SIDD/SIDP 用合成合法 DataFlash；细节见 NATIVE-ANALYSIS §7.3 |
@@ -1319,3 +1319,14 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - StreamStats 仅 `.bin`（未移植 `.tlog`）；RotationCheck 为固定视角 SVG、日志方向为 PARM 末值，自定义朝向/部分方向一致性为合成单测；SCurve 未实现 ARC_WAYPOINT/调速分支（上游页面未暴露）；Kinematic 未做 plane 专用页、无限 jerk 为近似。
 - AirspeedFit 真实黄金仅 `sample.bin`（其它本机日志无 ARSP 数据）；未接 Open-Meteo/METAR；多传感器/告警为合成单测。Geofence 不接在线地图/Overpass/Leaflet，输入为文本/JSON（SVG 预览）；`.param` 只含 FENCE_ENABLE/FENCE_TYPE；洞/排除/多圆只能走 `.waypoints`；`rgcs_polygon` 仅单包含多边形；已有 `fence.json` 的 FENCE_TYPE 位说明与 pdef 不一致，需另行核对。
 - ThrustExpo 与上游有意差异（`.param` MOT_SPIN_MIN bug、固定 expo 顺序、乱序表）均已留痕；未做真实飞控写入联调。
+
+---
+
+## 37. 工具页状态标识与提示更新（2026-12-15）
+
+原生分析一期、二期全部上线后，工具目录不再用「一期/二期」区分完成度：
+
+- **侧栏**：顶部状态总览 `已上线 14` / `规划中 3`；已上线工具不再显示阶段徽标；仅三期规划项（AI 日志分析、视频遥测回放、系统辨识）显示「规划中」徽标并弱化名称。提示「已上线工具点击即用；规划中工具会显示计划说明与可先用的已上线工具」。搜索无结果时提示可换关键词并显示 17 个工具（已上线 14 · 规划中 3）。
+- **主区头部**：已上线工具标 `原生 · 已上线`，移除旧的 `一期/二期` 阶段标签；已上线工具常驻提示「原生本地计算 · 只读分析；导出、送入参数或下发都需要你显式确认，不会自动写飞控」。需要 `.bin` 的工具（MAGFit、FilterReview、PIDReview、StreamStats、AirspeedFit、AnalyticTune）在未打开/非 DataFlash 日志时显示黄色提示（去「文件」页打开 .bin）；可选/纯参数工具不显示。
+- **规划项页面**：重写为「『工具名』尚未实现」+ 规划中·三期徽标 + 计划包含清单 + 额外前提说明 + 「可以先用这些已上线工具」按钮（点击直接切换到对应已上线工具）+ 「已上线 14（一期 6 + 二期 8）/ 规划中 3」说明；删除了旧文案「当前先交付一期 8 个」与「计划在三期实现」。
+- **测试**：`web/scripts/test-analysis.mjs` 新增第 5 个测试覆盖状态/计数/计划内容/替代工具/日志提示；`pnpm test` **278 passed**。Edge headless 实测：侧栏 `已上线 14 / 规划中 3`、无「二期」字样；MAGFit 无日志黄色提示；AI 日志分析规划页展示计划/提示/替代按钮并可切到硬件报告；搜索空结果提示；流统计头部显示 `原生 · 已上线`。

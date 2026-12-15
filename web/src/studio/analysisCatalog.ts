@@ -18,9 +18,15 @@ export interface AnalysisToolDef {
   english: string;
   category: AnalysisCategory;
   summary: string;
-  /** 1 = 一期主力；2 = 二期；3 = 三期 */
+  /** 1 = 一期主力；2 = 二期；3 = 三期（规划中，尚未实现） */
   phase: AnalysisPhase;
   tags?: readonly string[];
+  /** 仅三期规划项：计划包含的能力（点击规划项时展示） */
+  planned_features?: readonly string[];
+  /** 仅三期规划项：额外前提/说明 */
+  planned_note?: string;
+  /** 仅三期规划项：可先用的已上线工具 id */
+  alternatives?: readonly string[];
 }
 
 export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
@@ -56,7 +62,15 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     category: '日志复盘',
     phase: 3,
     summary: '用自然语言提问分析当前日志；复用 RGCS 站内 AI 与按需日志上下文。',
-    tags: ['复用站内 AI']
+    tags: ['复用站内 AI'],
+    planned_features: [
+      '复用站内 AI 的模型/端点设置，不在浏览器保存 API Key',
+      '按需挑选当前日志的概览、检查项、参数与消息片段作为上下文',
+      '对话式提问并生成分析结论，可保存为报告或笔记'
+    ],
+    planned_note:
+      '目前可先用站内通用 AI 抽屉提问；结构化日志摘要可先用「硬件报告」「日志查找器」「PID 审查」等已上线工具。',
+    alternatives: ['hardware_report', 'log_finder', 'pid_review']
   },
   {
     id: 'video_overlay',
@@ -65,7 +79,14 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     category: '日志复盘',
     phase: 3,
     summary: '把当前日志的遥测叠加到本地视频上，播放与导出。',
-    tags: ['本地视频']
+    tags: ['本地视频'],
+    planned_features: [
+      '选择本地视频文件，并与当前日志按时间对齐',
+      '把姿态、速度、高度、模式等遥测叠加到画面上',
+      '播放 / 逐帧查看，并导出叠加后的视频'
+    ],
+    planned_note: '这是独立的三期能力，目前还没有可替代的视频叠加入口；可先用已上线工具导出 CSV/JSON 或查看曲线。',
+    alternatives: ['log_finder', 'pid_review']
   },
 
   // ------------------------------------------------------------ 调校与滤波
@@ -116,7 +137,14 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     category: '调校与滤波',
     phase: 3,
     summary: '从扫频/激励日志做系统辨识，拟合载具模型与频率响应。',
-    tags: ['WIP']
+    planned_features: [
+      '从扫频/激励日志（SIDD/SIDP）辨识载具模型与频率响应',
+      '估计增益、相位、延迟，并给出模型拟合质量',
+      '与「解析调参」衔接，预测改参后的闭环响应'
+    ],
+    planned_note:
+      '需要含 SIDD/SIDP 激励记录的日志；当前 data/logs 的样本不含 SysID 记录。已有 SID 数据的日志可先用「解析调参」或「PID 审查」。',
+    alternatives: ['analytic_tune', 'pid_review', 'filter_review']
   },
   {
     id: 'thrust_expo',
@@ -175,6 +203,34 @@ export const ANALYSIS_BY_ID: Readonly<Record<string, AnalysisToolDef>> = Object.
 );
 
 export const PHASE_LABEL: Record<AnalysisPhase, string> = { 1: '一期', 2: '二期', 3: '三期' };
+
+/** 对外展示的状态：一期/二期已上线；三期是规划中（尚未实现）。 */
+export type AnalysisStatus = 'ready' | 'planned';
+export const STATUS_LABEL: Record<AnalysisStatus, string> = { ready: '已上线', planned: '规划中' };
+export function analysisStatus(phase: AnalysisPhase): AnalysisStatus {
+  return phase >= 3 ? 'planned' : 'ready';
+}
+export const ANALYSIS_READY_COUNT = ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'ready').length;
+export const ANALYSIS_PLANNED_COUNT = ANALYSIS_TOOLS.filter((t) => analysisStatus(t.phase) === 'planned').length;
+
+/** 这些工具必须先在「文件」页打开一份 ArduPilot DataFlash .bin 日志。 */
+export const DATAFLASH_REQUIRED: ReadonlySet<string> = new Set([
+  'magfit',
+  'filter_review',
+  'pid_review',
+  'stream_stats',
+  'airspeed_fit',
+  'analytic_tune'
+]);
+
+/** 已上线工具在日志不可用时的统一提示；不需要日志/可选日志的工具返回空串。 */
+export function analysisLogHint(tool: string, logPath: string, logKind: string): string {
+  if (!DATAFLASH_REQUIRED.has(tool)) return '';
+  if (logPath === '') return '该工具需要日志：请先在「文件」页打开一份 ArduPilot DataFlash .bin 日志。';
+  if (logKind !== 'dataflash')
+    return '该工具仅支持 ArduPilot DataFlash .bin；当前日志不是 .bin，请在「文件」页换一份日志。';
+  return '';
+}
 
 export function buildAnalysisGroups(tools: readonly AnalysisToolDef[], query: string) {
   const q = query.trim().toLowerCase();

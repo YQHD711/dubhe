@@ -18,7 +18,15 @@
   import { createLogPlot, type LogPlotHandle, type LogPlotStats } from '../../render/logPlot';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
-  import { ANALYSIS_TOOLS, ANALYSIS_BY_ID, PHASE_LABEL, buildAnalysisGroups } from '../analysisCatalog';
+  import {
+    ANALYSIS_TOOLS,
+    ANALYSIS_BY_ID,
+    ANALYSIS_PLANNED_COUNT,
+    ANALYSIS_READY_COUNT,
+    STATUS_LABEL,
+    analysisStatus,
+    buildAnalysisGroups
+  } from '../analysisCatalog';
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
   import type { LogSeries } from '../logFeed';
   import {
@@ -585,7 +593,7 @@
         <button
           class="tab"
           class:on={tab === 'analysis'}
-          title="原生分析工具：日志复盘 / 调校与滤波 / 规划与检查"
+          title="原生分析工具：已上线 {ANALYSIS_READY_COUNT} 个 · 规划中 {ANALYSIS_PLANNED_COUNT} 个（日志复盘 / 调校与滤波 / 规划与检查）"
           onclick={openAnalysisTab}
         >
           工具
@@ -899,6 +907,11 @@
             aria-label="筛选分析工具"
             bind:value={analysisSearch}
           />
+          <div class="analysis-status" aria-label="工具状态总览">
+            <span class="as-ready"><i></i>已上线 {ANALYSIS_READY_COUNT}</span>
+            <span class="as-planned"><i></i>规划中 {ANALYSIS_PLANNED_COUNT}</span>
+          </div>
+          <div class="analysis-tip">已上线工具点击即用；规划中工具会显示计划说明与可先用的已上线工具。</div>
           <div class="analysis-list">
             {#each analysisGroups as g (g.name)}
               <div class="agroup">
@@ -908,16 +921,23 @@
                     type="button"
                     class="aitem"
                     class:on={analysisTool === t.id}
+                    class:planned={analysisStatus(t.phase) === 'planned'}
                     title={t.summary}
                     onclick={() => pickAnalysisTool(t.id)}
                   >
                     <span class="anm">{t.name}</span>
-                    {#if t.phase !== 1}<span class="aphase">{PHASE_LABEL[t.phase]}</span>{/if}
+                    {#if analysisStatus(t.phase) === 'planned'}<span class="aphase">{STATUS_LABEL.planned}</span>{/if}
                   </button>
                 {/each}
               </div>
             {/each}
-            {#if analysisGroups.length === 0}<div class="empty">没有匹配「{analysisSearch}」的工具</div>{/if}
+            {#if analysisGroups.length === 0}
+              <div class="empty">
+                没有匹配「{analysisSearch}」的工具。试试名称、英文名或用途关键词（如
+                MAGFit、滤波、围栏、日志）；清空筛选 可查看全部 {ANALYSIS_TOOLS.length} 个（已上线 {ANALYSIS_READY_COUNT}
+                · 规划中 {ANALYSIS_PLANNED_COUNT}）。
+              </div>
+            {/if}
           </div>
         </div>
       {/if}
@@ -925,7 +945,7 @@
 
     <div class="main">
       {#if tab === 'analysis'}
-        <AnalysisToolView tool={analysisTool} logPath={snap.path} logKind={snap.kind} />
+        <AnalysisToolView tool={analysisTool} logPath={snap.path} logKind={snap.kind} onpick={pickAnalysisTool} />
       {:else if showAnalysis}
         <div class="an">
           {#if snap.analysis === null}
@@ -1759,11 +1779,54 @@
     padding: 6px;
     gap: 5px;
   }
+  .analysis-status {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 4px;
+    font-size: 10px;
+    color: #8ea4b5;
+  }
+  .analysis-status span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .analysis-status i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .as-ready i {
+    background: #35d07f;
+  }
+  .as-planned i {
+    background: #9c8253;
+  }
+  .analysis-tip {
+    flex: 0 0 auto;
+    color: #5d7486;
+    font-size: 10px;
+    line-height: 1.55;
+    padding: 0 4px 2px;
+  }
   .analysis-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     padding-bottom: 8px;
+  }
+  .analysis-list .empty {
+    padding: 8px 4px;
+    line-height: 1.7;
+  }
+  .aitem.planned .anm {
+    color: #8a9aa9;
+  }
+  .aitem.planned.on .anm {
+    color: #e6eef7;
   }
   .agroup {
     margin-top: 5px;
