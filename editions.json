@@ -17,7 +17,8 @@
         "table",
         "raw",
         "rtk",
-        "gnss"
+        "gnss",
+        "signing"
       ]
     },
     {

@@ -11,15 +11,25 @@ import assert from 'node:assert/strict';
 
 import { parseControlFrame } from '../src/lib/decode.ts';
 import {
+  buildSigningConfigPatch,
   ingestSigningFrame,
   isValidSigningKeyHex,
   normalizeSigningKeyInput,
   requestSigningGet,
+  requestSigningVerify,
+  resetSigningFeedForTest,
   setSigningAvailable,
   setSigningTransport,
   signingBadge,
-  signingState
+  signingState,
+  signingTimestampToUnixMs
 } from '../src/studio/signingFeed.ts';
+
+test.afterEach(() => {
+  resetSigningFeedForTest();
+  setSigningTransport(null);
+  setSigningAvailable(false);
+});
 
 const KEY = 'ab'.repeat(32);
 const FRAME = {
@@ -200,4 +210,205 @@ test('signingBadge: 未启用/等待/已签名/未签名/拒收/配置无效 的
   const broken = signingBadge({ ...base, enabled: true, state: 'rejected', error: '签名密钥无效' });
   assert.match(broken.label, /签名配置无效/);
   assert.equal(broken.tone, 'bad');
+});
+
+test('requestSigningVerify: 只发 frame_hex/key_hex/req_id，按 req_id 关联结果且不保留密钥', async () => {
+  const sent = [];
+  setSigningTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
+  setSigningAvailable(true);
+  const FRAME = 'fd010203';
+  const p = requestSigningVerify('  ' + FRAME + '  ', '  ' + KEY + '  ');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'signing.verify');
+  assert.equal(sent[0].frame_hex, '  ' + FRAME + '  ');
+  assert.equal(sent[0].key_hex, KEY, '密钥 trim + 小写，与设置口径一致');
+  assert.equal(typeof sent[0].req_id, 'number');
+  assert.deepEqual(Object.keys(sent[0]).sort(), ['frame_hex', 'key_hex', 'req_id', 'type']);
+
+  // 同一时刻只允许一个验签请求
+  await assert.rejects(requestSigningVerify(FRAME, KEY), /上一次签名验证还没结束/);
+
+  let settled = false;
+  p.then(() => {
+    settled = true;
+  });
+  // 别的 req_id 结果不能结算当前请求
+  ingestSigningFrame({
+    type: 'signing.verify.result',
+    req_id: sent[0].req_id + 1,
+    signed: true,
+    valid: true
+  });
+  await Promise.resolve();
+  assert.equal(settled, false);
+
+  const result = {
+    type: 'signing.verify.result',
+    req_id: sent[0].req_id,
+    signed: true,
+    valid: true,
+    sysid: 1,
+    compid: 1,
+    msgid: 30,
+    sequence: 7,
+    payload_len: 28,
+    incompat_flags: 1,
+    compat_flags: 0,
+    link_id: 7,
+    timestamp: 123456789,
+    signature: '227607e5e2c6',
+    computed_signature: '227607e5e2c6',
+    key_hex: KEY // 即便服务端误带密钥，也绝不进入前端结果
+  };
+  assert.equal(ingestSigningFrame(result), true);
+  const got = await p;
+  assert.deepEqual(got, {
+    signed: true,
+    valid: true,
+    sysid: 1,
+    compid: 1,
+    msgid: 30,
+    sequence: 7,
+    payloadLen: 28,
+    incompatFlags: 1,
+    compatFlags: 0,
+    linkId: 7,
+    timestamp: 123456789,
+    signature: '227607e5e2c6',
+    computedSignature: '227607e5e2c6'
+  });
+  assert.equal(JSON.stringify(got).includes(KEY), false, '验签结果不得包含密钥');
+  assert.equal('key_hex' in got, false);
+});
+
+test('requestSigningVerify: 未签名/无效结果的防御归一化与 signing.error 拒绝', async () => {
+  const sent = [];
+  setSigningTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
+  setSigningAvailable(true);
+
+  const p1 = requestSigningVerify('fd00', KEY);
+  ingestSigningFrame({
+    type: 'signing.verify.result',
+    req_id: sent[0].req_id,
+    signed: false,
+    valid: true, // 未签名帧即使误报 valid 也必须归一为 false
+    msgid: 0,
+    sysid: 1,
+    extra: 'ignored'
+  });
+  const unsigned = await p1;
+  assert.equal(unsigned.signed, false);
+  assert.equal(unsigned.valid, false);
+  assert.equal(unsigned.linkId, 0);
+  assert.equal(unsigned.signature, '');
+
+  const p2 = requestSigningVerify('fd00', KEY);
+  ingestSigningFrame({
+    type: 'signing.error',
+    req_id: sent[1].req_id,
+    code: 'bad_request',
+    message: '帧被截断'
+  });
+  await assert.rejects(p2, /帧被截断/);
+  assert.equal(ingestSigningFrame({ type: 'signing.error', req_id: 999, message: '过期' }), true);
+
+  // 客户端先行校验：空帧 / 坏密钥 / 未连接，不发请求
+  const before = sent.length;
+  await assert.rejects(requestSigningVerify('   ', KEY), /请先粘贴/);
+  await assert.rejects(requestSigningVerify('fd00', '00'.repeat(32)), /64 位十六进制/);
+  assert.equal(sent.length, before);
+  setSigningAvailable(false);
+  await assert.rejects(requestSigningVerify('fd00', KEY), /控制通道未连接/);
+  setSigningTransport(null);
+  setSigningAvailable(true);
+  await assert.rejects(requestSigningVerify('fd00', KEY), /控制通道未连接/);
+});
+
+test('requestSigningVerify: 超时清 pending，迟到结果被丢弃', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  setSigningTransport((text) => {
+    sent.push(JSON.parse(text));
+    return true;
+  });
+  setSigningAvailable(true);
+  const p = requestSigningVerify('fd00', KEY);
+  const rejected = assert.rejects(p, /签名验证超时/);
+  t.mock.timers.tick(8000);
+  await rejected;
+  // 超时后同 req_id 的迟到帧不能抛异常，也不能重新结算
+  assert.equal(
+    ingestSigningFrame({ type: 'signing.verify.result', req_id: sent[0].req_id, signed: true, valid: true }),
+    true
+  );
+  // pending 已清，可以发下一次
+  const p2 = requestSigningVerify('fd00', KEY);
+  ingestSigningFrame({ type: 'signing.verify.result', req_id: sent[1].req_id, signed: true, valid: true });
+  assert.equal((await p2).valid, true);
+});
+
+test('signingTimestampToUnixMs: 2015 基线与 10µs 刻度换算，异常值返回 null', () => {
+  assert.equal(signingTimestampToUnixMs(100), 1420070400001, '100 ticks = 1 ms');
+  assert.equal(signingTimestampToUnixMs(123456789), 1420070400000 + 1234567.89);
+  for (const bad of [0, -1, NaN, Infinity, -Infinity]) {
+    assert.equal(signingTimestampToUnixMs(bad), null, String(bad));
+  }
+});
+
+test('buildSigningConfigPatch: 密钥留空保持、新密钥规范化、清除与表单校验', () => {
+  const base = { enabled: true, allowUnsigned: false, linkId: 7, keySet: true };
+  // 留空 = 保持已保存密钥：不发 key / key_clear，只提交开关与 Link ID
+  assert.deepEqual(buildSigningConfigPatch(base, '   ', false), {
+    ok: true,
+    patch: { mavlink_signing_enabled: true, mavlink_signing_allow_unsigned: false, mavlink_signing_link_id: 7 }
+  });
+  // 新密钥：trim + 小写并随补丁提交
+  assert.deepEqual(
+    buildSigningConfigPatch({ ...base, enabled: false, allowUnsigned: true }, '  ' + KEY.toUpperCase() + '  ', false),
+    {
+      ok: true,
+      patch: {
+        mavlink_signing_enabled: false,
+        mavlink_signing_allow_unsigned: true,
+        mavlink_signing_link_id: 7,
+        mavlink_signing_key: KEY
+      }
+    }
+  );
+  // 清除已保存密钥（关闭启用时允许）
+  assert.deepEqual(buildSigningConfigPatch({ ...base, enabled: false }, '', true), {
+    ok: true,
+    patch: {
+      mavlink_signing_enabled: false,
+      mavlink_signing_allow_unsigned: false,
+      mavlink_signing_link_id: 7,
+      mavlink_signing_key_clear: true
+    }
+  });
+  // 清除 + 新密钥同时提交 / 坏密钥 / 启用但无密钥 / 清除唯一密钥仍启用 / Link ID 越界
+  assert.equal(buildSigningConfigPatch(base, KEY, true).ok, false);
+  assert.equal(buildSigningConfigPatch(base, KEY, true).error, '清除已保存的密钥时不要同时填写新密钥');
+  assert.equal(buildSigningConfigPatch({ ...base, keySet: false }, 'zz', false).ok, false);
+  const noKey = buildSigningConfigPatch({ ...base, keySet: false }, '', false);
+  assert.equal(noKey.ok, false);
+  assert.match(noKey.error, /启用签名前需先设置/);
+  const clearingOnlyKey = buildSigningConfigPatch(base, '', true);
+  assert.equal(clearingOnlyKey.ok, false);
+  assert.match(clearingOnlyKey.error, /启用签名前需先设置/);
+  // 未启用且没有密钥时可以保存（可以先准备好开关以外的其它字段，之后再加密钥）
+  assert.equal(
+    buildSigningConfigPatch({ enabled: false, allowUnsigned: false, linkId: 0, keySet: false }, '', false).ok,
+    true
+  );
+  for (const bad of [-1, 256, 1.5, NaN, Infinity, null]) {
+    const r = buildSigningConfigPatch({ ...base, linkId: bad }, '', false);
+    assert.equal(r.ok, false, 'Link ID 非法应拒绝：' + String(bad));
+    assert.equal(r.error, 'Link ID 必须是 0–255 的整数');
+  }
 });

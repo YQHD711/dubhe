@@ -205,3 +205,56 @@ export function plottableRawFields(fields: Record<string, unknown>): string[] {
   }
   return out;
 }
+/** 数值表的全量原始字段单元格（递归展开对象与数组，保留所有字段）。 */
+export type RawFieldCellKind = 'number' | 'boolean' | 'string' | 'null';
+
+export interface RawFieldCell {
+  /** 字段路径：数组用 name[i]，嵌套对象用 parent.child */
+  path: string;
+  kind: RawFieldCellKind;
+  /** 可直接显示的文本（非有限数记为 —） */
+  text: string;
+}
+
+function rawNumberText(v: number): string {
+  if (!Number.isFinite(v)) return '—';
+  if (Number.isInteger(v)) return String(v);
+  // 浮点只保留 8 位有效数字，避免 float32 噪声（0.10000000149 → 0.1）；整数不做精度截断
+  return String(Number(v.toPrecision(8)));
+}
+
+function collectRawCells(prefix: string, v: unknown, out: RawFieldCell[]): void {
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) collectRawCells(prefix + '[' + i + ']', v[i], out);
+    return;
+  }
+  if (v !== null && typeof v === 'object') {
+    for (const [k, child] of Object.entries(v as Record<string, unknown>)) {
+      collectRawCells(prefix === '' ? k : prefix + '.' + k, child, out);
+    }
+    return;
+  }
+  if (prefix === '') return;
+  if (typeof v === 'number') {
+    out.push({ path: prefix, kind: Number.isFinite(v) ? 'number' : 'null', text: rawNumberText(v) });
+  } else if (typeof v === 'boolean') {
+    out.push({ path: prefix, kind: 'boolean', text: v ? 'true' : 'false' });
+  } else if (typeof v === 'string') {
+    out.push({ path: prefix, kind: 'string', text: v });
+  } else {
+    out.push({ path: prefix, kind: 'null', text: '—' });
+  }
+}
+
+/**
+ * 把一条 raw 消息的 fields 完整展开成数值表行。
+ *
+ * 与 plottableRawFields 的区别：这里不丢任何字段——数值（含 0）、布尔、字符串、null、
+ * 数组的每个下标、嵌套对象都保留，供数值表展示真实收到的完整字段集；
+ * 曲线仍用 plottableRawFields 只取可画的有限数。
+ */
+export function flattenRawFields(fields: Record<string, unknown>): RawFieldCell[] {
+  const out: RawFieldCell[] = [];
+  for (const [k, v] of Object.entries(fields)) collectRawCells(k, v, out);
+  return out;
+}

@@ -2,7 +2,7 @@
 
 > 日期：2026-12-14（初始盘点；2026-12-15 补入 5.15 串口 / DShot 直通并同步现状与计数）
 > 问题：如果目标是「功能完全对标 Mission Planner + QGroundControl」，RGCS 还有哪些没做好？
-> 方法：逐文件核对 48 个面板 / 13 个 crate / 19 份 proto 契约 / 命令白名单，
+> 方法：逐文件核对 49 个面板 / 13 个 crate / 19 份 proto 契约 / 命令白名单，
 > 对照 MP 官方功能页（DATA/PLAN/SETUP/CONFIG/SIMULATION/Advanced）与 QGC 5.x 用户指南（Fly/Plan/Vehicle Config/Analyze/Settings）。
 > 纪律：每条缺口都落到「有没有代码 / 代码走到哪一步」，不靠印象。
 
@@ -38,7 +38,7 @@
 | 声明式面板 | 19 份 DSL / 355 项（其中 14 个注册为独立面板） | [PANEL_DSL](PANEL_DSL.md) |
 | 固件刷写 | AP/PX4 官方索引 + 版本选择 + URL + 本地文件，擦/写/CRC/重启 | [D-014](DECISIONS.md)；真机各一次 |
 | RTK | NTRIP + RTCM 注入，5 种数据源，固定/浮点/基线 | `proto/rtk.md`；RtkPanel |
-| 布局 | 20 套预设 + 自由拆分 | `presets.ts`（MP/QGC 都没有对等物） |
+| 布局 | 21 套预设 + 自由拆分 | `presets.ts`（MP/QGC 都没有对等物） |
 | 多端 | Win / Linux x64+arm64 / Android / Web | README |
 | AI | MCP 15 工具 + 站内 AI | [AGENT-MCP](AGENT-MCP.md) |
 
@@ -57,10 +57,10 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 3.5 | **任务统计**（总距离/预计时间/最大遥测距离/耗电） | 都有 | 🟢 已补：Rust `mission::stats` + `mission.stats` 帧 + `MapPanel` 统计条 | — |
 | 3.6 | **任务变换**（平移 / 旋转 / 重定位 / 改高度） | QGC Transform mission | 🟢 已补：Rust `mission::transfer` + `mission.transform` 帧 + `MapPanel`「变换」弹层 | — |
 | 3.7 | **任务模板** | QGC 按机型筛选模板 / MP 多套生成向导 | 🟢 已补：Rust `mission::template`（7 套：环绕/测绘蛇形/走廊扫描/结构立面环绕/矩形/转场/两点，按机型筛选，参数越界报错；新增 `copter_corridor`、`copter_structure`，`copter_grid` 新增 `angle_deg`）+ `mission.templates` / `mission.template.apply` + `MapPanel`「模板」弹层 | — |
-| 3.8 | **KML 导入导出** | QGC `Save as KML` | 🟢 已补（P0）：Rust `mission::io` + `MapPanel`「文件」弹层（KML / 任务 .json） | — |
-| 3.9 | **任务文件 Open / Save** | 都有（本地存航线文件） | 🟢 已补（P0）：`MapPanel`「文件」弹层保存/打开 .json（保留全部动作与参数） | — |
+| 3.8 | **KML 导入导出** | QGC `Save as KML` | 🟢 已补（P0）：Rust `mission::io` + `MapPanel`「文件」弹层支持 KML 双向几何导入导出 | — |
+| 3.9 | **任务文件 Open / Save / QGC 与 MP 格式互导** | 都有（本地存航线文件；QGC `.plan`、MP `.waypoints`） | 🟢 已补：`mission.export/import` 与 `MapPanel`「文件」弹层支持原生 `.json`、QGC `.plan`（SimpleItem，7 参数，doJumpId 映射）与 Mission Planner `.waypoints`（QGC WPL 110，home 行 + 12 列）；Rust 单测 12 项 + 前端测试 + 真实 debug gcsd / 真飞控只读 WS 33 项断言 + Edge 界面冒烟；未在 QGC / MP 客户端实际打开验证，围栏 / 集结点 / QGC ComplexItem 不参与转换 | — |
 | 3.10 | ROI 地图工具 | QGC ROI 工具 | 🟢 已补：`MapPanel` 工具栏「◎ ROI」点选地图生成/原地更新 `MAV_CMD_DO_SET_ROI` 任务项（更正：ROI 命令号是 **201**，`MAV_ROI_LOCATION(3)`；205 是 `DO_MOUNT_CONTROL`，旧文档写错），`map.ts` 洋红靶环+高度标注，`roi.ts` 纯逻辑 13 项单测；Rust `has_position` 已排除 201，统计/变换不把 ROI 当航点。真机/SITL 上传回执待联调 | — |
-| 3.11 | 航线与 MP 互传 | — | 🟡 自测闭环通过，缺 MP 客户端实测 | 需外部条件 |
+| 3.11 | 航线与 MP 互传 | — | 🟡 MAVLink 自测闭环通过，且已支持 `.waypoints` 文件互导；仍缺 MP 客户端实测 | 需外部条件 |
 | 3.12 | 高级命令（跳转/延时/改变速/样条） | 都有 | 🟢 `CMD_NAMES` 已覆盖 16/17-19/82/93/112/177/178 等 | — |
 
 > 航点编辑基础（双击加点、右键菜单、拖拽、上传后自动回读核对）**已经做得很扎实**，
@@ -93,7 +93,7 @@ MP 的 PLAN 页和 QGC 的 Plan View 是「功能完全体」的主战场，这�
 | 5.7 | **NMEA 输出** | MP Ctrl-G 输出 2Hz NMEA 到串口 | 🔴 无 |
 | 5.8 | **天线跟踪器** | MP Antenna Tracker | 🔴 无 |
 | 5.9 | **GPS 欺骗/干扰指示** | QGC 5.1 | 🟢 已补（严格 A 方案，仅解析 MAVLink `GNSS_INTEGRITY`）：`mav-core` 已切到 all 方言（all.xml 含 development.xml），gcsd pump 捕获 GNSS_INTEGRITY（MAVLink 441：接收机 id、系统错误位、干扰/欺骗/认证/RAIM 状态、RAIM HFOM/VFOM、四项质量字段），映射为保留原始数值的 `gnss.integrity` 控制帧并广播，Hub 缓存最新快照；server 新增 `gnss.get` 应答（同帧附 age_ms，无快照时 available:false）。Web：`decode.ts` 严格类型守卫 + `studio/gnssFeed.ts`（ingest / classify）+ `GnssPanel`「GPS 完整性」进入 core（累计 11/39/46 面板），`gnss` 归入预设 rtk；DETECTED / RAIM FAILED / 认证 ERROR / system_errors 非零显示警告，MITIGATED / DISABLED / INITIALIZING / UNKNOWN 按规则注意事项，5 s 无更新视为过期、10 s 无上报提示固件/接收机可能不支持或未启用，255 / 65535 显示不可用；注明仅展示接收机上报、不等于任务安全结论。**未真机验证**：只有固件/接收机确实发送 GNSS_INTEGRITY 时才有数据（不解析 UBX/NMEA、不从其它遥测推断），见 proto/gnss.md | — |
-| 5.10 | **MAVLink 签名指示 + 密钥管理** | QGC 5.1 | 🟢 已补（协议层 + 设置 + 状态指示）：`mav-core` 启用 `mav2-message-signing`，`MavSession::start_with_signing` 出站一律 MAVLink v2 签名帧（link_id + 单调 48-bit 时间戳 + SHA-256/48），入站用 crate `SigningData::verify_signature` 验签并按 (link_id,sysid,compid) 流内防重放；坏签名/篡改/重放与未签名帧只计数并跳过、读循环继续；`allow_unsigned` 默认 false（开启签名后严格拒收未签名 v2/v1），签名默认关闭不改变旧行为。`SigningOptions` / `SigningCounters` / 共享 AtomicU64 水位；gcsd 每次建链重读 settings、计数变化广播 `signing.status`（无密钥）、`hello.signing` + `signing.get` 应答；时间戳水位落盘 `<data_dir>/signing-state.json`（1 Hz tick + 链路结束补写，重启/时钟回退从持久化值之上起步）。设置新增 enabled/key(64 hex)/link_id(0..255)/allow_unsigned；GET/POST 响应与审计补丁脱敏（key 置空 + `mavlink_signing_key_set`），非法 key/越界 link_id 400 不落盘；保存后若链路已连接自动同端点重连生效；`SettingsDock` 新增签名区块与状态徽标（`signingFeed`）。验证：mav-core session 签名集成测试 6 项 + signing 单测 5 项、server settings 单测、web test-signing 4 项，均通过；边界：未做真实飞控/真机同密钥联调（SITL 默认不签名，严格模式下其帧按设计被拒，需飞控配置同 key 或显式勾选允许未签名帧）；出站水位最多丢失崩溃前约 1 秒推进；签名不加密、不替代飞控端配置。详见 `proto/signing.md` | — |
+| 5.10 | **MAVLink 签名指示 + 密钥管理** | QGC 5.1 | 🟢 已补（协议层 + 设置 + 状态指示）：`mav-core` 启用 `mav2-message-signing`，`MavSession::start_with_signing` 出站一律 MAVLink v2 签名帧（link_id + 单调 48-bit 时间戳 + SHA-256/48），入站用 crate `SigningData::verify_signature` 验签并按 (link_id,sysid,compid) 流内防重放；坏签名/篡改/重放与未签名帧只计数并跳过、读循环继续；`allow_unsigned` 默认 false（开启签名后严格拒收未签名 v2/v1），签名默认关闭不改变旧行为。`SigningOptions` / `SigningCounters` / 共享 AtomicU64 水位；gcsd 每次建链重读 settings、计数变化广播 `signing.status`（无密钥）、`hello.signing` + `signing.get` 应答；时间戳水位落盘 `<data_dir>/signing-state.json`（1 Hz tick + 链路结束补写，重启/时钟回退从持久化值之上起步）。设置新增 enabled/key(64 hex)/link_id(0..255)/allow_unsigned；GET/POST 响应与审计补丁脱敏（key 置空 + `mavlink_signing_key_set`），非法 key/越界 link_id 400 不落盘；保存后若链路已连接自动同端点重连生效；`SettingsDock` 新增签名区块与状态徽标（`signingFeed`）。验证：mav-core session 签名集成测试 6 项 + signing 单测 5 项、server settings 单测、web test-signing 4 项，均通过；真机联调：已在真实 PX4 1.18.0-rc（COM14）上用 SETUP_SIGNING 配置 32 字节随机密钥并与 RGCS 严格模式同密钥连接，`rx_signed`/`tx_signed` 持续增长且 `rx_bad/rx_rejected/rx_unsigned` 为 0，实时面板同步显示；测试后已发送带当前密钥签名的零密钥 SETUP_SIGNING 禁用签名并清除 RGCS 测试密钥，恢复原始未签名状态。边界：跨设备时钟偏差未专门测试；签名不加密、不替代飞控端配置。详见 `proto/signing.md` | — |
 | 5.11 | 参数 Favorites tab | QGC 5.1 Full/Modified/Favorites | 🟢 已补：`paramsFeed` 完整基表 + `ParamsPanel` 收藏星标与「收藏视图」（只列全部收藏、缺失收藏提示、收藏内关键词/分组筛选）；`paramFavorites`（localStorage `rgcs.paramFavorites`，容错/降级内存）纯逻辑单测 11 项 | — |
 | 5.12 | 冷门参数组 SERVO_* / RELAY_* | MP 全覆盖 | 🟢 已补：`def-servo`「舵机配置」（`servo.json`，177 项）与 `def-relay`「继电器配置」（`relay.json`，32 项）已注册并进「舵机与继电器」预设；2026-12-15 用 ArduPilot 官方 `apm.pdef.xml` 替换本地 250 个 SERVO/RELAY 参数定义（`SERVOx_FUNCTION` 枚举恢复完整 128 项，RELAY 引脚/功能/掩码同步补全）并补中文枚举词典；`check-dsl-types`/`check-i18n` 通过。真机写入未实测 | — |
 | 5.13 | PX4 component metadata 在线下发 | QGC 会解析缓存 | 🔴 未做（老板子才需要） |

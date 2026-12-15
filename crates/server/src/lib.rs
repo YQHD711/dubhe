@@ -1301,6 +1301,58 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 let out = st.hub.signing_status_json();
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            // ---- MAVLink v2 离线帧验签（前端签名页的验证器）----
+                            // 纯计算：用请求里给的密钥重算 SHA-256/48 并比对帧尾签名。
+                            // 密钥只用于本次计算，不回显、不落盘、不写日志；错误帧也只描述原因。
+                            "signing.verify" => {
+                                if !authed { continue }
+                                let req_id = v.get("req_id").cloned();
+                                let frame_hex = v.get("frame_hex").and_then(|x| x.as_str());
+                                let key_hex = v.get("key_hex").and_then(|x| x.as_str());
+                                let out = match (frame_hex, key_hex) {
+                                    (Some(frame), Some(key)) => {
+                                        match mav_core::signing::verify_v2_frame_hex(frame, key) {
+                                            Ok(r) => {
+                                                let hex6 = |b: &[u8; 6]| -> String {
+                                                    b.iter().map(|x| format!("{x:02x}")).collect()
+                                                };
+                                                mission_with_req_id(json!({
+                                                    "type": "signing.verify.result",
+                                                    "signed": r.signed,
+                                                    "valid": r.valid,
+                                                    "sysid": r.sysid,
+                                                    "compid": r.compid,
+                                                    "msgid": r.msgid,
+                                                    "sequence": r.sequence,
+                                                    "payload_len": r.payload_len,
+                                                    "incompat_flags": r.incompat_flags,
+                                                    "compat_flags": r.compat_flags,
+                                                    "link_id": r.link_id,
+                                                    "timestamp": r.timestamp,
+                                                    "signature": hex6(&r.signature),
+                                                    "computed_signature": hex6(&r.computed_signature),
+                                                }), &req_id)
+                                            }
+                                            Err(e) => mission_with_req_id(json!({
+                                                "type": "signing.error",
+                                                "code": "bad_request",
+                                                "message": e,
+                                            }), &req_id),
+                                        }
+                                    }
+                                    (None, _) => mission_with_req_id(json!({
+                                        "type": "signing.error",
+                                        "code": "bad_request",
+                                        "message": "缺 frame_hex（MAVLink v2 原始帧十六进制）",
+                                    }), &req_id),
+                                    (_, None) => mission_with_req_id(json!({
+                                        "type": "signing.error",
+                                        "code": "bad_request",
+                                        "message": "缺 key_hex（64 位十六进制签名密钥）",
+                                    }), &req_id),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             // ---- GNSS 完整性快照查询（GAP 5.9，proto/gnss.md）----
                             // 只回给请求者：最新 gnss.integrity（附 age_ms）或 available:false。
                             // 前端在收到 hello 后主动要一次；收到 GNSS_INTEGRITY 时后端也会广播。
@@ -1807,8 +1859,14 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         Ok(x) => x,
                                         Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
                                     };
+                                    let home = match crate::mission_cmd::parse_home(&v) {
+                                        Ok(x) => x,
+                                        Err(e) => return json!({"type":"mission.error","code":"bad_request","message":e}),
+                                    };
                                     let text = match format {
                                         "kml" => mission::io::export_kml(&items),
+                                        "qgc_plan" => mission::io::export_qgc_plan(&items, home),
+                                        "mp_waypoints" => mission::io::export_mp_waypoints(&items, home),
                                         _ => mission::io::export_json(&items),
                                     };
                                     match text {
@@ -1845,6 +1903,10 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                     // KML 超量 / 多边形等由 import_kml 返回 Err，统一回 bad_request（外层回显 req_id）。
                                     let parsed = match format {
                                         "kml" => mission::io::import_kml(&text)
+                                            .map(|r| (r.items, r.note)),
+                                        "qgc_plan" => mission::io::import_qgc_plan(&text)
+                                            .map(|r| (r.items, r.note)),
+                                        "mp_waypoints" => mission::io::import_mp_waypoints(&text)
                                             .map(|r| (r.items, r.note)),
                                         _ => mission::io::import_json(&text)
                                             .map(|items| (items, String::new())),

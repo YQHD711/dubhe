@@ -891,5 +891,39 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 - 预设总数 18 → 20；所有预设继续满足 2–6 块、每块 ≥240×140 px、最多 2 层 split、每层等分等密度回归（`test-presets` 103/103）；三档裁剪、每面板至少一个预设收留。
 - 文档同步：README、SUMMARY、ACCEPTANCE、DEVELOPMENT、GAP、STUDIO、MP-PLUGINS-COMPARISON 预设数改为 20；`check-doc-counts` 通过。
 
+## 2026-12-15（续）：QGC .plan / Mission Planner .waypoints 任务互导
 
+真机只读探测：COM14 USB CDC 自动发送 MAVLink v2，`target/debug/gcsd.exe --source serial:COM14:115200` 识别为 **PX4 1.18.0-rc · Quadrotor · uid 0x3034511631343739**，1199 个参数 0.78 s 拉取完成，任务下载返回 0 条（只读，未上传/未写参数）。
+
+- 后端 `mission::io` 新增 `export/import_qgc_plan`（fileType=Plan、version=1、mission.version=2 的 SimpleItem，7 参数、doJumpId→本地 seq 映射、QGC ComplexItem 明确拒绝）与 `export/import_mp_waypoints`（QGC WPL 110，12 列、首行 home 跳过、连续 index 与 DO_JUMP 目标校验）。坐标帧在文件普通帧（0/3/10）与 RGCS 内部 INT 组（5/6/11）之间换算；QGC/MP 导出可选 `home`，缺省时用首个非零坐标任务项占位、海拔写 0，界面提示。
+- 服务端 `mission.export/import` 增加 `qgc_plan` / `mp_waypoints`，`parse_home` 校验可选 home；`mission.export.result/import.result` 回显 format，前端只接受与请求一致且 req_id 匹配的答复。
+- 前端 `MapPanel` 任务文件弹层新增 QGC「导出/导入 .plan」与 Mission Planner「导出/导入 .waypoints」按钮，任务文件选择器接受 `.plan/.waypoints`；导出携带 `missionState.remoteHome`；修复成功提示被重开弹层清空的问题，导入 note（忽略围栏/集结点、home 行跳过等）可在重开后查看。
+- 验证：Rust 单测新增 mission io 11 项 + server 1 项，全量 **658 passed / 0 failed**（2 个既有 ignored）；前端 **267 passed / 0 failed**，clippy `-D warnings`、fmt、svelte-check 0 errors、eslint、prettier、build 通过；真实 debug gcsd + 只读真机连接 WS 端到端 **33 项断言**；Edge headless 真实界面 **27 项断言**（导入 PX4 官方 .plan 样例、导出 QGC/MP 文本校验、占位 home 提示、MP 回导 note、无未捕获异常）。
+- 边界：只支持 QGC SimpleItem 与 MP QGC WPL 110；QGC ComplexItem（Survey/CorridorScan/StructureScan 等）明确报错；两种格式均只转换任务项，不导入/导出围栏、集结点、planned home；未在真实 QGC / Mission Planner 客户端打开验证，也未向真机上传任务。
+
+## 2026-12-15（续）：MAVLink v2 离线帧验签与签名面板
+
+- 后端：`mav-core::signing` 新增纯函数 `verify_v2_frame / verify_v2_frame_hex`（`FrameVerification`）：校验单条原始 MAVLink v2 帧结构（STX/length/flags/SYSID32/签名长度），用给定 32 字节密钥重算 SHA-256/48 并比较 6 字节签名；返回 sysid/compid/msgid/sequence/payload_len/flags/link_id/timestamp/signature/computed_signature。未签名 v2 帧返回 `signed=false, valid=false`；v1/截断/多帧/坏 flags/坏十六进制/坏密钥明确报错。**只验签名，不检查 CRC-16、消息语义、时间戳新鲜度或重放**。
+- 服务端：新增 WS 命令 `signing.verify`（`frame_hex` + `key_hex` + 可选 `req_id`），纯计算、密钥不回显不落盘不写日志；成功回 `signing.verify.result`，坏输入/坏帧回 `signing.error / bad_request` 并回显 `req_id`。原有 `signing.status / signing.get` 会话级验签/防重放/出站签名保持不变。
+- 前端：`signingFeed.ts` 新增 `requestSigningVerify`（单 pending、8 秒超时、`req_id` 关联、结果防御式归一化、错误清理）、`signingTimestampToUnixMs` 与测试重置；新增核心面板 `signing`「MAVLink 签名」`SigningPanel.svelte`（三档 12/40/49）：250ms 镜像实时状态与五类计数（通过/未签名放行/校验失败或重放/拒收/已签发送）+ 离线验签器（原始帧 hex、密钥 password 可切换显示、有效/篡改/清空示例、结果明细，不写 localStorage）；新增预设 `signing`（signing + raw，共 21 套）。注册表/editions/预设计数与相关文档同步。
+- 验证：Rust 全量 **660 passed / 0 failed**（新增 mav-core 签名单测 2 项）；前端 **271 passed / 0 failed**（test-signing 8 项、test-edition 12 项、test-presets 108/108）；clippy `-D warnings`、fmt、svelte-check 0 errors、eslint、prettier、build 通过；真实 debug gcsd + 真飞控只读连接 WS `.tmp/signing-verify-e2e.mjs` **39 项断言**；Edge headless `.tmp/signing-ui-smoke.mjs` **22 项断言**（有效/篡改/未签名/v1 错误/客户端密钥拦截/清空/无 localStorage 密钥/无异常，截图 `.tmp/signing-panel.png`）。
+- 边界：演示密钥 `0xA5×32` 仅作公开测试向量；离线验证不替代实时会话层 CRC/防重放。
+
+### 真机同密钥签名联调（2026-12-15，PX4 1.18.0-rc，COM14）
+
+- 先确认飞控 `ARMED=false`、发送帧全部未签名（`SIGNED_FRAMES=0`）；通过一次性串口助手向 sysid=1/compid=1 发送 unsigned `SETUP_SIGNING`（随机 32 字节密钥，不写入文档），飞控随后开始发送带 `IFLAG_SIGNED` 的签名帧。
+- 在运行中的已安装 RGCS 后端配置同密钥、`mavlink_signing_enabled=true`、`link_id=1`、`allow_unsigned=false` 并重连 COM14：WS 显示 `state=signed`、`enabled=true`、`key_set=true`；8 秒窗口 `rx_signed` 0→3436、`tx_signed` 24、`rx_unsigned=0`、`rx_bad=0`、`rx_rejected=0`，`hb_age_s≈0.38s`，vehicle 识别为 PX4 1.18.0-rc。
+- Edge headless 打开安装版签名面板（`http://127.0.0.1:47823`，layout=`signing`）：11 项断言通过——徽标「已启用 · 已收到签名帧」、严格模式、Link ID 1；`rx_signed` 6899→7223、`tx_signed` 36→37 持续增长，`rx_unsigned/rx_bad/rx_rejected` 恒为 0，无未捕获异常；截图 `.tmp/signing-live-real-fc.png`。
+- 恢复：断开链路后发送带当前密钥签名的零密钥 `SETUP_SIGNING`（link_id=2），串口复核飞控恢复 `SIGNED_FRAMES=0`、`UNSIGNED_FRAMES>0`、`ARMED=false`；RGCS `POST /settings` 恢复 `enabled=false`、清除密钥、`link_id=0`、`allow_unsigned=false` 并重连成功（`state=disabled`）。临时助手与密钥文件已删除；未测试 ArduPilot 同密钥联调与跨设备时钟偏差。
+
+### 签名面板内配置（2026-12-15）
+
+- `SigningPanel.svelte` 现包含「签名配置 · 本机 RGCS」区：启用、允许未签名帧、密钥输入（password/可显示/留空保持）、清除密钥、Link ID 0–255、保存签名配置、重新读取；读写 `/settings` 签名子集，不触碰其它设置、不回显密钥、不写 localStorage。新增 `buildSigningConfigPatch` 纯逻辑与 1 项单测（test-signing 共 9 项）。
+- 真机 UI 闭环：Edge headless + 临时 debug `gcsd`（独立数据目录，COM14 已签名 PX4 1.18.0-rc）+ `.tmp/signing-config-ui-smoke.mjs`，**18 项断言通过**：初始读入未启用/无密钥/Link ID 0；非法密钥客户端拦截不落盘；页面输入随机密钥并勾选启用/Link ID 1/严格模式保存，提示自动重连；设置 `enabled=true/key_set=true/link_id=1/allow_unsigned=false`、响应密钥为空；实时区自动变 `signed`，`rx_signed 236→1681`、`tx_signed 16→18`，`rx_unsigned/rx_bad/rx_rejected=0`；同页取消启用、清除密钥、Link ID 0 保存后配置恢复默认并提示签名未启用；无未捕获异常；截图 `.tmp/signing-config-live.png`。测试后再次禁用飞控签名并复核 `SIGNED_FRAMES=0`，清理临时助手与密钥。
+
+### 数值表显示全部字段（2026-12-15）
+
+- `TelemetryPanel.svelte` 保留 78 项归一化快照，并新增「全部消息原始字段」：从 `rawFeed.lastFieldsOf()` 读取所有已收到消息的完整 fields（`series.ts::flattenRawFields` 递归展开数组/嵌套对象，保留数值/0/NaN→—/布尔/字符串/null）；按消息分组、默认全部展开、可按消息名/字段名过滤、可单独折叠组、可分别开关快照与原始区域；面板通过 `setWant(wantId, [], 10)` 自动订阅全部消息（唯一 id 由 `TablePanel` 的 panelId 生成），卸载 `dropWant`。新增 `flattenRawFields` 单测（test-series 共 12 项）。
+- 真机浏览器验证：Edge headless + debug `gcsd`（COM14，PX4 1.18.0-rc）+ `.tmp/table-ui-smoke.mjs`，**20 项断言通过**——实时 11 种消息 / **140 字段（124 数值）** + 78 快照；DOM 行数=汇总字段数；数组 `pose_covariance[i]` / `q[i]` 展开；按 `HIGHRES_IMU` / `xacc` 过滤、组折叠/展开、快照/原始开关均通过，无未捕获异常；截图 `.tmp/table-full-real-fc.png`。
+- 全量前端回归：**273 passed / 0 failed**（test-series 12、test-signing 9、test-edition 12、test-presets 108/108），svelte-check 0 errors / 7 既有 warning，eslint / prettier / build 通过；文档面板 49 / 预设 21 计数同步。原始字段集随飞控实际发送的消息动态增长（未收到的消息不列字段）。
 

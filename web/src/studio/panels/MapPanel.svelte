@@ -1271,7 +1271,27 @@
     const p = (n: number) => String(n).padStart(2, '0');
     const stamp =
       d.getFullYear().toString() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
-    return 'rgcs-mission-' + stamp + (format === 'kml' ? '.kml' : '.json');
+    const ext: Record<MissionIoFormat, string> = {
+      json: '.json',
+      kml: '.kml',
+      qgc_plan: '.plan',
+      mp_waypoints: '.waypoints'
+    };
+    const prefix = format === 'qgc_plan' ? 'rgcs-qgc-' : format === 'mp_waypoints' ? 'rgcs-mp-' : 'rgcs-mission-';
+    return prefix + stamp + ext[format];
+  }
+
+  function ioMime(format: MissionIoFormat): string {
+    if (format === 'kml') return 'application/vnd.google-earth.kml+xml';
+    if (format === 'mp_waypoints') return 'text/plain;charset=utf-8';
+    return 'application/json';
+  }
+
+  function ioExportNote(format: MissionIoFormat, hasHome: boolean): string {
+    if (format === 'kml') return '已导出 KML（只含带坐标的航点）';
+    if (format === 'json') return '已保存 RGCS 任务文件';
+    const name = format === 'qgc_plan' ? 'QGC .plan' : 'Mission Planner .waypoints';
+    return hasHome ? '已导出 ' + name : '已导出 ' + name + '（当前无已知 home，已用首个带坐标任务项占位，海拔写 0）';
   }
 
   async function doExport(format: MissionIoFormat): Promise<void> {
@@ -1279,10 +1299,10 @@
     ioBusy = true;
     ioNote = '';
     try {
-      const text = await requestMissionExport(format);
-      const blob = new Blob([text], {
-        type: format === 'kml' ? 'application/vnd.google-earth.kml+xml' : 'application/json'
-      });
+      // QGC/MP 文件需要 planned home；已下载过任务时 remoteHome 是飞控真值。
+      const home = missionState.remoteHome;
+      const text = await requestMissionExport(format, home);
+      const blob = new Blob([text], { type: ioMime(format) });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1293,7 +1313,7 @@
       a.remove();
       // 延迟撤销：click 后立刻 revoke 可能让浏览器还没开始读 Blob 就失效，下载被取消
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      ioNote = format === 'kml' ? '已导出 KML（只含带坐标的航点）' : '已保存任务文件';
+      ioNote = ioExportNote(format, home !== null);
       fileOpen = false;
     } catch (e) {
       ioNote = e instanceof Error ? e.message : String(e);
@@ -1742,13 +1762,13 @@
 
 <div class="mp" class:edit>
   <div class="bar">
-    <!-- 任务文件选择器：点击「打开」时由 triggerImport 决定按 json 还是 kml 解析 -->
+    <!-- 任务文件选择器：点击「打开」时由 triggerImport 记住按 json/kml/qgc_plan/mp_waypoints 解析 -->
     {#if ADVANCED_MISSION}
       <input
         bind:this={fileEl}
         class="filein"
         type="file"
-        accept=".json,.kml,application/json,application/vnd.google-earth.kml+xml"
+        accept=".json,.kml,.plan,.waypoints,application/json,application/vnd.google-earth.kml+xml,text/plain"
         onchange={onImportFile}
       />
     {/if}
@@ -1908,9 +1928,8 @@
         <button
           class="tb"
           class:armed={fileOpen}
-          title="打开/保存任务文件，或导入导出 KML（解析与生成在服务端）"
+          title="打开/保存任务文件，或导入导出 KML / QGC .plan / MP .waypoints（解析与生成在服务端）"
           onclick={() => {
-            ioNote = '';
             fileOpen = !fileOpen;
             xformOpen = false;
             tplOpen = false;
@@ -2027,7 +2046,7 @@
     {/if}
 
     {#if ADVANCED_MISSION && fileOpen}
-      <!-- 任务文件 / KML 入口。解析与生成都在 Rust mission::io，
+      <!-- 任务文件 / KML / QGC / MP 入口。解析与生成都在 Rust mission::io，
            这里只负责选文件、下载 Blob。 -->
       <div class="xform filemenu" role="dialog" aria-label="任务文件">
         <div class="xf-h">
@@ -2035,7 +2054,10 @@
           <span class="grow"></span>
           <button class="wc-x" title="关闭" onclick={() => (fileOpen = false)}>×</button>
         </div>
-        <div class="xf-tip">任务文件保留全部动作与参数；KML 只保留带坐标的航点（DO_ 动作无法用 KML 表达）。</div>
+        <div class="xf-tip">
+          RGCS 任务文件保留全部动作与参数；KML 只保留几何；QGC .plan 与 MP .waypoints 可互导
+          SimpleItem/任务项（围栏、集结点与 QGC 复杂模式不参与转换）。
+        </div>
         <div class="xf-row">
           <span>任务</span>
           <button class="tbb" disabled={ioBusy} onclick={() => void doExport('json')}>保存 .json</button>
@@ -2046,9 +2068,19 @@
           <button class="tbb" disabled={ioBusy} onclick={() => void doExport('kml')}>导出 KML</button>
           <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('kml')}>导入 KML</button>
         </div>
+        <div class="xf-row">
+          <span>QGroundControl</span>
+          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('qgc_plan')}>导出 .plan</button>
+          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('qgc_plan')}>导入 .plan</button>
+        </div>
+        <div class="xf-row">
+          <span>Mission Planner</span>
+          <button class="tbb" disabled={ioBusy} onclick={() => void doExport('mp_waypoints')}>导出 .waypoints</button>
+          <button class="tbb" disabled={ioBusy} onclick={() => triggerImport('mp_waypoints')}>导入 .waypoints</button>
+        </div>
         {#if ioBusy}<div class="xf-tip">正在处理…</div>{/if}
         {#if ioNote !== ''}<div class="xf-note">{ioNote}</div>{/if}
-        <div class="xf-tip dim">只改本地草稿；要生效仍需「上传」。</div>
+        <div class="xf-tip dim">只改本地草稿；要生效仍需「上传」。QGC/MP 导出优先使用已下载的飞控 home。</div>
       </div>
     {/if}
 

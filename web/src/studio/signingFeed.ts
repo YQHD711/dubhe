@@ -81,6 +81,26 @@ function count(o: Record<string, unknown>, k: string): number {
  * 只挑已知的数值/布尔字段：即便服务端误带了 key 之类的额外字段，也不会被存进状态。
  */
 export function ingestSigningFrame(frame: { type: string } & Record<string, unknown>): boolean {
+  if (frame.type === 'signing.verify.result') {
+    const reqId = typeof frame.req_id === 'number' ? frame.req_id : -1;
+    if (pendingVerify !== null && pendingVerify.reqId === reqId) {
+      const p = pendingVerify;
+      pendingVerify = null;
+      clearTimeout(p.timer);
+      p.resolve(normalizeVerifyResult(frame));
+    }
+    return true;
+  }
+  if (frame.type === 'signing.error') {
+    const reqId = typeof frame.req_id === 'number' ? frame.req_id : -1;
+    if (pendingVerify !== null && pendingVerify.reqId === reqId) {
+      const p = pendingVerify;
+      pendingVerify = null;
+      clearTimeout(p.timer);
+      p.reject(new Error(str(frame, 'message', str(frame, 'code', '验签失败'))));
+    }
+    return true;
+  }
   if (frame.type !== 'signing.status') return false;
   const rawState = str(frame, 'state', 'disabled');
   const state: SigningLinkState = STATES.has(rawState) ? (rawState as SigningLinkState) : 'disabled';
@@ -151,4 +171,182 @@ export function signingBadge(s: SigningState): SigningBadge {
     default:
       return { label: '已启用 · 等待飞控帧', tone: 'muted' };
   }
+}
+
+/** 离线验签结果（signing.verify.result；字段由后端 normalize，绝不含密钥）。 */
+export interface SigningVerifyResult {
+  signed: boolean;
+  valid: boolean;
+  sysid: number;
+  compid: number;
+  msgid: number;
+  sequence: number;
+  payloadLen: number;
+  incompatFlags: number;
+  compatFlags: number;
+  linkId: number;
+  /** 48-bit 原始时间戳（2015-01-01 起的 10µs 计数）；未签名帧为 0。 */
+  timestamp: number;
+  /** 帧里携带的 6 字节签名（12 位小写 hex）。 */
+  signature: string;
+  /** 用请求里的密钥重算出的 6 字节签名；未签名帧为 12 个 0。 */
+  computedSignature: string;
+}
+
+const VERIFY_TIMEOUT_MS = 8000;
+let verifyReqSeq = 0;
+interface PendingVerify {
+  reqId: number;
+  resolve: (v: SigningVerifyResult) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+let pendingVerify: PendingVerify | null = null;
+
+function normalizeVerifyResult(frame: Record<string, unknown>): SigningVerifyResult {
+  const signed = frame.signed === true;
+  return {
+    signed,
+    valid: signed && frame.valid === true,
+    sysid: count(frame, 'sysid'),
+    compid: count(frame, 'compid'),
+    msgid: count(frame, 'msgid'),
+    sequence: count(frame, 'sequence'),
+    payloadLen: count(frame, 'payload_len'),
+    incompatFlags: count(frame, 'incompat_flags'),
+    compatFlags: count(frame, 'compat_flags'),
+    linkId: count(frame, 'link_id'),
+    timestamp: count(frame, 'timestamp'),
+    signature: str(frame, 'signature', ''),
+    computedSignature: str(frame, 'computed_signature', '')
+  };
+}
+
+/** 48-bit 签名时间戳 → Unix 毫秒（仅用于界面展示；异常值返回 null）。 */
+export function signingTimestampToUnixMs(ts: number): number | null {
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  // 2015-01-01T00:00:00Z；1 tick = 10µs = 0.01ms
+  const ms = 1420070400000 + ts / 100;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/**
+ * 请求后端离线验证一条 MAVLink v2 原始帧的签名。
+ * 只发送 frame_hex / key_hex / req_id；密钥不写入任何状态，结果也不含密钥。
+ * 同一时刻只允许一个验签请求；超时或通道断开都会 reject。
+ */
+export function requestSigningVerify(frameHex: string, keyHex: string): Promise<SigningVerifyResult> {
+  return new Promise((resolve, reject) => {
+    if (transport === null || !signingState.available) {
+      reject(new Error('控制通道未连接：离线验签需要页面与 gcsd 的 WebSocket 可用'));
+      return;
+    }
+    if (frameHex.trim() === '') {
+      reject(new Error('请先粘贴一条 MAVLink v2 帧的十六进制'));
+      return;
+    }
+    if (!isValidSigningKeyHex(keyHex)) {
+      reject(new Error('签名密钥必须是 64 位十六进制，且不能全为 0'));
+      return;
+    }
+    if (pendingVerify !== null) {
+      reject(new Error('上一次签名验证还没结束'));
+      return;
+    }
+    const reqId = ++verifyReqSeq;
+    const timer = setTimeout(() => {
+      if (pendingVerify !== null && pendingVerify.reqId === reqId) {
+        pendingVerify = null;
+        reject(new Error('签名验证超时（服务端没有答复）'));
+      }
+    }, VERIFY_TIMEOUT_MS);
+    pendingVerify = { reqId, resolve, reject, timer };
+    let sent = false;
+    try {
+      sent = transport(
+        JSON.stringify({
+          type: 'signing.verify',
+          frame_hex: frameHex,
+          key_hex: normalizeSigningKeyInput(keyHex),
+          req_id: reqId
+        })
+      );
+    } catch {
+      sent = false;
+    }
+    if (!sent) {
+      clearTimeout(timer);
+      pendingVerify = null;
+      reject(new Error('无法发送签名验证请求（控制通道不可用）'));
+    }
+  });
+}
+
+/** 签名配置表单（对应 /settings 的签名子集；密钥本身永远不回显）。 */
+export interface SigningConfigInput {
+  enabled: boolean;
+  allowUnsigned: boolean;
+  linkId: number;
+  keySet: boolean;
+}
+
+export type SigningConfigPatch = { ok: true; patch: Record<string, unknown> } | { ok: false; error: string };
+
+/**
+ * 把签名配置表单转成 POST /settings 的补丁：
+ * 总是提交 enabled / allow_unsigned / link_id 三项当前值；密钥输入为空表示保持已保存密钥不变，
+ * 勾选清除才发 key_clear；客户端校验口径与 SettingsDock / 后端一致。
+ */
+export function buildSigningConfigPatch(
+  draft: SigningConfigInput,
+  keyInput: string,
+  clearKey: boolean
+): SigningConfigPatch {
+  const keyRaw = keyInput.trim();
+  const linkId = draft.linkId;
+  const linkIdValid = typeof linkId === 'number' && Number.isInteger(linkId) && linkId >= 0 && linkId <= 255;
+  const willHaveKey = keyRaw !== '' || (draft.keySet && !clearKey);
+  let error = '';
+  if (clearKey && keyRaw !== '') {
+    error = '清除已保存的密钥时不要同时填写新密钥';
+  } else if (keyRaw !== '' && !isValidSigningKeyHex(keyRaw)) {
+    error = '签名密钥必须是 64 位十六进制（0-9 a-f，可含 A-F），且不能全为 0';
+  } else if (!linkIdValid) {
+    error = 'Link ID 必须是 0–255 的整数';
+  } else if (draft.enabled && !willHaveKey) {
+    error = '启用签名前需先设置 64 位十六进制密钥（不能同时清除已保存的密钥）';
+  }
+  if (error !== '') return { ok: false, error };
+  const patch: Record<string, unknown> = {
+    mavlink_signing_enabled: draft.enabled === true,
+    mavlink_signing_allow_unsigned: draft.allowUnsigned === true,
+    mavlink_signing_link_id: linkId
+  };
+  if (clearKey) {
+    patch.mavlink_signing_key_clear = true;
+  } else if (keyRaw !== '') {
+    patch.mavlink_signing_key = normalizeSigningKeyInput(keyRaw);
+  }
+  return { ok: true, patch };
+}
+
+/** 仅供测试：清掉 pending 定时器并恢复初始状态（不改变 available/transport）。 */
+export function resetSigningFeedForTest(): void {
+  if (pendingVerify !== null) {
+    clearTimeout(pendingVerify.timer);
+    pendingVerify.reject(new Error('签名验证已取消（测试重置）'));
+    pendingVerify = null;
+  }
+  signingState.enabled = false;
+  signingState.linkId = 0;
+  signingState.allowUnsigned = false;
+  signingState.keySet = false;
+  signingState.rxSigned = 0;
+  signingState.rxUnsigned = 0;
+  signingState.rxBad = 0;
+  signingState.rxRejected = 0;
+  signingState.txSigned = 0;
+  signingState.state = 'disabled';
+  signingState.error = '';
+  signingState.received = false;
 }

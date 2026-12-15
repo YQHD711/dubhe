@@ -73,8 +73,13 @@ export const missionState = {
   }
 };
 
-/** 任务文件 / KML 的两种格式（proto/mission.md）。 */
-export type MissionIoFormat = 'kml' | 'json';
+/** 任务文件格式（proto/mission.md）：原生 JSON / KML 几何 / QGC .plan / Mission Planner .waypoints。 */
+export type MissionIoFormat = 'kml' | 'json' | 'qgc_plan' | 'mp_waypoints';
+
+/** 线格式解析：只认契约里的四种格式，避免把未知格式误当 json 处理。 */
+function parseIoFormat(v: unknown): MissionIoFormat | null {
+  return v === 'json' || v === 'kml' || v === 'qgc_plan' || v === 'mp_waypoints' ? v : null;
+}
 
 /** 与服务端 mission.stats.result 一一对应（proto/mission.md） */
 export interface MissionStatsResult {
@@ -590,8 +595,13 @@ export function requestMissionTemplateApply(
   });
 }
 
-/** 导出本地草稿。`kml` 只含几何，`json` 是完整任务文件。 */
-export function requestMissionExport(format: MissionIoFormat): Promise<string> {
+/**
+ * 导出本地草稿。
+ * - `json` 是 RGCS 原生任务文件（完整字段）；`kml` 只含几何。
+ * - `qgc_plan` / `mp_waypoints` 额外把已知 home 交给服务端写入
+ *   plannedHomePosition / WPL 第 0 行；home 未知时不传，由服务端用首个带坐标项占位。
+ */
+export function requestMissionExport(format: MissionIoFormat, home: MissionHome | null = null): Promise<string> {
   return new Promise((resolve, reject) => {
     if (missionState.local.length === 0) {
       reject(new Error('本地没有航点'));
@@ -612,7 +622,9 @@ export function requestMissionExport(format: MissionIoFormat): Promise<string> {
     }, IO_TIMEOUT_MS);
     pendingExport = { reqId, format, resolve, reject, timer };
     const items = missionState.local.map((it) => ({ ...it, seq: it.seq - 1 }));
-    if (!send({ type: 'mission.export', format, items, req_id: reqId })) {
+    const request: Record<string, unknown> = { type: 'mission.export', format, items, req_id: reqId };
+    if (home !== null) request.home = { lat: home.lat, lon: home.lon, alt: home.alt };
+    if (!send(request)) {
       if (pendingExport !== null && pendingExport.reqId === reqId) {
         clearTimeout(timer);
         pendingExport = null;
@@ -866,10 +878,15 @@ export function ingestMissionFrame(
       return true;
     }
     case 'mission.export.result': {
-      const format = frame.format === 'kml' ? 'kml' : 'json';
+      const format = parseIoFormat(frame.format);
       const text = typeof frame.text === 'string' ? frame.text : '';
       // 仅当 reqId（与格式）匹配当前 pending 才 resolve；超时后的迟到帧丢弃
-      if (pendingExport !== null && frameReqId(frame) === pendingExport.reqId && pendingExport.format === format) {
+      if (
+        format !== null &&
+        pendingExport !== null &&
+        frameReqId(frame) === pendingExport.reqId &&
+        pendingExport.format === format
+      ) {
         const p = pendingExport;
         pendingExport = null;
         clearTimeout(p.timer);
@@ -880,6 +897,9 @@ export function ingestMissionFrame(
     case 'mission.import.result': {
       // 没有 pending 或 reqId 不匹配的结果帧绝不写 local
       if (pendingImport === null || frameReqId(frame) !== pendingImport.reqId) return true;
+      const format = parseIoFormat(frame.format);
+      // 结果格式必须与请求一致；未知格式/串台答复不会覆盖当前草稿
+      if (format === null || pendingImport.format !== format) return true;
       const p = pendingImport;
       pendingImport = null;
       clearTimeout(p.timer);

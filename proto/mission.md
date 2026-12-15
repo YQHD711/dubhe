@@ -85,8 +85,8 @@
 | `{"type":"mission.current"}` | 查询服务端缓存的任务与当前航点 |
 | `{"type":"mission.stats",...}` | 统计当前草稿（纯计算，不碰飞控） |
 | `{"type":"mission.transform",...}` | 对当前草稿做几何变换，返回新 items（纯计算） |
-| `{"type":"mission.export",...}` | 把本地草稿导出成任务文件 / KML（纯计算） |
-| `{"type":"mission.import",...}` | 从任务文件 / KML 导入草稿（纯计算） |
+| `{"type":"mission.export",...}` | 把本地草稿导出成 RGCS JSON / KML / QGC .plan / MP .waypoints（纯计算） |
+| `{"type":"mission.import",...}` | 从 RGCS JSON / KML / QGC .plan / MP .waypoints 导入草稿（纯计算） |
 
 ### 统计与变换（纯计算帧）
 
@@ -134,47 +134,56 @@
 答复 `mission.transform.result`：`{"type":"mission.transform.result","items":[ /* 变换后的同款元素 */ ]}`。
 无坐标的动作（DO_ 系 / RTL / LAND / JUMP / TAKEOFF）坐标不动——它们在飞控里本就不读经纬度。
 
-### 任务文件与 KML（纯计算帧）
+### 任务文件、KML 与 QGC / Mission Planner 互通（纯计算帧）
 
-这两种格式的职责不同：
+四种格式的职责不同：
 
-| 格式 | 保存什么 | 用途 |
+| format | 写什么 | 文件 / 用途 |
 |---|---|---|
-| `json` | **全部字段**（command / frame / params / DO_ 动作） | 存盘、再打开，逐字段无损 |
-| `kml` | **只有带坐标的航点** | 给 Google Earth / QGC 等看几何；DO_ 动作无法表达 |
+| `json` | RGCS 原生任务文件：全部字段（command / frame / params / DO_ 动作） | `.json`，存盘再打开逐字段无损 |
+| `kml` | 只有带坐标的航点几何 | `.kml`，给 Google Earth 等看几何；DO_ 动作无法表达 |
+| `qgc_plan` | QGC SimpleItem 任务项（7 参数、doJumpId、autocontinue） | QGroundControl `.plan`：fileType=Plan、version=1、mission.version=2 |
+| `mp_waypoints` | MP 任务项 + 第 0 行 home | Mission Planner `.waypoints`：QGC WPL 110，12 列文本 |
 
 导出请求：
 ```jsonc
-{ "type": "mission.export", "format": "json", "items": [ /* upload 同款元素 */ ] }
-{ "type": "mission.export", "format": "kml",  "items": [ /* ... */ ] }
+{ "type": "mission.export", "format": "json",        "items": [ /* upload 同款元素 */ ] }
+{ "type": "mission.export", "format": "kml",         "items": [ /* ... */ ] }
+{ "type": "mission.export", "format": "qgc_plan",    "items": [ /* ... */ ],
+  "home": { "lat": 47.39, "lon": 8.54, "alt": 488.0 } }          // home 可省 / 可 null；alt 可省（默认 0）
+{ "type": "mission.export", "format": "mp_waypoints", "items": [ /* ... */ ], "home": { /* 同上 */ } }
 ```
 答复：
 ```jsonc
-{ "type": "mission.export.result", "format": "json", "text": "{...}" }
-{ "type": "mission.export.result", "format": "kml",  "text": "<kml>...</kml>" }
+{ "type": "mission.export.result", "format": "qgc_plan", "text": "{\"fileType\":\"Plan\",...}" }
+{ "type": "mission.export.result", "format": "mp_waypoints", "text": "QGC WPL 110\n..." }
 ```
-`kml` 导出时没有带坐标航点会回 `mission.error / bad_request`（不给空文件）；
-`json` 导出的顶层是 `{ "format": "rgcs-mission", "version": 1, "items": [...] }`。
+home 只在 qgc_plan / mp_waypoints 中使用：前端会传已下载任务的 remoteHome；缺省或 null 时服务端用**首个带非零坐标的任务项位置占位**，高度写 0（不把相对高度误当 AMSL），界面提示这是占位。围栏、集结点与 QGC ComplexItem 不进入导出。
 
 导入请求：
 ```jsonc
-{ "type": "mission.import", "format": "json", "text": "{...}" }
-{ "type": "mission.import", "format": "kml",  "text": "<kml>...</kml>" }
+{ "type": "mission.import", "format": "json",         "text": "{...}" }
+{ "type": "mission.import", "format": "kml",          "text": "<kml>...</kml>" }
+{ "type": "mission.import", "format": "qgc_plan",     "text": "{\"fileType\":\"Plan\",...}" }
+{ "type": "mission.import", "format": "mp_waypoints", "text": "QGC WPL 110\n..." }
 ```
 答复：
 ```jsonc
-{ "type": "mission.import.result", "format": "kml",
+{ "type": "mission.import.result", "format": "qgc_plan",
   "items": [ /* 同 upload 元素，seq 已重编成 0..N-1 */ ],
-  "note": "从 Placemark 导入 8 个航点" }
+  "note": "从 QGC .plan 导入 4 个 SimpleItem；planned home 不进入草稿" }
 ```
 限制与语义：
 
 * 文件文本上限 **10 MB**，条目上限 **10000**；越界回 `mission.error / bad_request`。
-* `format` 只认 `json` / `kml`，缺省或未知一律报错（不静默猜）。
+* `format` 只认 `json / kml / qgc_plan / mp_waypoints`，缺省或未知一律报错（不静默猜）；答复的 `format` 与请求不一致时前端丢弃。
 * JSON 只接受 `format = "rgcs-mission"`、`version = 1`；经纬度越界、NaN/Inf 一律拒绝。
-* KML 支持 Placemark `<Point>`、`<LineString>`、`<gx:Track>`；有 Placemark 时
-  忽略 LineString（避免自己导出的「点 + 航线」被读成两份）。
-* 导入只改本地草稿，**不碰飞控**；要生效仍需 `mission.upload`。
+* KML 支持 Placemark `<Point>`、`<LineString>`、`<gx:Track>`；有 Placemark 时忽略 LineString（避免自己导出的「点 + 航线」被读成两份）。
+* **QGC .plan 导出**：每条任务项为 SimpleItem；`params` 固定 7 项 `[p1,p2,p3,p4,lat,lon,alt]`；`doJumpId` 从 1 连续编号；坐标帧换算为 QGC 认的 0/3/10（5→0、6→3、11→10，2 等动作帧保持）；`plannedHomePosition` 来自 home 或占位；`firmwareType / vehicleType` 写 GENERIC(0)、`cruiseSpeed=15`、`hoverSpeed=5`，由 QGC 打开后按载具适配。
+* **QGC .plan 导入**：只接受 `fileType=Plan`、`version=1`、`mission.version=2` 的 SimpleItem；`params` 必须 7 项，null 对 p1..p4 按 0；带坐标/高度的命令 16/17/18/19/22/82/201 若 p5..p7 为 null 直接拒绝（不生成 (0,0) 航点）；复杂模式 ComplexItem（Survey / CorridorScan / StructureScan 等）明确报错不静默跳过；帧 0/3/10 换算成 RGCS 内部 INT 组 5/6/11；`doJumpId` 映射到本地草稿 seq，DO_JUMP 的 param1 随之改写并校验目标存在；Altitude / AltitudeMode 等 UI 元数据忽略，`params[6]` 为准；围栏、集结点、planned home 不进入草稿，note 说明忽略数量。
+* **Mission Planner .waypoints 导出**：QGC WPL 110；第 0 行固定为 home：index=0、current=1、frame=0、command=16、p1..p4=0、lat/lon/alt 来自 home 或占位、autocontinue=1；任务项 index=1..N、current=0，12 列依次是 index / current / frame / command / p1..p4 / lat / lon / alt / autocontinue，帧同样换算为 0/3/10。
+* **Mission Planner .waypoints 导入**：只接受 QGC WPL 110；每行 12 个空白分隔列，index 必须从 0 连续；第一行必须是 home（index=0、current=1、command=16）并跳过，不进入草稿；任务项重编为 0..N-1；param / lat / lon / alt 必须有限、lat∈[-90,90]、lon∈[-180,180]；DO_JUMP 目标必须在 1..N（不能指向 home 0）；只有 home 行、坏列数、断号等一律 bad_request。
+* 导入只改本地草稿，**不碰飞控**；要生效仍需 `mission.upload`。QGC/MP 格式保存任务命令与参数，不保存 RGCS 的 home 占位、围栏 / 集结点和界面机型筛选。
 
 `items[]` 的元素（与 `proto/frames.md` 的字段命名一致，单位见 §1）：
 ```jsonc

@@ -424,6 +424,518 @@ pub fn import_kml(text: &str) -> Result<KmlImport, String> {
     })
 }
 
+/// 非原生格式（QGC .plan / Mission Planner .waypoints）的导入结果。
+/// items 与 JSON/KML 导入一致：seq 已重编成 0..N-1，不含 home 行；
+/// note 说明跳过的 home、未导入的围栏/集结点等，由前端原样展示。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissionImport {
+    pub items: Vec<Waypoint>,
+    pub note: String,
+}
+
+// ---------------------------------------------------------------------------
+// QGC .plan / Mission Planner .waypoints
+//
+// 两种格式保存的都是任务项，不含 RGCS 的本地草稿上下文（home 占位、机型）。
+// 坐标帧在文件里用「非 INT」的 MAV_FRAME（0/3/10），而 RGCS 上传走
+// MISSION_ITEM_INT、内部默认用 INT 组（5/6/11）。两个方向都在这里换算，
+// 否则 QGC 会按默认 Relative 解释 frame=5 的绝对高度项。
+// ---------------------------------------------------------------------------
+
+/// 文件格式里的普通坐标帧（0/3/10）→ RGCS 内部 INT 组（5/6/11）。
+fn file_frame_to_rgcs(frame: u8) -> u8 {
+    match frame {
+        0 | 5 => 5,    // GLOBAL / GLOBAL_INT
+        3 | 6 => 6,    // GLOBAL_RELATIVE_ALT / _INT
+        10 | 11 => 11, // GLOBAL_TERRAIN_ALT / _INT
+        other => other,
+    }
+}
+
+/// RGCS 内部帧 → QGC / Mission Planner 文件里的普通坐标帧。
+fn rgcs_frame_to_file(frame: u8) -> u8 {
+    match frame {
+        0 | 5 => 0,
+        3 | 6 => 3,
+        10 | 11 => 10,
+        other => other,
+    }
+}
+
+fn check_home(home: (f64, f64, f64)) -> Result<(f64, f64, f64), String> {
+    let (lat, lon, alt) = home;
+    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+        return Err(format!("home 纬度越界：{lat}"));
+    }
+    if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
+        return Err(format!("home 经度越界：{lon}"));
+    }
+    if !alt.is_finite() {
+        return Err("home 高度不是有限数".into());
+    }
+    Ok(home)
+}
+
+/// 文件格式需要 home（QGC 的 plannedHomePosition / MP 的 index 0 行）。
+/// 已知 home 优先；未知时用首个带非零坐标的任务项位置占位、高度写 0
+/// （不把相对高度误当 AMSL）。前端会显式提示这是占位。
+fn home_for_file(
+    items: &[Waypoint],
+    home: Option<(f64, f64, f64)>,
+) -> Result<(f64, f64, f64), String> {
+    if let Some(h) = home {
+        return check_home(h);
+    }
+    let w = items
+        .iter()
+        .find(|w| w.lat != 0.0 || w.lon != 0.0)
+        .or_else(|| items.first())
+        .ok_or_else(|| "任务为空".to_string())?;
+    check_home((w.lat, w.lon, 0.0))
+}
+
+fn checked_items_for_export(items: &[Waypoint], what: &str) -> Result<Vec<Waypoint>, String> {
+    let items = normalize(items.to_vec())?;
+    if items.is_empty() {
+        return Err(format!("任务为空，无法导出 {what}"));
+    }
+    Ok(items)
+}
+
+fn json_int(v: Option<&serde_json::Value>, max: u64, what: &str) -> Result<u64, String> {
+    let n = v
+        .and_then(|x| x.as_u64())
+        .ok_or_else(|| format!("{what} 必须是 0..={max} 的整数"))?;
+    if n > max {
+        return Err(format!("{what} 超出上限：{n} > {max}"));
+    }
+    Ok(n)
+}
+
+fn check_planned_home(v: &serde_json::Value) -> Result<(), String> {
+    let arr = v
+        .as_array()
+        .ok_or("QGC .plan 的 plannedHomePosition 必须是 [lat, lon, alt]")?;
+    if arr.len() < 3 {
+        return Err("QGC .plan 的 plannedHomePosition 至少需要 3 个数（lat, lon, alt）".into());
+    }
+    let lat = arr[0].as_f64().ok_or("plannedHomePosition[0] 不是数字")?;
+    let lon = arr[1].as_f64().ok_or("plannedHomePosition[1] 不是数字")?;
+    let alt = arr[2].as_f64().ok_or("plannedHomePosition[2] 不是数字")?;
+    check_home((lat, lon, alt)).map(|_| ())
+}
+
+/// 导出 QGC .plan（fileType=Plan、version=1、mission.version=2）。
+///
+/// 每条任务项写成 SimpleItem：params 固定 7 项（p1..p4、lat、lon、alt），
+/// doJumpId 从 1 连续编号；坐标帧换算成 QGC 认的 0/3/10。
+/// QGC 的 ComplexItem（Survey / CorridorScan / StructureScan 等）不在此导出。
+/// home 未知时 plannedHomePosition 用首个非零坐标任务项占位（alt=0）。
+pub fn export_qgc_plan(
+    items: &[Waypoint],
+    home: Option<(f64, f64, f64)>,
+) -> Result<String, String> {
+    let items = checked_items_for_export(items, "QGC .plan")?;
+    let (hlat, hlon, halt) = home_for_file(&items, home)?;
+    let mut out_items = Vec::with_capacity(items.len());
+    for (i, w) in items.iter().enumerate() {
+        out_items.push(serde_json::json!({
+            "type": "SimpleItem",
+            "frame": rgcs_frame_to_file(w.frame),
+            "command": w.command,
+            "autoContinue": w.autocontinue,
+            "doJumpId": i + 1,
+            "params": [w.param1, w.param2, w.param3, w.param4, w.lat, w.lon, w.alt],
+        }));
+    }
+    let root = serde_json::json!({
+        "fileType": "Plan",
+        "version": 1,
+        "groundStation": "RGCS",
+        "mission": {
+            "version": 2,
+            // 导出格式不依赖连接：写 GENERIC，由 QGC 打开后按载具适配命令面板。
+            "firmwareType": 0,
+            "vehicleType": 0,
+            "cruiseSpeed": 15,
+            "hoverSpeed": 5,
+            "globalPlanAltitudeMode": 1,
+            "plannedHomePosition": [hlat, hlon, halt],
+            "items": out_items,
+        },
+        "geoFence": { "circles": [], "polygons": [], "version": 2 },
+        "rallyPoints": { "points": [], "version": 2 },
+    });
+    serde_json::to_string_pretty(&root).map_err(|e| format!("QGC .plan 序列化失败：{e}"))
+}
+
+/// 解析 QGC .plan（fileType=Plan / version=1 / mission.version=2）中的 SimpleItem。
+///
+/// * params 必须 7 项；null 对 p1..p4 按 0（QGC 用 null 表示未设置的 NaN）。
+/// * 带坐标/高度的命令（16/17/18/19/22/82/201）不允许 p5..p7 为 null。
+/// * doJumpId（缺省为位置序号 1..N）会被映射成 RGCS 本地草稿 seq（1..N），
+///   所以 DO_JUMP 的 param1 指向仍正确。
+/// * ComplexItem 明确拒绝；围栏、集结点、planned home 不进入任务草稿，note 告知。
+pub fn import_qgc_plan(text: &str) -> Result<MissionImport, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("QGC .plan 解析失败：{e}"))?;
+    let obj = root.as_object().ok_or("QGC .plan 顶层必须是 JSON 对象")?;
+    let file_type = obj
+        .get("fileType")
+        .and_then(|x| x.as_str())
+        .ok_or("QGC .plan 缺少字符串 fileType")?;
+    if file_type != "Plan" {
+        return Err(format!(
+            "不是 QGC .plan 文件（fileType={file_type}，期望 Plan）"
+        ));
+    }
+    let version = obj
+        .get("version")
+        .and_then(|x| x.as_u64())
+        .ok_or("QGC .plan 缺少数值 version")?;
+    if version != 1 {
+        return Err(format!(
+            "不支持的 QGC .plan 文件版本：{version}（只支持 1）"
+        ));
+    }
+    let mission = obj
+        .get("mission")
+        .and_then(|x| x.as_object())
+        .ok_or("QGC .plan 缺少 mission 对象")?;
+    let mver = mission
+        .get("version")
+        .and_then(|x| x.as_u64())
+        .ok_or("QGC .plan 缺少 mission.version")?;
+    if mver != 2 {
+        return Err(format!("不支持的 QGC mission 版本：{mver}（只支持 2）"));
+    }
+    if let Some(pos) = mission.get("plannedHomePosition") {
+        check_planned_home(pos)?;
+    }
+    let raw_items = mission
+        .get("items")
+        .and_then(|x| x.as_array())
+        .ok_or("QGC .plan 缺少 mission.items 数组")?;
+    if raw_items.is_empty() {
+        return Err("QGC .plan 中没有任务项".into());
+    }
+    if raw_items.len() > MAX_ITEMS {
+        return Err(format!(
+            "QGC .plan 任务项太多：{} 条，上限 {} 条",
+            raw_items.len(),
+            MAX_ITEMS
+        ));
+    }
+
+    let mut items: Vec<Waypoint> = Vec::with_capacity(raw_items.len());
+    // QGC 的 doJumpId（1 基自定义编号）→ RGCS 本地草稿 seq（1 基，等于数组位置 + 1）
+    let mut id_to_seq: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+    for (idx, raw) in raw_items.iter().enumerate() {
+        let o = raw
+            .as_object()
+            .ok_or_else(|| format!("mission.items[{idx}] 不是对象"))?;
+        let typ = o.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        if typ != "SimpleItem" {
+            if typ == "ComplexItem" {
+                return Err(format!(
+                    "mission.items[{idx}] 是 QGC ComplexItem（Survey/Corridor/Structure 等）；只支持 SimpleItem，请先在 QGC 中展开或移除复杂模式后再导入"
+                ));
+            }
+            return Err(format!(
+                "mission.items[{idx}] 类型不支持：{typ:?}（只支持 SimpleItem）"
+            ));
+        }
+        let command = json_int(
+            o.get("command"),
+            u64::from(u16::MAX),
+            &format!("mission.items[{idx}].command"),
+        )? as u16;
+        let frame = json_int(
+            o.get("frame"),
+            u64::from(u8::MAX),
+            &format!("mission.items[{idx}].frame"),
+        )? as u8;
+        let auto_continue = o
+            .get("autoContinue")
+            .and_then(|x| x.as_bool())
+            .ok_or_else(|| format!("mission.items[{idx}].autoContinue 必须是布尔值"))?;
+        let do_id = match o.get("doJumpId") {
+            None => (idx + 1) as u32,
+            Some(v) => {
+                let n = v
+                    .as_u64()
+                    .filter(|n| *n >= 1 && *n <= u64::from(u32::MAX))
+                    .ok_or_else(|| format!("mission.items[{idx}].doJumpId 必须是正整数"))?;
+                n as u32
+            }
+        };
+        if id_to_seq.insert(do_id, (idx + 1) as u32).is_some() {
+            return Err(format!("mission.items[{idx}].doJumpId={do_id} 重复"));
+        }
+        let params = o
+            .get("params")
+            .and_then(|x| x.as_array())
+            .ok_or_else(|| format!("mission.items[{idx}].params 必须是数组"))?;
+        if params.len() != 7 {
+            return Err(format!(
+                "mission.items[{idx}].params 必须正好 7 个数（QGC plan v3），实际 {} 个",
+                params.len()
+            ));
+        }
+        let mut vals = [0.0f64; 7];
+        for (j, raw_p) in params.iter().enumerate() {
+            if raw_p.is_null() {
+                continue;
+            }
+            let n = raw_p
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("mission.items[{idx}].params[{j}] 不是有限数字或 null"))?;
+            vals[j] = n;
+        }
+        // QGC 用 null 表示未设置的 NaN。对需要坐标/高度的命令，缺失就是坏任务项，
+        // 不能悄悄当 0 写出一个 (0,0) 航点。
+        let needs_coords = matches!(command, 16 | 17 | 18 | 19 | 22 | 82 | 201);
+        if needs_coords && (params[4].is_null() || params[5].is_null() || params[6].is_null()) {
+            return Err(format!(
+                "mission.items[{idx}] 是带坐标/高度的命令 {command}，但 params[5..7] 含 null"
+            ));
+        }
+        if params[4].is_null() != params[5].is_null() {
+            return Err(format!(
+                "mission.items[{idx}] 的经纬度只给了一个（params[5]/params[6]）"
+            ));
+        }
+        let wp = Waypoint {
+            seq: idx as u16,
+            command,
+            frame: file_frame_to_rgcs(frame),
+            lat: vals[4],
+            lon: vals[5],
+            alt: vals[6],
+            param1: vals[0] as f32,
+            param2: vals[1] as f32,
+            param3: vals[2] as f32,
+            param4: vals[3] as f32,
+            current: false,
+            autocontinue: auto_continue,
+        };
+        items.push(wp);
+    }
+
+    // DO_JUMP 的 param1 在 QGC 里指向 doJumpId；RGCS 本地草稿 seq 从 1 开始。
+    for w in items.iter_mut() {
+        if w.command == 177 {
+            let t = w.param1;
+            if !t.is_finite() || t.fract() != 0.0 || t < 1.0 {
+                return Err(format!(
+                    "mission.items[{}] 的 DO_JUMP 目标序号无效：{t}",
+                    w.seq
+                ));
+            }
+            let target_id = t as u32;
+            match id_to_seq.get(&target_id) {
+                Some(&new_seq) => w.param1 = new_seq as f32,
+                None => {
+                    return Err(format!(
+                        "mission.items[{}] 的 DO_JUMP 目标 doJumpId={target_id} 不存在",
+                        w.seq
+                    ));
+                }
+            }
+        }
+    }
+
+    let items = normalize(items)?;
+    let mut note = format!("从 QGC .plan 导入 {} 个 SimpleItem", items.len());
+    if mission.contains_key("plannedHomePosition") {
+        note.push_str("；planned home 不进入草稿");
+    }
+    if let Some(gf) = obj.get("geoFence").and_then(|x| x.as_object()) {
+        let count = ["circles", "polygons"]
+            .iter()
+            .map(|k| gf.get(*k).and_then(|x| x.as_array()).map_or(0, Vec::len))
+            .sum::<usize>();
+        if count > 0 {
+            note.push_str(&format!("；忽略 {count} 个围栏对象"));
+        }
+    }
+    if let Some(rp) = obj.get("rallyPoints").and_then(|x| x.as_object()) {
+        let count = rp
+            .get("points")
+            .and_then(|x| x.as_array())
+            .map_or(0, Vec::len);
+        if count > 0 {
+            note.push_str(&format!("；忽略 {count} 个集结点"));
+        }
+    }
+    Ok(MissionImport { items, note })
+}
+
+/// 导出 Mission Planner .waypoints（QGC WPL 110）。
+///
+/// 第一行是 index 0 的 home（current=1、frame=0、command=16），随后是任务项
+/// index 1..N；坐标帧写成 MP/QGC 识别的 0/3/10。home 未知时用首个非零坐标
+/// 任务项的位置占位（高度 0），由前端提示。
+pub fn export_mp_waypoints(
+    items: &[Waypoint],
+    home: Option<(f64, f64, f64)>,
+) -> Result<String, String> {
+    let items = checked_items_for_export(items, "Mission Planner .waypoints")?;
+    let (hlat, hlon, halt) = home_for_file(&items, home)?;
+    let mut out = String::with_capacity(64 + items.len() * 96);
+    out.push_str("QGC WPL 110\n");
+    out.push_str(&format!(
+        "0\t1\t0\t16\t0\t0\t0\t0\t{hlat}\t{hlon}\t{halt}\t1\n"
+    ));
+    for (i, w) in items.iter().enumerate() {
+        out.push_str(&format!(
+            "{}\t0\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            i + 1,
+            rgcs_frame_to_file(w.frame),
+            w.command,
+            w.param1,
+            w.param2,
+            w.param3,
+            w.param4,
+            w.lat,
+            w.lon,
+            w.alt,
+            if w.autocontinue { 1 } else { 0 }
+        ));
+    }
+    Ok(out)
+}
+
+/// 解析 Mission Planner .waypoints（QGC WPL 110）。
+///
+/// 第一行必须是 index=0/current=1/command=16 的 home，会跳过不进入草稿；
+/// 任务项按 index 连续校验并重编为 0..N-1。12 列依次是：
+/// index current frame command p1 p2 p3 p4 lat lon alt autocontinue。
+pub fn import_mp_waypoints(text: &str) -> Result<MissionImport, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let rows: Vec<(usize, &str)> = text
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let t = line.trim();
+            (!t.is_empty() && !t.starts_with('#')).then_some((i + 1, t))
+        })
+        .collect();
+    let Some((_header_line, header)) = rows.first().copied() else {
+        return Err("Mission Planner .waypoints 文件为空".into());
+    };
+    if header != "QGC WPL 110" {
+        return Err(format!(
+            "不支持的 .waypoints 文件头：{header}（只支持 QGC WPL 110）"
+        ));
+    }
+    if rows.len() - 1 > MAX_ITEMS + 1 {
+        return Err(format!(
+            "Mission Planner .waypoints 条目太多：上限 {} 条任务项 + 1 行 home",
+            MAX_ITEMS
+        ));
+    }
+    let mut items: Vec<Waypoint> = Vec::new();
+    let mut expected_index: u64 = 0;
+    for &(line_no, line) in rows.iter().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() != 12 {
+            return Err(format!(
+                "第 {line_no} 行必须有 12 列，实际 {} 列",
+                cols.len()
+            ));
+        }
+        let bad = |what: &str, val: &str| format!("第 {line_no} 行 {what} 无效：{val}");
+        let index: u64 = cols[0].parse().map_err(|_| bad("index", cols[0]))?;
+        if expected_index != 0 && index != expected_index {
+            return Err(format!(
+                "第 {line_no} 行 index 应为 {expected_index}（连续编号），实际 {index}"
+            ));
+        }
+        let current = match cols[1] {
+            "0" => false,
+            "1" => true,
+            other => return Err(bad("current（只能是 0/1）", other)),
+        };
+        let frame: u8 = cols[2].parse().map_err(|_| bad("frame", cols[2]))?;
+        let command: u16 = cols[3].parse().map_err(|_| bad("command", cols[3]))?;
+        let mut p = [0f32; 4];
+        for (j, raw) in cols[4..8].iter().enumerate() {
+            let v: f64 = raw.parse().map_err(|_| bad("param", raw))?;
+            let v = v as f32;
+            if !v.is_finite() {
+                return Err(bad("param（非有限数）", raw));
+            }
+            p[j] = v;
+        }
+        let lat: f64 = cols[8].parse().map_err(|_| bad("lat", cols[8]))?;
+        let lon: f64 = cols[9].parse().map_err(|_| bad("lon", cols[9]))?;
+        let alt: f64 = cols[10].parse().map_err(|_| bad("alt", cols[10]))?;
+        let auto_continue = match cols[11] {
+            "0" => false,
+            "1" => true,
+            other => return Err(bad("autocontinue（只能是 0/1）", other)),
+        };
+        if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+            return Err(bad("lat（需在 [-90,90] 且有限）", cols[8]));
+        }
+        if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
+            return Err(bad("lon（需在 [-180,180] 且有限）", cols[9]));
+        }
+        if !alt.is_finite() {
+            return Err(bad("alt（必须有限）", cols[10]));
+        }
+        if expected_index == 0 {
+            if index != 0 || !current || command != 16 {
+                return Err(format!(
+                    "第 {line_no} 行缺少 Mission Planner home 行（要求 index=0、current=1、command=16）"
+                ));
+            }
+            expected_index += 1;
+            continue;
+        }
+        items.push(Waypoint {
+            seq: (expected_index - 1) as u16,
+            command,
+            frame: file_frame_to_rgcs(frame),
+            lat,
+            lon,
+            alt,
+            param1: p[0],
+            param2: p[1],
+            param3: p[2],
+            param4: p[3],
+            current,
+            autocontinue: auto_continue,
+        });
+        expected_index += 1;
+    }
+    if items.is_empty() {
+        return Err("Mission Planner .waypoints 里没有任务项（只有 home 行）".into());
+    }
+    // MP 的 index 与 RGCS 本地草稿 seq 一样从 1 开始对应第一条任务项；
+    // 检查回跳目标，避免导入一个指向 home/越界的任务。
+    let n = items.len() as f32;
+    for w in &items {
+        if w.command == 177 {
+            let t = w.param1;
+            if !t.is_finite() || t.fract() != 0.0 || t < 1.0 || t > n {
+                return Err(format!(
+                    "第 {} 条任务项的 DO_JUMP 目标序号无效：{t}（有效范围 1..={}，不能指向 home 0）",
+                    w.seq + 1,
+                    items.len()
+                ));
+            }
+        }
+    }
+    let items = normalize(items)?;
+    Ok(MissionImport {
+        items,
+        note: "从 Mission Planner .waypoints 导入（home 行已跳过，不进入草稿）".into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,5 +1187,342 @@ mod tests {
         assert_eq!(out.items[1].alt, 60.0);
         assert_eq!(out.items[1].seq, 1);
         assert!(out.note.contains("gx:Track"), "{}", out.note);
+    }
+
+    // -----------------------------------------------------------------------
+    // QGC .plan / Mission Planner .waypoints
+    // -----------------------------------------------------------------------
+
+    fn qgc_plan(items: Vec<serde_json::Value>) -> String {
+        serde_json::json!({
+            "fileType": "Plan",
+            "version": 1,
+            "groundStation": "QGroundControl",
+            "mission": {
+                "version": 2,
+                "firmwareType": 12,
+                "vehicleType": 2,
+                "cruiseSpeed": 15,
+                "hoverSpeed": 5,
+                "globalPlanAltitudeMode": 1,
+                "plannedHomePosition": [47.39, 8.54, 488.0],
+                "items": items,
+            },
+            "geoFence": { "circles": [], "polygons": [], "version": 2 },
+            "rallyPoints": { "points": [], "version": 2 },
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn qgc_export_uses_simple_items_seven_params_and_plain_frames() {
+        let mut a = wp(0, 16, 47.3977419, 8.5455939, 50.0);
+        a.param1 = 3.5;
+        a.param2 = 2.0;
+        let mut b = wp(1, 178, 0.0, 0.0, 0.0);
+        b.frame = 2;
+        b.param1 = 1.0;
+        b.param2 = 12.5;
+        b.autocontinue = false;
+        let text = export_qgc_plan(&[a, b], Some((47.39, 8.54, 488.0))).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["fileType"], "Plan");
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["mission"]["version"], 2);
+        assert_eq!(v["mission"]["plannedHomePosition"][2], 488.0);
+        let items = v["mission"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["type"], "SimpleItem");
+        assert_eq!(items[0]["frame"], 3, "frame 6 要换算成 QGC 认的 3");
+        assert_eq!(items[0]["command"], 16);
+        assert_eq!(items[0]["doJumpId"], 1);
+        let p = items[0]["params"].as_array().unwrap();
+        assert_eq!(p.len(), 7);
+        assert_eq!(p[0], 3.5);
+        assert_eq!(p[4], 47.3977419);
+        assert_eq!(p[5], 8.5455939);
+        assert_eq!(p[6], 50.0);
+        assert_eq!(items[1]["autoContinue"], false);
+        assert_eq!(items[1]["frame"], 2, "无坐标动作的 MISSION 帧保持 2");
+        assert_eq!(items[1]["params"][1], 12.5);
+        assert_eq!(items[1]["params"][4], 0.0);
+    }
+
+    #[test]
+    fn qgc_roundtrip_preserves_actions_params_and_frames() {
+        let mut takeoff = wp(0, 22, 47.0, 8.0, 30.0);
+        takeoff.param1 = 15.0;
+        let mut hop = wp(1, 16, 47.1, 8.1, 50.25);
+        hop.param1 = 2.5;
+        hop.param2 = 3.0;
+        let mut delay = wp(2, 93, 0.0, 0.0, 0.0);
+        delay.frame = 2;
+        delay.param1 = 5.5;
+        let mut jump = wp(3, 177, 0.0, 0.0, 0.0);
+        jump.frame = 2;
+        jump.param1 = 2.0;
+        jump.param2 = 3.0;
+        let text = export_qgc_plan(&[takeoff, hop, delay, jump], None).unwrap();
+        let back = import_qgc_plan(&text).unwrap();
+        assert_eq!(back.items.len(), 4);
+        for (i, w) in back.items.iter().enumerate() {
+            assert_eq!(w.seq, i as u16);
+        }
+        assert_eq!(back.items[0].command, 22);
+        assert_eq!(back.items[0].frame, 6);
+        assert_eq!(back.items[1].command, 16);
+        assert_eq!(back.items[1].frame, 6);
+        assert_eq!(back.items[1].param1, 2.5);
+        assert_eq!(back.items[1].param2, 3.0);
+        assert_eq!(back.items[1].lat, 47.1);
+        assert_eq!(back.items[1].alt, 50.25);
+        assert_eq!(back.items[2].command, 93);
+        assert_eq!(back.items[2].frame, 2);
+        assert_eq!(back.items[2].param1, 5.5);
+        assert_eq!(back.items[3].command, 177);
+        assert_eq!(back.items[3].param1, 2.0);
+        assert_eq!(back.items[3].param2, 3.0);
+        assert!(back.note.contains("4 个 SimpleItem"), "{}", back.note);
+    }
+
+    #[test]
+    fn qgc_import_accepts_reference_sample_with_altitude_metadata() {
+        // 结构与 QGC master SimpleMissionItem::save / MissionItem::save 一致：
+        // params 固定 7 项，坐标在 params[4..7]，Altitude* 是可选 UI 元数据。
+        let text = r#"{
+          "fileType":"Plan","version":1,"groundStation":"QGroundControl",
+          "mission":{
+            "version":2,"firmwareType":12,"vehicleType":20,
+            "cruiseSpeed":15,"hoverSpeed":5,"globalPlanAltitudeMode":1,
+            "plannedHomePosition":[47.3977508,8.5456074,488.145],
+            "items":[
+              {"AMSLAltAboveTerrain":null,"Altitude":30,"AltitudeMode":1,
+               "autoContinue":true,"command":84,"doJumpId":1,"frame":3,
+               "params":[0,0,0,null,47.39712597967924,8.545720879548579,30],"type":"SimpleItem"},
+              {"type":"SimpleItem","frame":3,"command":16,"autoContinue":true,"doJumpId":2,
+               "params":[5.0,null,0,null,47.392,8.54578066404548,30]}
+            ]
+          },
+          "geoFence":{"circles":[],"polygons":[],"version":2},
+          "rallyPoints":{"points":[],"version":2}
+        }"#;
+        let out = import_qgc_plan(text).unwrap();
+        assert_eq!(out.items.len(), 2);
+        assert_eq!(out.items[0].command, 84);
+        assert_eq!(out.items[0].frame, 6);
+        assert_eq!(out.items[0].param4, 0.0, "null 参数按 0");
+        assert!((out.items[0].lat - 47.39712597967924).abs() < 1e-12);
+        assert!((out.items[0].lon - 8.545720879548579).abs() < 1e-12);
+        assert_eq!(out.items[0].alt, 30.0);
+        assert_eq!(out.items[1].command, 16);
+        assert_eq!(out.items[1].param1, 5.0);
+        assert_eq!(out.items[1].lat, 47.392);
+        assert_eq!(out.items[1].seq, 1);
+        assert!(out.note.contains("planned home"), "{}", out.note);
+    }
+
+    #[test]
+    fn qgc_import_maps_custom_do_jump_ids_to_local_seq() {
+        let text = qgc_plan(vec![
+            serde_json::json!({"type":"SimpleItem","doJumpId":10,"command":177,"frame":2,
+                "autoContinue":true,"params":[20,3,0,0,0,0,0]}),
+            serde_json::json!({"type":"SimpleItem","doJumpId":20,"command":16,"frame":3,
+                "autoContinue":true,"params":[0,0,0,0,47.0,8.0,50.0]}),
+        ]);
+        let out = import_qgc_plan(&text).unwrap();
+        assert_eq!(out.items.len(), 2);
+        assert_eq!(out.items[0].command, 177);
+        assert_eq!(
+            out.items[0].param1, 2.0,
+            "doJumpId 20 → 第二个任务的本地 seq 2"
+        );
+        assert_eq!(out.items[1].seq, 1);
+    }
+
+    #[test]
+    fn qgc_import_reports_ignored_fence_and_rally() {
+        let mut v: serde_json::Value = serde_json::from_str(&qgc_plan(vec![
+            serde_json::json!({"type":"SimpleItem","command":16,"frame":3,"autoContinue":true,
+                "params":[0,0,0,0,47.0,8.0,50.0]}),
+        ]))
+        .unwrap();
+        v["geoFence"]["polygons"] = serde_json::json!([{"version":1}]);
+        v["rallyPoints"]["points"] = serde_json::json!([{"id":1}, {"id":2}]);
+        let out = import_qgc_plan(&v.to_string()).unwrap();
+        assert!(out.note.contains("忽略 1 个围栏对象"), "{}", out.note);
+        assert!(out.note.contains("忽略 2 个集结点"), "{}", out.note);
+    }
+
+    #[test]
+    fn qgc_import_rejects_complex_and_bad_schemas() {
+        let complex = qgc_plan(vec![serde_json::json!({
+            "type":"ComplexItem","complexItemType":"survey","version":3
+        })]);
+        let err = import_qgc_plan(&complex).unwrap_err();
+        assert!(err.contains("ComplexItem"), "{err}");
+
+        let mut wrong_type: serde_json::Value = serde_json::from_str(&qgc_plan(vec![])).unwrap();
+        wrong_type["fileType"] = serde_json::json!("Waypoints");
+        assert!(import_qgc_plan(&wrong_type.to_string()).is_err());
+
+        let mut wrong_ver: serde_json::Value = serde_json::from_str(&qgc_plan(vec![])).unwrap();
+        wrong_ver["mission"]["version"] = serde_json::json!(3);
+        assert!(import_qgc_plan(&wrong_ver.to_string()).is_err());
+
+        let short_params = qgc_plan(vec![serde_json::json!({
+            "type":"SimpleItem","command":16,"frame":3,"autoContinue":true,
+            "params":[0,0,0,0,47.0,8.0]
+        })]);
+        assert!(import_qgc_plan(&short_params).unwrap_err().contains("7 个"));
+
+        let null_coord = qgc_plan(vec![serde_json::json!({
+            "type":"SimpleItem","command":16,"frame":3,"autoContinue":true,
+            "params":[0,0,0,0,null,8.0,50.0]
+        })]);
+        let err = import_qgc_plan(&null_coord).unwrap_err();
+        assert!(err.contains("null"), "{err}");
+
+        let bad_jump = qgc_plan(vec![serde_json::json!({
+            "type":"SimpleItem","command":177,"frame":2,"autoContinue":true,
+            "params":[9,0,0,0,0,0,0]
+        })]);
+        assert!(import_qgc_plan(&bad_jump).unwrap_err().contains("不存在"));
+
+        let empty = qgc_plan(vec![]);
+        assert!(import_qgc_plan(&empty).is_err());
+    }
+
+    #[test]
+    fn mp_export_writes_home_header_and_plain_frame_rows() {
+        let mut a = wp(0, 16, 47.3977419, 8.5455939, 50.0);
+        a.param1 = 3.5;
+        a.autocontinue = false;
+        let mut b = wp(1, 178, 0.0, 0.0, 0.0);
+        b.frame = 2;
+        b.param1 = 1.0;
+        b.param2 = 12.5;
+        let out = export_mp_waypoints(&[a, b], Some((47.39, 8.54, 488.0))).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 4, "header + home + 2 条任务项");
+        assert_eq!(lines[0], "QGC WPL 110");
+        let home: Vec<&str> = lines[1].split('\t').collect();
+        assert_eq!(home.len(), 12);
+        assert_eq!(&home[..5], ["0", "1", "0", "16", "0"]);
+        assert_eq!(&home[8..], ["47.39", "8.54", "488", "1"]);
+        let row: Vec<&str> = lines[2].split('\t').collect();
+        assert_eq!(row.len(), 12);
+        assert_eq!(&row[..4], ["1", "0", "3", "16"]);
+        assert_eq!(row[4], "3.5");
+        assert_eq!(row[8], "47.3977419");
+        assert_eq!(row[9], "8.5455939");
+        assert_eq!(row[10], "50");
+        assert_eq!(row[11], "0");
+        let action: Vec<&str> = lines[3].split('\t').collect();
+        assert_eq!(&action[..4], ["2", "0", "2", "178"]);
+        assert_eq!(action[2], "2", "MISSION 帧保持 2");
+        assert_eq!(action[5], "12.5");
+    }
+
+    #[test]
+    fn mp_roundtrip_preserves_items_and_skips_home_row() {
+        let takeoff = wp(0, 22, 47.0, 8.0, 30.0);
+        let mut hop = wp(1, 16, 47.1, 8.1, 50.25);
+        hop.param1 = 2.5;
+        hop.param2 = 3.0;
+        let mut jump = wp(2, 177, 0.0, 0.0, 0.0);
+        jump.frame = 2;
+        jump.param1 = 1.0;
+        jump.param2 = 3.0;
+        let mut speed = wp(3, 178, 0.0, 0.0, 0.0);
+        speed.frame = 2;
+        speed.param1 = 1.0;
+        speed.param2 = 12.5;
+        speed.autocontinue = false;
+        let out =
+            export_mp_waypoints(&[takeoff, hop, jump, speed], Some((47.39, 8.54, 488.0))).unwrap();
+        let back = import_mp_waypoints(&out).unwrap();
+        assert_eq!(back.items.len(), 4, "home 行不进入草稿");
+        for (i, w) in back.items.iter().enumerate() {
+            assert_eq!(w.seq, i as u16);
+        }
+        assert_eq!(back.items[0].command, 22);
+        assert_eq!(back.items[0].frame, 6);
+        assert_eq!(back.items[1].command, 16);
+        assert_eq!(back.items[1].frame, 6);
+        assert_eq!(back.items[1].param1, 2.5);
+        assert_eq!(back.items[1].param2, 3.0);
+        assert_eq!(back.items[1].lat, 47.1);
+        assert_eq!(back.items[1].alt, 50.25);
+        assert_eq!(back.items[2].command, 177);
+        assert_eq!(back.items[2].param1, 1.0);
+        assert_eq!(back.items[2].param2, 3.0);
+        assert_eq!(back.items[3].command, 178);
+        assert_eq!(back.items[3].frame, 2);
+        assert_eq!(back.items[3].param2, 12.5);
+        assert!(!back.items[3].autocontinue);
+        assert!(back.note.contains("home 行已跳过"), "{}", back.note);
+    }
+
+    #[test]
+    fn mp_export_without_home_uses_first_nonzero_item_at_zero_alt() {
+        let out = export_mp_waypoints(&[wp(0, 16, 47.0, 8.0, 50.0)], None).unwrap();
+        let home: Vec<&str> = out.lines().nth(1).unwrap().split('\t').collect();
+        assert_eq!(home[8], "47");
+        assert_eq!(home[9], "8");
+        assert_eq!(home[10], "0", "相对高度不能冒充 AMSL 高度，占位写 0");
+    }
+
+    #[test]
+    fn mp_import_rejects_malformed_files() {
+        let ok_home = "QGC WPL 110\n0\t1\t0\t16\t0\t0\t0\t0\t47.0\t8.0\t488.0\t1\n";
+        assert!(
+            import_mp_waypoints("QGC WPL 120\n")
+                .unwrap_err()
+                .contains("QGC WPL 110")
+        );
+        assert!(
+            import_mp_waypoints(ok_home)
+                .unwrap_err()
+                .contains("没有任务项")
+        );
+        let short = format!("{ok_home}1\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50\t\n");
+        assert!(import_mp_waypoints(&short).unwrap_err().contains("12 列"));
+        let no_home = "QGC WPL 110\n1\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50.0\t1\n";
+        assert!(
+            import_mp_waypoints(no_home)
+                .unwrap_err()
+                .contains("home 行")
+        );
+        let gap = format!("{ok_home}2\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50.0\t1\n");
+        assert!(import_mp_waypoints(&gap).unwrap_err().contains("index"));
+        let bad_lat = format!("{ok_home}1\t0\t3\t16\t0\t0\t0\t0\t91.0\t8.1\t50.0\t1\n");
+        assert!(import_mp_waypoints(&bad_lat).unwrap_err().contains("lat"));
+        let nan = format!("{ok_home}1\t0\t3\t16\tNaN\t0\t0\t0\t47.1\t8.1\t50.0\t1\n");
+        assert!(import_mp_waypoints(&nan).unwrap_err().contains("param"));
+        let jump_zero = format!(
+            "{ok_home}1\t0\t2\t177\t0\t0\t0\t0\t0\t0\t0\t1\n2\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50.0\t1\n"
+        );
+        let err = import_mp_waypoints(&jump_zero).unwrap_err();
+        assert!(err.contains("DO_JUMP"), "{err}");
+        let jump_far = format!(
+            "{ok_home}1\t0\t2\t177\t9\t0\t0\t0\t0\t0\t0\t1\n2\t0\t3\t16\t0\t0\t0\t0\t47.1\t8.1\t50.0\t1\n"
+        );
+        assert!(
+            import_mp_waypoints(&jump_far)
+                .unwrap_err()
+                .contains("DO_JUMP")
+        );
+    }
+
+    #[test]
+    fn external_exports_reject_empty_and_invalid_items() {
+        assert!(export_qgc_plan(&[], None).is_err());
+        assert!(export_mp_waypoints(&[], None).is_err());
+        let bad = wp(0, 16, 91.0, 0.0, 50.0);
+        assert!(export_qgc_plan(std::slice::from_ref(&bad), None).is_err());
+        assert!(export_mp_waypoints(&[bad], None).is_err());
+        let normal = wp(0, 16, 47.0, 8.0, 50.0);
+        assert!(export_qgc_plan(std::slice::from_ref(&normal), Some((91.0, 8.0, 0.0))).is_err());
+        assert!(export_mp_waypoints(&[normal], Some((47.0, 8.0, f64::NAN))).is_err());
     }
 }

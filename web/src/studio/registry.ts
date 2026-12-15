@@ -21,6 +21,7 @@ import StatusPanel from './panels/StatusPanel.svelte';
 import MessagesPanel from './panels/MessagesPanel.svelte';
 import RtkPanel from './panels/RtkPanel.svelte';
 import GnssPanel from './panels/GnssPanel.svelte';
+import SigningPanel from './panels/SigningPanel.svelte';
 import { isPanelEnabled } from './edition';
 
 /** 所有面板统一接收的 props（外壳不关心面板内部怎么画） */
@@ -249,6 +250,15 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '规划与导航',
     description: 'GPS 干扰/欺骗指示：解析 MAVLink GNSS_INTEGRITY，展示干扰、欺骗、认证、RAIM 与质量字段'
+  },
+  {
+    type: 'signing',
+    title: 'MAVLink 签名',
+    defaultConfig: {},
+    component: SigningPanel as unknown as Component<PanelProps>,
+    highFrequency: false,
+    group: '数据与日志',
+    description: 'MAVLink v2 签名实时状态/计数与离线原始帧验签；密钥不持久化、不回显，实时链路另含防重放'
   },
   {
     type: 'fence',

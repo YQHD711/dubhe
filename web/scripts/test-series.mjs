@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  flattenRawFields,
   nextRawSampleTime,
   vehicleTimeS,
   parseKey,
@@ -139,4 +140,59 @@ test('采样时刻：机载时间没在走（d=0）时退回到达时刻，不�
   const r = nextRawSampleTime({ vt: 5, lt: 10 }, 5, 99);
   assert.equal(r.t, 99, '时间字段冻住时要以到达时刻为准');
   assert.equal(r.clock.lt, 99);
+});
+
+test('flattenRawFields: 数值表全量展开，保留 0/布尔/字符串/null/数组每个下标/嵌套对象', () => {
+  const cells = flattenRawFields({
+    time_boot_ms: 1234,
+    roll: 0.10000000149011612,
+    zero: 0,
+    armed: true,
+    mode: 'AUTO',
+    empty: null,
+    bad: Number.NaN,
+    voltages: [12.4, 0, null],
+    actuator: [
+      { id: 1, value: -1 },
+      { id: 2, value: 0.5 }
+    ],
+    nothing: []
+  });
+  assert.deepEqual(
+    cells.map((c) => c.path),
+    [
+      'time_boot_ms',
+      'roll',
+      'zero',
+      'armed',
+      'mode',
+      'empty',
+      'bad',
+      'voltages[0]',
+      'voltages[1]',
+      'voltages[2]',
+      'actuator[0].id',
+      'actuator[0].value',
+      'actuator[1].id',
+      'actuator[1].value'
+    ],
+    '空数组不产生行，其余所有字段（含 0/null/文本/布尔）都在'
+  );
+  const byPath = Object.fromEntries(cells.map((c) => [c.path, c]));
+  assert.deepEqual(byPath.time_boot_ms, { path: 'time_boot_ms', kind: 'number', text: '1234' });
+  assert.equal(byPath.roll.text, '0.1', '浮点噪声按 8 位有效数字收敛，整数不截断');
+  assert.equal(byPath.zero.text, '0');
+  assert.equal(byPath.armed.kind, 'boolean');
+  assert.equal(byPath.armed.text, 'true');
+  assert.equal(byPath.mode.kind, 'string');
+  assert.equal(byPath.mode.text, 'AUTO');
+  assert.equal(byPath.empty.kind, 'null');
+  assert.equal(byPath.empty.text, '—');
+  assert.equal(byPath.bad.kind, 'null');
+  assert.equal(byPath['voltages[1]'].text, '0');
+  assert.equal(byPath['voltages[2]'].text, '—');
+  assert.equal(byPath['actuator[1].value'].text, '0.5');
+  assert.ok(cells.filter((c) => c.kind === 'number').length >= 8, '数值字段一个不丢');
+  // 空对象直接返回空数组，不抛异常
+  assert.deepEqual(flattenRawFields({}), []);
 });

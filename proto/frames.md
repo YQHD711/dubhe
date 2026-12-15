@@ -108,6 +108,9 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 ```
 `hello` 也额外携带同名快照字段 `signing`（永不含密钥）。`state` 取值：`disabled` / `signed` / `unsigned` / `rejected` / `waiting`。
 
+#### `signing.verify.result` / `signing.error`（离线帧验签答复，详见 [signing.md](signing.md)）
+`signing.verify.result` 回给请求者单条原始 MAVLink v2 帧的验签结果（`signed`/`valid`/sysid/compid/msgid/sequence/payload_len/flags/link_id/timestamp/signature/computed_signature），无 session 状态变更；`signing.error`（`code: bad_request`）用于坏输入/坏帧。两者都原样回显可选 `req_id`，永不含密钥。
+
 #### `stats`（1 Hz）
 ```json
 { "type": "stats", "rx_msgs": 1234, "rx_bytes": 45678, "drop_frames": 0,
@@ -152,6 +155,12 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 { "type": "signing.get" }
 ```
 只回给请求者一条当前 `signing.status` 快照（不广播、不触发链路动作）。前端收到 `hello` 后请求一次。
+
+#### `signing.verify`（离线验证一条 MAVLink v2 原始帧的签名；详见 [signing.md](signing.md)）
+```json
+{ "type": "signing.verify", "frame_hex": "fd1c...", "key_hex": "<64 位十六进制>", "req_id": 17 }
+```
+纯计算，不改会话、不写飞控；仅验证 SHA-256/48 是否匹配，不检查 CRC-16/重放。密钥只用于本次计算，不回显。
 
 #### `link.connect` —— 运行期切换数据源
 ```json

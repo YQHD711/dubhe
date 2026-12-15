@@ -307,7 +307,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 整套跑完约 **3 分钟**。任何一项偏离上表的数字，都应视为回归。
 ---
 
-## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 48 个）
+## 11. 面板矩阵（24 个，2026-12-07 当时快照；现为 49 个）
 
 这一节是「把地面站做到 MP 水平」这一轮扩张后的**面板级验收**。
 每个面板都标了验证方式与**没验证到的部分**——后者比前者更重要。
@@ -872,9 +872,9 @@ loading: 0                全部加载完成
 
 | 维度 | rgcs | Mission Planner | 评价 |
 |---|---|---|---|
-| 面板数 | **48** | 20+ 页 | 相当 |
+| 面板数 | **49** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
-| 预设/布局 | **20 套** | 无（MP 固定布局） | 超出 |
+| 预设/布局 | **21 套** | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
 | 校验 | 按位 `requires` + 服务端白名单 | 无统一校验 | **超出** |
 
@@ -1116,7 +1116,7 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 
 | 功能 | 验证方式 | 结果 |
 |---|---|---|
-| MAVLink v2 签名 | `cargo test -p mav-core --test signing` / 设置单测 / 真实 debug gcsd + 假 TCP 飞控冒烟 | 6 项集成测试 + 脱敏 / 自动重连签名帧 / 水位落盘与重启递增通过；未真机联调 |
+| MAVLink v2 签名 | `cargo test -p mav-core --test signing` / 设置单测 / 真实 debug gcsd + 假 TCP 飞控冒烟 | 6 项集成测试 + 脱敏 / 自动重连签名帧 / 水位落盘与重启递增通过；并在真实 PX4 1.18.0-rc 上完成同密钥签名联调（见 §33），测试后恢复默认关闭 |
 | GNSS_INTEGRITY | `cargo test -p gcsd -- gnss` / `web` `test-gnss.mjs` 16 项 | 解析、状态分类、过期 / 未上报判定通过；未真机接收机验证 |
 | SERVO / RELAY 元数据 | 官方 `apm.pdef.xml` 替换 250 个定义；`check-dsl-types` / `check-i18n` | 通过；未真机写入 |
 | 串口 / DShot 直通 | `blheli` / `serial_passthrough` / `rawgate` 单测 + 假飞控 WS 冒烟 14 项 + `test-passthrough.mjs` 5 项 | 通过；未真实电调 / 外设验证 |
@@ -1138,11 +1138,57 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 | 前端逻辑 | `node --test web/scripts/test-ros.mjs` | 8 项通过（状态/频道/样本快照、数值路径提取、错误、发送封装、富数据类型识别与缓存、长字符串保持） |
 | 富数据解码 | `cargo test -p gcsd --offline --lib -- ros2::tests` / 假桥集成测试 | Image 完整像素 base64、LaserScan ranges NaN→null、超大载荷上限错误、未知/JSON 跳过；假桥 Image 频道 `ros.rich` 事件与 Raw 同 seq 通过 |
 | 富数据真实浏览器 | Edge headless（CDP）+ 假 Foxglove Bridge + 真实 debug gcsd | 6 项通过：Image 2×2 像素逐点正确；OccupancyGrid 4×3 灰度/未知色正确；LaserScan 绘制蓝色扫描点；PointCloud2 三向投影绘制并可切换 XZ；String 完整文本显示；页面无未捕获异常 |
-| 前端检查与构建 | `pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | 0 errors，265 passed / 0 failed |
-| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check` | 646 passed / 0 failed；clippy、fmt 通过 |
+| 前端检查与构建 | `pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | 0 errors，273 passed / 0 failed |
+| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check` | 660 passed / 0 failed；clippy、fmt 通过 |
 
 边界：仅拓展版；仅 `ws://`；只读订阅；支持 `ros2msg` + CDR 与 JSON，不支持 `ros2idl` / ROS 1；每频道 UI 广播 ≤10 Hz，前端保留最近 300 样本；大数组仅预览；未在真实 ROS 2 / foxglove_bridge 上实测。
 
+---
+
+## 32. QGC `.plan` / Mission Planner `.waypoints` 任务互导验收（2026-12-15）
+
+| 项 | 验证方式 | 结果 |
+|---|---|---|
+| Rust 转换单测 | `cargo test -p mission --offline io::tests` | 26 项通过（其中新增 QGC / MP 格式用例 11 项）：QGC SimpleItem 导出结构、7 参数、帧换算、复杂模式 / null 坐标拒绝、doJumpId→本地 seq 映射、围栏/集结点提示；MP 头部 / home 行 / 12 列 / 断号 / 越界 / DO_JUMP 目标校验与往返 |
+| 服务端解析单测 | `cargo test -p server --offline mission_cmd::tests` | 13 项通过（新增格式枚举与可选 home 校验） |
+| 前端契约单测 | `node --test web/scripts/test-mission-frames.mjs` | 31 项通过（新增 QGC/MP 导出携带已知 home、错格式/错 req_id 不 resolve、导入仅接受同格式结果并还原 seq 1..N） |
+| 真实后端 + 真飞控只读 WS 端到端 | `target/debug/gcsd.exe --source serial:COM14:115200` + 实机 PX4 1.18.0-rc Quadrotor + `.tmp/mission-io-e2e.mjs` | 33 项断言通过：QGC/MP 导出与回读、帧 6↔3 / 2 保持、7 参数与 12 列、DO_JUMP、home 占位、ComplexItem/未知格式/越界坐标拒绝；只做纯计算，没有向飞控上传或改参数 |
+| Edge 界面端到端 | Edge headless（CDP）+ 真实 debug `gcsd`（同一只读真机连接）+ `.tmp/mission-io-ui-smoke.mjs` | 27 项通过：任务工具→文件弹层显示 QGC/MP 按钮；导入 PX4 官方 `.plan` 样例并显示 note；点击导出 QGC/MP，捕获 WS 答复文本并校验；无已知 home 时界面明示占位；MP 导出文件经界面回导并显示 home 行跳过；页面无未捕获异常。无头模式不把 Blob 下载落盘当验证项，导出文本由测试脚本保存后回输 |
+| 前端检查与构建 | `pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | 0 errors（7 个既有 warning），273 passed / 0 failed，构建通过 |
+| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check` | 660 passed / 0 failed（2 个既有 ignored）；clippy、fmt 通过 |
+
+边界：QGC `.plan` 只支持 fileType=Plan/version=1/mission.version=2 的 SimpleItem；`ComplexItem`（Survey / CorridorScan / StructureScan 等）明确报错。MP `.waypoints` 只支持 QGC WPL 110，要求连续 index 和首行 home。两种格式只转换任务命令项，不导入/导出围栏、集结点、planned home；仅修改本地草稿，生效仍需用户手动上传。未在真实 QGC / Mission Planner 客户端打开导出文件验证（结构对照官方文档、QGC master 序列化源码与 PX4 官方样例）。
+
+---
+
+## 33. MAVLink v2 离线帧验签与前端签名面板验收（2026-12-15）
+
+| 项 | 验证方式 | 结果 |
+|---|---|---|
+| mav-core 离线验签 | `cargo test -p mav-core --offline signing::tests` | 7 项通过（新增 2 项）：同密钥有效、错密钥/篡改载荷/篡改签名无效、未签名 v2 帧解析、v1/截断/多帧/坏 STX/未知 incompat flags/奇数位/非十六进制/密钥格式拒绝、空白与大写十六进制 |
+| 实际后端 WS | 真实 `target/debug/gcsd.exe`（只读连接真机 PX4 1.18.0-rc）+ `.tmp/signing-verify-e2e.mjs` | **39 项断言通过**：`signing.get` 默认关闭；有效演示帧；空白/大写；错密钥；篡改载荷/签名；未签名帧；v1/截断/多字节/两帧/坏 STX/坏 flags/缺字段/坏密钥全部回 `signing.error` 且 `req_id` 回显；响应不含密钥 |
+| 前端单测 | `node --test web/scripts/test-signing.mjs` | 9 项通过：`signing.verify` 请求只带 frame/key/req_id、`req_id` 关联、结果归一化（未签名强制 false、丢弃额外密钥字段）、`signing.error` 拒绝、超时清 pending、单 pending、客户端预校验、时间戳换算；`buildSigningConfigPatch` 的密钥留空保持/新密钥规范化/清除/启用无密钥拒绝/Link ID 范围校验 |
+| Edge 真实界面（离线验签） | Edge headless（CDP）+ 真实 debug `gcsd` + `.tmp/signing-ui-smoke.mjs` | **22 项断言通过**：实时状态默认未启用/计数卡；「填入有效示例」→签名有效与全部明细；「填入篡改示例」→签名无效；全 0 密钥客户端拦截；v1 帧后端错误；未签名帧判定；清空；密钥不入 `localStorage`；无未捕获异常 |
+| **真实飞控同密钥签名联调** | 真机 PX4 1.18.0-rc Quadrotor（COM14）`SETUP_SIGNING` + 已安装 RGCS 后端 `127.0.0.1:47823` + Edge 实时签名面板 | **通过**：确认未解锁且未签名后 provision 随机 32 字节密钥；RGCS 严格模式 `link_id=1` 重连后 8s 内 `rx_signed=3436`、`tx_signed=24`、`rx_unsigned=0`、`rx_bad=0`、`rx_rejected=0`、`state=signed`；实时面板 11 项断言通过且 `rx_signed 6899→7223`、`tx_signed 36→37` 持续增长；测试后已发送签名零密钥 `SETUP_SIGNING` 并复核飞控 `SIGNED_FRAMES=0`，RGCS 设置恢复关闭并清除测试密钥，重连正常未签名 |
+| 发行版与预设 | `node --test scripts/test-edition.mjs` / `scripts/test-presets.mjs` | 12 项通过（核心 12 / 标准 40 / 拓展 49，signing 全档标配）；预设 108/108 通过（新增 `signing` 预设，共 21 套） |
+| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check`；`pnpm check / lint / test / format:check / build` | Rust **660 passed / 0 failed**（2 个既有 ignored）；前端 **273 passed / 0 failed**；clippy、fmt、svelte-check（0 errors / 7 既有 warning）、eslint、prettier、build 通过 |
+
+| **签名面板内配置（真机 UI 闭环）** | Edge headless + 真实 debug `gcsd`（临时数据目录，COM14 已签名 PX4 1.18.0-rc）+ `.tmp/signing-config-ui-smoke.mjs` | **18 项断言通过**：初始从 `/settings` 读取未启用/无密钥/Link ID 0；非法密钥客户端拦截且不落盘；页面输入随机密钥、勾选启用、Link ID 1、严格模式保存后提示自动重连；后端 `enabled=true/key_set=true/link_id=1/allow_unsigned=false` 且响应不回显密钥；页面实时状态自动变 `signed`，`rx_signed 236→1681`、`tx_signed 16→18` 增长且三类坏/未签计数为 0；同一页面取消启用、勾选清除密钥、Link ID 归 0 保存后恢复 `enabled=false/key_set=false/link_id=0`，实时区提示签名未启用；测试后再次禁用飞控签名并复核 `SIGNED_FRAMES=0`；页面无未捕获异常 |
+
+边界：`signing.verify` 只验证 SHA-256/48 是否匹配给定密钥，**不检查 CRC-16、消息语义、时间戳新鲜度或重放**；这些仍由实时会话层负责。演示密钥 `0xA5×32` 是公开测试向量，不能用于真实飞控。真实 PX4 1.18.0-rc 同密钥签名配置联调已通过，测试后飞控与 RGCS 均恢复未签名默认状态；跨设备时钟偏差仍未专门测试，面板的实时计数依赖会话层已启用签名并收到帧。
+
+
+---
+
+## 34. 全量数值表验收（2026-12-15）
+
+| 项 | 验证方式 | 结果 |
+|---|---|---|
+| 纯逻辑单测 | `node --test web/scripts/test-series.mjs` | 12 项通过（新增 `flattenRawFields` 1 项）：数值/0/NaN/布尔/字符串/null/数组每个下标/嵌套对象全部展开、空数组不产生行、浮点噪声收敛且整数不截断 |
+| 真实飞控 + Edge 端到端 | Edge headless（CDP）+ 真实 debug `gcsd`（COM14，PX4 1.18.0-rc）+ `.tmp/table-ui-smoke.mjs` | **20 项断言通过**：10 秒内实时出现 11 种消息 / **140 个原始字段（124 个数值字段）**，同时保留 78 项快照；DOM 行数=汇总字段数（默认全部展开、无截断）；数组 `pose_covariance[i]` / `q[i]` 逐项展示；按消息名过滤仅保留 `HIGHRES_IMU`、按字段名 `xacc` 过滤正确；消息组折叠/展开恢复；快照与原始区域独立开关；无未捕获异常 |
+| 界面与构建 | `pnpm check / lint / test / format:check / build` | 0 errors（7 个既有 warning），前端 **273 passed / 0 failed**（`test-series` 12 项、`test-signing` 9 项），构建通过 |
+
+截图：`.tmp/table-full-real-fc.png`。边界：原始字段集按实际收到的消息动态生成（未收到的消息类型不会凭空列字段）；原始通道对数值表订阅上限 10 Hz/消息，界面 5 Hz 刷新；原始值保留原始单位，不做归一化；快照字段仍为固定 78 项。
 
 ---
 

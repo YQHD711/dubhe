@@ -12,20 +12,20 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **646 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **660 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
 - **Rust 内核**：13 个 crate，覆盖 MAVLink v1/v2（含 v2 消息签名）、传输、遥测聚合、参数、任务、日志解析、固件刷写、调校、媒体协议、MCP / AI 与主守护进程 `gcsd`。
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
-- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、20 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
+- **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、21 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
-- **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、任务上下传、命令白名单与 ACK。
+- **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、**全量数值表**（78 项归一化快照 + 全部已收到消息的原始字段，数组逐项展开、非数值一并展示、可按消息/字段过滤）、任务上下传、命令白名单与 ACK。
 - **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放。
 - **固件刷写**：ArduPilot / PX4 `.apj` / `.px4` / `.bin` 经 bootloader 擦写与 CRC 校验，支持 AP ↔ PX4 互刷与 PX4 官方版本列表。
-- **安全与诊断**：MAVLink v2 消息签名、`GNSS_INTEGRITY` 干扰 / 欺骗指示、MAVLink Console、串口直通与 DShot（BLHeli 4way）直通。
-- **拓展能力**：RTK / NTRIP 与 RTCM 注入、RTSP-over-TCP H.264 视频（WebCodecs）、测绘航线模板 / KML / ROI、围栏与 Rally、舵机 / 继电器全量配置、PID / 频谱 / 流率调校、MCP 工具层与站内 AI。
+- **安全与诊断**：MAVLink v2 消息签名（面板内配置启用/密钥/Link ID/严格模式 + 实时状态/计数 + 离线原始帧验签器）、`GNSS_INTEGRITY` 干扰 / 欺骗指示、MAVLink Console、串口直通与 DShot（BLHeli 4way）直通。
+- **拓展能力**：RTK / NTRIP 与 RTCM 注入、RTSP-over-TCP H.264 视频（WebCodecs）、测绘航线模板 / KML / ROI、QGC `.plan` 与 Mission Planner `.waypoints` 任务互导、围栏与 Rally、舵机 / 继电器全量配置、PID / 频谱 / 流率调校、MCP 工具层与站内 AI。
 
 ## 当前状态
 
@@ -48,13 +48,13 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 
 | 版本 | 面板数 | 内容 |
 |---|---:|---|
-| **核心版 Core** | 11 | 飞行监控、地图、任务与动作、参数、原始消息、数值表、RTK、GPS 完整性 |
-| **标准版 Standard** | 39 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
-| **拓展版 Extended**（默认） | 48 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
+| **核心版 Core** | 12 | 飞行监控、地图、任务与动作、参数、原始消息、数值表、RTK、GPS 完整性、MAVLink 签名 |
+| **标准版 Standard** | 40 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
+| **拓展版 Extended**（默认） | 49 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
 
-**48 个面板**（含 14 个声明式项），**20 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 串口与直通 / ROS 2 数据 / 调试分析 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
+**49 个面板**（含 14 个声明式项），**21 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 串口与直通 / ROS 2 数据 / 调试分析 / MAVLink 签名 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析。
 
-其中 **14 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK 与 GPS 完整性三档标配；视频属于标准版与拓展版。
+其中 **14 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK、GPS 完整性与 MAVLink 签名三档标配；视频属于标准版与拓展版。
 面板分配以根目录 [editions.json](editions.json) 为单一真源，详见 [docs/EDITIONS.md](docs/EDITIONS.md)。
 
 ## 下载与安装
@@ -101,16 +101,16 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 链路与遥测 | TCP / UDP / 串口 / BLE / tlog / MCAP / 回放数据源；60+ 遥测字段；断线重连、链路看门狗、慢客户端丢帧；动态消息流率请求 |
 | 飞行与操作 | HUD、姿态 / 地图 / 3D 场景、命令白名单 + ACK、GUIDED 位置目标保持、手动控制虚拟摇杆、执行器 / 电机测试 |
 | 参数 | ArduPilot 4691 项 / PX4 3092 项中文元数据；读取 / 写入 / 重试 / 校验；收藏视角；14 个声明式参数面板（7 种字段类型） |
-| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、ROI、围栏、Rally、Home 与返航 / 降落命令 |
+| 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、QGC `.plan` 与 Mission Planner `.waypoints` 互导（SimpleItem / 12 列任务项）、ROI、围栏、Rally、Home 与返航 / 降落命令 |
 | 校准与装机 | 加速度计六面校准、罗盘校准、传感器校准合集、RC / 机架 / 执行器、装机检查、配置备份恢复 |
 | 日志与分析 | DataFlash `.bin` / `.tlog` / ULog / MCAP；曲线、字段统计、机载日志下载；回放控制；日志导入与回放 |
 | 固件 | ArduPilot 官方索引、PX4 版本索引（stable / beta）、URL、本机文件；bootloader 擦写、CRC 校验、AP ↔ PX4 互刷 |
-| 定位与安全 | RTK / NTRIP、RTCM 注入、RTK 数据面；GPS 完整性（GNSS_INTEGRITY）、MAVLink v2 签名、围栏与失效保护参数面板 |
+| 定位与安全 | RTK / NTRIP、RTCM 注入、RTK 数据面；GPS 完整性（GNSS_INTEGRITY）、MAVLink v2 签名（会话验签/防重放/时间戳水位 + 前端实时状态与离线原始帧验签）、围栏与失效保护参数面板 |
 | 视频与载荷 | RTSP-over-TCP H.264 → WebCodecs 解码、截图、全屏、重连、按需关键帧；相机 / 云台 / 载荷命令 |
 | 专业调校 | PID / 带宽分析、频谱与 IMU 振动、消息流率、参数调校、舵机 / 继电器全量配置、串口 / DShot 直通、MAVLink Console |
 | ROS 2 接入 | 拓展版内置只读 Foxglove Bridge 客户端：频道发现 / 订阅、`ros2msg` + CDR / JSON 解码；按 schema 自动切换图像 / 压缩图像 / 栅格地图 / 激光扫描 / 点云（三向投影）/ 文本 / 日志 / 诊断专用视图，另有完整 Raw JSON 树与数值曲线（专用视图载荷上限 16 MiB；每频道页面 ≤10 Hz、保留最近 300 样本）；只订阅不发布，数据在 RGCS 内部处理 |
 | 扩展 | MCP 工具层、站内 AI 助手、MCAP 录制与回放、`.tlog` 录制。内置 Studio 工作台不依赖外部软件；Foxglove WebSocket 端点 / MCAP 外部打开仅作为可选的对外互通 |
-| 界面 | 48 个面板、20 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
+| 界面 | 49 个面板、21 套预设、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
 
 ## 架构
 
@@ -144,13 +144,14 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **646 passed / 0 failed** |
+| Rust 测试 | `cargo test --workspace --offline` | **660 passed / 0 failed** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **265 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **273 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |
 | ROS 2 数据源 | 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 9 项 WS 断言、6 项浏览器断言与全部单测通过；未在真实 ROS 2 环境实测 |
+| 真机签名联调 | 真机 PX4 1.18.0-rc（COM14）`SETUP_SIGNING` + 已安装 RGCS 严格模式 `link_id=1` + Edge 实时签名面板 | 同密钥后 `state=signed`、8s 内 `rx_signed=3436` / `tx_signed=24`、`rx_unsigned/rx_bad/rx_rejected=0`；实时面板 `rx_signed 6899→7223` 增长；测试后飞控与 RGCS 均恢复未签名默认状态 |
 | 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头（640×480 H.264） | 28 项断言通过 |
 
 更完整的历史证据与复现命令见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。提交前可运行 `powershell -File scripts/pre-commit.ps1`。
@@ -160,11 +161,12 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 - 单机单链路地面站：不做多机编队、不做 SITL / HIL 启动管理、不做插件机制 / Python 脚本；
 - 平台只覆盖 Windows / Linux / Android / Web，不做 macOS 与 iOS；
 - 视频仅支持 RTSP-over-TCP、H.264、Basic 认证与 WebCodecs（Chromium 内核）；音频、仪表叠加、H.265、RTSP over UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级尚未实现；
-- MAVLink 签名认证完整性但不加密，密钥以明文存于本机设置文件；未与真实飞控同密钥联调；
+- MAVLink 签名认证完整性但不加密，密钥以明文存于本机设置文件；已在真实飞控 PX4 1.18.0-rc 上完成同密钥签名联调（测试后恢复为默认关闭并清除测试密钥）；测试用密钥不得用于真实飞行；
 - GPS 完整性仅展示接收机上报的 `GNSS_INTEGRITY`，不解析 UBX / NMEA、不做安全结论；依赖固件实际发送该消息；
 - 串口直通与 DShot（BLHeli 4way）直通已在假飞控上端到端验证，尚未在真实电调 / 飞控上实测；DShot 直通提供接口查询、ESC 识别与通用 4way 请求，不含固件刷写与配置向导；
 - ROS 2 数据源仅支持普通 `ws://` 的 Foxglove Bridge、`ros2msg` + CDR 与 JSON；不支持 `wss://`、`ros2idl`、ROS 1、向 ROS 发布或服务调用；专用视图读取完整载荷（单条上限 16 MiB），通用 Raw 对超过 4096 项的原始数组保留截断预览；图像支持 rgb8/bgr8/rgba8/bgra8/mono8/mono16/32FC1，点云绘制最多抽样 40000 点；页面广播按频道限速 ≤10 Hz；已在假 Foxglove Bridge / Node WebSocket 与真实 Edge 浏览器端到端测试，未在真实 ROS 2 环境实测；
 - 地形剖面 / 地形跟随、GeoTAG、NMEA 输出、天线跟踪、PX4 component metadata 在线下发尚未实现（见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)）；
+- 任务互导：QGC `.plan` 仅支持 `SimpleItem`（`ComplexItem` 的 Survey / CorridorScan / StructureScan 等明确拒绝），MP `.waypoints` 仅支持 `QGC WPL 110`；围栏、集结点与 planned home 不进入草稿；未在真实 QGC / Mission Planner 客户端打开文件验证（格式对照官方文档、QGC 当前序列化源码与官方示例）；
 - 需要真实硬件才能完成的验证（六面校准全流程、电机 / 云台实际动作、RC 有数据渲染、真机互传航线 / 日志对比等）在文档中如实标注为待验证。
 
 ## 文档

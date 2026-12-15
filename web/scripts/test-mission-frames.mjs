@@ -701,3 +701,101 @@ test('超时后迟到的 template.result 被丢弃，不写草稿也不 resolve'
   });
   assert.equal(missionState.local.length, 0, '超时后的迟到结果不能写 local');
 });
+
+test('export：QGC .plan 与 MP .waypoints 保留格式、携带已知 home，错格式答复不 resolve', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 47.0, 8.0), item(2, 47.001, 8.001)];
+  const home = { lat: 47.39, lon: 8.54, alt: 488.0 };
+  const p = requestMissionExport('qgc_plan', home);
+  assert.equal(sent[0].type, 'mission.export');
+  assert.equal(sent[0].format, 'qgc_plan');
+  assert.deepEqual(sent[0].home, home, '已下载的飞控 home 要原样交给服务端');
+  assert.deepEqual(
+    sent[0].items.map((x) => x.seq),
+    [0, 1]
+  );
+  let settled = false;
+  p.then(() => {
+    settled = true;
+  });
+  ingestMissionFrame({ type: 'mission.export.result', req_id: sent[0].req_id, format: 'json', text: '{}' });
+  ingestMissionFrame({ type: 'mission.export.result', req_id: sent[0].req_id, format: 'bogus', text: '{}' });
+  await Promise.resolve();
+  assert.equal(settled, false, 'req_id 相同但格式不同的答复不能 resolve');
+  ingestMissionFrame({
+    type: 'mission.export.result',
+    req_id: sent[0].req_id,
+    format: 'qgc_plan',
+    text: '{"fileType":"Plan"}'
+  });
+  assert.equal(await p, '{"fileType":"Plan"}');
+
+  const p2 = requestMissionExport('mp_waypoints');
+  assert.equal(sent[1].format, 'mp_waypoints');
+  assert.equal('home' in sent[1], false, 'home 未知时不要凭空发一个占位对象，交给服务端提示/占位');
+  ingestMissionFrame({
+    type: 'mission.export.result',
+    req_id: sent[1].req_id,
+    format: 'mp_waypoints',
+    text: 'QGC WPL 110\n'
+  });
+  assert.equal(await p2, 'QGC WPL 110\n');
+});
+
+test('import：QGC .plan / MP .waypoints 只接受同 req_id 且同格式的答复', async () => {
+  const sent = useTransport();
+  missionState.local = [item(1, 30.0, 120.0)];
+  const p = requestMissionImport('qgc_plan', '{"fileType":"Plan"}');
+  assert.equal(sent[0].type, 'mission.import');
+  assert.equal(sent[0].format, 'qgc_plan');
+  let settled = false;
+  p.then(() => {
+    settled = true;
+  });
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: sent[0].req_id,
+    format: 'json',
+    items: [item(0, 1.0, 2.0)],
+    note: '错格式'
+  });
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: sent[0].req_id,
+    format: 'bogus',
+    items: [item(0, 1.0, 2.0)],
+    note: '未知格式'
+  });
+  await Promise.resolve();
+  assert.equal(settled, false, '格式不匹配不能落草稿/resolve');
+  assert.equal(missionState.local.length, 1);
+  assert.equal(missionState.local[0].lat, 30.0);
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: sent[0].req_id,
+    format: 'qgc_plan',
+    items: [item(0, 47.0, 8.0), item(1, 47.001, 8.001)],
+    note: '从 QGC .plan 导入 2 个 SimpleItem'
+  });
+  const r = await p;
+  assert.equal(r.items.length, 2);
+  assert.equal(r.note, '从 QGC .plan 导入 2 个 SimpleItem');
+  assert.deepEqual(
+    missionState.local.map((x) => x.seq),
+    [1, 2]
+  );
+  assert.equal(missionState.touched, true);
+
+  const p2 = requestMissionImport('mp_waypoints', 'QGC WPL 110');
+  ingestMissionFrame({
+    type: 'mission.import.result',
+    req_id: sent[1].req_id,
+    format: 'mp_waypoints',
+    items: [item(0, 48.0, 9.0)],
+    note: '从 Mission Planner .waypoints 导入（home 行已跳过，不进入草稿）'
+  });
+  const r2 = await p2;
+  assert.equal(r2.items.length, 1);
+  assert.equal(r2.items[0].seq, 1);
+  assert.match(r2.note, /home 行已跳过/);
+});

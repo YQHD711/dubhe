@@ -189,15 +189,56 @@ pub fn parse_items_field(v: &Value) -> Result<Vec<mission::Waypoint>, String> {
     parse_items(v)
 }
 
-/// `mission.export` / `mission.import` 的格式。只支持两种：
-///   * `kml`  —— 只表达几何，DO_ 动作会被跳过
-///   * `json` —— 原生任务文件，逐字段无损
+/// `mission.export` / `mission.import` 的格式：
+///   * `kml`          —— 只表达几何，DO_ 动作会被跳过
+///   * `json`         —— 原生任务文件，逐字段无损
+///   * `qgc_plan`     —— QGroundControl `.plan`（SimpleItem，7 参数）
+///   * `mp_waypoints` —— Mission Planner `.waypoints`（QGC WPL 110，12 列）
 pub fn parse_io_format(v: &Value) -> Result<&'static str, String> {
     match v.get("format").and_then(|x| x.as_str()).unwrap_or("") {
         "kml" => Ok("kml"),
         "json" => Ok("json"),
-        other => Err(format!("未知的任务文件格式：{other}（只支持 kml / json）")),
+        "qgc_plan" => Ok("qgc_plan"),
+        "mp_waypoints" => Ok("mp_waypoints"),
+        other => Err(format!(
+            "未知的任务文件格式：{other}（只支持 kml / json / qgc_plan / mp_waypoints）"
+        )),
     }
+}
+
+/// `mission.export` 的可选 `home`（QGC `.plan` 的 plannedHomePosition / MP 的 index 0 行）：
+/// `{ lat, lon, alt }`；alt 可省（默认 0）。缺省或 null 返回 None，由 mission::io 用占位 home。
+pub fn parse_home(v: &Value) -> Result<Option<(f64, f64, f64)>, String> {
+    let Some(raw) = v.get("home") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let o = raw
+        .as_object()
+        .ok_or("home 必须是 {lat, lon, alt} 对象或 null")?;
+    let lat = o
+        .get("lat")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .ok_or("home.lat 必须是有限数字")?;
+    let lon = o
+        .get("lon")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .ok_or("home.lon 必须是有限数字")?;
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err(format!("home 经纬度越界：lat={lat}, lon={lon}"));
+    }
+    let alt = match o.get("alt") {
+        None | Some(Value::Null) => 0.0,
+        Some(x) => x
+            .as_f64()
+            .filter(|a| a.is_finite())
+            .ok_or("home.alt 必须是有限数字")?,
+    };
+    Ok(Some((lat, lon, alt)))
 }
 
 /// Waypoint → 前端契约里的 items 元素。统计/变换/导入导出共用一份字段口径。
@@ -426,11 +467,38 @@ mod tests {
     fn io_format_is_explicit_and_rejects_unknown() {
         assert_eq!(parse_io_format(&json!({"format": "kml"})).unwrap(), "kml");
         assert_eq!(parse_io_format(&json!({"format": "json"})).unwrap(), "json");
+        assert_eq!(
+            parse_io_format(&json!({"format": "qgc_plan"})).unwrap(),
+            "qgc_plan"
+        );
+        assert_eq!(
+            parse_io_format(&json!({"format": "mp_waypoints"})).unwrap(),
+            "mp_waypoints"
+        );
         assert!(parse_io_format(&json!({"format": "gpx"})).is_err());
         assert!(
             parse_io_format(&json!({})).is_err(),
             "缺 format 不能静默当 json"
         );
+    }
+
+    #[test]
+    fn parses_optional_home_for_export() {
+        assert_eq!(parse_home(&json!({})).unwrap(), None);
+        assert_eq!(parse_home(&json!({"home": null})).unwrap(), None);
+        assert_eq!(
+            parse_home(&json!({"home": {"lat": 47.39, "lon": 8.54, "alt": 488.0}})).unwrap(),
+            Some((47.39, 8.54, 488.0))
+        );
+        assert_eq!(
+            parse_home(&json!({"home": {"lat": 47.39, "lon": 8.54}})).unwrap(),
+            Some((47.39, 8.54, 0.0)),
+            "alt 可省，默认 0"
+        );
+        assert!(parse_home(&json!({"home": "bad"})).is_err());
+        assert!(parse_home(&json!({"home": {"lat": 91.0, "lon": 8.54}})).is_err());
+        assert!(parse_home(&json!({"home": {"lat": 47.0, "lon": 8.0, "alt": null}})).is_ok());
+        assert!(parse_home(&json!({"home": {"lat": 47.0, "lon": 8.0, "alt": "x"}})).is_err());
     }
 
     #[test]

@@ -169,6 +169,183 @@ pub fn save_signing_timestamp(path: &Path, ts: u64) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("替换签名时间戳文件失败：{e}"))
 }
 
+// ---------------------------------------------------------------------------
+// 离线帧验签（供前端「MAVLink 签名」面板的验证器使用）
+// ---------------------------------------------------------------------------
+
+/// 单条 MAVLink v2 帧的离线验签结果（只验证 SHA-256/48 是否匹配给定密钥）。
+///
+/// **不检查** CRC-16、消息是否在方言里定义、时间戳是否过旧/重放：这些是会话/实时链路
+/// 的职责；离线工具只看「这条帧的签名是否由该密钥签出、帧内容是否被改动」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameVerification {
+    pub signed: bool,
+    pub valid: bool,
+    pub sysid: u32,
+    pub compid: u8,
+    pub msgid: u32,
+    pub sequence: u8,
+    pub payload_len: u8,
+    pub incompat_flags: u8,
+    pub compat_flags: u8,
+    /// 仅签名帧有意义；未签名帧为 0。
+    pub link_id: u8,
+    /// 48-bit 原始时间戳（2015-01-01 起的 10µs 计数）；未签名帧为 0。
+    pub timestamp: u64,
+    /// 帧里携带的 6 字节签名；未签名帧为全 0。
+    pub signature: [u8; 6],
+    /// 用给定密钥重算出的 6 字节签名；未签名帧为全 0。
+    pub computed_signature: [u8; 6],
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_hex_allow_ws(text: &str) -> Result<Vec<u8>, String> {
+    let raw: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if raw.is_empty() {
+        return Err("帧内容是空的，请粘贴一条 MAVLink v2 帧的十六进制".into());
+    }
+    if raw.len() % 2 != 0 {
+        return Err(format!(
+            "帧十六进制字符数为奇数（{}），每个字节需要两位十六进制",
+            raw.len()
+        ));
+    }
+    let mut out = Vec::with_capacity(raw.len() / 2);
+    for (i, pair) in raw.chunks_exact(2).enumerate() {
+        let hi =
+            hex_nibble(pair[0]).ok_or_else(|| format!("帧第 {} 字节含非十六进制字符", i + 1))?;
+        let lo =
+            hex_nibble(pair[1]).ok_or_else(|| format!("帧第 {} 字节含非十六进制字符", i + 1))?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+/// 按设置/验证器同一口径解析签名密钥：恰好 64 位十六进制（容忍首尾空白与大小写），拒绝全 0。
+pub fn parse_signing_key_hex(text: &str) -> Result<[u8; 32], String> {
+    let s = text.trim();
+    if s.len() != 64 || !s.bytes().all(|b| hex_nibble(b).is_some()) {
+        return Err(
+            "签名密钥必须是 64 位十六进制（0-9 a-f，可含 A-F，不能有 0x 前缀或内部空白）".into(),
+        );
+    }
+    let bytes = decode_hex_allow_ws(s)?;
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&bytes);
+    if key.iter().all(|b| *b == 0) {
+        return Err("签名密钥不能全为 0".into());
+    }
+    Ok(key)
+}
+
+/// 验证一条原始 MAVLink v2 帧：要求单帧、长度与头部声明一致；签名帧用给定密钥重算比较。
+///
+/// 返回 Ok 表示帧结构可解析（未签名帧返回 signed=false, valid=false）；
+/// 输入不是十六进制、不是 v2、被截断、含多余字节或 incompat flags 未知时返回 Err。
+pub fn verify_v2_frame(bytes: &[u8], key: &[u8; 32]) -> Result<FrameVerification, String> {
+    use mavlink::MAVLinkV2MessageRaw;
+    use mavlink::consts::MAX_FRAME_SIZE;
+    use mavlink::consts::v2::{
+        IFLAG_SIGNED, IFLAG_SYSID32, MIN_HEADER_SIZE, SIGNATURE_SIZE, SIGNATURE_VALUE_SIZE,
+        SUPPORTED_IFLAGS, SYSID32_EXTRA_HEADER_SIZE,
+    };
+
+    let Some(&first) = bytes.first() else {
+        return Err("帧是空的".into());
+    };
+    if first == 0xFE {
+        return Err(
+            "这是 MAVLink v1 帧（STX 0xFE）；MAVLink v1 没有签名，只支持 v2 帧（0xFD）".into(),
+        );
+    }
+    if first != 0xFD {
+        return Err(format!(
+            "帧开头不是 MAVLink v2 STX 0xFD（实际 0x{first:02X}）"
+        ));
+    }
+    if bytes.len() > MAX_FRAME_SIZE {
+        return Err(format!(
+            "帧太长：{} 字节，MAVLink v2 单帧最多 {MAX_FRAME_SIZE} 字节",
+            bytes.len()
+        ));
+    }
+    if bytes.len() < 5 {
+        return Err(format!("帧太短：{} 字节，连 v2 头部都不完整", bytes.len()));
+    }
+    let payload_len = usize::from(bytes[1]);
+    let incompat_flags = bytes[2];
+    if incompat_flags & !SUPPORTED_IFLAGS != 0 {
+        return Err(format!(
+            "不支持的 MAVLink v2 incompatibility flags：0x{incompat_flags:02X}（只识别 SIGNED/SYSID32）"
+        ));
+    }
+    let signed = incompat_flags & IFLAG_SIGNED != 0;
+    let header_size = MIN_HEADER_SIZE
+        + if incompat_flags & IFLAG_SYSID32 != 0 {
+            SYSID32_EXTRA_HEADER_SIZE
+        } else {
+            0
+        };
+    let expected_len = 1
+        + header_size
+        + payload_len
+        + std::mem::size_of::<u16>()
+        + if signed { SIGNATURE_SIZE } else { 0 };
+    if bytes.len() < expected_len {
+        return Err(format!(
+            "帧被截断：实际 {} 字节，按头部声明应为 {} 字节",
+            bytes.len(),
+            expected_len
+        ));
+    }
+    if bytes.len() > expected_len {
+        return Err(format!(
+            "帧后多出 {} 字节：一次只接受一条 MAVLink v2 帧",
+            bytes.len() - expected_len
+        ));
+    }
+
+    let mut buf = [0u8; MAX_FRAME_SIZE];
+    buf[..bytes.len()].copy_from_slice(bytes);
+    let raw = MAVLinkV2MessageRaw::from_bytes_unparsed(buf);
+    let mut signature = [0u8; SIGNATURE_VALUE_SIZE];
+    let mut computed_signature = [0u8; SIGNATURE_VALUE_SIZE];
+    if signed {
+        signature.copy_from_slice(raw.signature_value());
+        raw.calculate_signature(key, &mut computed_signature);
+    }
+    Ok(FrameVerification {
+        signed,
+        valid: signed && signature == computed_signature,
+        sysid: raw.system_id(),
+        compid: raw.component_id(),
+        msgid: raw.message_id(),
+        sequence: raw.sequence(),
+        payload_len: raw.payload_length(),
+        incompat_flags: raw.incompatibility_flags(),
+        compat_flags: raw.compatibility_flags(),
+        link_id: if signed { raw.signature_link_id() } else { 0 },
+        timestamp: if signed { raw.signature_timestamp() } else { 0 },
+        signature,
+        computed_signature,
+    })
+}
+
+/// 十六进制字符串入口：帧内容允许空白分隔；密钥规则同 parse_signing_key_hex。
+pub fn verify_v2_frame_hex(frame_hex: &str, key_hex: &str) -> Result<FrameVerification, String> {
+    let key = parse_signing_key_hex(key_hex)?;
+    let bytes = decode_hex_allow_ws(frame_hex)?;
+    verify_v2_frame(&bytes, &key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +407,173 @@ mod tests {
         std::fs::write(&path, "not json").unwrap();
         assert!(load_signing_timestamp(&path).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_signed_frame(key: [u8; 32]) -> (mavlink::MAVLinkV2MessageRaw, Vec<u8>) {
+        use mavlink::dialects::all::*;
+        use mavlink::{MAVLinkV2MessageRaw, MavHeader, SigningConfig, SigningData};
+        let msg = MavMessage::ATTITUDE(ATTITUDE_DATA {
+            time_boot_ms: 12345,
+            roll: 0.1,
+            pitch: -0.2,
+            yaw: 0.3,
+            rollspeed: 0.01,
+            pitchspeed: 0.02,
+            yawspeed: 0.03,
+        });
+        let header = MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 7,
+        };
+        let mut frame = MAVLinkV2MessageRaw::new();
+        frame.serialize_message_for_signing(header, &msg);
+        let signer = SigningData::from_config(SigningConfig::new(key, 7, true, false));
+        signer.sign_message(&mut frame);
+        let bytes = frame.raw_bytes().to_vec();
+        (frame, bytes)
+    }
+
+    #[test]
+    fn offline_verify_accepts_signed_frame_and_reports_fields() {
+        let key = [0xA5; 32];
+        let (frame, bytes) = test_signed_frame(key);
+        let res = verify_v2_frame(&bytes, &key).unwrap();
+        assert!(res.signed, "应识别为签名帧");
+        assert!(res.valid, "同密钥应验签通过");
+        assert_eq!(res.sysid, 1);
+        assert_eq!(res.compid, 1);
+        assert_eq!(res.msgid, 30, "ATTITUDE 的消息 ID");
+        assert_eq!(res.sequence, 7);
+        assert_eq!(res.payload_len, frame.payload_length());
+        assert_eq!(res.incompat_flags & 0x01, 0x01);
+        assert_eq!(res.link_id, 7);
+        assert_eq!(res.timestamp, frame.signature_timestamp());
+        assert_eq!(&res.signature, frame.signature_value());
+        assert_eq!(res.signature, res.computed_signature);
+
+        // 错误密钥：结构没问题，但签名不匹配
+        let wrong = verify_v2_frame(&bytes, &[0x5A; 32]).unwrap();
+        assert!(wrong.signed && !wrong.valid);
+        assert_ne!(wrong.signature, wrong.computed_signature);
+
+        // 篡改 payload 或签名任意一处 -> 无效
+        let mut tampered = bytes.clone();
+        tampered[10] ^= 0x01;
+        let t = verify_v2_frame(&tampered, &key).unwrap();
+        assert!(t.signed && !t.valid, "篡改载荷后验签必须失败");
+        let mut badsig = bytes.clone();
+        *badsig.last_mut().unwrap() ^= 0x01;
+        let b = verify_v2_frame(&badsig, &key).unwrap();
+        assert!(b.signed && !b.valid, "篡改签名后验签必须失败");
+
+        // 十六进制入口：允许空白分隔与大小写；密钥允许首尾空白和大小写
+        let hex = bytes
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let key_upper = format!("  {}  ", "A5".repeat(32));
+        let via_hex = verify_v2_frame_hex(&hex, &key_upper).unwrap();
+        assert_eq!(via_hex, res);
+    }
+
+    #[test]
+    fn offline_verify_handles_unsigned_and_rejects_malformed_inputs() {
+        use mavlink::MavHeader;
+        use mavlink::dialects::all::*;
+        let key = [0xA5; 32];
+        let msg = MavMessage::ATTITUDE(ATTITUDE_DATA {
+            time_boot_ms: 1,
+            roll: 0.0,
+            pitch: 0.0,
+            yaw: 0.0,
+            rollspeed: 0.0,
+            pitchspeed: 0.0,
+            yawspeed: 0.0,
+        });
+        let header = MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 3,
+        };
+        let mut unsigned = Vec::new();
+        mavlink::write_v2_msg(&mut unsigned, header, &msg).unwrap();
+        let u = verify_v2_frame(&unsigned, &key).unwrap();
+        assert!(
+            !u.signed && !u.valid,
+            "未签名 v2 帧结构可解析但不是有效签名"
+        );
+        assert_eq!(u.msgid, 30);
+        assert_eq!(u.signature, [0u8; 6]);
+        assert_eq!(u.timestamp, 0);
+
+        let mut v1 = Vec::new();
+        mavlink::write_v1_msg(&mut v1, header, &msg).unwrap();
+        let err = verify_v2_frame(&v1, &key).unwrap_err();
+        assert!(err.contains("v1"), "{err}");
+
+        let (_, signed) = test_signed_frame(key);
+        let mut truncated = signed.clone();
+        truncated.pop();
+        assert!(
+            verify_v2_frame(&truncated, &key)
+                .unwrap_err()
+                .contains("截断")
+        );
+
+        let mut extra = signed.clone();
+        extra.push(0);
+        let err = verify_v2_frame(&extra, &key).unwrap_err();
+        assert!(err.contains("多出"), "{err}");
+
+        let mut both = signed.clone();
+        both.extend_from_slice(&signed);
+        assert!(verify_v2_frame(&both, &key).unwrap_err().contains("多出"));
+
+        let mut bad_stx = signed.clone();
+        bad_stx[0] = 0x00;
+        assert!(verify_v2_frame(&bad_stx, &key).unwrap_err().contains("STX"));
+
+        let mut bad_flags = signed.clone();
+        bad_flags[2] |= 0x04;
+        assert!(
+            verify_v2_frame(&bad_flags, &key)
+                .unwrap_err()
+                .contains("incompatibility")
+        );
+
+        // 输入/密钥校验
+        assert!(
+            verify_v2_frame_hex("", &"a5".repeat(32))
+                .unwrap_err()
+                .contains("空")
+        );
+        assert!(
+            verify_v2_frame_hex("fd0", &"a5".repeat(32))
+                .unwrap_err()
+                .contains("奇数")
+        );
+        assert!(
+            verify_v2_frame_hex("zz", &"a5".repeat(32))
+                .unwrap_err()
+                .contains("非十六进制")
+        );
+        assert!(
+            parse_signing_key_hex(&"a5".repeat(31)).is_err(),
+            "63 位必须拒绝"
+        );
+        assert!(
+            parse_signing_key_hex(&"a5".repeat(33)).is_err(),
+            "66 位必须拒绝"
+        );
+        assert!(parse_signing_key_hex(&"zz".repeat(32)).is_err());
+        assert!(parse_signing_key_hex(&"0x".repeat(32)).is_err());
+        assert!(
+            parse_signing_key_hex(&"00".repeat(32))
+                .unwrap_err()
+                .contains("全为 0")
+        );
+        assert!(parse_signing_key_hex(&"ab".repeat(32)).is_ok());
     }
 }
