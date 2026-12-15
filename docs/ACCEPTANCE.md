@@ -1398,10 +1398,10 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 
 | 项 | 结果 |
 |---|---|
-| Rust workspace 全量 | **971 passed / 0 failed / 2 ignored**（v0.4.0 的 941 → +30：logtools lib +11、px4 golden +10、server QGC +9；agent 仍 22） |
-| `cargo test -p logtools` | 243 passed（lib 152 + 集成 91；其中 px4 lib 11 + golden 10）；`cargo test -p server` 183 + 3 perf；`cargo test -p agent` 22 |
+| Rust workspace 全量 | **972 passed / 0 failed / 2 ignored**（v0.4.0 的 941 → +31：logtools lib +11、px4 golden +10、server QGC +10；agent 仍 22） |
+| `cargo test -p logtools` | 243 passed（lib 152 + 集成 91；其中 px4 lib 11 + golden 10）；`cargo test -p server` 184 + 3 perf；`cargo test -p agent` 22 |
 | clippy / fmt | `cargo clippy -p logtools -p server -p agent --all-targets -- -D warnings` 0 告警；`cargo fmt --all -- --check` 通过 |
-| 前端 | `pnpm test` **292 passed / 0 failed**（281 → +11 `test-qgc-feed.mjs`；`test-analysis` 8 项已更新为 18 工具/15 已上线）；`pnpm check` 0 errors（7 既有 warning）；eslint/prettier/build 通过 |
+| 前端 | `pnpm test` **294 passed / 0 failed**（281 → +13：`test-qgc-feed.mjs` 12 项 + `test-analysis` 8→9 项；已更新为 18 工具/15 已上线并新增按日志类型匹配断言）；`pnpm check` 0 errors（7 既有 warning）；eslint/prettier/build 通过 |
 | 契约 | `check-doc-counts`（面板 50、defs 19、预设 21）、`check-proto-types`（忽略工具/错误码表的误报后）等全部通过 |
 | **独立 pyulog 审计**（`.tmp/px4_review_audit.md`） | 自写 pyulog 参考 vs Rust 实际：3 仓库日志整段 + 4 时间窗 + 8 额外 QGC 日志 + 16 边界/参数用例的 summary 全字段/modes/events/12 checks severity/10 charts 每个采样点/抽稀下标/labels/unit/null 列 **0 差异**；golden vs 参考 vs 实际三方 0 差异；13 份唯一 QGC + 3 仓库日志无 panic/NaN/Infinity |
 | 真实界面 E2E（Edge headless + 真实 gcsd + QGC 日志，30 PASS/0 FAIL） | QGC log_40（2026-12-02）自动完成 ~0.7–0.9s，15 卡/12 检查/15 canvas，模式 `OFFBOARD #14 → AUTO_LAND #18 → POSCTL #2`；2025 `log_16`（GPS 23–26 颗、eph≤0.67、fix 3·3D）切换自动重跑、18 canvas；`sample.ulg` 旧固件 9 canvas + 缺 battery/GPS/RC 提示；`px4-log11.ulg` 全段 + 时间框选 11.79–21.90s→结果 1446.23–1456.33s（62.4→10.1s，12 检查/18 canvas）；`.bin` 正确提示非 ULog；QGC 选择后留工具页；下载名 `PX4Review_px4-log11.json`；无 console error |
@@ -1413,3 +1413,33 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **NaN 通道**：`actuator_motors.control[4..]` 常为 NaN；只计有任意有限 |v|>0.001 的通道（log40/log11→4），全部统计先滤非有限；`sample.ulg` 回退 `actuator_outputs` → PWM µs、8 通道全 0。
 - **时间/数值**：时间用 `lf.time_range_us()/1e6`（非 pyulog start_timestamp）；`alt=-z`、`vz_up=-vz`；`cells=0` 表示 `voltage_cell_v` 全 0（未知）；`serde_json` 默认解析 1 ULP 往返差 → golden round-trip 改容差比较（不改输出）；clippy 18 条清零、fmt、补 11 个 lib 单测与 README。
 - **未验证/限制**：无 GPS 地图/OSD 叠加、无 FFT/PSD/热力图/参数对比/多窗口/PDF 报告/上传；检查阈值属 RGCS 启发式、不替代试飞；仅 `.ulg`；旧固件/回退路径（旧 nav 表、failsafe_flags 回退、manual_control_setpoint 回退、events>50）主要靠合成单测；QGC 49 份日志抽查 13 份；参考为源码级 + 本地 pyulog（未起 Flight Review 服务、未上传 logs.px4.io）；`golden.json` 7.78MB 较大。
+
+---
+
+## 43. 面板接入 + PX4/AP 日志类型自动匹配（2026-12-15，用户追加）
+
+用户要求：「肯定接入面板啊，自动区分匹配日志类型给 px4 和 ap 固件日志」。在 §42 基础上追加：
+
+### 43.1 行为
+
+- **文件页接入 QGC Logs 只读来源**：`文件` 页签顶部 `RGCS 日志 | QGC 日志（只读）` 切换；QGC 列表只读列出本机 `QGroundControl/Logs` 的 **49 `.ulg` + 2 `.bin` = 51** 个日志（mtime 毫秒降序），名称/大小/日期 + 类型徽标（`.ulg`→PX4 ULog、`.bin`→ArduPilot DataFlash；打开后以服务端魔数解析的 `kind` 为准）；只读说明、刷新、空/缺失/错误态；**无勾选/删除/清理**；不复制/不移动/不修改原文件（E2E 校验 51 文件 sha256/size/mtime 前后一致）。QGC `log.qgc.list`/`log.qgc.open` 扩展为 `.ulg`+`.bin`（`.tlog`/`.px4`/大写扩展名仍拒绝，`.bin` 走 `parse_any_file` → `kind=dataflash`/`autopilot=ArduPilot`）。
+- **「分析」主视图按日志类型自动匹配**：`showAnalysis` 时 `kind==='ulog'` → 渲染原生 **PX4 飞行回顾**（`Px4ReviewView`）；`kind==='dataflash'`（及 tlog 等）→ 现有 **ArduPilot 飞行概要**（`.an`）。「分析」按钮 title 自动变成「PX4 飞行回顾…」或「飞行概要…」。
+- **打开文件后自动显示匹配分析**：从文件页 RGCS 列表或 QGC 列表点击打开，保持在「文件」页并自动显示匹配分析（`.ulg` → PX4 回顾自动运行；`.bin` → AP 飞行概要 `log.analysis`），不再需要手动切页/点分析；打开失败清除待显示标记；工具页 QGC 下拉/恢复日志等其它路径原行为保持。
+- **工具页按日志类型自动筛选 + 自动选中**：`toolsForLogKind`（`analysisCatalog.ts`）——`ulog` → 仅「PX4 飞行回顾」1 项，自动选中并自动出结果；`dataflash` → 17 个 AP 工具（隐藏仅支持 `.ulg` 的 PX4 飞行回顾；已上线 14/规划中 3），自动选中/回退到上次 AP 工具（默认 MAGFit；若当前是 PX4 回顾则回退上次 AP 工具，并写回配置）；tlog/无日志 → 全部 18 项。状态行显示「当前日志：PX4 ULog · 已匹配 1 个工具」/「当前日志：ArduPilot DataFlash · 已匹配 17 个工具」/「未打开日志 · 显示全部 18 个工具」。切换日志类型自动切换工具选择。
+- **Px4ReviewView 自带 QGC 下拉**：仅列 `.ulg`（49 项，计数含「另有 2 个 .bin」），提示完整 QGC 列表（含 AP `.bin`）见「文件」页 → QGC 日志；工具页下拉选 QGC `.ulg` 仍留工具页并自动重跑。
+
+### 43.2 验证（最终，2026-12-15）
+
+| 项 | 结果 |
+|---|---|
+| Rust workspace 全量 | **972 passed / 0 failed / 2 ignored**（server 184 + 3 perf；logtools 243；agent 22；clippy/fmt 通过；CI 待/已随提交验证） |
+| 前端 | `pnpm test` **294 passed / 0 failed**（`test-qgc-feed` 12 + `test-analysis` 9）；`pnpm check` 0 errors / 7 既有 warning；eslint/prettier/build 通过 |
+| 真实 E2E `.tmp/px4-panel-e2e.mjs` | **44 PASS / 0 FAIL**（真实 gcsd + web/dist + 真实 QGC 目录 49 ulg+2 bin，全新 profile）：QGC 来源 51 行（49+2 徽标/日期/大小/只读/无勾选）；点 QGC `.ulg` 留文件页自动 PX4 回顾（12 检查/15 卡/18 canvas/GPS 23–26）；点 QGC 两份 `.bin` 自动 AP 飞行概要（ArduPlane V4.7.0-dev，5 卡，无 `.pxv`）；RGCS `.bin` 自动 AP 概要、`px4-log11.ulg` 自动 PX4 回顾；分析按钮开/关/再开；工具页 ulog→1 项 PX4 自动选中/出结果、bin→17 项无 PX4 自动 MAGFit、选 PID 审查→切 ulg→切回 bin 自动回退 PID 审查；QGC 51 文件 sha256/size/mtime 不变；无 console error |
+| 真实 E2E `.tmp/px4-panel-binsonly-e2e.mjs` | **16 PASS / 0 FAIL**（`RGCS_QGC_LOG_DIR` 仅含 2 个 `.bin` 临时目录）：未打开日志 18 项/默认 MAGFit/状态「未打开日志 · 显示全部 18 个工具」；PX4 下拉禁用并提示「没有 .ulg 文件（仅 .bin）」；文件页 QGC 2 条 `.bin` 自动 AP 概要；config 写回（`px4_review` ↔ `magfit`） |
+| QGC 真实 WS 冒烟 | 15/15：list 51（49+2，无 `.px4`/`.tlog`）；打开 `2026-06-19 18-25-34.bin` → kind=dataflash/autopilot=ArduPilot（74736 记录/179 格式/66 类），原文件不变；`.tlog`/`.px4` → bad_request；`../` → forbidden；缺失 → not_found |
+
+### 43.3 限制/未做
+
+- QGC 只读列表只认小写 `.ulg`/`.bin`（QGC 的 `.tlog` 在 Telemetry 目录，本版未接；`.px4` 固件不列）；只读列表不提供删除/清理/导入。
+- 自动匹配以服务端解析出的 `kind` 为准；QGC 列表徽标暂按扩展名显示（`.ulg`→PX4、`.bin`→AP），若扩展名与内容不符，打开后主区/工具页按实际 kind 匹配。
+- 非目标：仍不做 FFT/PSD/地图/PDF/上传；AP「分析」主视图沿用现有飞行概要（未新增 AP Flight Review 式独立回顾）；QGC 日志 49/51 只读抽查与 E2E 覆盖主要样本，其余同样字段逻辑。
