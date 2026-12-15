@@ -46,7 +46,7 @@ const cases = [
   ['command.send', { command: 176, param1: 0 }],
   ['guided.goto', { lat: 47.3977, lon: 8.5456, alt_m: 10 }],
   ['actuator.test', { function: 1001, value: 0.05, timeout_s: 2 }],
-  // 14 个原生分析工具：空 params 取工具默认值；需要日志的传样本 .bin。
+  // 15 个原生分析工具：空 params 取工具默认值；需要日志的传样本（.bin / PX4 .ulg）。
   ['analysis.magfit', { path: 'data/logs/apm-copter.bin', params: {} }],
   ['analysis.filter_review', { path: 'data/logs/apm-copter.bin', params: {} }],
   ['analysis.pid_review', { path: 'data/logs/apm-copter.bin', params: {} }],
@@ -60,7 +60,8 @@ const cases = [
   ['analysis.airspeed_fit', { path: 'data/logs/apm-copter.bin', params: {} }],
   ['analysis.geofence_generator', { params: {} }],
   ['analysis.thrust_expo', { params: {} }],
-  ['analysis.analytic_tune', { path: 'data/logs/apm-copter.bin', params: {} }]
+  ['analysis.analytic_tune', { path: 'data/logs/apm-copter.bin', params: {} }],
+  ['analysis.px4_review', { path: 'data/logs/px4-log40.ulg', params: {} }]
 ];
 
 const init = await rpc({ jsonrpc: '2.0', id: 0, method: 'initialize', params: {} });

@@ -1,4 +1,4 @@
-//! 原生日志分析工具在 MCP 层的统一执行入口（14 个独立工具共用）。
+//! 原生日志分析工具在 MCP 层的统一执行入口（15 个独立工具共用）。
 //!
 //! ## 边界
 //!
@@ -39,6 +39,8 @@ pub const TOOL_IDS: &[&str] = &[
     "geofence_generator",
     "thrust_expo",
     "analytic_tune",
+    // v0.4.0 后新增：PX4 飞行回顾（仅 .ulg）
+    "px4_review",
 ];
 
 /// 工具名前缀：MCP 侧统一叫 `analysis.<id>`，与 `tuning.analyze` 平行。
@@ -177,7 +179,7 @@ mod tests {
         for id in TOOL_IDS {
             assert!(logtools::TOOLS.contains(id), "MCP 有 {id} 但 logtools 没有");
         }
-        assert_eq!(TOOL_IDS.len(), 14);
+        assert_eq!(TOOL_IDS.len(), 15);
     }
 
     #[test]

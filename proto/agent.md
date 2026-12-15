@@ -24,16 +24,16 @@
 
 | 级别 | 语义 | 工具 |
 |---|---|---|
-| `read` | 无副作用 | `state.snapshot`、`link.status`、`vehicle.info`、`param.search`、`param.get`、`log.list`、`log.brief`、`log.series`、`tuning.analyze`、**14 个 `analysis.*`** |
+| `read` | 无副作用 | `state.snapshot`、`link.status`、`vehicle.info`、`param.search`、`param.get`、`log.list`、`log.brief`、`log.series`、`tuning.analyze`、**15 个 `analysis.*`** |
 | `write` | 可恢复、有 ACK | `param.set`、`link.connect`、`link.disconnect` |
 | `dangerous` | 会动执行器/让飞机移动/触发飞控动作 | `command.send`、`guided.goto`、`actuator.test` |
 
 未列出的工具名一律按 `dangerous` 处理（失败即关闭）。权限级代码在 `tools.rs::level_of`。
 
-**当前共 29 个工具**：15 个基础工具 + 14 个分析工具。设计上限已从 24 上调到 38
+**当前共 30 个工具**：15 个基础工具 + 15 个分析工具。设计上限已从 24 上调到 38
 （理由见 §5）；数量由 `mcp.rs::tools_list_is_stable` 钉死，改动必须同步本文与该测试。
 
-## 2. 原生分析工具（`analysis.*`，14 个）
+## 2. 原生分析工具（`analysis.*`，15 个）
 
 ### 2.1 统一约定
 
@@ -74,6 +74,7 @@
 | `analysis.geofence_generator` | 可选（GPS 凸包） | `return_point`、顶点/带洞、圆（center/radius_m）、inclusion、log_track | 生成围栏定义与三种导出文本 |
 | `analysis.thrust_expo` | 仅 `use_log_params` | `use_log_params`、`param_text`、`params`、`auw`、`motor_count`、`expo`、`optimize`、`max_points`、`table`/`table_text` | 推力曲线拟合，辅助 MOT_THST_EXPO |
 | `analysis.analytic_tune` | 是（SIDD/SIDP） | `axis`、`time_start_s`、`time_end_s`、`use_attitude`、`use_ang`、`auto_candidates`、`candidates`、`params` | 系统辨识预测闭环响应；无激励时相干性低、不可信 |
+| `analysis.px4_review` | 是（PX4 ULog `.ulg`） | `time_start_s`、`time_end_s`（原始日志秒）、`max_points`（200..=2000） | PX4 飞行回顾：总览/12 项自动检查/姿态高度速度电池执行器振动 EKF GPS RC CPU 曲线；只读、不上传 |
 
 上表参数是**关键字段**，完整字段与默认值以各模块头注释 / `web/src/studio/panels/analysis/`
 视图默认值 / `crates/logtools/tests/fixtures/<tool>/` 为准。未知键由 logtools 忽略。

@@ -467,6 +467,19 @@ pub fn tool_defs() -> Value {
             }
         },
         {
+            "name": "analysis.px4_review",
+            "description": "PX4 飞行回顾：原生分析 PX4 ULog (.ulg) 飞行日志——总览、12 项自动检查（姿态跟踪/电池/振动/执行器/EKF/GPS/CPU/事件/failsafe/模式等）与姿态、高度/速度、电池、执行器、振动、EKF、GPS、RC、CPU 曲线。需要 .ulg（传 path）；time_start_s/time_end_s 限定分析窗口（原始秒），max_points 控制每序列抽稀上限。检查阈值是 RGCS 启发式，不替代试飞；只读，不上传、不写飞控。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "PX4 ULog (.ulg) 路径" },
+                    "params": { "type": "object", "description": "工具专属参数：time_start_s、time_end_s（原始日志秒）、max_points（200..=2000），缺省取默认值。" }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "command.send",
             "description": "发送一条 MAV_CMD。只接受服务端白名单内的命令，白名单外一律 forbidden。危险命令（解锁/起飞/降落/重启）需要先申请确认令牌。",
             "inputSchema": {

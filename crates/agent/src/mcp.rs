@@ -172,8 +172,8 @@ mod tests {
         )
         .unwrap();
         let tools = r["result"]["tools"].as_array().unwrap();
-        // 15 个原有工具 + 14 个原生分析工具；数量变了就要同步文档与测试。
-        assert_eq!(tools.len(), 29, "工具数量变了就要同步文档与测试");
+        // 15 个原有工具 + 15 个原生分析工具；数量变了就要同步文档与测试。
+        assert_eq!(tools.len(), 30, "工具数量变了就要同步文档与测试");
         let names: std::collections::HashSet<&str> =
             tools.iter().filter_map(|t| t["name"].as_str()).collect();
         for id in crate::analysis::TOOL_IDS {
