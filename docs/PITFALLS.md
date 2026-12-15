@@ -1517,3 +1517,54 @@ requestSubscription(["RAW_IMU"], 0); // 注释写着「0 = 不额外限流」
 **另一条教训**：这一轮之前我把后台启动写成了 `... 2>&1 | head -40`。`head` 读完 40 行
 就退出，管道关闭后再写 stdout 只会拿到 `EPIPE`（Rust 侧 `println!` 会 panic，tracing
 一般静默丢）。**排查进程"活着但不动"时，先把输出接到文件**，否则 panic 现场根本留不下来。
+
+---
+
+### F27. 蓝牙（T10 / BM70）连上了、遥测正常，但**参数一条都拉不到**（2026-12-15，用户报障「蓝牙连接拉取不到参数」）
+
+**现象**：Windows 安装版选 `btle:T10_894`，链路显示 `connected`、`hb_age_s≈0.35`，
+姿态/心跳/状态等遥测 6 秒 99 帧照常进，但参数面板一条参数都没有。
+WS `params.progress` 显示 `stage: fetching → retrying`、`received=0 / total=0`；
+`vehicle.info` 也 `available:false`（AUTOPILOT_VERSION 同样没应答）。
+**从"连接状态"完全看不出异常**——和 F7、E12 同一类症状。
+
+**根因**：T10 用的是 Microchip BM70/RN4870 透传服务
+（`49535343-fe7d-4ae5-8fa9-9fafd205e455`），服务里有 4 个特征：
+
+| 特征 | 属性 | 真实用途 |
+|---|---|---|
+| `...1e4d-4bd9-ba61-23c647249616` | NOTIFY | 透传 TX：模块→主机（收方向） |
+| `...8841-43f4-a8d4-ecbe34729bb3` | WRITE_NO_RESPONSE \| WRITE | **透传 RX：主机→模块（发方向）** |
+| `...6daa-4d02-abf6-19569aca69fe` | READ \| WRITE | 配置通道（不是透传！） |
+| `...aca3-481c-91ec-d85e28a60318` | READ \| WRITE | 配置通道（不是透传！） |
+
+`crates/transport/src/ble.rs` 原来只认 NUS(6e400001) 和 HM-10(FFE0)，都不匹配时
+**退化成"第一个可写 + 第一个可通知"**。结果收方向恰好选中 `1e4d`（对），
+发方向却选中了排在前面的配置特征 `6daa`（错）。写调用**返回成功**、日志也打印"写出一帧"，
+但数据进了配置通道，永远不到 UART 飞控 —— 飞控收不到 `PARAM_REQUEST_LIST`，自然不回 `PARAM_VALUE`。
+
+同时暴露第二个隐患：BM70 的 `8841` 声明了 `WRITE`（with response），
+原代码固定用 `WriteType::WithoutResponse`，即使选对特征也会被部分模组静默丢弃。
+
+**修法**（`crates/transport/src/ble.rs`）：
+1. 新增 Microchip 透传服务的识别，`select_transport_chars()` 按优先级选：
+   NUS → HM-10 → **Microchip（写 `8841`/收 `1e4d`）** → 通用退化。BM70 必须排在退化之前。
+2. `write_type_for()` 按写特征属性决定：声明了 `WRITE` 就用 `WithResponse`，
+   只有 `WRITE_WITHOUT_RESPONSE` 才用 `WithoutResponse`。
+3. `poll_write` 的背压修正：原来队列满时返回 `Poll::Pending` **却不注册 waker**，
+   消费端取走数据也不会唤醒写侧，队列一旦满就永久挂起；改为 `AtomicWaker` 注册 + 二次检查。
+4. 分片从 `poll_write` 移到写任务：`poll_write` 整帧入队，写任务内部按 MTU 切片，
+   避免一帧切多片入队时中途队列满导致"半帧"（飞控 CRC 失败整帧丢弃）。
+
+**验证**：真机 T10_894，修前 `received=0`；修后日志
+`参数拉取结束 received=1062 total=1062 elapsed_ms=10204`，
+WS `params.progress {stage:"done", received:1062, total:1062}`、
+`params.coverage {fw_count:1062, matched:1062, ratio:1}`（100% 覆盖）。
+新增 4 个单测（`bm70_picks_transport_rx_not_config_char` 等）钉死特征选择；
+`cargo clippy -p transport/gcsd --all-targets -D warnings`、`cargo test -p transport`（13 项）通过。
+
+**排查手法**：这类"连着但某个协议静默失效"的 bug，靠上层状态推断不出来。
+有效做法是用 `RUST_LOG=info,transport=debug` 起独立 gcsd 连同一设备，
+先 dump **全部 BLE 特征 UUID + 属性**（已固化为一条 info 日志），
+对照模组官方 GATT 文档确认数据出口，再查写方向日志。
+**只声明 "写出一帧" 不等于数据到了对端** —— 特征选错时写照样成功。

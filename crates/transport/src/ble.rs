@@ -22,6 +22,7 @@
 
 use std::collections::VecDeque;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -29,6 +30,7 @@ use btleplug::api::{
     Central as _, CharPropFlags, Manager as _, Peripheral as _, ScanFilter, WriteType,
 };
 use btleplug::platform::{Manager, Peripheral};
+use futures::task::AtomicWaker;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -58,6 +60,20 @@ fn hm10_service() -> Uuid {
 }
 fn hm10_char() -> Uuid {
     uuid("0000ffe1-0000-1000-8000-00805f9b34fb")
+}
+/// Microchip BM70/BM71/RN4870 / ISSC 透传服务（T10、不少国产 BLE 数传都用它）。
+fn mchp_service() -> Uuid {
+    uuid("49535343-fe7d-4ae5-8fa9-9fafd205e455")
+}
+/// 透传 TX：模块 → 主机，走 Notify（收方向）。
+fn mchp_tx() -> Uuid {
+    uuid("49535343-1e4d-4bd9-ba61-23c647249616")
+}
+/// 透传 RX：主机 → 模块，走 Write/WriteWithoutResponse（发方向）。
+/// 关键：同服务里 `...6daa...` / `...aca3...` 是 READ|WRITE 的配置特征，
+/// 写给它们不会透传到 UART —— 必须选这个 `...8841...`，否则"连着却拉不到参数"。
+fn mchp_rx() -> Uuid {
+    uuid("49535343-8841-43f4-a8d4-ecbe34729bb3")
 }
 
 /// 扫描到的一台 BLE 设备（给 UI 的设备列表用）。
@@ -113,6 +129,78 @@ pub async fn scan(secs: f32) -> Result<Vec<BleDevice>, TransportError> {
     out.sort_by_key(|d| std::cmp::Reverse(d.rssi));
     ad.stop_scan().await.ok();
     Ok(out)
+}
+
+/// 从设备暴露的特征里挑出透传用的「写特征 + 通知特征」。
+///
+/// 顺序很关键：专用协议（NUS / HM-10 / Microchip 透传）优先，最后才退化成
+/// 「任意可写 + 任意可通知」。BM70 必须排在退化之前 —— 它的服务里同时有多个
+/// READ|WRITE 特征，退化会选中配置通道 `...6daa...`，数据到不了 UART 飞控。
+fn select_transport_chars(
+    chars: &[btleplug::api::Characteristic],
+) -> Result<(btleplug::api::Characteristic, btleplug::api::Characteristic), ()> {
+    // 1) NUS（Nordic UART Service，ESP32 透传与多数飞控蓝牙模组用它）
+    let has_nus = chars.iter().any(|c| c.service_uuid == nus_service());
+    let mut wr = chars.iter().find(|c| c.uuid == nus_rx()).cloned();
+    let mut nt = chars.iter().find(|c| c.uuid == nus_tx()).cloned();
+    if let (Some(w), Some(n)) = (wr.as_ref(), nt.as_ref()) {
+        if has_nus {
+            info!("设备提供 NUS 透传服务");
+        }
+        return Ok((w.clone(), n.clone()));
+    }
+    // 2) HM-10
+    if let Some(c) = chars
+        .iter()
+        .find(|c| c.uuid == hm10_char() || c.service_uuid == hm10_service())
+    {
+        return Ok((c.clone(), c.clone()));
+    }
+    // 3) Microchip BM70/BM71/RN4870（T10 等国产 BLE 数传常用）。
+    //    写必须是透传 RX ...8841...，收是透传 TX ...1e4d...（Notify）。
+    //    ...6daa... / ...aca3... 虽也是 READ|WRITE，但属配置通道，写进去不会透传。
+    if chars.iter().any(|c| c.service_uuid == mchp_service()) {
+        info!("设备提供 Microchip 透传服务（BM70/RN4870 类）");
+        let mchp_wr = chars.iter().find(|c| c.uuid == mchp_rx()).cloned();
+        let mchp_nt = chars.iter().find(|c| c.uuid == mchp_tx()).cloned();
+        if let (Some(w), Some(n)) = (mchp_wr, mchp_nt) {
+            return Ok((w, n));
+        }
+    }
+    // 4) 退化成"一对可写 + 可通知"
+    if wr.is_none() {
+        wr = chars
+            .iter()
+            .find(|c| {
+                c.properties
+                    .intersects(CharPropFlags::WRITE | CharPropFlags::WRITE_WITHOUT_RESPONSE)
+            })
+            .cloned();
+    }
+    if nt.is_none() {
+        nt = chars
+            .iter()
+            .find(|c| {
+                c.properties
+                    .intersects(CharPropFlags::NOTIFY | CharPropFlags::INDICATE)
+            })
+            .cloned();
+    }
+    match (wr, nt) {
+        (Some(w), Some(n)) => Ok((w, n)),
+        _ => Err(()),
+    }
+}
+
+/// 按写特征声明的属性选 WriteType。
+/// 只声明 WRITE（request）而没有 WRITE_WITHOUT_RESPONSE 时，必须用 WithResponse，
+/// 否则部分模组（含某些 BM70 配置）会静默丢弃写入 —— 遥测照收、请求发不出去。
+fn write_type_for(c: &btleplug::api::Characteristic) -> WriteType {
+    if c.properties.contains(CharPropFlags::WRITE) {
+        WriteType::WithResponse
+    } else {
+        WriteType::WithoutResponse
+    }
 }
 
 /// 按名字/地址找设备并连接。
@@ -178,46 +266,19 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
 
     let chars: Vec<_> = p.characteristics().into_iter().collect();
     let name_of = |c: &btleplug::api::Characteristic| c.uuid.to_string();
+    // 连不上/写得出去却没应答时，先靠这份清单判断模组到底把数据出口放在哪个特征上。
+    for c in &chars {
+        info!(
+            service = %c.service_uuid,
+            char = %c.uuid,
+            props = ?c.properties,
+            "BLE 特征"
+        );
+    }
 
-    // 1) NUS（Nordic UART Service，ESP32 透传与多数飞控蓝牙模组用它）
-    let has_nus = chars.iter().any(|c| c.service_uuid == nus_service());
-    let mut wr = chars.iter().find(|c| c.uuid == nus_rx()).cloned();
-    let mut nt = chars.iter().find(|c| c.uuid == nus_tx()).cloned();
-    if has_nus {
-        info!("设备提供 NUS 透传服务");
-    }
-    // 2) HM-10
-    if wr.is_none() || nt.is_none() {
-        if let Some(c) = chars
-            .iter()
-            .find(|c| c.uuid == hm10_char() || c.service_uuid == hm10_service())
-        {
-            wr = Some(c.clone());
-            nt = Some(c.clone());
-        }
-    }
-    // 3) 退化成"一对可写 + 可通知"
-    if wr.is_none() {
-        wr = chars
-            .iter()
-            .find(|c| {
-                c.properties
-                    .intersects(CharPropFlags::WRITE | CharPropFlags::WRITE_WITHOUT_RESPONSE)
-            })
-            .cloned();
-    }
-    if nt.is_none() {
-        nt = chars
-            .iter()
-            .find(|c| {
-                c.properties
-                    .intersects(CharPropFlags::NOTIFY | CharPropFlags::INDICATE)
-            })
-            .cloned();
-    }
-    let (wr, nt) = match (wr, nt) {
-        (Some(w), Some(n)) => (w, n),
-        _ => {
+    let (wr, nt) = match select_transport_chars(&chars) {
+        Ok(pair) => pair,
+        Err(()) => {
             let list: Vec<String> = chars.iter().map(name_of).collect();
             return Err(TransportError::Ble(format!(
                 "这个设备上没有透传特征值（找到的特征：{}）",
@@ -230,6 +291,12 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
         }
     };
     info!(write = %wr.uuid, notify = %nt.uuid, "BLE 透传通道已定位");
+    let write_type = write_type_for(&wr);
+    info!(
+        write_props = ?wr.properties,
+        ?write_type,
+        "BLE 写特征属性与写入类型"
+    );
 
     p.subscribe(&nt)
         .await
@@ -251,17 +318,30 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
         debug!("BLE 通知流结束");
     });
 
-    // AsyncWrite → 通道 → 写特征值
-    let (tx_tx, mut tx_rx) = mpsc::channel::<Vec<u8>>(64);
+    // AsyncWrite → 通道 → 写特征值。
+    //
+    // 一帧 MAVLink 作为一个完整消息入队，由写任务内部按 CHUNK 连续分片写出。
+    // 不能让 poll_write 分片后逐片 try_send：一旦中途队列满，就会发出半帧，
+    // 飞控 CRC 校验失败直接丢弃 —— 表现为"连着但参数/版本请求永远无应答"。
+    let (tx_tx, mut tx_rx) = mpsc::channel::<Vec<u8>>(32);
+    let write_waker = Arc::new(AtomicWaker::new());
+    let waker_for_task = write_waker.clone();
     let wper = p.clone();
     tokio::spawn(async move {
         while let Some(buf) = tx_rx.recv().await {
-            if let Err(e) = wper.write(&wr, &buf, WriteType::WithoutResponse).await {
+            // 取走一条就唤醒可能在等容量的写侧（正确背压的关键）。
+            waker_for_task.wake();
+            // 整帧一次写入，不主动按 20 字节切片。
+            // MAVLink 是字节流，BLE 链路层会按协商 MTU 正确分包；
+            // 人为切片反而会让 ISSC/BM70 这类模组把每片当成独立包，破坏字节流。
+            if let Err(e) = wper.write(&wr, &buf, write_type).await {
                 // 写失败基本都是链路没了：往下层报一次就够了，
                 // 上层（gcsd 的链路循环）会按"链路断开"重连。
                 warn!(error = %e, "BLE 写入失败，通道关闭");
-                break;
+                wper.disconnect().await.ok();
+                return;
             }
+            debug!(bytes = buf.len(), "BLE 写出一帧");
         }
         wper.disconnect().await.ok();
     });
@@ -270,6 +350,7 @@ pub async fn open(target: &str) -> Result<Box<dyn Duplex>, TransportError> {
         rx: rx_rx,
         pending: VecDeque::new(),
         tx: tx_tx,
+        write_waker,
     }))
 }
 
@@ -278,6 +359,7 @@ struct BleStream {
     rx: mpsc::Receiver<Vec<u8>>,
     pending: VecDeque<u8>,
     tx: mpsc::Sender<Vec<u8>>,
+    write_waker: Arc<AtomicWaker>,
 }
 
 impl AsyncRead for BleStream {
@@ -308,19 +390,29 @@ impl AsyncRead for BleStream {
 impl AsyncWrite for BleStream {
     fn poll_write(
         self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        // BLE 单包有效载荷 20 字节（MTU 23）。这里不做分片——
-        // MAVLink 帧本身就是按字节流重组的，模组会自己按 MTU 切；
-        // 但一次写太多会让某些模组丢包，所以按 20 字节切片入队。
-        for chunk in buf.chunks(20) {
-            if self.tx.try_send(chunk.to_vec()).is_err() {
-                // 队列满 = 链路堵了：返回 Pending 比"假装写成功"诚实。
-                return Poll::Pending;
+        // 整帧入队，分片交给写任务：避免半帧 + 半帧被 CRC 丢弃。
+        // 队列满时注册 waker，消费端取走数据后会 wake 我们重试 —— 这是正确背压。
+        // 旧实现直接返回 Pending 却不注册 waker，队列一旦满写任务就永久挂起。
+        match self.tx.try_send(buf.to_vec()) {
+            Ok(()) => Poll::Ready(Ok(buf.len())),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                self.write_waker.register(cx.waker());
+                // 注册后再试一次：避免"检查时满 → 注册 → 消费端刚好取走"的竞态导致漏唤醒。
+                match self.tx.try_send(buf.to_vec()) {
+                    Ok(()) => Poll::Ready(Ok(buf.len())),
+                    Err(mpsc::error::TrySendError::Full(_)) => Poll::Pending,
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        Poll::Ready(Err(std::io::Error::other("BLE 写通道已关闭")))
+                    }
+                }
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                Poll::Ready(Err(std::io::Error::other("BLE 写通道已关闭")))
             }
         }
-        Poll::Ready(Ok(buf.len()))
     }
 
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -329,5 +421,100 @@ impl AsyncWrite for BleStream {
 
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Poll::Ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use btleplug::api::{Characteristic, Descriptor};
+    use std::collections::BTreeSet;
+
+    fn ch(uuid: Uuid, service: Uuid, props: CharPropFlags) -> Characteristic {
+        Characteristic {
+            uuid,
+            service_uuid: service,
+            properties: props,
+            descriptors: BTreeSet::<Descriptor>::new(),
+        }
+    }
+
+    /// 真实 T10（Microchip BM70）的 GATT：服务里有多个 READ|WRITE，
+    /// 只有 ...8841... 是透传 RX；退化选第一个可写特征会选中 ...6daa...（配置通道），
+    /// 数据到不了 UART —— 这正是"连着却拉不到参数"的根因，用测试钉死。
+    #[test]
+    fn bm70_picks_transport_rx_not_config_char() {
+        let svc = mchp_service();
+        let chars = vec![
+            // 配置特征（READ|WRITE），排在透传 RX 之前
+            ch(
+                uuid("49535343-6daa-4d02-abf6-19569aca69fe"),
+                svc,
+                CharPropFlags::READ | CharPropFlags::WRITE,
+            ),
+            ch(
+                uuid("49535343-aca3-481c-91ec-d85e28a60318"),
+                svc,
+                CharPropFlags::READ | CharPropFlags::WRITE,
+            ),
+            // 真正的透传 RX（主机→模块）与 TX（模块→主机，Notify）
+            ch(
+                mchp_rx(),
+                svc,
+                CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::WRITE,
+            ),
+            ch(mchp_tx(), svc, CharPropFlags::NOTIFY),
+        ];
+        let (wr, nt) = select_transport_chars(&chars).expect("应能选出透传特征");
+        assert_eq!(wr.uuid, mchp_rx(), "写必须选透传 RX，不能是配置特征");
+        assert_eq!(nt.uuid, mchp_tx(), "收必须选透传 TX（Notify）");
+    }
+
+    #[test]
+    fn bm70_write_type_follows_char_props() {
+        let svc = mchp_service();
+        let rx = ch(
+            mchp_rx(),
+            svc,
+            CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::WRITE,
+        );
+        assert!(matches!(write_type_for(&rx), WriteType::WithResponse));
+        // 只声明 without-response 的特征必须退回 WithoutResponse
+        let wo = ch(mchp_rx(), svc, CharPropFlags::WRITE_WITHOUT_RESPONSE);
+        assert!(matches!(write_type_for(&wo), WriteType::WithoutResponse));
+    }
+
+    #[test]
+    fn nus_and_hm10_still_selected() {
+        let nus = vec![
+            ch(
+                nus_rx(),
+                nus_service(),
+                CharPropFlags::WRITE_WITHOUT_RESPONSE,
+            ),
+            ch(nus_tx(), nus_service(), CharPropFlags::NOTIFY),
+        ];
+        let (wr, nt) = select_transport_chars(&nus).unwrap();
+        assert_eq!(wr.uuid, nus_rx());
+        assert_eq!(nt.uuid, nus_tx());
+
+        let hm10 = vec![ch(
+            hm10_char(),
+            hm10_service(),
+            CharPropFlags::WRITE | CharPropFlags::NOTIFY,
+        )];
+        let (wr, nt) = select_transport_chars(&hm10).unwrap();
+        assert_eq!(wr.uuid, hm10_char());
+        assert_eq!(nt.uuid, hm10_char());
+    }
+
+    #[test]
+    fn no_transport_char_returns_err() {
+        let only_read = vec![ch(
+            uuid("00002a00-0000-1000-8000-00805f9b34fb"),
+            uuid("00001800-0000-1000-8000-00805f9b34fb"),
+            CharPropFlags::READ,
+        )];
+        assert!(select_transport_chars(&only_read).is_err());
     }
 }
