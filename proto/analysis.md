@@ -2,7 +2,7 @@
 
 > 状态：与 `docs/NATIVE-ANALYSIS.md` 配套。v1 只实现 `log.analyze` / `.cancel` 与 progress/result/error 四类帧；全部只读分析，不写飞控。
 >
-> **实现状态（2026-12-15）**：一期已上线 `magfit`、`filter_review`、`pid_review`、`filter_tool`、`hardware_report`、`log_finder` 六个工具（`crates/logtools`）。各工具 `data` 的精确 schema/参数见对应模块头注释与 `crates/logtools/tests/fixtures/<tool>/` 的参考元数据；这里只约定信封与工具 id。`hardware_report` 也可由前端读 `.param` 文本后用 `params.param_text` 传入；`log_finder` 忽略当前日志快照、由 server 扫描 `--log-dir`（不接受客户端路径）。DFU 见 `proto/firmware.md` §8；OSD 见 `proto/osd.md`。
+> **实现状态（2026-12-15）**：一期 6 个 + 二期 8 个共 14 个工具已上线（`crates/logtools`）：一期 `magfit`、`filter_review`、`pid_review`、`filter_tool`、`hardware_report`、`log_finder`；二期 `stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`。各工具 `data` 的精确 schema/参数见对应模块头注释与 `crates/logtools/tests/fixtures/<tool>/` 的参考元数据；这里只约定信封与工具 id。`hardware_report` 也可由前端读 `.param` 文本后用 `params.param_text` 传入；`log_finder` 忽略当前日志快照、由 server 扫描 `--log-dir`（不接受客户端路径）。DFU 见 `proto/firmware.md` §8；OSD 见 `proto/osd.md`。
 
 ## 0. 范围
 
@@ -75,6 +75,21 @@
 | `osd` | 走 RGCS 参数/链路命令（`osd.get`/`osd.set` 可后续定义为 params.* 的包装） | 见 `proto/params.md` 扩展与 OSD 面板文档 |
 
 > 说明：OSD 与 DFU 属于硬件写路径，不走只读 `log.analyze`：OSD 用 `osd.*`（`proto/osd.md`），DFU 用 `firmware.dfu.*` REST/`firmware.*` 状态帧（`proto/firmware.md` §8）。
+
+### 3.1 二期工具（2026-12-15 已实现）
+
+| tool | 是否需要日志 | `data` 摘要 |
+|---|---|---|
+| `stream_stats` | `.bin` | `summary/rows/composition/rate`（窗口/单位/时间窗/min_hz/含曲线；见模块头） |
+| `rotation_check` | 可选（默认取日志 AHRS） | `rotation/catalog/matrix/euler_deg/axis_mapping/standard_match/checks/log_context/visualization` |
+| `scurve_tool` | 可选（纯参数；当前不读日志） | `inputs/kinematics/legs[]/trajectory/metrics/warnings` |
+| `kinematic_tool` | 可选（`use_log_params`） | `inputs/params/target/series.{sqrt,scurve,ruckig}/metrics` |
+| `airspeed_fit` | `.bin` | `status/time_window/temperature/velocity_source/sensors[]/fit/param_export/flight_data` |
+| `geofence_generator` | 可选（`log_track`/日志定位） | `valid/inputs/geometries[]/summary/export{waypoints_text,rgcs_polygon,param_text}/warnings` |
+| `thrust_expo` | 可选（`use_log_params`/`.param`） | `inputs/fit/suggested/hover/curves/measured/export/warnings` |
+| `analytic_tune` | `.bin`（SIDD/SIDP） | `vehicle/axis/time_window/fft/freq_hz/measured/predicted/open_loop/coherence/metrics/params/candidates/recommendation/warnings` |
+
+完整 schema、参数、单位、差异均在各模块头注释与 fixtures README；`docs/NATIVE-ANALYSIS.md` §7.3 记录黄金数值。`rotation_check`/`geofence_generator` 可完全无日志使用；`scurve_tool`/`kinematic_tool`/`thrust_expo` 为参数型，无日志也可运行。
 
 ## 4. 前端处理约定
 

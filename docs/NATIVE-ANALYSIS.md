@@ -79,9 +79,22 @@
 | **DFULoader** | 固件面板→USB DFU | `.bin/.hex` bootloader + USB DFU → 擦除/下载/校验/重启 | 协议单测 + mock 设备流程覆盖；真机测试有设备才做，否则标注未真机测 |
 | **OSDParamScreenEditor** | 新「OSD 屏幕」面板 | 机型 + 18 槽位 JSON/.param / 飞控链路 → 读/写 OSD 参数槽（屏幕 5/6）、导出 | 槽位读写参数集合与 WebTools 一致；离线编辑/导入导出等价；真机/链路验证 |
 
-### 3.2 二期（8）
+### 3.2 二期（8）——已实现（2026-12-15）
 
-StreamStats（日志/参数→消息流率与带宽统计）、RotationCheck（安装方向/旋转辅助，参数驱动）、SCurveTool（S 曲线规划，参数/航点→轨迹曲线与数值）、KinematicTool（运动学路径分析）、AirspeedFit（日志→空速比拟合）、GeofenceGenerator（地图围栏生成，接 RGCS 地图/围栏草稿）、ThrustExpo（推力指数计算器→MOT_THST_EXPO 建议）、AnalyticTune（日志→闭环响应预测/增益建议）。全部在日志分析「分析工具」页签，输入输出与验收口径在一期后、二期开工前按同一模板细化。
+全部仍在日志分析「工具」页签；均为 RGCS 原生 Rust 算法 + 独立 Svelte 视图，不内嵌 WebTools/WASM。
+
+| 工具 | id | 输入 → 输出 | 关键对标口径 |
+|---|---|---|---|
+| **StreamStats** | `stream_stats` | `.bin` → 每条消息的条数/字节/Hz/B/s/占比；总流量时间序列、单消息速率、构成、告警；可设窗口/单位/时间窗/min_hz/是否含曲线 | rows/composition 与真实页面逐项精确相等；rate 曲线 ≤1e-11；2 日志×5 场景=10 case（真实页面） |
+| **RotationCheck** | `rotation_check` | 旋转编号/名称或 roll-pitch-yaw 自定义角；可选读日志 `AHRS_ORIENTATION`/`COMPASS_ORIENT*` → 矩阵、321/312 欧拉角、轴映射、标准匹配、检查、日志方向一致性、可视化几何 | 44 标准旋转+8 自定义角：矩阵/轴端点 1e-12、欧拉 1e-9；修正上游万向锁不可回代 bug（321 8 项、312 12 项）并保留原值 |
+| **SCurveTool** | `scurve_tool` | 4 航点 + WP_* / ATC_* 参数 → 1D S 曲线（pos/vel/accel/jerk/snap）、3D 轨迹、航段指标、峰值/到达步 | 真实页面 6 case 全通过：snap 最大差 4.77e-4、3D jerk 3.01e-4、其余 <1e-4；保留 f32 时间累加 quirk；ArduPilot f32 逐式移植 |
+| **KinematicTool** | `kinematic_tool` | 轴/模式/目标角或速率/初值/限幅/时间常数 → sqrt、SCurve、Ruckig 三方法角运动曲线、指标对比；可选读日志 ATC 参数 | 真实页面 11 场景：pos ≤1.6e-5°、vel ≤9.9e-5°/s、accel 6.8e-4°/s²；Ruckig 时长与 wasm 1e-6 s 内；Ruckig 1-DoF 自研重写 |
+| **AirspeedFit** | `airspeed_fit` | `.bin`（ARSP + GPS/EKF 地速）→ 建议 ARSPD_RATIO、当前值/变化%、1σ、RMS before/after、风估计、温度/ISA/密度高度、曲线、`.param` | sample.bin 5 case（default/自定义窗温度/q 低高/EKF core1）：大部分逐位相同、最大 1.55e-13；`.param` 5/5 逐字节一致 |
+| **GeofenceGenerator** | `geofence_generator` | 多边形/洞/圆坐标或日志 GPS 凸包 → 校验（自交/洞/嵌套）、面积/质心/bbox、Visvalingam–Whyatt 简化、QGC `.waypoints`、RGCS `fence.polygon.set` JSON、伴随 `.param`；视图含 SVG 预览 | 7 个真实参考 case 中 6 个 `.waypoints` 逐字节一致（OSM 湖/运河/五边形/洞/波浪/圆）；自交上游抛 TypeError→RGCS 明确 invalid；日志凸包 17 顶点一致 |
+| **ThrustExpo** | `thrust_expo` | 台架 pwm–thrust 表（留空=内置 Example 76 行）+ AUW/电机数/固定 expo/`.param` → 拟合 MOT_THST_EXPO、梯度、hover、建议 MOT_* 参数、曲线、`.param` | 真实页面 8 case；最大绝对差 1.42e-14；`.param` 逐字节一致；修正上游 `.param` 中 MOT_SPIN_MIN 不生效 bug 并留痕 |
+| **AnalyticTune** | `analytic_tune` | `.bin`（SIDD/SIDP 激励 + RATE/ATT）→ 实测/预测频响、开环/闭环裕度与带宽、扰动抑制、相干性/拟合误差、候选增益预测、启发式建议 | 真实页面 5 case（Copter Roll/Pitch/Yaw + FW Roll）；mag 最大差 1.01e-3 dB、phase 1.06e-3°、指标 5e-7；**合成 SIDD/SIDP 日志**（本机真实日志无 SysID 记录）；修正 2 个上游数组越界/长度 bug |
+
+> 说明：`stream_stats`/`airspeed_fit`/`analytic_tune` 为日志型（需当前 `.bin` 快照）；`rotation_check`/`scurve_tool`/`kinematic_tool`/`thrust_expo`/`geofence_generator` 为参数/输入型（可选读当前日志参数或 GPS 点，无日志也可独立运行）。各模块头注释有完整参数、schema、单位与差异；各 fixtures 存真实参考元数据、SHA-256、容差。
 
 ### 3.3 三期（5）
 
@@ -125,8 +138,9 @@ StreamStats（日志/参数→消息流率与带宽统计）、RotationCheck（�
 - [x] 原生「OSD 屏幕」：Rust 模型/校验/离线 JSON/.param/MAVLink 状态机 + hub/gcsd 链路 + WS `osd.*` + `OsdPanel` 原生面板；离线编辑/导出完整；在线读写用 mock 飞控 + 真实 gcsd/WS 跑通 E2E（真机未测）。
 - [x] 原生 USB DFU：`crates/firmware` 协议层 + DfuSe + nusb 后端 + server API + `DfuPanel`（固件面板入口）；协议/mock 25 项通过；本机无 DFU 设备（枚举返回空）；真机擦写未测。
 - [x] 分档：新增 `osd` 面板 → **12 / 41 / 50**；预设 21 套（`setup` 预设加入 OSD）；`check-doc-counts` 通过；`test-edition` / `test-presets` 108/108 通过。
-- [x] 验证：Rust workspace **814 passed / 0 failed / 2 ignored**；前端 **277 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
-- [ ] 二期 8 个、三期 5 个（继续按本文档的同一约定实现）。
+- [x] 验证（截至二期）：Rust workspace **933 passed / 0 failed / 2 ignored**；前端 **277 passed**；`cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过；`svelte-check` 0 errors（7 个既有 CSS warning）；eslint / prettier 通过。
+- [x] 二期 8 个（2026-12-15）：`stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`；对应 8 个原生视图，真实 WebTools 黄金（AnalyticTune 为合成合法 SIDD/SIDP 日志，因真实日志无 SysID 记录），见 §7.3。
+- [ ] 三期 5 个（AILogAnalyzer、VideoOverlay、TelemetryDashboard、SimpleGCS、SysID；继续按本文档的同一约定实现）。
 
 ### 7.1 黄金对标（真实 WebTools 参考）
 
@@ -151,6 +165,24 @@ StreamStats（日志/参数→消息流率与带宽统计）、RotationCheck（�
 - MAGFit 的 `orientation_fix=fix90/fix45` 仅合成日志单测（无天然装错方向的真实日志）；`motor=throttle` 为 RGCS 扩展（上游 6a1e594 没有），有真实日志可运行但无参考数值；未移植 Plotly/yaw-change/器件名解码。
 - HardwareReport 未移植 Plotly 图表与 GitHub 版本核对（离线显示 offline）；LogFinder 未做地图缩略图/Open In；这些是展示层取舍，已在模块头注释列明。
 
+
+### 7.3 二期验收（2026-12-15）
+
+| 工具 | 真实参考覆盖 | 实测结果 |
+|---|---|---|
+| StreamStats | 2 日志 × 5 场景（bits/messages × 10/1/2 s 窗）= 10 case，真实页面 + `DOM.setFileInputFiles` | rows/composition/summary 精确相等；10 s bits 最大差 7.3e-12；1 s/2 s 为 0 差；`.param` 不适用 |
+| RotationCheck | 44 标准旋转 + 8 自定义角度（真实页面 DOM/Matrix3 采集）+ apm-copter 日志方向；16 单测+4 黄金 | 矩阵/轴端点 1e-12、欧拉 1e-9；上游万向锁不可回代 bug 已修正并保留 `euler_upstream_deg`；日志 `AHRS=0/COMPASS_ORIENT2=6` 一致 |
+| SCurveTool | 6 真实 case（default/fast_cruise/corner_limit/att_limited/straight_horiz/vertical_climb）；5 单测+7 黄金 | 6/6 通过；snap 最大差 4.77e-4、3D jerk 3.01e-4、其余 <1e-4；default 总时长 175.1575 s、轨迹 1007.33509 m、到达步 [40902,59832,70062] |
+| KinematicTool | 11 真实场景（angle/rate/angle+rate/wrap/无限 jerk/反向制动等）；6+8 测试；Ruckig 时长对照 wasm | pos ≤1.6e-5°、vel ≤9.9e-5°/s、accel 6.83e-4°/s²、jerk 0.28°/s³；Ruckig duration 11/11 ≤1e-6 s |
+| AirspeedFit | sample.bin 5 case（default、window+temp、q_low、q_high、EKF core1）；10 单测+8 黄金 | 4 case 数值逐位相同、1 case 最大 1.55e-13；`.param` 5/5 逐字节一致；default ratio 2.4849112、before RMS 2.0754→after 1.7020 |
+| GeofenceGenerator | 7 真实几何（OSM 湖/运河、五边形、带洞矩形、60 边形圆、波浪 120 边形、自交蝴蝶结）+ 日志凸包；15 单测+4 黄金 | 6/7 `.waypoints` 逐字节一致；圆半径差 3.8e-11 m；自交上游抛 TypeError→RGCS 明确 invalid；日志 605 点凸包 17 顶点一致 |
+| ThrustExpo | 8 真实 case（Example/自定义参数/固定 expo/param 文件/手填 MIN/粘贴表）；14 单测+3 黄金 | 最大绝对差 1.42e-14；`.param` 逐字节一致；修正上游 `.param` 中 MOT_SPIN_MIN 不生效 bug |
+| AnalyticTune | 5 真实页面 case（Copter Roll 默认/姿态/偏航/俯仰 + Plane FW Roll），输入为**合成合法 DataFlash**（真实日志无 SIDD/SIDP）；11 测试 | mag 最大差 1.01e-3 dB、phase 1.06e-3°、指标 5e-7；修正 2 个上游数组越界/长度 bug；真实飞行 SysID 未验证 |
+
+**真实界面 E2E（Edge headless + gcsd + 真实日志 `sample.bin` + 合成 SIDD 日志）**：8 个二期工具全部从「日志分析→工具」点开并出结果——StreamStats 完成 91 ms；AirspeedFit 43 ms；RotationCheck 自动运行 2 ms；Geofence 示例多边形生成（`.waypoints`/`fence.polygon.set` 文本可见）；ThrustExpo；SCurve 85 ms；Kinematic 2 ms；AnalyticTune 在真实 sample 上按预期给出缺 SIDD 的错误，在合成日志上 44 ms 出候选/指标/曲线。截图 `e2e-analytictune.png`（.tmp，不入库）。
+
+**二期未验证/限制（摘要，详见各模块头与 fixtures 的 README）**：StreamStats 未移植 `.tlog`；RotationCheck SVG 为固定视角，日志方向为 PARM 末值，自定义朝向日志为合成单测；SCurve 未实现 ARC_WAYPOINT/调速分支（上游页面同样未暴露）；Kinematic 未做 plane 子页、无限 jerk 为近似；AirspeedFit 仅 sample.bin 有真实空速数据、未接 Open-Meteo/METAR；Geofence 不接在线地图/Overpass、`.param` 只写 FENCE_ENABLE/FENCE_TYPE、单包含多边形才能 `rgcs_polygon`、跨 ±180° 不保证；ThrustExpo 固定 expo 确定性/乱序表与上游有意差异；AnalyticTune 无真实 SysID 飞行日志黄金、指标/建议为 RGCS 扩展的启发式（advisory，须实飞验证）。
+
 ## 8. 参考
 
 - 审计报告：`.tmp/webtools/audit.md`（上游 `6a1e594` 行号 + 线上 2026-12-15 HEAD）。
@@ -171,6 +203,14 @@ StreamStats（日志/参数→消息流率与带宽统计）、RotationCheck（�
 | `crates/logtools/src/log_finder.rs` | `LogFinder/LogFinder.js`、`board_types.txt` | 硬件 ID 分组、排序、相邻参数 diff、7 类忽略规则。 |
 | `crates/server/src/osd.rs`、`osd_meta.json` | `OSDParamScreenEditor/app.js`、`usb.js`、`*_params.json`、`README` | 槽位模型/离线 JSON/.param/MAVLink 状态机；`osd_meta.json` 由 ArduPilot pdef / 上游 params.json 整理（GPL-3.0-or-later，来源与转换见 osd.rs 文件头）。 |
 | `crates/firmware/src/dfu*.rs`、`dfuse.rs` | `DFULoader/dfu.js`、`dfuse.js`、`dfu-util.js`（devanlai/webdfu，ISC） | 协议为 Rust 重写；DfuSe 擦除规划/校验、.hex 解析、nusb 后端；未使用 WebDFU JS。 |
+| `crates/logtools/src/stream_stats.rs` | `StreamStats/StreamStats.js`、`mavlink_msgs.js`、`index.html`、`modules/JsDataflashParser` | 消息流率/带宽/占比；仅 .bin；总字节为已解析记录之和（与 composition 一致） |
+| `crates/logtools/src/rotation_check.rs` | `RotationCheck/RotationCheck.js`、`Matrix3.js`、`index.html` | 46 项旋转目录、矩阵/欧拉/轴映射；修正万向锁欧拉不可回代；日志 AHRS/COMPASS 一致性为 RGCS 扩展 |
+| `crates/logtools/src/scurve_tool.rs` | `SCurveTool/SCurveTool.js`、`ardupilot/*`、`index.html`、`params.json` | ArduPilot `SCurve.cpp`/`AC_WPNav` 的 f32 逐式移植；不内嵌 wasm |
+| `crates/logtools/src/kinematic_tool.rs`、`kinematic_tool/ruckig.rs` | `KinematicTool/KinematicTool.js`、`ardupilot/control.js`、`Ruckig/ruckig.js`、`index.html` | 角运动学 sqrt/SCurve/Ruckig；Ruckig 1-DoF 自研重写（上游 Ruckig MIT，来源记录在 ruckig.rs） |
+| `crates/logtools/src/airspeed_fit.rs` | `AirspeedFit/airspeedfit.js`、`airspeedfit_core.js`、`index.html`、`params.json` | 空速比联合拟合（常风/噪声/ISA）；Open-Meteo/METAR 不移植，离线 ISA/baro/custom |
+| `crates/logtools/src/geofence_generator.rs` | `GeofenceGenerator/GeofenceGenerator.js`、`index.html` | 几何校验/简化/QGC WPL 110/RGCS 围栏 JSON；不移植 Overpass/Leaflet；修正上游自交/经度 wrap bug |
+| `crates/logtools/src/thrust_expo.rs` | `ThrustExpo/ThrustExpo.js`、`index.html`、`ThrustExpo.css`、`params.json` | 推力表拟合/悬停/建议参数；修正 `.param` MOT_SPIN_MIN 不生效 bug；固定 expo 确定性 |
+| `crates/logtools/src/analytic_tune.rs` | `AnalyticTune/AnalyticTune.js`、`index.html`、`params.json`、`modules/fft.js` | 频响/闭环预测/候选/启发式指标（指标为 RGCS 扩展）；合成合法 DataFlash 黄金（无真实 SysID 日志）；修正上游数组越界/长度 bug |
 | `crates/logtools/tests/fixtures/*` | 上述参考页面（Edge headless 真实输出） | 参考版本/日志 SHA-256/容差/期望值随 fixture 保存；参考页面与 WebTools 源码不随 RGCS 分发。 |
 
 其他随算法保留的第三方数据/许可：WMM 系数（NOAA，公有领域）；ArduPilot 参数元数据（GPL-3.0）；FFT/矩阵/四元数等数学为自行实现，不引入其 JS 库。`nusb` 为 MIT OR Apache-2.0，与 GPL 兼容；`osd_meta.json` 的内容仅参数范围/步进，无上游 UI 资源。

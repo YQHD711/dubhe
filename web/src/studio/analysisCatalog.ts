@@ -47,8 +47,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'Stream Stats',
     category: '日志复盘',
     phase: 2,
-    summary: '统计日志中 MAVLink 消息流的频率与带宽占用。',
-    tags: ['WIP']
+    summary: '统计日志中 MAVLink 消息流的频率与带宽占用。'
   },
   {
     id: 'ai_log_analyzer',
@@ -108,8 +107,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'Analytic Tune',
     category: '调校与滤波',
     phase: 2,
-    summary: '用系统辨识数据预测速率/姿态环闭环响应，评估增益与滤波器改动。',
-    tags: ['WIP']
+    summary: '用系统辨识数据预测速率/姿态环闭环响应，评估增益与滤波器改动。'
   },
   {
     id: 'sys_id',
@@ -126,8 +124,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'Thrust Expo',
     category: '调校与滤波',
     phase: 2,
-    summary: '推力指数计算器：拟合电机推力/油门曲线，辅助设置 MOT_THST_EXPO。',
-    tags: ['WIP']
+    summary: '推力指数计算器：拟合电机推力/油门曲线，辅助设置 MOT_THST_EXPO。'
   },
   {
     id: 'airspeed_fit',
@@ -135,8 +132,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'AirspeedFit',
     category: '调校与滤波',
     phase: 2,
-    summary: '利用飞行日志做空速计在飞行中的校准拟合。',
-    tags: ['WIP']
+    summary: '利用飞行日志做空速计在飞行中的校准拟合。'
   },
 
   // ------------------------------------------------------------ 规划与检查
@@ -146,8 +142,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'Geofence Generator',
     category: '规划与检查',
     phase: 2,
-    summary: '在地图上绘制地理围栏，生成可送入 RGCS 围栏配置的定义。',
-    tags: ['WIP']
+    summary: '在地图上绘制地理围栏，生成可送入 RGCS 围栏配置的定义。'
   },
   {
     id: 'kinematic_tool',
@@ -155,8 +150,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'Kinematic Tool',
     category: '规划与检查',
     phase: 2,
-    summary: '基于 ArduPilot 控制模型的航点/路径运动学分析，查看跟踪与减速过程。',
-    tags: ['WIP']
+    summary: '基于 ArduPilot 控制模型的航点/路径运动学分析，查看跟踪与减速过程。'
   },
   {
     id: 'scurve_tool',
@@ -164,8 +158,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'SCurve Tool',
     category: '规划与检查',
     phase: 2,
-    summary: 'S 曲线速度规划的轨迹与曲线绘图工具。',
-    tags: ['WIP']
+    summary: 'S 曲线速度规划的轨迹与曲线绘图工具。'
   },
   {
     id: 'rotation_check',
@@ -173,8 +166,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     english: 'Rotation Check',
     category: '规划与检查',
     phase: 2,
-    summary: '姿态/旋转辅助检查：核对板卡与传感器安装方向是否与参数一致。',
-    tags: ['WIP']
+    summary: '姿态/旋转辅助检查：核对板卡与传感器安装方向是否与参数一致。'
   }
 ];
 

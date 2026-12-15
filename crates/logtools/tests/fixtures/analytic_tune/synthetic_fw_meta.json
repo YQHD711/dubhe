@@ -1,0 +1,24 @@
+{
+  "description": "Synthetic ArduPlane_FW SysID log for AnalyticTune SIDP/SIDD golden (not a real flight log).",
+  "file": "synthetic_sysid_fw.bin",
+  "bytes": 411729,
+  "sha256": "1b663bdc15532e8cc0b9e0badc0727a2f61c5569a3a5945d32b4f32ac28403b4",
+  "generator": "analytic_tune_gen_fw.mjs",
+  "k_plant": 0.006975,
+  "aspeed": 20,
+  "eas2tas": 1,
+  "rll_rate": {
+    "P": 0.11999999731779099,
+    "I": 0.11999999731779099,
+    "D": 0.0017999999690800905,
+    "FF": 0.019999999552965164,
+    "D_FF": 0.00019999999494757503,
+    "FLTT": 16,
+    "FLTE": 0,
+    "FLTD": 16
+  },
+  "rll2srv_tconst": 0.25,
+  "sidp_format": "Qfffffffffff",
+  "sidp_fields": "TimeUS,Aile,Elev,Rudd,rdes,pdes,DRll,DPit,Rll,Pit,aspd,eastas",
+  "note": "Same closed-loop simulation as the copter synthetic log, adapted to fixed wing: PID gains scaled by aspeed^2, plant K divided by aspeed^2, no input TC (FW tc_freq=0), angle P=1/TCONST. SIDP.Aile=actuator/0.01745, rdes=rate_cmd/0.01745, DRll/Rll=att/0.01745, SIDD.Targ=theta_cmd/0.01745, Gx=gyro_raw/0.01745, aspd=20, eastas=1."
+}

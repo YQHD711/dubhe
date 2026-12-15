@@ -1286,3 +1286,36 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - MAGFit：方向 fix 仅合成单测；`motor=throttle` 是 RGCS 扩展、无参考数值；只处理罗盘实例 0–2；不输出 yaw-change/器件名。
 - HardwareReport：未移植 Plotly 图表与 GitHub 版本核对（离线）；`@SYS/storage.bin` 修正上游 NUL bug（输出 65536 B，参考 5974/7414 B）；LogFinder 无地图缩略图/Open In。
 - 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）与三期 5 个（AILogAnalyzer、VideoOverlay、TelemetryDashboard、SimpleGCS、SysID）尚未实现；目录中已用“二期/三期”标签标注，点击显示阶段说明。
+
+---
+
+## 36. 原生分析工具二期验收（2026-12-15，标准版/拓展版）
+
+二期 8 个原生工具已实现并在日志分析「工具」页签提供独立原生视图；仍不内嵌 WebTools/WASM，设计/来源许可/逐工具口径见 [NATIVE-ANALYSIS.md](NATIVE-ANALYSIS.md) §3.2、§7.3、§9。
+
+### 36.1 交付
+
+- Rust `crates/logtools`：`stream_stats`、`rotation_check`、`scurve_tool`、`kinematic_tool`（含 `kinematic_tool/ruckig.rs`）、`airspeed_fit`、`geofence_generator`、`thrust_expo`、`analytic_tune`；已接入 `logtools::run` / `TOOLS`。
+- 前端 `web/src/studio/panels/analysis/`：`StreamStatsView`、`RotationCheckView`、`ScurveView`、`KinematicView`、`AirspeedFitView`、`GeofenceView`、`ThrustExpoView`、`AnalyticTuneView`，已在 `AnalysisToolView` 注册；目录中移除二期 WIP 标签，保留“二期”阶段标识。
+- 无新增面板/分档变化：面板仍 12 / 41 / 50，预设 21；核心版仍不新增入口。
+
+### 36.2 验证（2026-12-15 实测）
+
+| 项 | 结果 |
+|---|---|
+| Rust workspace 全量 | **933 passed / 0 failed / 2 ignored**（一期 814 → +119） |
+| `cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` | 通过 |
+| `cargo fmt --all -- --check` | 通过 |
+| 前端 `pnpm test` | **277 passed / 0 failed**（二期未新增 JS 单测；视图由 svelte-check/eslint/真实界面覆盖） |
+| `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors（7 个既有 warning）/ 通过 / 通过 / 通过 |
+| 文档计数 | 通过：面板 50、声明式 14、defs 19、预设 21 |
+| 真实黄金对标 | 二期 8 工具均以真实 WebTools（upstream `6a1e594`，Edge headless）为参考；AnalyticTune 因真实日志无 SIDD/SIDP 用合成合法 DataFlash；细节见 NATIVE-ANALYSIS §7.3 |
+
+**真实界面 E2E（Edge headless + 重建的 debug gcsd + 真实 `sample.bin` + 临时合成 SIDD 日志）**：8 个工具全部从「日志分析→工具」点开运行并显示结果——StreamStats 91 ms；AirspeedFit 43 ms；RotationCheck 自动计算 2 ms；Geofence 示例多边形（`.waypoints`/`fence.polygon.set` 可见）；ThrustExpo；SCurve 85 ms；Kinematic 2 ms；AnalyticTune 在真实 sample 上按预期报缺 SIDD，在合成日志上 44 ms 出候选/指标/曲线。
+
+### 36.3 未验证 / 已知限制
+
+- **AnalyticTune 无真实 SysID 飞行日志**：黄金来自合成合法 DataFlash（真实页面计算），真实 `data/logs` 均无 SIDD/SIDP；指标/候选/建议为 RGCS 扩展（启发式，advisory，须实飞验证）；HNTCH 部分模式/FW 其他轴无黄金；未做全量 Save Parameters。
+- StreamStats 仅 `.bin`（未移植 `.tlog`）；RotationCheck 为固定视角 SVG、日志方向为 PARM 末值，自定义朝向/部分方向一致性为合成单测；SCurve 未实现 ARC_WAYPOINT/调速分支（上游页面未暴露）；Kinematic 未做 plane 专用页、无限 jerk 为近似。
+- AirspeedFit 真实黄金仅 `sample.bin`（其它本机日志无 ARSP 数据）；未接 Open-Meteo/METAR；多传感器/告警为合成单测。Geofence 不接在线地图/Overpass/Leaflet，输入为文本/JSON（SVG 预览）；`.param` 只含 FENCE_ENABLE/FENCE_TYPE；洞/排除/多圆只能走 `.waypoints`；`rgcs_polygon` 仅单包含多边形；已有 `fence.json` 的 FENCE_TYPE 位说明与 pdef 不一致，需另行核对。
+- ThrustExpo 与上游有意差异（`.param` MOT_SPIN_MIN bug、固定 expo 顺序、乱序表）均已留痕；未做真实飞控写入联调。

@@ -12,7 +12,7 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **814 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **933 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
@@ -20,7 +20,7 @@
 - **一套后端、四种形态**：Web、Windows 桌面（Tauri 2）、Linux / Jetson、Android 共用同一套 `gcsd` 与前端。
 - **内置 Studio 工作台（拓展版）**：把 Foxglove Studio 式的分析体验直接做进 RGCS——可拖拽布局、21 套预设、多曲线 Plot、Raw Messages、Table、3D、视频、参数与日志分析、时间轴回放、MCAP 录制，全部在本地完成，不把数据交给外部 Foxglove 软件。
 - **内置 ROS 2 数据源（拓展版）**：直接连接 `foxglove_bridge`（只读 WebSocket 客户端），内置 Topic/Schema 浏览器、订阅管理与专用视图——`sensor_msgs/Image` / `CompressedImage` 图像、`OccupancyGrid` 栅格地图、`LaserScan` 激光扫描、`PointCloud2` 点云（XY/XZ/YZ 投影）、`std_msgs/String` / `rcl_interfaces/Log` 文本日志、`DiagnosticArray` 诊断，并保留 Raw JSON 树与数值曲线；支持 `ros2msg` + CDR 与 JSON，不依赖外部 Foxglove Studio。
-- **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 的效果——日志分析面板「工具」页签含 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器（二期/三期规划项在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
+- **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 的效果——日志分析面板「工具」页签已含 14 个原生工具：一期 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器；二期流统计、旋转检查、S 曲线规划、运动学工具、空速拟合、地理围栏生成器、推力曲线、解析调参（三期 AI/视频/实时/SysID 在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、**全量数值表**（78 项归一化快照 + 全部已收到消息的原始字段，数组逐项展开、非数值一并展示、可按消息/字段过滤）、任务上下传、命令白名单与 ACK。
 - **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放。
@@ -36,7 +36,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 
 **`main` 分支在 v0.3.0 之后追加（尚未发版）**：
 
-- 原生日志分析工具套件（标准版/拓展版）：MAGFit、FilterReview、PIDReview、FilterTool、HardwareReport、LogFinder 六个原生工具（Rust 算法 + 黄金对标）+ OSD 屏幕/原生 USB DFU；见 docs/NATIVE-ANALYSIS.md；
+- 原生日志分析工具套件（标准版/拓展版）：一期 6 个（MAGFit、FilterReview、PIDReview、FilterTool、HardwareReport、LogFinder）+ 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）共 14 个原生工具（Rust 算法 + 真实黄金对标 + 原生视图）+ OSD 屏幕/原生 USB DFU；见 docs/NATIVE-ANALYSIS.md；
 - MAVLink v2 消息签名与设置界面（协议层 + 状态广播 + 防重放水位落盘）；
 - `GNSS_INTEGRITY`（MAVLink 441）GPS 干扰 / 欺骗 / 认证 / RAIM 指示面板（核心版标配）；
 - SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等）；
@@ -146,7 +146,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **814 passed / 0 failed** |
+| Rust 测试 | `cargo test --workspace --offline` | **933 passed / 0 failed** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 前端逻辑测试 | `cd web; pnpm test` | **277 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |

@@ -1,0 +1,143 @@
+{
+ "tool": "geofence_generator",
+ "schema": 1,
+ "kind": "log_track",
+ "log": {
+  "path": "logs/apm-copter.bin",
+  "sha256": "8f60efb4daf249c650d1eb9d90eca5319184a53bb1e4f91ef81c6eba52ca6ae4",
+  "bytes": 3627277,
+  "source": "copied from data/logs/apm-copter.bin (ArduPilot Copter DataFlash; 605 GPS records, Status=3)"
+ },
+ "reference": {
+  "upstream": "ArduPilot/WebTools",
+  "commit": "6a1e594e0d26f7905c6dcdbdbb68e4f529c58e49",
+  "file": "GeofenceGenerator/GeofenceGenerator.js sha256 6646E63481EDC89685C54E0DDFFF7F8435F7C6FF7ED13326CEAF5C7A89D56965",
+  "how": "RGCS extension: the 17-vertex convex hull below is computed by RGCS (Andrew monotone chain over valid GPS fixes, Status>=2) and was fed as a GeoJSON Polygon to the unmodified upstream generate_fence() in Edge headless (same harness as golden.json), using name \"apm_track\". So the simplification/waypoints ordering reference is real upstream output for the same hull; the hull extraction and GPS filtering themselves are RGCS behaviour (verified independently in Rust test from the log).",
+  "limitations": [
+   "Upstream has no log input / GPS track hull; only the hull -> .waypoints stage is upstream-referenced.",
+   "Hull has 17 vertices <= min_nodes(50), so upstream simplify_poly returns early (no vertex removal, no circle replacement); it only applies the 228 % 17 = 7 point rotation before writing.",
+   "605 = all GPS records in apm-copter.bin have Status>=2 and valid non-zero lat/lon (independent count from logparse in the Rust test)."
+  ]
+ },
+ "hull": {
+  "vertex_count": 17,
+  "vertices": [
+   {
+    "lat": 30.2937116,
+    "lon": 104.37803120000001
+   },
+   {
+    "lat": 30.2937126,
+    "lon": 104.37803169999995
+   },
+   {
+    "lat": 30.2937586,
+    "lon": 104.37806769999997
+   },
+   {
+    "lat": 30.2937587,
+    "lon": 104.3780678
+   },
+   {
+    "lat": 30.2937599,
+    "lon": 104.3780691
+   },
+   {
+    "lat": 30.2937605,
+    "lon": 104.37806980000005
+   },
+   {
+    "lat": 30.2940468,
+    "lon": 104.37841800000001
+   },
+   {
+    "lat": 30.2940471,
+    "lon": 104.37841839999999
+   },
+   {
+    "lat": 30.2940477,
+    "lon": 104.37842009999997
+   },
+   {
+    "lat": 30.2940469,
+    "lon": 104.37842109999997
+   },
+   {
+    "lat": 30.2940468,
+    "lon": 104.37842120000005
+   },
+   {
+    "lat": 30.2940466,
+    "lon": 104.37842139999998
+   },
+   {
+    "lat": 30.2939527,
+    "lon": 104.37835110000003
+   },
+   {
+    "lat": 30.2939526,
+    "lon": 104.37835099999995
+   },
+   {
+    "lat": 30.2937123,
+    "lon": 104.37803250000002
+   },
+   {
+    "lat": 30.2937121,
+    "lon": 104.3780322
+   },
+   {
+    "lat": 30.2937116,
+    "lon": 104.37803129999998
+   }
+  ],
+  "area_m2": 109.27571438945102,
+  "centroid": {
+   "lat": 30.29388596144304,
+   "lon": 104.37824046722255
+  },
+  "bbox": {
+   "south": 30.2937116,
+   "west": 104.37803120000001,
+   "north": 30.2940477,
+   "east": 104.37842139999998
+  }
+ },
+ "expected": {
+  "point_count": 605,
+  "first_fix_s": 487.044862,
+  "last_fix_s": 864.244968,
+  "window_start_s": 487.044862,
+  "window_end_s": 864.244968,
+  "anchor": {
+   "lat": 30.2940464,
+   "lon": 104.3784204,
+   "source": "gps"
+  },
+  "waypoints_file_name": "apm_track.waypoints",
+  "waypoints_text": "QGC WPL 110\n1 0 3 5001 17 0 0 0 30.294047 104.378418 0 1\n2 0 3 5001 17 0 0 0 30.294048 104.378420 1 1\n3 0 3 5001 17 0 0 0 30.294047 104.378421 2 1\n4 0 3 5001 17 0 0 0 30.294047 104.378421 3 1\n5 0 3 5001 17 0 0 0 30.294047 104.378421 4 1\n6 0 3 5001 17 0 0 0 30.293953 104.378351 5 1\n7 0 3 5001 17 0 0 0 30.293953 104.378351 6 1\n8 0 3 5001 17 0 0 0 30.293712 104.378033 7 1\n9 0 3 5001 17 0 0 0 30.293712 104.378032 8 1\n10 0 3 5001 17 0 0 0 30.293712 104.378031 9 1\n11 0 3 5001 17 0 0 0 30.293712 104.378031 10 1\n12 0 3 5001 17 0 0 0 30.293713 104.378032 11 1\n13 0 3 5001 17 0 0 0 30.293759 104.378068 12 1\n14 0 3 5001 17 0 0 0 30.293759 104.378068 13 1\n15 0 3 5001 17 0 0 0 30.293760 104.378069 14 1\n16 0 3 5001 17 0 0 0 30.293761 104.378070 15 1\n17 0 3 5001 17 0 0 0 30.294047 104.378418 16 1\n",
+  "item_count": 17,
+  "output_area_m2": 110.25038189687936,
+  "output_centroid": {
+   "lat": 30.293884550584284,
+   "lon": 104.37823856299826
+  },
+  "output_bbox": {
+   "south": 30.293712,
+   "west": 104.378031,
+   "north": 30.294048,
+   "east": 104.378421
+  }
+ },
+ "tolerances": {
+  "hull_area_abs_m2": 0.5,
+  "hull_area_rel": 0.000001,
+  "hull_centroid_deg": 2e-7,
+  "output_area_abs_m2": 2,
+  "output_area_rel": 0.01,
+  "output_centroid_deg": 0.000003,
+  "anchor_deg": 1e-9,
+  "time_abs_s": 0.000001,
+  "note": "Hull area/centroid are independent JS metrics of the hull GeoJSON; output area/centroid derive from the 6-decimal upstream waypoints text (17-vertex small ring, so ~1% rounding effect allowed). waypoints_text is asserted byte-for-byte."
+ }
+}

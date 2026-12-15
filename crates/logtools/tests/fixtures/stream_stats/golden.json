@@ -1,0 +1,142 @@
+{
+  "tool": "stream_stats",
+  "schema": 1,
+  "reference": {
+    "upstream": "ArduPilot/WebTools",
+    "commit": "6a1e594e0d26f7905c6dcdbdbb68e4f529c58e49",
+    "page": "StreamStats/index.html + StreamStats/StreamStats.js + modules/JsDataflashParser/parser.js + Libraries/Array_Math.js",
+    "how": "Edge headless (CDP): real page served at 127.0.0.1; file uploaded via DOM.setFileInputFiles; after page load read log.stats(), log_stats.data[0] (composition), total_rate.data[0], data_rates.data; count mode and window sizes switched through #Unit_bps/#Unit_count/#WindowSize + replot(); captured with .tmp/streamstats/capture_now.mjs",
+    "served_root": "G:/RGCS/.tmp/ref-web-filterreview (upstream 6a1e594 StreamStats + Libraries + modules/plotly.js + modules/JsDataflashParser from webtools-mirror)",
+    "captured_at_utc": "2026-12-15T05:34:04Z (sample) / 2026-12-15T05:34:15Z (apm-copter)",
+    "html_defaults": {
+      "WindowSize": 10,
+      "unit": "bits (Unit_bps checked)"
+    }
+  },
+  "logs": [
+    {
+      "name": "sample.bin",
+      "sha256": "d85c4165ae42c5ad060342d15cab79b48e92a7d8095af5771fce8f408dbf903f",
+      "bytes": 3887104,
+      "source": "data/logs/sample.bin"
+    },
+    {
+      "name": "apm-copter.bin",
+      "sha256": "8f60efb4daf249c650d1eb9d90eca5319184a53bb1e4f91ef81c6eba52ca6ae4",
+      "bytes": 3627277,
+      "source": "data/logs/apm-copter.bin"
+    }
+  ],
+  "tolerances": {
+    "counts": "exact",
+    "msg_size_bytes": "exact",
+    "composition_values": "exact",
+    "series_time_s_abs": 1e-9,
+    "series_rate_abs": 0.000001,
+    "series_rate_rel": 1e-9,
+    "derived_relative": 1e-9,
+    "note": "count/msg_size/total_bytes/composition values are integers from WebTools stats() and match exactly; time-series points allow 1e-6 abs + 1e-9 rel (upstream normalizes per-message bins with * (1/bin_width) while total uses / bin_width; f64 rounding may differ by ulps)."
+  },
+  "cases": [
+    {
+      "name": "sample_bits_10",
+      "log": "sample.bin",
+      "reference_file": "reference_sample.json",
+      "reference_case": "bits_10",
+      "params": {
+        "window_s": 10,
+        "unit": "bits"
+      }
+    },
+    {
+      "name": "sample_messages_10",
+      "log": "sample.bin",
+      "reference_file": "reference_sample.json",
+      "reference_case": "count_10",
+      "params": {
+        "window_s": 10,
+        "unit": "messages"
+      }
+    },
+    {
+      "name": "sample_bits_1",
+      "log": "sample.bin",
+      "reference_file": "reference_sample.json",
+      "reference_case": "bits_1",
+      "params": {
+        "window_s": 1,
+        "unit": "bits"
+      }
+    },
+    {
+      "name": "sample_bits_2",
+      "log": "sample.bin",
+      "reference_file": "reference_sample.json",
+      "reference_case": "bits_2",
+      "params": {
+        "window_s": 2,
+        "unit": "bits"
+      }
+    },
+    {
+      "name": "sample_messages_1",
+      "log": "sample.bin",
+      "reference_file": "reference_sample.json",
+      "reference_case": "count_1",
+      "params": {
+        "window_s": 1,
+        "unit": "messages"
+      }
+    },
+    {
+      "name": "apm_copter_bits_10",
+      "log": "apm-copter.bin",
+      "reference_file": "reference_apm_copter.json",
+      "reference_case": "bits_10",
+      "params": {
+        "window_s": 10,
+        "unit": "bits"
+      }
+    },
+    {
+      "name": "apm_copter_messages_10",
+      "log": "apm-copter.bin",
+      "reference_file": "reference_apm_copter.json",
+      "reference_case": "count_10",
+      "params": {
+        "window_s": 10,
+        "unit": "messages"
+      }
+    },
+    {
+      "name": "apm_copter_bits_1",
+      "log": "apm-copter.bin",
+      "reference_file": "reference_apm_copter.json",
+      "reference_case": "bits_1",
+      "params": {
+        "window_s": 1,
+        "unit": "bits"
+      }
+    },
+    {
+      "name": "apm_copter_bits_2",
+      "log": "apm-copter.bin",
+      "reference_file": "reference_apm_copter.json",
+      "reference_case": "bits_2",
+      "params": {
+        "window_s": 2,
+        "unit": "bits"
+      }
+    },
+    {
+      "name": "apm_copter_messages_1",
+      "log": "apm-copter.bin",
+      "reference_file": "reference_apm_copter.json",
+      "reference_case": "count_1",
+      "params": {
+        "window_s": 1,
+        "unit": "messages"
+      }
+    }
+  ]
+}

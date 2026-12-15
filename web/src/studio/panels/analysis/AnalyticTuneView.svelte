@@ -1,0 +1,1654 @@
+<script lang="ts">
+  /**
+   * AnalyticTune（解析调参）原生视图：SysID 频响 → 闭环预测 → 增益/滤波候选与启发式建议。
+   *
+   * 数据来自 log.analyze {tool:'analytic_tune'}；参数/结果字段见 crates/logtools/src/analytic_tune.rs 头注释。
+   * 仅支持 ArduPilot DataFlash .bin 且日志需含 SIDD/SIDP 的 SysID 激励记录（Copter/VTOL: SIDD+RATE+ANG/ATT；
+   * 固定翼: SIDP+SIDD）。指标/候选/建议是 RGCS 扩展；黄金参考来自合成 SysID 日志在真实参考页面上的输出，
+   * 尚无真实 SysID 飞行日志验证——界面中明确提示。
+   */
+  import { onDestroy } from 'svelte';
+  import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
+  import AnalysisChart from './AnalysisChart.svelte';
+  import type { AnalysisChartSeries } from './chartTypes';
+  import { copyText, downloadText, paramTextFromEntries } from './analysisExport';
+  import { buildParamChanges, writeParamChanges, type WriteOutcome } from './analysisParamApply';
+
+  let { logPath, logKind }: { logPath: string; logKind: string } = $props();
+
+  // ---------------- 响应类型（与 crates/logtools/src/analytic_tune.rs schema=1 对齐） ----------------
+  interface Curve {
+    mag_db: (number | null)[];
+    phase_deg: (number | null)[];
+  }
+  interface OpenLoopMetrics {
+    crossover_hz: number | null;
+    phase_margin_deg: number | null;
+    phase_crossover_hz: number | null;
+    gain_margin_db: number | null;
+    low_freq_gain_db: number | null;
+  }
+  interface ClosedLoopMetrics {
+    low_freq_gain_db: number | null;
+    bandwidth_hz: number | null;
+    peak_gain_db: number | null;
+    peak_freq_hz: number | null;
+  }
+  interface LoopMetrics {
+    open_loop: OpenLoopMetrics;
+    closed_loop: ClosedLoopMetrics;
+  }
+  interface DrbMetrics {
+    low_freq_gain_db: number | null;
+    peak_gain_db: number | null;
+    peak_freq_hz: number | null;
+  }
+  interface CoherenceStat {
+    mean: number | null;
+    low_bins: number;
+    bins: number;
+  }
+  interface TuneMetrics {
+    metric_band_hz: number[];
+    rate_loop: LoopMetrics;
+    att_loop: LoopMetrics;
+    disturbance_rejection: DrbMetrics;
+    coherence: {
+      band_hz: number[];
+      threshold: number;
+      bare_ac: CoherenceStat;
+      rate_ctrl: CoherenceStat;
+      att_ctrl: CoherenceStat;
+    };
+    fit: {
+      band_hz: number[];
+      min_coherence: number;
+      rate_ctrl: { rms_error_db: number | null; bins: number };
+      att_ctrl: { rms_error_db: number | null; bins: number };
+    };
+  }
+  interface ParamChange {
+    name: string;
+    from: number | null;
+    to: number;
+  }
+  interface TuneCandidate {
+    name: string;
+    overrides: Record<string, number>;
+    changed: ParamChange[];
+    metrics: { rate_loop: LoopMetrics; att_loop: LoopMetrics; disturbance_rejection: DrbMetrics };
+    predicted: { rate_ctrl: Curve; att_ctrl_ff: Curve; drb: Curve };
+  }
+  interface TuneRun {
+    run: number;
+    axis: number | null;
+    axis_name: string | null;
+    start_s: number;
+    end_s: number;
+  }
+  type MeasKey = 'bare_ac' | 'rate_ctrl' | 'att_ctrl' | 'pilot_ctrl' | 'drb' | 'sys_bl';
+  type PredKey =
+    'rate_ctrl' | 'att_ctrl_ff' | 'att_ctrl_nff' | 'pilot_ctrl' | 'drb' | 'att_stab' | 'rate_stab' | 'sys_stab';
+  interface TuneData {
+    schema: number;
+    kind: string;
+    vehicle: string;
+    axis: string;
+    sid_axis: number | null;
+    sid_run: number;
+    use_attitude: boolean;
+    attitude_message: string;
+    time_window: { start_s: number; end_s: number; samples: number; rate_samples: number; duration_s: number };
+    fft: {
+      window_size: number;
+      overlap: number;
+      window_spacing: number;
+      num_windows: number;
+      sample_rate_hz: number;
+      freq_step_hz: number;
+      num_bins: number;
+      max_points: number;
+      thinned: boolean;
+    };
+    sids: { run: number; runs: TuneRun[] };
+    freq_hz: number[];
+    measured: Record<MeasKey, Curve>;
+    coherence: Record<MeasKey, (number | null)[]>;
+    predicted: Record<PredKey, Curve>;
+    open_loop: { rate_ctrl: Curve; att_ctrl: Curve };
+    metrics: TuneMetrics;
+    params: {
+      overrides: Record<string, number>;
+      effective: Record<string, number>;
+      changed: ParamChange[];
+      resolved: { pid_rate_hz: number; gyro_sample_rate_hz: number; aspeed: number; eas2tas: number };
+    };
+    candidates: TuneCandidate[];
+    recommendation: { candidate: string; reason: string; advisory: boolean };
+    warnings: string[];
+  }
+
+  interface ModeDef {
+    id: string;
+    label: string;
+    measured?: MeasKey;
+    predicted?: PredKey;
+    coh?: MeasKey;
+    overlay?: 'rate_ctrl' | 'att_ctrl_ff' | 'drb';
+    open?: 'rate_ctrl' | 'att_ctrl';
+  }
+  const MODES: ModeDef[] = [
+    {
+      id: 'rate',
+      label: '速率环',
+      measured: 'rate_ctrl',
+      predicted: 'rate_ctrl',
+      coh: 'rate_ctrl',
+      overlay: 'rate_ctrl'
+    },
+    {
+      id: 'att',
+      label: '姿态环（带前馈）',
+      measured: 'att_ctrl',
+      predicted: 'att_ctrl_ff',
+      coh: 'att_ctrl',
+      overlay: 'att_ctrl_ff'
+    },
+    { id: 'nff', label: '姿态环（无前馈）', measured: 'att_ctrl', predicted: 'att_ctrl_nff', coh: 'att_ctrl' },
+    { id: 'pilot', label: '输入整形 pilot', measured: 'pilot_ctrl', predicted: 'pilot_ctrl', coh: 'pilot_ctrl' },
+    { id: 'drb', label: '扰动抑制 DRB', measured: 'drb', predicted: 'drb', coh: 'drb', overlay: 'drb' },
+    { id: 'stab', label: '系统回差 sys_bl', measured: 'sys_bl', predicted: 'sys_stab', coh: 'sys_bl' },
+    { id: 'open_rate', label: '开环 L（速率环）', open: 'rate_ctrl' },
+    { id: 'open_att', label: '开环 L（姿态环）', open: 'att_ctrl' }
+  ];
+
+  // ---------------- 输入状态 ----------------
+  let axis = $state('auto');
+  let sidRun = $state<string | number>('');
+  let timeStart = $state<string | number>('');
+  let timeEnd = $state<string | number>('');
+  let windowSize = $state<string | number>(1024);
+  let useAttitude = $state(false);
+  let overrideText = $state('');
+  let note = $state('');
+  let copyNote = $state('');
+
+  // ---------------- 结果交互状态 ----------------
+  let curveMode = $state('rate');
+  let unwrap = $state(false);
+  let candIdx = $state(0);
+  let lastRunLog = $state('');
+
+  // ---------------- 送入参数（显式确认 + 串行回执） ----------------
+  let showApply = $state(false);
+  let applying = $state(false);
+  let applyDone = $state(0);
+  let applyTotal = $state(0);
+  let applyError = $state('');
+  let applyOk = $state(false);
+  let stopRequested = $state(false);
+  let applyOutcome = $state<WriteOutcome | null>(null);
+
+  const job = $derived(
+    analysisState.current['analytic_tune'] ? analysisState.jobs[analysisState.current['analytic_tune']] : undefined
+  );
+  const data = $derived(job && job.status === 'done' ? (job.result as unknown as TuneData) : null);
+  const canRun = $derived(logKind === 'dataflash' && logPath !== '');
+  const stale = $derived(!!data && lastRunLog !== '' && lastRunLog !== logPath);
+
+  const candidates = $derived(data?.candidates ?? []);
+  const selectedCand = $derived(candidates[Math.min(Math.max(candIdx, 0), Math.max(0, candidates.length - 1))] ?? null);
+  const overlayCand = $derived(candIdx > 0 ? selectedCand : null);
+  const mode = $derived(MODES.find((m) => m.id === curveMode) ?? MODES[0]);
+  const runs = $derived(data?.sids?.runs ?? []);
+  const freq = $derived(data?.freq_hz ?? []);
+
+  // 表单量不是飞控参数：导出/写入时排除（后端 params.changed 会包含它们）。
+  const FORM_ONLY = new Set(['GyroSampleRate', 'Throttle', 'RPM1', 'RPM2', 'ESC_RPM', 'NUM_MOTORS']);
+  function fcOnly(values: Record<string, number> | undefined): Record<string, number> {
+    const out: Record<string, number> = {};
+    if (!values) return out;
+    for (const [k, v] of Object.entries(values)) {
+      if (!FORM_ONLY.has(k) && typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    }
+    return out;
+  }
+  /** 本次选中候选实际要覆盖的飞控参数：top-level overrides + 候选自身 overrides。 */
+  const candValues = $derived.by(() => {
+    if (!data) return {} as Record<string, number>;
+    const base = fcOnly(data.params?.overrides);
+    const extra = selectedCand && selectedCand.name !== 'baseline' ? fcOnly(selectedCand.overrides) : {};
+    return { ...base, ...extra };
+  });
+  const hasExport = $derived(Object.keys(candValues).length > 0);
+  const exportText = $derived(
+    paramTextFromEntries(
+      Object.entries(candValues).map(([name, value]) => ({ name, value: Number(paramF32Str(value)) }))
+    )
+  );
+  const paramChanges = $derived(buildParamChanges(candValues));
+  const changedCount = $derived(paramChanges.filter((c) => c.changed).length);
+
+  // ---------------- 通用小工具 ----------------
+  function isNum(v: unknown): v is number {
+    return typeof v === 'number' && Number.isFinite(v);
+  }
+  function fmt(v: number | null | undefined, d = 2): string {
+    return isNum(v) ? v.toFixed(d) : '—';
+  }
+  function toNum(v: string | number): number | null {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  /** 把数值转成 float32 可回读的 7–9 位有效数字字符串（与参考 Save Parameters 的格式化同思路）。 */
+  function paramF32Str(v: number): string {
+    const f = Math.fround(v);
+    if (!Number.isFinite(f)) return String(v);
+    for (const figures of [7, 8, 9]) {
+      const n = Number(f.toPrecision(figures));
+      if (f === Math.fround(n)) return String(n);
+    }
+    return String(f);
+  }
+  function axisCode(vehicle: string, a: string): string {
+    if (a === 'Roll') return 'RLL';
+    if (a === 'Yaw') return 'YAW';
+    return vehicle === 'ArduPlane_FW' ? 'PTCH' : 'PIT';
+  }
+  function ratePrefixOf(vehicle: string, a: string): string {
+    const ax = axisCode(vehicle, a);
+    if (vehicle === 'ArduPlane_FW') return ax + '_RATE_';
+    if (vehicle === 'ArduPlane_VTOL') return 'Q_A_RAT_' + ax + '_';
+    return 'ATC_RAT_' + ax + '_';
+  }
+  function anglePrefixOf(vehicle: string, a: string): string {
+    const ax = axisCode(vehicle, a);
+    if (vehicle === 'ArduPlane_FW') return ax + '2SRV_';
+    if (vehicle === 'ArduPlane_VTOL') return 'Q_A_ANG_' + ax + '_';
+    return 'ATC_ANG_' + ax + '_';
+  }
+  function atcPrefixOf(vehicle: string): string {
+    if (vehicle === 'ArduPlane_FW') return '';
+    if (vehicle === 'ArduPlane_VTOL') return 'Q_A_';
+    return 'ATC_';
+  }
+  function pltPrefixOf(vehicle: string): string {
+    if (vehicle === 'ArduPlane_FW') return '';
+    if (vehicle === 'ArduPlane_VTOL') return 'Q_PLT_';
+    return 'PILOT_';
+  }
+  function gmClass(v: number | null | undefined): string {
+    if (!isNum(v)) return '';
+    if (v < 0) return 'bad';
+    if (v < 6) return 'warn';
+    return 'good';
+  }
+  function pmClass(v: number | null | undefined): string {
+    if (!isNum(v)) return '';
+    if (v < 0) return 'bad';
+    if (v < 35) return 'warn';
+    return 'good';
+  }
+  function cohClass(v: number | null | undefined): string {
+    if (!isNum(v)) return '';
+    if (v < 0.5) return 'bad';
+    if (v < 0.6) return 'warn';
+    return 'good';
+  }
+  function fitClass(v: number | null | undefined): string {
+    if (!isNum(v)) return '';
+    if (v > 6) return 'bad';
+    if (v > 3) return 'warn';
+    return 'good';
+  }
+  function vehicleLabel(v: string): string {
+    if (v === 'ArduCopter') return 'ArduCopter 多旋翼';
+    if (v === 'ArduPlane_VTOL') return 'ArduPlane VTOL';
+    if (v === 'ArduPlane_FW') return 'ArduPlane 固定翼';
+    return v;
+  }
+
+  // ---------------- 当前生效关键参数（随载具/轴） ----------------
+  const keyParams = $derived.by(() => {
+    const out: { name: string; value: string; changed: boolean }[] = [];
+    if (!data) return out;
+    const v = data.vehicle;
+    const a = data.axis;
+    const eff = data.params?.effective ?? {};
+    const changed = new Set((data.params?.changed ?? []).map((c) => c.name));
+    const rp = ratePrefixOf(v, a);
+    const ap = anglePrefixOf(v, a);
+    const atc = atcPrefixOf(v);
+    const plt = pltPrefixOf(v);
+    const add = (name: string): void => {
+      const val = eff[name];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        out.push({ name, value: paramF32Str(val), changed: changed.has(name) });
+      }
+    };
+    for (const s of ['P', 'I', 'D', 'FF', 'D_FF', 'FLTT', 'FLTE', 'FLTD', 'NTF', 'NEF']) add(rp + s);
+    if (v === 'ArduPlane_FW') add(ap + 'TCONST');
+    else add(ap + 'P');
+    if (v !== 'ArduPlane_FW') {
+      if (a === 'Yaw') add(plt + 'Y_RATE_TC');
+      else add(atc + 'INPUT_TC');
+    }
+    for (const n of [
+      'INS_GYRO_FILTER',
+      'INS_HNTCH_ENABLE',
+      'INS_HNTCH_MODE',
+      'INS_HNTCH_FREQ',
+      'INS_HNTCH_BW',
+      'INS_HNTCH_ATT',
+      'INS_HNTCH_HMNCS',
+      'INS_HNTCH_OPTS',
+      'INS_HNTC2_ENABLE',
+      'SCHED_LOOP_RATE',
+      'INS_GYRO_RATE',
+      'GyroSampleRate'
+    ]) {
+      add(n);
+    }
+    return out;
+  });
+
+  // ---------------- 曲线 series ----------------
+  function unwrapPhase(arr: (number | null)[]): (number | null)[] {
+    const out: (number | null)[] = [];
+    let prev: number | null = null;
+    let acc = 0;
+    for (const v of arr) {
+      if (!isNum(v)) {
+        out.push(null);
+        prev = null;
+        continue;
+      }
+      if (prev === null) acc = v;
+      else {
+        let d = v - prev;
+        while (d > 180) d -= 360;
+        while (d < -180) d += 360;
+        acc += d;
+      }
+      prev = v;
+      out.push(acc);
+    }
+    return out;
+  }
+  const phaseOf = (arr: (number | null)[]): (number | null)[] => (unwrap ? unwrapPhase(arr) : arr);
+
+  const magSeries = $derived.by(() => {
+    const out: AnalysisChartSeries[] = [];
+    if (!data || freq.length === 0) return out;
+    const m = mode;
+    if (m.measured && m.predicted) {
+      out.push({ name: '实测', x: freq, y: data.measured[m.measured].mag_db, color: '#4aa3ff' });
+      out.push({ name: '预测（当前参数）', x: freq, y: data.predicted[m.predicted].mag_db, color: '#35d07f' });
+      if (overlayCand && m.overlay) {
+        out.push({
+          name: '候选 ' + overlayCand.name,
+          x: freq,
+          y: overlayCand.predicted[m.overlay].mag_db,
+          color: '#ffb020'
+        });
+      }
+    } else if (m.open) {
+      out.push({
+        name: m.open === 'rate_ctrl' ? '速率开环 L' : '姿态开环 L',
+        x: freq,
+        y: data.open_loop[m.open].mag_db,
+        color: '#4aa3ff'
+      });
+      out.push({ name: '0 dB', x: freq, y: freq.map(() => 0), color: '#5d7486' });
+    }
+    return out;
+  });
+
+  const phaseSeries = $derived.by(() => {
+    const out: AnalysisChartSeries[] = [];
+    if (!data || freq.length === 0) return out;
+    const m = mode;
+    if (m.measured && m.predicted) {
+      out.push({ name: '实测', x: freq, y: phaseOf(data.measured[m.measured].phase_deg), color: '#4aa3ff' });
+      out.push({
+        name: '预测（当前参数）',
+        x: freq,
+        y: phaseOf(data.predicted[m.predicted].phase_deg),
+        color: '#35d07f'
+      });
+      if (overlayCand && m.overlay) {
+        out.push({
+          name: '候选 ' + overlayCand.name,
+          x: freq,
+          y: phaseOf(overlayCand.predicted[m.overlay].phase_deg),
+          color: '#ffb020'
+        });
+      }
+    } else if (m.open) {
+      out.push({
+        name: m.open === 'rate_ctrl' ? '速率开环 L' : '姿态开环 L',
+        x: freq,
+        y: phaseOf(data.open_loop[m.open].phase_deg),
+        color: '#4aa3ff'
+      });
+      out.push({ name: '-180°', x: freq, y: freq.map(() => -180), color: '#5d7486' });
+    }
+    return out;
+  });
+
+  const cohSeries = $derived.by(() => {
+    const out: AnalysisChartSeries[] = [];
+    if (!data || !mode.coh || freq.length === 0) return out;
+    out.push({ name: '实测相干性', x: freq, y: data.coherence[mode.coh], color: '#c77dff' });
+    return out;
+  });
+
+  const marginNote = $derived.by(() => {
+    if (!data || !mode.open) return '';
+    const mm = mode.open === 'rate_ctrl' ? data.metrics.rate_loop.open_loop : data.metrics.att_loop.open_loop;
+    const which = mode.open === 'rate_ctrl' ? '速率环' : '姿态环';
+    return (
+      which +
+      '开环（0.5–30 Hz 频带）：增益穿越 ' +
+      (isNum(mm.crossover_hz) ? mm.crossover_hz.toFixed(2) + ' Hz' : '频带内无 0 dB 穿越') +
+      '；相位裕度 ' +
+      (isNum(mm.phase_margin_deg) ? mm.phase_margin_deg.toFixed(1) + '°' : '—') +
+      '；相位穿越 ' +
+      (isNum(mm.phase_crossover_hz) ? mm.phase_crossover_hz.toFixed(2) + ' Hz' : '频带内无 -180° 穿越') +
+      '；增益裕度 ' +
+      (isNum(mm.gain_margin_db) ? mm.gain_margin_db.toFixed(1) + ' dB' : '—') +
+      '。'
+    );
+  });
+
+  // ---------------- 运行 / 取消 ----------------
+  onDestroy(() => cancelAnalysis('analytic_tune'));
+
+  function parseOverrides(text: string): { values: Record<string, number>; error: string } {
+    const values: Record<string, number> = {};
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i].trim();
+      if (raw === '' || raw.startsWith('#') || raw.startsWith('//')) continue;
+      const eq = raw.indexOf('=');
+      const comma = raw.indexOf(',');
+      let sep = -1;
+      if (eq >= 0 && (comma < 0 || eq < comma)) sep = eq;
+      else if (comma >= 0) sep = comma;
+      const name = sep >= 0 ? raw.slice(0, sep).trim() : '';
+      const valStr = sep >= 0 ? raw.slice(sep + 1).trim() : '';
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        return { values: {}, error: '参数覆盖第 ' + (i + 1) + ' 行格式应为 NAME=数值：' + raw };
+      }
+      const val = Number(valStr);
+      if (valStr === '' || !Number.isFinite(val)) {
+        return { values: {}, error: '参数 ' + name + ' 不是有限数值：' + valStr };
+      }
+      values[name] = val;
+    }
+    return { values, error: '' };
+  }
+
+  function start(): void {
+    note = '';
+    copyNote = '';
+    showApply = false;
+    applyOk = false;
+    applyError = '';
+    candIdx = 0;
+    const p: Record<string, unknown> = {};
+    if (axis !== 'auto') p.axis = axis;
+    const sr = toNum(sidRun);
+    if (sr !== null) {
+      if (!Number.isInteger(sr) || sr < 0) {
+        note = 'SysID 段号必须是非负整数';
+        return;
+      }
+      p.sid_run = sr;
+    }
+    const ts = toNum(timeStart);
+    const te = toNum(timeEnd);
+    if (ts !== null) {
+      if (ts < 0) {
+        note = '时间起不能为负';
+        return;
+      }
+      p.time_start_s = ts;
+    }
+    if (te !== null) p.time_end_s = te;
+    if (ts !== null && te !== null && te <= ts) {
+      note = '时间止必须大于时间起';
+      return;
+    }
+    const ws = toNum(windowSize);
+    if (ws !== null) p.window_size = ws;
+    p.use_attitude = useAttitude;
+    const parsed = parseOverrides(overrideText);
+    if (parsed.error !== '') {
+      note = parsed.error;
+      return;
+    }
+    if (Object.keys(parsed.values).length > 0) p.params = parsed.values;
+    lastRunLog = logPath;
+    runAnalysis('analytic_tune', p);
+  }
+
+  function fillExample(): void {
+    if (!data) return;
+    const v = data.vehicle;
+    const a = data.axis;
+    const eff = data.params?.effective ?? {};
+    const rp = ratePrefixOf(v, a);
+    const names = [
+      rp + 'P',
+      rp + 'I',
+      rp + 'D',
+      rp + 'FF',
+      rp + 'FLTT',
+      rp + 'FLTE',
+      rp + 'FLTD',
+      'INS_GYRO_FILTER',
+      'INS_HNTCH_ENABLE',
+      'INS_HNTCH_FREQ',
+      'INS_HNTCH_BW'
+    ];
+    const lines: string[] = [];
+    for (const n of names) {
+      const val = eff[n];
+      if (typeof val === 'number' && Number.isFinite(val)) lines.push(n + '=' + paramF32Str(val));
+    }
+    overrideText = lines.join('\n');
+    note = '已按当前载具/轴填入关键参数；改数值后点「重新预测」即可评估（其它参数名可自行补充）';
+  }
+
+  function applyRun(r: TuneRun): void {
+    if (!r.axis_name) return;
+    axis = r.axis_name;
+    sidRun = r.run;
+    timeStart = r.start_s;
+    timeEnd = r.end_s;
+    start();
+  }
+
+  function selectCand(i: number): void {
+    candIdx = i;
+    copyNote = '';
+    showApply = false;
+    applyOk = false;
+    applyError = '';
+  }
+  function changeText(c: TuneCandidate): string {
+    const list = c.name === 'baseline' ? (data?.params?.changed ?? []) : (c.changed ?? []);
+    if (list.length === 0) return '—';
+    return list
+      .map((x) => x.name + ': ' + (isNum(x.from) ? paramF32Str(x.from) : '—') + ' → ' + paramF32Str(x.to))
+      .join('；');
+  }
+  function overlayRecommended(): void {
+    const idx = candidates.findIndex((c) => c.name === data?.recommendation?.candidate);
+    if (idx >= 0) selectCand(idx);
+    if (!['rate', 'att', 'nff', 'pilot', 'drb', 'stab'].includes(curveMode)) curveMode = 'rate';
+  }
+
+  async function copyParams(): Promise<void> {
+    if (!hasExport) return;
+    const ok = await copyText(exportText);
+    copyNote = ok ? '已复制 ' + (selectedCand?.name ?? 'baseline') + ' 覆盖参数 .param' : '复制失败：剪贴板不可用';
+  }
+  function downloadParams(): void {
+    if (!hasExport) return;
+    const suffix = (selectedCand?.name ?? 'baseline').replace(/[^A-Za-z0-9_-]+/g, '_');
+    downloadText('analytic_tune_' + suffix + '.param', exportText);
+  }
+  async function confirmApply(): Promise<void> {
+    if (applying) return;
+    applying = true;
+    stopRequested = false;
+    applyError = '';
+    applyOk = false;
+    applyDone = 0;
+    applyTotal = changedCount;
+    const out = await writeParamChanges(
+      paramChanges,
+      (d, t) => {
+        applyDone = d;
+        applyTotal = t;
+      },
+      () => stopRequested
+    );
+    applyOutcome = out;
+    applying = false;
+    applyOk = out.ok;
+    if (!out.ok) applyError = out.error;
+  }
+</script>
+
+<div class="xv">
+  {#if !canRun}
+    <div class="hint">
+      {#if logPath === ''}
+        先在「文件」页打开一份含 SysID 激励记录的 ArduPilot DataFlash <code>.bin</code> 日志，再回到「工具」→ 解析调参。
+      {:else}
+        当前日志是 <b>{logKind || '未知格式'}</b>：解析调参只支持 ArduPilot DataFlash <code>.bin</code>。
+      {/if}
+      <div class="req">
+        <b>数据要求</b>：Copter/VTOL 需 <code>SIDD</code>（Targ/Gx/Gy/Gz）+ <code>RATE</code> +
+        <code>ANG</code>/<code>ATT</code>；固定翼需
+        <code>SIDP</code>（Aile/Elev/Rudd/rdes/pdes/DRll/DPit/Rll/Pit/aspd/eastas）+
+        <code>SIDD</code>。普通飞行日志没有这些 SysID 记录，无法做闭环预测。
+      </div>
+    </div>
+  {:else}
+    <div class="controls">
+      <div class="crow">
+        <label>
+          轴
+          <select bind:value={axis}>
+            <option value="auto">自动（取 SIDS 轴）</option>
+            <option value="Roll">Roll</option>
+            <option value="Pitch">Pitch</option>
+            <option value="Yaw">Yaw</option>
+          </select>
+        </label>
+        <label>SysID 段<input type="number" min="0" step="1" placeholder="0" bind:value={sidRun} /></label>
+        <label>时间起 s<input type="number" min="0" step="any" placeholder="段起点" bind:value={timeStart} /></label>
+        <label>时间止 s<input type="number" min="0" step="any" placeholder="段终点" bind:value={timeEnd} /></label>
+        <label>
+          FFT 窗口
+          <select bind:value={windowSize}>
+            <option value={256}>256</option>
+            <option value={512}>512</option>
+            <option value={1024}>1024</option>
+            <option value={2048}>2048</option>
+            <option value={4096}>4096</option>
+          </select>
+        </label>
+        <label class="chk"><input type="checkbox" bind:checked={useAttitude} />用姿态提高相干性（use_attitude）</label>
+      </div>
+      <div class="crow over">
+        <span class="glabel">参数覆盖（可选）</span>
+        <textarea
+          rows="2"
+          spellcheck="false"
+          placeholder="每行一项 NAME=数值，例如 ATC_RAT_RLL_P=0.16、INS_HNTCH_FREQ=60（覆盖日志里的参数后重算预测）"
+          bind:value={overrideText}></textarea>
+        <div class="overacts">
+          <button class="btn" onclick={fillExample} disabled={!data}>按当前结果填入示例</button>
+          <button class="btn" onclick={() => (overrideText = '')} disabled={overrideText === ''}>清空</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="runbar">
+      <button class="btn primary" onclick={start} disabled={job?.status === 'running'}>
+        {job?.status === 'running' ? '预测中…' : data ? '重新预测' : '开始解析调参'}
+      </button>
+      {#if job?.status === 'running'}
+        <button class="btn" onclick={() => cancelAnalysis('analytic_tune')}>取消</button>
+        <div class="prog"><div class="pfill" style="width:{job.pct}%"></div></div>
+        <span class="stage">{job.stage} · {job.pct.toFixed(0)}%</span>
+      {:else if job?.status === 'done'}
+        <span class="ok">完成 · {job.elapsedMs} ms</span>
+      {/if}
+      {#if note}<span class="note">{note}</span>{/if}
+    </div>
+
+    <div class="reqbox">
+      <b>数据要求与参考说明</b>：需要日志含 SysID 激励记录（Copter/VTOL：SIDD + RATE + ANG/ATT；固定翼：SIDP +
+      SIDD）。当前仓库自带真实日志不含 SIDD/SIDP 记录；验收基线来自「合成 SysID 日志 + 真实参考页面」，<b>
+        尚无真实 SysID 飞行日志验证
+      </b>。结果仅供调参参考，必须实飞验证。
+    </div>
+
+    {#if job?.status === 'error'}
+      <div class="errbox">分析失败：{job.error} <span class="code">{job.code}</span></div>
+    {/if}
+    {#if stale}
+      <div class="warnbox">下方结果来自上一次打开的日志，不是当前日志 <b>{logPath}</b>；请点「重新预测」。</div>
+    {/if}
+
+    {#if job?.status === 'running' && !data}
+      <div class="hint">正在读取 SysID 数据、估计频率响应并计算闭环预测…</div>
+    {:else if !data}
+      <div class="hint">
+        点「开始解析调参」：从 SIDD/SIDP 提取激励与响应，用 Hanning 窗 + 50% 重叠估计频率响应，再按日志参数预测速率环 /
+        姿态环 / 扰动抑制闭环；自动比较 P±20%、D±20/25% 候选并给出启发式建议。
+        <div class="dim small">若日志不是 SysID 模式，会提示缺少 SIDD/SIDP 数据；默认时间窗取所选 SysID 段起止。</div>
+      </div>
+    {:else}
+      <div class="results">
+        {#if data.warnings?.length}
+          <div class="warnbox">
+            <b>提示：</b>
+            {#each data.warnings as w, i (i)}<div>· {w}</div>{/each}
+          </div>
+        {/if}
+
+        <div class="summary">
+          <span><b>载具</b> {vehicleLabel(data.vehicle)}</span>
+          <span><b>轴</b> {data.axis}（SIDS.Ax={data.sid_axis ?? '—'} · 段 {data.sid_run}）</span>
+          <span>
+            <b>时间窗</b>
+            {fmt(data.time_window.start_s, 3)}–{fmt(data.time_window.end_s, 3)} s · 样本 {data.time_window.samples}
+          </span>
+          <span>
+            <b>FFT</b>
+            {data.fft.window_size} 点 · {data.fft.num_windows} 窗 · fs {fmt(data.fft.sample_rate_hz, 3)} Hz · 步进 {fmt(
+              data.fft.freq_step_hz,
+              4
+            )} Hz
+          </span>
+          <span><b>姿态源</b> {data.attitude_message}</span>
+          <span>
+            <b>环路速率</b> PID {fmt(data.params.resolved.pid_rate_hz, 0)} Hz / 陀螺 {fmt(
+              data.params.resolved.gyro_sample_rate_hz,
+              0
+            )} Hz
+          </span>
+          {#if data.vehicle === 'ArduPlane_FW'}
+            <span>
+              <b>空速</b> aspeed {fmt(data.params.resolved.aspeed, 2)} · eas2tas {fmt(data.params.resolved.eas2tas, 3)}
+            </span>
+          {/if}
+          {#if data.fft.thinned}<span class="warnl">曲线已抽稀到 ≤{data.fft.max_points} 点</span>{/if}
+        </div>
+
+        {#if runs.length > 0}
+          <div class="runs">
+            <span class="glabel">检测到的 SysID 段</span>
+            {#each runs as r (r.run)}
+              {#if r.axis_name}
+                <button class="chip" class:on={data.sid_run === r.run} onclick={() => applyRun(r)}>
+                  {r.axis_name} · {fmt(r.start_s, 1)}–{fmt(r.end_s, 1)} s
+                </button>
+              {:else}
+                <span class="chip static">轴 {r.axis ?? '?'} · {fmt(r.start_s, 1)}–{fmt(r.end_s, 1)} s</span>
+              {/if}
+            {/each}
+            <span class="dim small">点段可按该段轴/时间重跑</span>
+          </div>
+        {/if}
+
+        <div class="cards">
+          <div class="card">
+            <span class="cl">率环闭环带宽（−3 dB）</span>
+            <span class="cv">{fmt(data.metrics.rate_loop.closed_loop.bandwidth_hz, 2)} <i>Hz</i></span>
+            <span class="cs">
+              峰值 {fmt(data.metrics.rate_loop.closed_loop.peak_gain_db, 1)} dB @ {fmt(
+                data.metrics.rate_loop.closed_loop.peak_freq_hz,
+                1
+              )} Hz
+            </span>
+          </div>
+          <div class="card {pmClass(data.metrics.rate_loop.open_loop.phase_margin_deg)}">
+            <span class="cl">率环相位裕度</span>
+            <span class="cv">{fmt(data.metrics.rate_loop.open_loop.phase_margin_deg, 1)} <i>°</i></span>
+            <span class="cs">
+              {#if isNum(data.metrics.rate_loop.open_loop.crossover_hz)}
+                0 dB 穿越 {fmt(data.metrics.rate_loop.open_loop.crossover_hz, 2)} Hz
+              {:else}
+                0.5–30 Hz 内无 0 dB 穿越
+              {/if}
+            </span>
+          </div>
+          <div class="card {gmClass(data.metrics.rate_loop.open_loop.gain_margin_db)}">
+            <span class="cl">率环增益裕度</span>
+            <span class="cv">{fmt(data.metrics.rate_loop.open_loop.gain_margin_db, 1)} <i>dB</i></span>
+            <span class="cs">
+              {#if isNum(data.metrics.rate_loop.open_loop.phase_crossover_hz)}
+                相位穿越 {fmt(data.metrics.rate_loop.open_loop.phase_crossover_hz, 2)} Hz
+              {:else}
+                频带内无 −180° 穿越
+              {/if}
+            </span>
+          </div>
+          <div class="card {cohClass(data.metrics.coherence.rate_ctrl.mean)}">
+            <span class="cl">率环相干性（0.5–20 Hz 均值）</span>
+            <span class="cv">{fmt(data.metrics.coherence.rate_ctrl.mean, 2)}</span>
+            <span class="cs">
+              bare_ac {fmt(data.metrics.coherence.bare_ac.mean, 2)} · 低相干 bin {data.metrics.coherence.rate_ctrl
+                .low_bins}/{data.metrics.coherence.rate_ctrl.bins}
+            </span>
+          </div>
+          <div class="card {fitClass(data.metrics.fit.rate_ctrl.rms_error_db)}">
+            <span class="cl">预测 vs 实测 RMS 偏差</span>
+            <span class="cv">{fmt(data.metrics.fit.rate_ctrl.rms_error_db, 2)} <i>dB</i></span>
+            <span class="cs">速率环 · 0.5–20 Hz · 相干≥0.5 · {data.metrics.fit.rate_ctrl.bins} bin</span>
+          </div>
+          <div class="card">
+            <span class="cl">扰动抑制峰值</span>
+            <span class="cv">{fmt(data.metrics.disturbance_rejection.peak_gain_db, 1)} <i>dB</i></span>
+            <span class="cs">
+              @ {fmt(data.metrics.disturbance_rejection.peak_freq_hz, 1)} Hz · 低频 {fmt(
+                data.metrics.disturbance_rejection.low_freq_gain_db,
+                2
+              )} dB
+            </span>
+          </div>
+          <div class="card">
+            <span class="cl">姿态环闭环带宽（带前馈）</span>
+            <span class="cv">{fmt(data.metrics.att_loop.closed_loop.bandwidth_hz, 2)} <i>Hz</i></span>
+            <span class="cs">
+              峰值 {fmt(data.metrics.att_loop.closed_loop.peak_gain_db, 1)} dB @ {fmt(
+                data.metrics.att_loop.closed_loop.peak_freq_hz,
+                1
+              )} Hz
+            </span>
+          </div>
+          <div class="card {gmClass(data.metrics.att_loop.open_loop.gain_margin_db)}">
+            <span class="cl">姿态环增益裕度</span>
+            <span class="cv">{fmt(data.metrics.att_loop.open_loop.gain_margin_db, 1)} <i>dB</i></span>
+            <span class="cs">相位穿越 {fmt(data.metrics.att_loop.open_loop.phase_crossover_hz, 2)} Hz</span>
+          </div>
+        </div>
+
+        <div class="recbox" class:recbase={data.recommendation?.candidate === 'baseline'}>
+          <div class="rechead">
+            <span class="rectag">启发式建议 · advisory（非参考页面原生输出）</span>
+            <span class="recpick">候选 <b>{data.recommendation?.candidate ?? '—'}</b></span>
+            {#if data.recommendation?.candidate && data.recommendation.candidate !== 'baseline'}
+              <button class="btn" onclick={overlayRecommended}>叠加该候选曲线</button>
+            {/if}
+          </div>
+          <div class="recreason">{data.recommendation?.reason ?? '—'}</div>
+        </div>
+
+        <div class="panel">
+          <div class="ph">频率响应：实测 vs 预测（候选可叠加；对数频率轴）</div>
+          <div class="modes">
+            {#each MODES as m (m.id)}
+              <button class="tab" class:on={m.id === curveMode} onclick={() => (curveMode = m.id)}>{m.label}</button>
+            {/each}
+            <label class="chk unwrap"><input type="checkbox" bind:checked={unwrap} />展开相位</label>
+          </div>
+          {#if overlayCand && !mode.overlay}
+            <div class="dim small">
+              当前曲线模式不支持叠加候选（候选曲线仅含速率环 / 姿态环带前馈 / 扰动抑制）；可在候选表中切换或看速率环。
+            </div>
+          {/if}
+          <div class="bode">
+            <div class="chartbox">
+              <AnalysisChart
+                title="幅值（dB，20·log10|H|）"
+                xLabel="频率 Hz"
+                yLabel="幅值 dB"
+                series={magSeries}
+                height={230}
+                xLog
+              />
+            </div>
+            <div class="chartbox">
+              <AnalysisChart
+                title="相位（°，±180 卷绕；可勾选展开）"
+                xLabel="频率 Hz"
+                yLabel="相位 °"
+                series={phaseSeries}
+                height={230}
+                xLog
+              />
+            </div>
+          </div>
+          {#if mode.coh}
+            <div class="chartbox cohchart">
+              <AnalysisChart
+                title="实测相干性（0–1；越接近 1 越可信）"
+                xLabel="频率 Hz"
+                yLabel="相干性"
+                series={cohSeries}
+                height={140}
+                yMin={0}
+                yMax={1}
+                xLog
+              />
+            </div>
+          {:else}
+            <div class="margintext">{marginNote}</div>
+          {/if}
+          <div class="dim small">
+            实测：Hanning 窗 + 50% 重叠的 H1 估计；预测：由实测被控对象频响 +
+            当前参数按参考口径计算。候选叠加只影响预测曲线。
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="ph">候选对比（baseline = 当前覆盖参数；自动候选在 baseline 上改 P 或 D；指标频带 0.5–30 Hz）</div>
+          <div class="tblwrap">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th>候选</th>
+                  <th>改动</th>
+                  <th>增益裕度 dB</th>
+                  <th>相位裕度 °</th>
+                  <th>闭环带宽 Hz</th>
+                  <th>峰值 dB @ Hz</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each candidates as c, i (c.name)}
+                  {@const rl = c.metrics.rate_loop}
+                  <tr class:sel={i === candIdx} class:rec={c.name === data.recommendation?.candidate}>
+                    <td class="mono">
+                      {c.name}
+                      {#if c.name === data.recommendation?.candidate}<span class="tagrec">建议</span>{/if}
+                    </td>
+                    <td class="chg">{changeText(c)}</td>
+                    <td class={gmClass(rl.open_loop.gain_margin_db)}>{fmt(rl.open_loop.gain_margin_db, 1)}</td>
+                    <td class={pmClass(rl.open_loop.phase_margin_deg)}>{fmt(rl.open_loop.phase_margin_deg, 1)}</td>
+                    <td>{fmt(rl.closed_loop.bandwidth_hz, 2)}</td>
+                    <td>{fmt(rl.closed_loop.peak_gain_db, 1)} @ {fmt(rl.closed_loop.peak_freq_hz, 1)}</td>
+                    <td>
+                      <button
+                        class="btn"
+                        disabled={c.name === 'baseline'}
+                        class:on={i === candIdx}
+                        onclick={() => selectCand(i)}
+                      >
+                        {c.name === 'baseline' ? '基线' : i === candIdx ? '已叠加' : '叠加曲线'}
+                      </button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          <div class="dim small">
+            候选改动相对 baseline 展示；baseline 行展示相对日志参数的本次覆盖。增益裕度 &lt; 0 dB
+            标红（预测不稳定）；&lt; 6 dB 或相位裕度 &lt; 35° 标黄（偏紧）。候选预测曲线仅含速率环 / 姿态环带前馈 /
+            扰动抑制。
+          </div>
+
+          <div class="expbar">
+            <span class="glabel">导出 / 送入（当前选中：{selectedCand?.name ?? 'baseline'}）</span>
+            <button class="btn" onclick={() => void copyParams()} disabled={!hasExport}>复制 .param</button>
+            <button class="btn" onclick={downloadParams} disabled={!hasExport}>下载 .param</button>
+            <button
+              class="btn"
+              onclick={() => {
+                showApply = !showApply;
+                applyOk = false;
+                applyError = '';
+              }}
+              disabled={changedCount === 0 || stale}
+            >
+              送入参数…
+            </button>
+            {#if copyNote}<span class="note">{copyNote}</span>{/if}
+            {#if !hasExport}
+              <span class="dim small">
+                未设置参数覆盖：没有可导出的差异项（可在上方「参数覆盖」填写，或选一个非 baseline 候选）。
+              </span>
+            {:else}
+              <span class="dim small">
+                仅导出本候选的覆盖项（不含未改动参数；已排除 GyroSampleRate/Throttle/RPM 等表单量）
+              </span>
+            {/if}
+          </div>
+          {#if hasExport}
+            <pre class="raw">{exportText}</pre>
+          {/if}
+          {#if showApply}
+            <div class="applybox">
+              <div class="ph">
+                确认写入飞控：{changedCount} 项参数（显式确认才写；串行走 RGCS 参数通道，以飞控回执为准；当前值来自参数面板已加载的值）
+              </div>
+              {#if applying}
+                <div class="prog">
+                  <div class="pfill" style="width:{(applyDone / Math.max(1, applyTotal)) * 100}%"></div>
+                </div>
+                <div class="dim small">写入中 {applyDone}/{applyTotal} …（请勿断电/断开飞控）</div>
+                <button class="btn danger" onclick={() => (stopRequested = true)}>在完成当前项后停止</button>
+              {:else if applyOk}
+                <div class="ok">
+                  已写入 {applyOutcome?.written ?? applyDone} 项（飞控已回执）。请到参数面板核对，必要时重新上电；改动参数后需重新预测/实飞确认。
+                </div>
+              {:else}
+                {#if applyError}<div class="errbox">{applyError}</div>{/if}
+                <div class="dim small">
+                  请再次确认载具/轴与参数含义；这是模型预测的候选改动，不是参考页面原生导出的完整参数集。
+                </div>
+                <div class="acts">
+                  <button class="btn primary" onclick={() => void confirmApply()}>确认写入 {changedCount} 项</button>
+                  <button class="btn" onclick={() => (showApply = false)}>取消</button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
+
+        <div class="panel">
+          <div class="ph">当前生效关键参数（{data.axis} 轴 · 日志参数 + 本次覆盖；高亮 = 被覆盖）</div>
+          <div class="paramgrid">
+            {#each keyParams as p (p.name)}
+              <div class="pv" class:chgv={p.changed}>
+                <span class="pn">{p.name}</span><span class="pval">{p.value}</span>
+              </div>
+            {/each}
+          </div>
+          {#if data.params.changed?.length}
+            <div class="dim small changedlist">
+              本次覆盖（相对日志）：{data.params.changed
+                .map((c) => c.name + ' ' + (isNum(c.from) ? paramF32Str(c.from) : '—') + '→' + paramF32Str(c.to))
+                .join('；')}
+            </div>
+          {/if}
+          <div class="dim small">
+            参数解析：<code>GyroSampleRate</code> 来自 <code>INS_GYRO_RATE</code>（2^n×1000 Hz，0 时保留 2000）；<code>
+              SCHED_LOOP_RATE
+            </code>
+            在 <code>FSTRATE_ENABLE&gt;0</code> 时按陀螺速率/FSTRATE_DIV 推导，否则取日志值。
+          </div>
+        </div>
+
+        <details class="notes">
+          <summary>口径、限制与未覆盖</summary>
+          <div class="notesbody">
+            <p>
+              · 指标频带：闭环带宽/峰值/低频增益与开环裕度只在 <b>0.5–30 Hz</b> 内计算；相干性与拟合误差（RMS dB）在
+              <b>0.5–20 Hz</b> 内计算。开环增益穿越不在频带内时相位裕度显示「—」，不代表不稳定。
+            </p>
+            <p>
+              · 开环：L<sub>rate</sub> = H_acft · PID_rate · INS；L<sub>att</sub> = AngP · Ret_rate。增益裕度 = −|L|dB 于相位穿越（解卷绕相位向下过
+              −180°）；相位裕度 = 180° + 相位于 0 dB 向下穿越。幅值单位 dB = 20·log10|H|。
+            </p>
+            <p>
+              · 指标、候选（默认 P±20%、D−20%/+25%）与建议均为 <b>
+                RGCS 扩展
+              </b>，不是参考页面原始输出。建议规则：增益裕度 ≥ 6 dB、相位裕度 ≥ 35°（频带内无 0 dB
+              穿越视为不适用）、峰值 ≤ 6 dB 且带宽可用的候选中取闭环带宽最大者；率环相干性均值 &lt; 0.6
+              时不给出增益建议（保持 baseline）。仅为数值建议，须实飞验证。
+            </p>
+            <p>
+              · Yaw 的实测 pilot_ctrl 为 PilotInput→Rate，而预测 pilot_ctrl 按姿态环公式（保留上游口径差异）；HNTCH mode
+              4 按固定 FREQ，不做动态 RPM 跟踪。
+            </p>
+            <p>
+              · 导出/送入只包含本次覆盖项（不含未改动参数；排除 GyroSampleRate / Throttle / RPM1 / RPM2 / ESC_RPM /
+              NUM_MOTORS 等表单量）；数值按 float32 可回读的 7–9 位有效数字格式化。未实现参考页面的 Save Parameters
+              全量导出。
+            </p>
+            <p>
+              · 更完整的算法/字段/差异记录见 <code>crates/logtools/src/analytic_tune.rs</code> 头注释与
+              <code>crates/logtools/tests/fixtures/analytic_tune/README.md</code>。
+            </p>
+          </div>
+        </details>
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .xv {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px 16px;
+    color: #c9d5e1;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .hint {
+    padding: 12px 4px;
+    color: #8ea4b5;
+    line-height: 1.7;
+  }
+  .req {
+    margin-top: 6px;
+    padding: 5px 7px;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 4px;
+    line-height: 1.65;
+  }
+  .reqbox {
+    padding: 5px 7px;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 4px;
+    color: #8ea4b5;
+    line-height: 1.65;
+  }
+  .reqbox b {
+    color: #c9d5e1;
+  }
+  code {
+    color: #9fd0ff;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+  .controls {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 8px;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 5px;
+  }
+  .crow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 10px;
+  }
+  .crow.over {
+    align-items: flex-start;
+  }
+  .controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #8ea4b5;
+    white-space: nowrap;
+  }
+  .controls label.chk {
+    gap: 3px;
+    color: #b8c7d6;
+    white-space: normal;
+  }
+  .controls input[type='number'] {
+    width: 78px;
+    font: inherit;
+    font-size: 11px;
+    color: #dbe2ee;
+    background: #070d13;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 4px;
+  }
+  .controls select {
+    font: inherit;
+    font-size: 11px;
+    color: #dbe2ee;
+    background: #070d13;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 3px;
+    max-width: 170px;
+  }
+  .controls textarea {
+    flex: 1 1 320px;
+    min-width: 220px;
+    font: inherit;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: #dbe2ee;
+    background: #070d13;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 3px 5px;
+    resize: vertical;
+  }
+  .overacts {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .glabel {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .runbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 2px;
+  }
+  .btn {
+    font: inherit;
+    font-size: 11px;
+    color: #b8c7d6;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 4px;
+    padding: 3px 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) {
+    color: #e6eef7;
+    border-color: #2f6fa8;
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btn.primary {
+    color: #06090d;
+    background: #4aa3ff;
+    border-color: #4aa3ff;
+    font-weight: 600;
+  }
+  .btn.primary:hover:not(:disabled) {
+    color: #06090d;
+    background: #6bb6ff;
+  }
+  .btn.danger {
+    color: #ffb3b3;
+    border-color: #4a1212;
+    background: #1a0a0a;
+  }
+  .btn.on {
+    color: #06090d;
+    background: #ffb020;
+    border-color: #ffb020;
+    font-weight: 600;
+  }
+  .prog {
+    flex: 0 0 120px;
+    height: 6px;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .pfill {
+    height: 100%;
+    background: #4aa3ff;
+    transition: width 0.2s;
+  }
+  .stage {
+    color: #8ea4b5;
+  }
+  .ok {
+    color: #35d07f;
+  }
+  .note {
+    color: #ffb020;
+  }
+  .warnl {
+    color: #ffb020;
+  }
+  .dim {
+    color: #5d7486;
+  }
+  .small {
+    font-size: 10px;
+    line-height: 1.6;
+  }
+  .errbox {
+    margin: 3px 0;
+    padding: 5px 7px;
+    color: #ffb3b3;
+    background: #1a0a0a;
+    border: 1px solid #4a1212;
+    border-radius: 4px;
+    line-height: 1.6;
+  }
+  .errbox .code {
+    color: #8ea4b5;
+    font-size: 10px;
+    margin-left: 4px;
+  }
+  .warnbox {
+    margin: 2px 0;
+    padding: 5px 7px;
+    color: #e3c98e;
+    background: #1a1307;
+    border: 1px solid #38290f;
+    border-radius: 4px;
+    line-height: 1.6;
+  }
+  .results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 12px;
+    color: #8ea4b5;
+    line-height: 1.6;
+  }
+  .summary b {
+    color: #c9d5e1;
+    font-weight: 600;
+  }
+  .runs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+  .chip {
+    font: inherit;
+    font-size: 10.5px;
+    color: #b8c7d6;
+    background: #071018;
+    border: 1px solid #1b2a36;
+    border-radius: 10px;
+    padding: 1px 8px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .chip:hover {
+    color: #e6eef7;
+    border-color: #2f6fa8;
+  }
+  .chip.on {
+    color: #06090d;
+    background: #4aa3ff;
+    border-color: #4aa3ff;
+  }
+  .chip.static {
+    cursor: default;
+    color: #8ea4b5;
+  }
+  .cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .card {
+    flex: 1 1 150px;
+    min-width: 140px;
+    padding: 4px 7px;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-left: 2px solid #1b2a36;
+  }
+  .card.good {
+    border-left-color: #35d07f;
+  }
+  .card.warn {
+    border-left-color: #ffb020;
+  }
+  .card.bad {
+    border-left-color: #ff6b6b;
+  }
+  .cl {
+    color: #5d7486;
+    font-size: 10px;
+  }
+  .cv {
+    color: #e6eef7;
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .cv i {
+    font-style: normal;
+    font-weight: 400;
+    font-size: 9px;
+    color: #5d7486;
+  }
+  .cs {
+    color: #8ea4b5;
+    font-size: 9.5px;
+    line-height: 1.45;
+  }
+  .recbox {
+    padding: 5px 8px;
+    background: #0c1722;
+    border: 1px solid #1e3a52;
+    border-left: 3px solid #4aa3ff;
+    border-radius: 4px;
+    line-height: 1.65;
+  }
+  .recbox.recbase {
+    border-left-color: #5d7486;
+  }
+  .rechead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 2px;
+  }
+  .rectag {
+    color: #6fa8d8;
+    font-size: 10px;
+  }
+  .recpick {
+    color: #c9d5e1;
+  }
+  .recpick b {
+    color: #4aa3ff;
+    font-size: 12px;
+  }
+  .recreason {
+    color: #b8c7d6;
+    font-size: 10.5px;
+  }
+  .panel {
+    min-width: 0;
+    padding: 5px 7px;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 4px;
+  }
+  .ph {
+    color: #8ea4b5;
+    font-size: 10px;
+    margin-bottom: 2px;
+  }
+  .modes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    margin: 3px 0 5px;
+  }
+  .tab {
+    font: inherit;
+    font-size: 10.5px;
+    color: #9db1c2;
+    background: #071018;
+    border: 1px solid #1b2a36;
+    border-radius: 4px;
+    padding: 2px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab:hover {
+    color: #e6eef7;
+    border-color: #2f6fa8;
+  }
+  .tab.on {
+    color: #06090d;
+    background: #4aa3ff;
+    border-color: #4aa3ff;
+    font-weight: 600;
+  }
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: #b8c7d6;
+    white-space: nowrap;
+  }
+  .unwrap {
+    margin-left: 6px;
+    font-size: 10.5px;
+  }
+  .bode {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 6px;
+  }
+  .chartbox {
+    min-width: 0;
+  }
+  .cohchart {
+    margin-top: 5px;
+  }
+  .margintext {
+    margin-top: 5px;
+    padding: 5px 7px;
+    color: #b8c7d6;
+    background: #080d13;
+    border: 1px solid #14222d;
+    border-radius: 4px;
+    line-height: 1.65;
+  }
+  .tblwrap {
+    overflow-x: auto;
+  }
+  .tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10.5px;
+  }
+  .tbl th {
+    text-align: left;
+    color: #5d7486;
+    font-weight: 400;
+    padding: 2px 6px 2px 0;
+    border-bottom: 1px solid #14222d;
+    white-space: nowrap;
+  }
+  .tbl td {
+    padding: 2.5px 6px 2.5px 0;
+    border-bottom: 1px solid #101a24;
+    vertical-align: top;
+    white-space: nowrap;
+  }
+  .tbl tr.sel td {
+    background: #0c1722;
+  }
+  .tbl tr.rec td:first-child {
+    border-left: 2px solid #35d07f;
+    padding-left: 5px;
+  }
+  .mono {
+    font-family: ui-monospace, Consolas, monospace;
+    color: #dbe2ee;
+  }
+  .chg {
+    white-space: normal !important;
+    max-width: 360px;
+    min-width: 180px;
+    color: #9db1c2;
+    line-height: 1.5;
+    word-break: break-word;
+  }
+  .tagrec {
+    display: inline-block;
+    margin-left: 4px;
+    font-size: 9px;
+    color: #35d07f;
+    border: 1px solid #12512f;
+    border-radius: 3px;
+    padding: 0 3px;
+  }
+  td.good {
+    color: #35d07f;
+  }
+  td.warn {
+    color: #ffb020;
+  }
+  td.bad {
+    color: #ff6b6b;
+  }
+  .expbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px solid #14222d;
+  }
+  .raw {
+    margin: 4px 0 0;
+    padding: 5px 7px;
+    max-height: 130px;
+    overflow: auto;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 10px;
+    line-height: 1.55;
+    color: #c9d5e1;
+    background: #070d13;
+    border: 1px solid #1b2a36;
+    border-radius: 4px;
+    white-space: pre;
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+  }
+  .applybox {
+    margin-top: 5px;
+    padding: 6px 8px;
+    border: 1px solid #5c451b;
+    background: #12100a;
+    border-radius: 4px;
+    line-height: 1.65;
+  }
+  .paramgrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    gap: 1px 10px;
+    margin: 2px 0 4px;
+  }
+  .pv {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 1.5px 4px;
+    border-bottom: 1px solid #101a24;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 10px;
+    line-height: 1.55;
+  }
+  .pn {
+    color: #8ea4b5;
+  }
+  .pval {
+    color: #dbe2ee;
+    font-variant-numeric: tabular-nums;
+  }
+  .pv.chgv .pn {
+    color: #ffb020;
+  }
+  .pv.chgv .pval {
+    color: #ffb020;
+    font-weight: 600;
+  }
+  .changedlist {
+    margin-top: 2px;
+    line-height: 1.6;
+    word-break: break-word;
+  }
+  .notes {
+    margin-top: 2px;
+    padding: 4px 7px;
+    background: #0a1219;
+    border: 1px solid #14222d;
+    border-radius: 4px;
+    color: #8ea4b5;
+  }
+  .notes summary {
+    cursor: pointer;
+    color: #9db1c2;
+    font-size: 10.5px;
+    line-height: 1.6;
+  }
+  .notesbody {
+    padding-top: 3px;
+    line-height: 1.7;
+    font-size: 10.5px;
+  }
+  .notesbody p {
+    margin: 0 0 3px;
+  }
+  .notesbody b {
+    color: #c9d5e1;
+  }
+</style>

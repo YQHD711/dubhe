@@ -2,12 +2,20 @@
   /** 分析工具主区：按选中工具渲染对应的原生视图；尚未接入的工具显示阶段说明。 */
   import type { Component } from 'svelte';
   import { ANALYSIS_BY_ID, PHASE_LABEL } from '../../analysisCatalog';
+  import AirspeedFitView from './AirspeedFitView.svelte';
+  import AnalyticTuneView from './AnalyticTuneView.svelte';
   import FilterReviewView from './FilterReviewView.svelte';
   import FilterToolView from './FilterToolView.svelte';
+  import GeofenceView from './GeofenceView.svelte';
   import HardwareReportView from './HardwareReportView.svelte';
+  import KinematicView from './KinematicView.svelte';
   import LogFinderView from './LogFinderView.svelte';
   import MagfitView from './MagfitView.svelte';
   import PidReviewView from './PidReviewView.svelte';
+  import RotationCheckView from './RotationCheckView.svelte';
+  import ScurveView from './ScurveView.svelte';
+  import StreamStatsView from './StreamStatsView.svelte';
+  import ThrustExpoView from './ThrustExpoView.svelte';
 
   let { tool, logPath, logKind }: { tool: string; logPath: string; logKind: string } = $props();
 
@@ -18,7 +26,16 @@
     pid_review: PidReviewView,
     filter_tool: FilterToolView,
     hardware_report: HardwareReportView,
-    log_finder: LogFinderView
+    log_finder: LogFinderView,
+    // 二期
+    stream_stats: StreamStatsView,
+    rotation_check: RotationCheckView,
+    scurve_tool: ScurveView,
+    kinematic_tool: KinematicView,
+    airspeed_fit: AirspeedFitView,
+    geofence_generator: GeofenceView,
+    thrust_expo: ThrustExpoView,
+    analytic_tune: AnalyticTuneView
   };
   const View = $derived(VIEWS[tool]);
 </script>

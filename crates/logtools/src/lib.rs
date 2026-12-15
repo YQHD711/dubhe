@@ -14,13 +14,21 @@
 //! commit 见 docs/NATIVE-ANALYSIS.md）。RGCS 为 GPL-3.0-or-later；本 crate 为 Rust 重写，文件头记录
 //! 参考的源文件与修改说明。
 
+pub mod airspeed_fit;
+pub mod analytic_tune;
 pub mod filter_review;
 pub mod filter_tool;
+pub mod geofence_generator;
 pub mod hardware_report;
+pub mod kinematic_tool;
 pub mod log_finder;
 pub mod magfit;
 pub mod pid_review;
-// 二期/三期模块在同一约定下添加。
+pub mod rotation_check;
+pub mod scurve_tool;
+pub mod stream_stats;
+pub mod thrust_expo;
+// 三期模块在同一约定下添加。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +44,15 @@ pub const TOOLS: &[&str] = &[
     "filter_tool",
     "hardware_report",
     "log_finder",
+    // 二期
+    "stream_stats",
+    "rotation_check",
+    "scurve_tool",
+    "kinematic_tool",
+    "airspeed_fit",
+    "geofence_generator",
+    "thrust_expo",
+    "analytic_tune",
 ];
 
 /// 分析错误；`code()` 直接映射 `log.analyze.error.code`（见 proto/analysis.md）。
@@ -163,6 +180,24 @@ pub fn run(
             }
         }
         "filter_tool" => filter_tool::run(log.as_deref(), params, ctl),
+        // ---- 二期：8 个 ----
+        "stream_stats" => {
+            let lf = require_dataflash(log)?;
+            stream_stats::run(&lf, params, ctl)
+        }
+        "airspeed_fit" => {
+            let lf = require_dataflash(log)?;
+            airspeed_fit::run(&lf, params, ctl)
+        }
+        "analytic_tune" => {
+            let lf = require_dataflash(log)?;
+            analytic_tune::run(&lf, params, ctl)
+        }
+        "rotation_check" => rotation_check::run(log.as_deref(), params, ctl),
+        "scurve_tool" => scurve_tool::run(log.as_deref(), params, ctl),
+        "kinematic_tool" => kinematic_tool::run(log.as_deref(), params, ctl),
+        "thrust_expo" => thrust_expo::run(log.as_deref(), params, ctl),
+        "geofence_generator" => geofence_generator::run(log.as_deref(), params, ctl),
         "log_finder" => Err(ToolError::BadParams(
             "log_finder 需要日志目录参数，请通过 server 的 log.analyze（server 会传入日志目录）调用".into(),
         )),

@@ -1,0 +1,106 @@
+{
+ "tool": "scurve_tool",
+ "title": "SCurveTool — 真实 WebTools 页面黄金参考（Edge headless + CDP）",
+ "captured_at": "2026-12-15",
+ "upstream": {
+  "repo": "https://github.com/ArduPilot/WebTools",
+  "commit": "6a1e594e0d26f7905c6dcdbdbb68e4f529c58e49",
+  "page": "SCurveTool/index.html",
+  "wrapper": "SCurveTool/SCurveTool.js",
+  "bindings": "SCurveTool/ardupilot/bindings.cpp",
+  "wasm": "SCurveTool/ardupilot/wpnav.wasm",
+  "algorithm_repo": "https://github.com/ArduPilot/ardupilot",
+  "algorithm_commit": "f3836cfae71dd57a998e539b1ee6a6cd647a9227",
+  "algorithm_files": [
+   "libraries/AP_Math/SCurve.cpp",
+   "libraries/AP_Math/SCurve.h",
+   "libraries/AC_WPNav/AC_WPNav.cpp",
+   "libraries/AC_WPNav/AC_WPNav.h"
+  ],
+  "note": "参考页面从 G:/RGCS/.tmp/ref-web-filterreview（与上游 6a1e594 的 SCurveTool 文件 SHA-256 相同）在本地静态服务器 + Edge headless/CDP 中真实运行；通过覆盖 AC_WPNav_wrapper.prototype 的 get_pos/get_vel/get_accel/reached_wp_destination/get_current_1D_curve 采集完整 3D 采样与每段 1D SCurveLog。黄金参考只用于验收，不随分发。"
+ },
+ "input_log": null,
+ "input_log_note": "SCurveTool 是纯参数型工具（WebTools 页面不上传日志）；黄金参考的输入是 12 个航点坐标 + 19 个表单参数，全部记录在各 case 的 inputs 中，因此没有输入日志 SHA-256。",
+ "upstream_sha256": {
+  "SCurveTool/index.html": "964e92fdb318954d9fea44dab5b6dbdb3200a4b28ea1cbeedcbdaa21dcfc71f6",
+  "SCurveTool/SCurveTool.js": "68ca8d2804ee1a96c3b4fe2969f3b3cb8bd8e59c1eac715faa7eb83b6b427291",
+  "SCurveTool/params.json": "b1a8b88c7cd37e722955f62bf67115c16ba5c908ce5b761ca043e4d7c3a64c5d",
+  "SCurveTool/ardupilot/wpnav.js": "58f937018b20892022b7aa71fefab7e1c7116e2b4a7603835b487256a952b470",
+  "SCurveTool/ardupilot/wpnav.wasm": "a5f8aef393f4c95ee073ddbc8c8f26843c37baeaa43a5f76923d0551e203337f",
+  "SCurveTool/ardupilot/bindings.cpp": "0b7f4eb317aa1ff11badf040cd52bf9464df5536959092537509b4b21c1b1cc6",
+  "SCurveTool/ardupilot/stubs.h": "888a0e6bbe8ea85ecee41e2a91649b8069a6afcb72268fabd2d35d66d3dbac9e",
+  "SCurveTool/ardupilot/stubs/AC_AttitudeControl/AC_PosControl.h": "77a187a25911c842ba0ba273c40dfe8e74e3e0b54db87fe0cfd2d27c42809d4c",
+  "SCurveTool/ardupilot/stubs/AC_AttitudeControl/AC_AttitudeControl.h": "6686bcae77e510d3841a17f384846128629a5fc651911204c998c19b6b8688af",
+  "ardupilot@f3836cf/libraries/AP_Math/SCurve.cpp": "07f4cc1a51322a0262d5bb8474964a8aed1bb443dba18c7c78ffa99966390c58",
+  "ardupilot@f3836cf/libraries/AP_Math/SCurve.h": "f624b36fda43c2ed63fe2ca7f6afe9b9571f9747bf83efd1e44163a3f162bacc",
+  "ardupilot@f3836cf/libraries/AC_WPNav/AC_WPNav.cpp": "a3806e409508b78e4e280b4a0d45909198333e48b855ecfce296b0c9f95c390a",
+  "ardupilot@f3836cf/libraries/AC_WPNav/AC_WPNav.h": "cb770551808f100b8aa70ef01be8076d290ba6a223c5cf9db0b6f12618c32449"
+ },
+ "capture": {
+  "note": "页面表单默认值；每个 case 设置 input.value 后调用 update()，等待 replot 完成；采集 400 Hz 全量 3D 采样与每段 1D 曲线后按与本工具相同的均匀抽稀规则（含首尾）写入本夹具。",
+  "dt_s": 0.0025,
+  "max_points": 2000,
+  "downsample": "idx(j) = floor((j*(n-1) + floor((m-1)/2)) / (m-1)), j=0..m-1, m=min(n,2000)"
+ },
+ "tolerances": {
+  "note": "RGCS 实现为 f32 逐式移植（并保留 WebTools 的 f32 时间累加漂移），6 个真实 case 实测：所有曲线/轨迹序列（已按 1e-6 四舍五入）最大绝对差 < 0.0005（snap 0.000477、3D jerk 0.000301），时长/到达步/峰值等指标 < 0.0001 或逐值一致。下列容差在实测基础上留约 2-20 倍余量；采样数与到达步允许 ±1 以容忍不同平台 libm 的末位差异。时间 s，位置 m，速度 m/s，加速度 m/s²，jerk m/s³，snap m/s⁴。",
+  "measured_max_abs": {
+   "curve_snap_mps4": 0.000477,
+   "trajectory_jerk_mps3": 0.000301,
+   "other_series": 0.0001,
+   "metrics": 0.0001,
+   "samples_1d": 0,
+   "reached_steps": 0
+  },
+  "curve_t_abs_s": 0.001,
+  "curve_pos_abs_m": 0.001,
+  "curve_vel_abs_mps": 0.001,
+  "curve_accel_abs_mps2": 0.001,
+  "curve_jerk_abs_mps3": 0.001,
+  "curve_snap_abs_mps4": 0.002,
+  "traj_t_abs_s": 0.00001,
+  "traj_pos_abs_m": 0.001,
+  "traj_vel_abs_mps": 0.001,
+  "traj_accel_abs_mps2": 0.001,
+  "traj_jerk_abs_mps3": 0.01,
+  "metric_time_abs_s": 0.001,
+  "metric_dist_abs_m": 0.01,
+  "metric_dist_rel": 0.0001,
+  "metric_peak_abs": 0.005,
+  "metric_peak_rel": 0.0001,
+  "reached_steps_abs": 1,
+  "samples_abs": 1
+ },
+ "cases": [
+  {
+   "name": "default",
+   "file": "default.json",
+   "description": "页面默认参数/默认航点"
+  },
+  {
+   "name": "fast_cruise",
+   "file": "fast_cruise.json",
+   "description": "高速巡航：WP_SPD=15, WP_ACC=4, WP_JERK=2, WP_RADIUS_M=30"
+  },
+  {
+   "name": "corner_limit",
+   "file": "corner_limit.json",
+   "description": "转角约束：WP_ACC_CNR=3, WP_RADIUS_M=80, WP_ACC_Z=1.5, WP_SPD_UP=3, WP_SPD_DN=2, WP_JERK=1.5, WP_SPD=8, WP_ACC=2"
+  },
+  {
+   "name": "att_limited",
+   "file": "att_limited.json",
+   "description": "姿态限幅：ATC_RATE_R/P_MAX=30, ATC_ACC_R/P_MAX=500, ATC_INPUT_TC=0.25, WP_JERK=10, WP_ACC=3, WP_SPD=12"
+  },
+  {
+   "name": "straight_horiz",
+   "file": "straight_horiz.json",
+   "description": "纯水平直线+90°转角航点（高度均为 50 m）"
+  },
+  {
+   "name": "vertical_climb",
+   "file": "vertical_climb.json",
+   "description": "含纯垂直爬升段与 90° 转角（P1→P2 垂直）"
+  }
+ ]
+}
