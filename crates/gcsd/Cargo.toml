@@ -48,6 +48,8 @@ params = { workspace = true }
 firmware = { workspace = true, optional = true }
 # 参数元数据的软件内更新（下载 parameters.xml / apm.pdef.xml）
 ureq = { workspace = true }
+# ROS 2 富数据（图像/栅格/点云）二进制载荷以 base64 传给前端专用视图
+base64 = { workspace = true }
 # 拓展版 domain-ros：Foxglove Bridge WebSocket 客户端（可离线，不引 TLS）
 tokio-tungstenite = { workspace = true, optional = true }
 

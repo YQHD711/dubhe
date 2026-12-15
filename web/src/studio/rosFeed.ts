@@ -39,6 +39,82 @@ export interface RosNumericLeaf {
   value: number;
 }
 
+export type RosRichKind = 'image' | 'compressed_image' | 'occupancy_grid' | 'laser_scan' | 'point_cloud2';
+
+export interface RosRichMessage {
+  type: 'ros.rich';
+  channelId: number;
+  seq: number;
+  kind: RosRichKind;
+  data: Record<string, unknown>;
+}
+
+/** 按 schemaName 选择专用视图；与后端 `ros2::rich_kind_for_schema` 保持一致。 */
+export function richKindForSchema(schemaName: string): RosRichKind | null {
+  const t = schemaName.trim().toLowerCase().replace('/msg/', '/');
+  switch (t) {
+    case 'sensor_msgs/image':
+      return 'image';
+    case 'sensor_msgs/compressedimage':
+      return 'compressed_image';
+    case 'nav_msgs/occupancygrid':
+      return 'occupancy_grid';
+    case 'sensor_msgs/laserscan':
+      return 'laser_scan';
+    case 'sensor_msgs/pointcloud2':
+      return 'point_cloud2';
+    default:
+      return null;
+  }
+}
+
+export function richKindLabel(kind: RosRichKind | null): string {
+  switch (kind) {
+    case 'image':
+    case 'compressed_image':
+      return '图像';
+    case 'occupancy_grid':
+      return '栅格地图';
+    case 'laser_scan':
+      return '激光扫描';
+    case 'point_cloud2':
+      return '点云';
+    default:
+      return '专用视图';
+  }
+}
+
+export type RosTextKind = 'string' | 'log' | 'diagnostics';
+
+/** 文本 / 日志类消息的专用文本视图。 */
+export function textKindForSchema(schemaName: string): RosTextKind | null {
+  const t = schemaName.trim().toLowerCase().replace('/msg/', '/');
+  switch (t) {
+    case 'std_msgs/string':
+      return 'string';
+    case 'rcl_interfaces/log':
+    case 'rosgraph_msgs/log':
+      return 'log';
+    case 'diagnostic_msgs/diagnosticarray':
+      return 'diagnostics';
+    default:
+      return null;
+  }
+}
+
+export function textKindLabel(kind: RosTextKind | null): string {
+  switch (kind) {
+    case 'string':
+      return '文本';
+    case 'log':
+      return '日志';
+    case 'diagnostics':
+      return '诊断';
+    default:
+      return '文本';
+  }
+}
+
 export const MAX_SAMPLES = 300;
 
 export const rosState = {
@@ -54,6 +130,8 @@ export const rosState = {
   latest: {} as Record<number, RosMessage>,
   samples: {} as Record<number, RosSample[]>,
   decodeErrors: {} as Record<number, string>,
+  rich: {} as Record<number, RosRichMessage>,
+  richErrors: {} as Record<number, string>,
   commandError: ''
 };
 
@@ -73,6 +151,8 @@ export function resetRosData(): void {
   rosState.latest = {};
   rosState.samples = {};
   rosState.decodeErrors = {};
+  rosState.rich = {};
+  rosState.richErrors = {};
   rosState.commandError = '';
   rosState.channelCount = 0;
   rosState.subscribed = [];
@@ -133,6 +213,9 @@ export function ingestRosFrame(frame: RosFrame): boolean {
       const ids = new Set(rosState.channels.map((c) => c.id));
       for (const key of Object.keys(rosState.latest)) if (!ids.has(Number(key))) delete rosState.latest[Number(key)];
       for (const key of Object.keys(rosState.samples)) if (!ids.has(Number(key))) delete rosState.samples[Number(key)];
+      for (const key of Object.keys(rosState.rich)) if (!ids.has(Number(key))) delete rosState.rich[Number(key)];
+      for (const key of Object.keys(rosState.richErrors))
+        if (!ids.has(Number(key))) delete rosState.richErrors[Number(key)];
       break;
     }
     case 'ros.message': {
@@ -159,6 +242,25 @@ export function ingestRosFrame(frame: RosFrame): boolean {
     case 'ros.decodeError': {
       const id = num(frame.channelId);
       if (id > 0) rosState.decodeErrors[id] = String(frame.message ?? '解码失败');
+      break;
+    }
+    case 'ros.rich': {
+      const id = num(frame.channelId);
+      const kind = String(frame.kind ?? '') as RosRichKind;
+      if (id <= 0) break;
+      rosState.rich[id] = {
+        type: 'ros.rich',
+        channelId: id,
+        seq: num(frame.seq),
+        kind,
+        data: (frame.data && typeof frame.data === 'object' ? frame.data : {}) as Record<string, unknown>
+      };
+      delete rosState.richErrors[id];
+      break;
+    }
+    case 'ros.richError': {
+      const id = num(frame.channelId);
+      if (id > 0) rosState.richErrors[id] = String(frame.message ?? '富数据解码失败');
       break;
     }
     case 'ros.error':

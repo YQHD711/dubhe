@@ -5,6 +5,7 @@
    */
   import { onMount } from 'svelte';
   import RosJsonTree from './RosJsonTree.svelte';
+  import RosRichView from './RosRichView.svelte';
   import {
     rosState,
     requestRosGet,
@@ -14,6 +15,11 @@
     collectNumericLeaves,
     getAtPath,
     formatRosTime,
+    richKindForSchema,
+    richKindLabel,
+    textKindForSchema,
+    textKindLabel,
+    type RosRichMessage,
     type RosChannel,
     type RosMessage,
     type RosSample,
@@ -33,6 +39,8 @@
     latest: Record<number, RosMessage>;
     samples: Record<number, RosSample[]>;
     decodeErrors: Record<number, string>;
+    rich: Record<number, RosRichMessage>;
+    richErrors: Record<number, string>;
     commandError: string;
   }
 
@@ -64,7 +72,7 @@
   let urlInput = $state('ws://127.0.0.1:8765');
   let filter = $state('');
   let selectedId = $state<number | null>(null);
-  let detailTab = $state<'raw' | 'plot'>('raw');
+  let detailTab = $state<'rich' | 'raw' | 'plot'>('raw');
   let leaves = $state<RosNumericLeaf[]>([]);
   let leafFilter = $state('');
   let plotPaths = $state<string[]>([]);
@@ -86,6 +94,8 @@
       latest: {},
       samples: {},
       decodeErrors: {},
+      rich: {},
+      richErrors: {},
       commandError: ''
     };
   }
@@ -99,6 +109,12 @@
   );
   let selectedChannel = $derived(snap.channels.find((c) => c.id === selectedId) ?? null);
   let selectedLatest = $derived(selectedId !== null ? (snap.latest[selectedId] ?? null) : null);
+  let selectedRichKind = $derived(selectedChannel ? richKindForSchema(selectedChannel.schemaName) : null);
+  let selectedTextKind = $derived(selectedChannel ? textKindForSchema(selectedChannel.schemaName) : null);
+  let richTabLabel = $derived(
+    selectedRichKind ? richKindLabel(selectedRichKind) : selectedTextKind ? textKindLabel(selectedTextKind) : '专用视图'
+  );
+  let selectedRich = $derived(selectedId !== null ? (snap.rich[selectedId] ?? null) : null);
   let filteredLeaves = $derived(
     leafFilter.trim() === ''
       ? leaves
@@ -167,6 +183,8 @@
       latest: { ...rosState.latest },
       samples: rosState.samples,
       decodeErrors: { ...rosState.decodeErrors },
+      rich: { ...rosState.rich },
+      richErrors: { ...rosState.richErrors },
       commandError: rosState.commandError
     };
     if (selectedId !== null) {
@@ -207,7 +225,9 @@
     selectedId = id;
     plotPaths = [];
     leafFilter = '';
-    detailTab = 'raw';
+    const ch = rosState.channels.find((c) => c.id === id);
+    const schema = ch?.schemaName ?? '';
+    detailTab = richKindForSchema(schema) || textKindForSchema(schema) ? 'rich' : 'raw';
     refresh();
   }
 
@@ -372,6 +392,11 @@
                 : ''}
             </span>
             <span class="grow"></span>
+            {#if selectedRichKind || selectedTextKind}
+              <button class="tb" class:on={detailTab === 'rich'} onclick={() => (detailTab = 'rich')}>
+                {richTabLabel}
+              </button>
+            {/if}
             <button class="tb" class:on={detailTab === 'raw'} onclick={() => (detailTab = 'raw')}>Raw 消息</button>
             <button class="tb" class:on={detailTab === 'plot'} onclick={() => (detailTab = 'plot')}>数值曲线</button>
           </div>
@@ -379,7 +404,16 @@
             <div class="warn">解码错误：{snap.decodeErrors[selectedChannel.id]}</div>
           {/if}
 
-          {#if detailTab === 'raw'}
+          {#if detailTab === 'rich'}
+            <div class="richPane">
+              <RosRichView
+                schemaName={selectedChannel.schemaName}
+                rich={selectedRich}
+                error={snap.richErrors[selectedChannel.id] ?? ''}
+                latestValue={selectedLatest?.value ?? null}
+              />
+            </div>
+          {:else if detailTab === 'raw'}
             {#if selectedLatest}
               <div class="row metaRow">
                 <span class="dim">
@@ -690,6 +724,13 @@
   }
   .warnTag {
     color: #ffcf8f;
+  }
+  .richPane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
   }
   .raw {
     flex: 1;

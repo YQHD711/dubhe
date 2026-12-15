@@ -873,6 +873,15 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 - server 新增 `ros_cmd.rs` 与 WS 命令 `ros.configure / ros.disconnect / ros.subscribe / ros.get`；非拓展版返回 `not_supported`；Hub 的 ROS 通道独立于飞控链路。
 - 前端新增 `rosFeed.ts`、`RosPanel.svelte`（Topic/Schema 浏览器、订阅、Raw JSON 树、数值字段曲线、错误展示）与 `RosJsonTree.svelte`；注册为拓展版第 48 个面板并进「调试分析」预设。
 - 文档：新增 `proto/ros.md`，同步 README / SUMMARY / EDITIONS / DEVELOPMENT / GAP / ACCEPTANCE / I18N 等计数与说明。
-- 验证：Rust 641 passed；前端 262 passed；假 Foxglove Bridge 集成测试与真实 debug gcsd 冒烟 9 项通过；clippy / fmt / svelte-check / eslint / prettier / build / 文档计数通过。
+- 验证：Rust 646 passed；前端 265 passed；假 Foxglove Bridge 集成测试与真实 debug gcsd 冒烟 9 项通过；clippy / fmt / svelte-check / eslint / prettier / build / 文档计数通过。
 - 边界：ROS 2 `ros2msg` + CDR 与 JSON；不支持 `ros2idl`、ROS 1、`wss://`、发布/服务调用；未在真实 ROS 2 环境实测。
+
+## 2026-12-15（续）：前端完整显示各种 ROS 数据
+
+- Rust `ros2.rs` 新增富数据提取 `decode_rich`：Image / CompressedImage、OccupancyGrid、LaserScan、PointCloud2，以 base64 完整携带二进制载荷（单条 16 MiB 上限），返回 `ros.rich` 事件；`RosManager` 缓存最新富数据并在 `ros.get` 中重发。
+- 前端新增 `RosRichView.svelte`：Canvas 绘制原始图像（rgb8/bgr8/rgba8/bgra8/mono8/mono16/32FC1）与压缩图像、栅格地图灰度/未知色、LaserScan 极坐标散点、PointCloud2 XY/XZ/YZ 投影散点；String / Log / DiagnosticArray 文本、日志与诊断卡片视图；`RosJsonTree` 不再截断长字符串。
+- **修复前端通用缺陷**：`parseControlFrame` 的未知控制帧从丢载荷的 `{type:'unknown'}` 改为透传原始 type + 全部字段（保留 `unknownType` 便于调试），否则 `ros.*` / `passthrough.*` 等扩展帧无法在真实 WS 链路上到达 feed。同步更新 smoke/test-log-decode 断言。
+- 测试：Rust 646 passed；前端 265 passed（`test-ros.mjs` 8 项）；Edge headless + 假 Foxglove Bridge 真实浏览器冒烟 6 项通过（图像像素、栅格、扫描、点云、文本、无异常）。
+- 边界：Raw 预览对超过 4096 项的原始数组仍截断；富数据单条 16 MiB；点云绘制最多抽样 40000 点；未在真实 ROS 2 环境实测。
+
 

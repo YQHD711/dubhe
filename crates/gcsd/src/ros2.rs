@@ -570,6 +570,222 @@ pub fn value_truncated(v: &Value) -> bool {
     }
 }
 
+// ============================================================================
+// 富数据视图提取：把常用 ROS 传感器消息的完整载荷（二进制以 base64）交给前端专用视图。
+// 与通用 `decode_channel` 分开调用：通用 JSON 树仍用有上限的截断预览，专用视图拿完整数据。
+// ============================================================================
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+
+/// 单条富数据消息允许的原始二进制字节上限（16 MiB；覆盖常见 1080p rgb8 图像）。
+pub const MAX_RICH_BYTES: usize = 16 * 1024 * 1024;
+/// LaserScan ranges / intensities 最大点数。
+pub const MAX_SCAN_POINTS: usize = 200_000;
+
+/// 解码出的富数据：`kind` 决定前端使用哪个专用视图，`data` 是视图参数。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RichData {
+    pub kind: &'static str,
+    pub data: Value,
+}
+
+/// 按 schemaName 判断是否有专用视图（规范化 `pkg/msg/Type` 与 `pkg/Type`）。
+pub fn rich_kind_for_schema(schema_name: &str) -> Option<&'static str> {
+    match canonical_type(schema_name).as_str() {
+        "sensor_msgs/Image" => Some("image"),
+        "sensor_msgs/CompressedImage" => Some("compressed_image"),
+        "nav_msgs/OccupancyGrid" => Some("occupancy_grid"),
+        "sensor_msgs/LaserScan" => Some("laser_scan"),
+        "sensor_msgs/PointCloud2" => Some("point_cloud2"),
+        _ => None,
+    }
+}
+
+impl<'a> Cdr<'a> {
+    fn f32(&mut self) -> Result<f32, String> {
+        Ok(f32::from_bits(self.u32()?))
+    }
+    fn f64(&mut self) -> Result<f64, String> {
+        Ok(f64::from_bits(self.u64()?))
+    }
+    fn skip_std_header(&mut self) -> Result<(), String> {
+        let _sec = self.u32()?;
+        let _nanosec = self.u32()?;
+        let _frame_id = self.string()?;
+        Ok(())
+    }
+    fn read_byte_sequence(&mut self, limit: usize, what: &str) -> Result<Vec<u8>, String> {
+        let len = self.u32()? as usize;
+        if len > limit {
+            return Err(format!("{what} 载荷 {len} 字节超过显示上限 {limit} 字节"));
+        }
+        Ok(self.take(len)?.to_vec())
+    }
+    fn read_f32_sequence(&mut self, limit: usize, what: &str) -> Result<Vec<Option<f32>>, String> {
+        let len = self.u32()? as usize;
+        if len > limit {
+            return Err(format!("{what} 点数 {len} 超过显示上限 {limit}"));
+        }
+        self.align(4)?;
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            let v = self.f32()?;
+            out.push(v.is_finite().then_some(v));
+        }
+        Ok(out)
+    }
+}
+
+/// 提取富数据；无专用视图的 schema 返回 `Ok(None)`。仅处理 CDR/ros2 + ros2msg 通道。
+pub fn decode_rich(
+    schema_name: &str,
+    schema_encoding: &str,
+    encoding: &str,
+    payload: &[u8],
+) -> Result<Option<RichData>, String> {
+    let Some(kind) = rich_kind_for_schema(schema_name) else {
+        return Ok(None);
+    };
+    if !matches!(encoding, "cdr" | "ros2") || !matches!(schema_encoding, "ros2msg" | "") {
+        return Ok(None);
+    }
+    let (start, le) = cdr_start(payload);
+    let mut d = Cdr {
+        data: payload,
+        base: start,
+        pos: start,
+        le,
+        truncated: false,
+        depth: 0,
+    };
+    let data = match kind {
+        "image" => {
+            d.skip_std_header()?;
+            let height = d.u32()?;
+            let width = d.u32()?;
+            let encoding = d.string()?;
+            let is_bigendian = d.u8()? != 0;
+            let step = d.u32()?;
+            let bytes = d.read_byte_sequence(MAX_RICH_BYTES, "Image data")?;
+            json!({
+                "width": width,
+                "height": height,
+                "encoding": encoding,
+                "step": step,
+                "isBigendian": is_bigendian,
+                "dataBase64": BASE64.encode(bytes),
+            })
+        }
+        "compressed_image" => {
+            d.skip_std_header()?;
+            let format = d.string()?;
+            let bytes = d.read_byte_sequence(MAX_RICH_BYTES, "CompressedImage data")?;
+            json!({ "format": format, "dataBase64": BASE64.encode(bytes) })
+        }
+        "occupancy_grid" => {
+            d.skip_std_header()?;
+            let _map_sec = d.u32()?;
+            let _map_nsec = d.u32()?;
+            let resolution = d.f32()?;
+            let width = d.u32()?;
+            let height = d.u32()?;
+            let x = d.f64()?;
+            let y = d.f64()?;
+            let z = d.f64()?;
+            let qx = d.f64()?;
+            let qy = d.f64()?;
+            let qz = d.f64()?;
+            let qw = d.f64()?;
+            let bytes = d.read_byte_sequence(MAX_RICH_BYTES, "OccupancyGrid data")?;
+            let cells = bytes.len();
+            if cells != (width as usize).saturating_mul(height as usize) {
+                return Err(format!(
+                    "OccupancyGrid 数据长度 {cells} 与 width×height（{width}×{height}）不一致"
+                ));
+            }
+            json!({
+                "width": width,
+                "height": height,
+                "resolution": if resolution.is_finite() { json!(resolution) } else { Value::Null },
+                "origin": { "x": x, "y": y, "z": z, "qx": qx, "qy": qy, "qz": qz, "qw": qw },
+                "dataBase64": BASE64.encode(bytes),
+            })
+        }
+        "laser_scan" => {
+            d.skip_std_header()?;
+            let angle_min = d.f32()?;
+            let angle_max = d.f32()?;
+            let angle_increment = d.f32()?;
+            let time_increment = d.f32()?;
+            let scan_time = d.f32()?;
+            let range_min = d.f32()?;
+            let range_max = d.f32()?;
+            let ranges = d.read_f32_sequence(MAX_SCAN_POINTS, "LaserScan ranges")?;
+            let intensities = d.read_f32_sequence(MAX_SCAN_POINTS, "LaserScan intensities")?;
+            json!({
+                "angleMin": angle_min,
+                "angleMax": angle_max,
+                "angleIncrement": angle_increment,
+                "timeIncrement": time_increment,
+                "scanTime": scan_time,
+                "rangeMin": range_min,
+                "rangeMax": range_max,
+                "ranges": ranges,
+                "intensities": intensities,
+            })
+        }
+        "point_cloud2" => {
+            d.skip_std_header()?;
+            let height = d.u32()?;
+            let width = d.u32()?;
+            let nfields = d.u32()? as usize;
+            if nfields > 256 {
+                return Err(format!("PointCloud2 字段数 {nfields} 过多"));
+            }
+            let mut fields = Vec::with_capacity(nfields);
+            for _ in 0..nfields {
+                let name = d.string()?;
+                let offset = d.u32()?;
+                let datatype = d.u8()?;
+                let count = d.u32()?;
+                fields.push(
+                    json!({ "name": name, "offset": offset, "datatype": datatype, "count": count }),
+                );
+            }
+            let is_bigendian = d.u8()? != 0;
+            let point_step = d.u32()?;
+            let row_step = d.u32()?;
+            let bytes = d.read_byte_sequence(MAX_RICH_BYTES, "PointCloud2 data")?;
+            let is_dense = d.u8()? != 0;
+            json!({
+                "width": width,
+                "height": height,
+                "fields": fields,
+                "isBigendian": is_bigendian,
+                "pointStep": point_step,
+                "rowStep": row_step,
+                "isDense": is_dense,
+                "dataBase64": BASE64.encode(bytes),
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(RichData { kind, data }))
+}
+
+fn cdr_start(payload: &[u8]) -> (usize, bool) {
+    if payload.len() >= 4
+        && payload[0] == 0
+        && (payload[1] == 1 || payload[1] == 0)
+        && payload[2] == 0
+        && payload[3] == 0
+    {
+        (4, payload[1] == 1)
+    } else {
+        (0, true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,5 +903,130 @@ mod tests {
         assert_eq!(s.fields("a/B").unwrap().len(), 2);
         let err = decode_cdr(&s, "a/msg/B", &[0, 1, 0, 0, 2, 0, 0, 0]).unwrap_err();
         assert!(err.contains("missing/Type"), "{err}");
+    }
+
+    fn pad4(p: &mut Vec<u8>) {
+        while (p.len() - 4) % 4 != 0 {
+            p.push(0);
+        }
+    }
+    fn put_u32(p: &mut Vec<u8>, v: u32) {
+        pad4(p);
+        p.extend_from_slice(&v.to_le_bytes());
+    }
+    fn put_f32(p: &mut Vec<u8>, v: f32) {
+        pad4(p);
+        p.extend_from_slice(&v.to_le_bytes());
+    }
+    fn put_str(p: &mut Vec<u8>, s: &str) {
+        put_u32(p, (s.len() + 1) as u32);
+        p.extend_from_slice(s.as_bytes());
+        p.push(0);
+    }
+    fn put_empty_header(p: &mut Vec<u8>) {
+        put_u32(p, 0);
+        put_u32(p, 0);
+        put_str(p, "");
+    }
+
+    #[test]
+    fn rich_kind_for_schema_maps_common_sensor_msgs() {
+        assert_eq!(rich_kind_for_schema("sensor_msgs/msg/Image"), Some("image"));
+        assert_eq!(
+            rich_kind_for_schema("sensor_msgs/CompressedImage"),
+            Some("compressed_image")
+        );
+        assert_eq!(
+            rich_kind_for_schema("nav_msgs/msg/OccupancyGrid"),
+            Some("occupancy_grid")
+        );
+        assert_eq!(
+            rich_kind_for_schema("sensor_msgs/LaserScan"),
+            Some("laser_scan")
+        );
+        assert_eq!(
+            rich_kind_for_schema("sensor_msgs/msg/PointCloud2"),
+            Some("point_cloud2")
+        );
+        assert_eq!(rich_kind_for_schema("std_msgs/msg/String"), None);
+    }
+
+    #[test]
+    fn extract_image_rich_keeps_full_pixels_base64() {
+        let mut p = vec![0, 1, 0, 0];
+        put_empty_header(&mut p);
+        put_u32(&mut p, 2); // height
+        put_u32(&mut p, 3); // width
+        put_str(&mut p, "rgb8");
+        p.push(0); // is_bigendian
+        put_u32(&mut p, 9); // step
+        let pixels: Vec<u8> = (0..18).collect();
+        put_u32(&mut p, 18);
+        p.extend_from_slice(&pixels);
+        let rich = decode_rich("sensor_msgs/msg/Image", "ros2msg", "cdr", &p)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rich.kind, "image");
+        assert_eq!(rich.data["width"], 3);
+        assert_eq!(rich.data["height"], 2);
+        assert_eq!(rich.data["encoding"], "rgb8");
+        assert_eq!(rich.data["step"], 9);
+        assert_eq!(rich.data["isBigendian"], false);
+        let bytes = BASE64
+            .decode(rich.data["dataBase64"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(bytes, pixels);
+    }
+
+    #[test]
+    fn extract_laser_scan_rich_keeps_ranges_and_nan_as_null() {
+        let mut p = vec![0, 1, 0, 0];
+        put_empty_header(&mut p);
+        for v in [-1.0f32, 1.0, 0.5, 0.001, 0.1, 0.05, 10.0] {
+            put_f32(&mut p, v);
+        }
+        put_u32(&mut p, 4);
+        for v in [1.0f32, f32::NAN, 2.5, 3.0] {
+            put_f32(&mut p, v);
+        }
+        put_u32(&mut p, 3);
+        for v in [10.0f32, 20.0, 30.0] {
+            put_f32(&mut p, v);
+        }
+        let rich = decode_rich("sensor_msgs/LaserScan", "ros2msg", "cdr", &p)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rich.kind, "laser_scan");
+        assert_eq!(rich.data["ranges"], json!([1.0, null, 2.5, 3.0]));
+        assert_eq!(rich.data["intensities"], json!([10.0, 20.0, 30.0]));
+        assert_eq!(rich.data["angleIncrement"], 0.5);
+    }
+
+    #[test]
+    fn extract_rich_reports_oversize_payload_instead_of_huge_json() {
+        let mut p = vec![0, 1, 0, 0];
+        put_empty_header(&mut p);
+        put_u32(&mut p, 1);
+        put_u32(&mut p, 1);
+        put_str(&mut p, "rgb8");
+        p.push(0);
+        put_u32(&mut p, 3);
+        put_u32(&mut p, (MAX_RICH_BYTES + 1) as u32);
+        let err = decode_rich("sensor_msgs/msg/Image", "ros2msg", "cdr", &p).unwrap_err();
+        assert!(err.contains("超过显示上限"), "{err}");
+    }
+
+    #[test]
+    fn extract_rich_skips_unknown_or_json_channels() {
+        assert!(
+            decode_rich("std_msgs/msg/String", "ros2msg", "cdr", &[])
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            decode_rich("sensor_msgs/msg/Image", "", "json", &[])
+                .unwrap()
+                .is_none()
+        );
     }
 }

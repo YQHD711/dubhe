@@ -2394,8 +2394,10 @@ export function parseControlFrame(text: string): ControlFrame | null {
       return frame;
     }
     default:
-      // 契约只保证 type 是字符串；未知类型一律降级，不猜字段
-      return { type: 'unknown', unknownType: type };
+      // 扩展控制帧（ros.* / passthrough.* / console.* / log.analysis 等）由各自的 feed 按 type
+      // 解释；这里必须保留原始 type 与全部字段透传，否则动态 feed 在真实 WS 链路上收不到数据。
+      // 仍带 unknownType 便于调试与旧调用方识别“未在核心 switch 中声明的类型”。
+      return { ...o, type, unknownType: type } as unknown as ControlFrame;
   }
 }
 

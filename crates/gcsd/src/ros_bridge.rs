@@ -319,6 +319,7 @@ struct UiState {
     sub_to_channel: HashMap<u32, u32>,
     subscribed_channels: HashSet<u32>,
     latest: HashMap<u32, Value>,
+    latest_rich: HashMap<u32, Value>,
     counts: HashMap<u32, u64>,
     last_ui: HashMap<u32, Instant>,
     last_decode_error: HashMap<u32, Instant>,
@@ -340,6 +341,7 @@ impl UiState {
             sub_to_channel: HashMap::new(),
             subscribed_channels: HashSet::new(),
             latest: HashMap::new(),
+            latest_rich: HashMap::new(),
             counts: HashMap::new(),
             last_ui: HashMap::new(),
             last_decode_error: HashMap::new(),
@@ -385,6 +387,7 @@ impl UiState {
         self.sub_to_channel.clear();
         self.channels.clear();
         self.latest.clear();
+        self.latest_rich.clear();
         self.counts.clear();
         self.last_ui.clear();
         self.last_decode_error.clear();
@@ -451,6 +454,11 @@ pub async fn run_manager(mut rx: mpsc::Receiver<RosCmd>, hub: std::sync::Arc<Hub
                         for (ch, msg) in &state.latest {
                             if state.subscribed_channels.contains(ch) {
                                 hub.broadcast_control(msg.to_string());
+                            }
+                        }
+                        for (ch, rich) in &state.latest_rich {
+                            if state.subscribed_channels.contains(ch) {
+                                hub.broadcast_control(rich.to_string());
                             }
                         }
                     }
@@ -547,6 +555,24 @@ pub async fn run_manager(mut rx: mpsc::Receiver<RosCmd>, hub: std::sync::Arc<Hub
                                 });
                                 state.latest.insert(channel_id, msg.clone());
                                 hub.broadcast_control(msg.to_string());
+                                // 富数据专用视图（图像 / 栅格 / 扫描 / 点云）：与通用 Raw 同一 seq
+                                match ros2::decode_rich(&ch.schema_name, &ch.schema_encoding, &ch.encoding, &payload) {
+                                    Ok(Some(rich)) => {
+                                        let rich_msg = json!({
+                                            "type": "ros.rich",
+                                            "channelId": channel_id,
+                                            "seq": seq,
+                                            "kind": rich.kind,
+                                            "data": rich.data,
+                                        });
+                                        state.latest_rich.insert(channel_id, rich_msg.clone());
+                                        hub.broadcast_control(rich_msg.to_string());
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        hub.broadcast_control(json!({"type":"ros.richError","channelId":channel_id,"seq":seq,"message":e}).to_string());
+                                    }
+                                }
                             }
                             Err(e) => {
                                 state.last_ui.insert(channel_id, now);
@@ -659,6 +685,35 @@ mod tests {
         p
     }
 
+    fn cdr_image_payload() -> Vec<u8> {
+        fn pad4(p: &mut Vec<u8>) {
+            while (p.len() - 4) % 4 != 0 {
+                p.push(0);
+            }
+        }
+        fn u32v(p: &mut Vec<u8>, v: u32) {
+            pad4(p);
+            p.extend_from_slice(&v.to_le_bytes());
+        }
+        fn strv(p: &mut Vec<u8>, s: &str) {
+            u32v(p, (s.len() + 1) as u32);
+            p.extend_from_slice(s.as_bytes());
+            p.push(0);
+        }
+        let mut p = vec![0, 1, 0, 0];
+        u32v(&mut p, 0);
+        u32v(&mut p, 0);
+        strv(&mut p, "camera"); // header
+        u32v(&mut p, 2);
+        u32v(&mut p, 2); // height, width
+        strv(&mut p, "rgb8");
+        p.push(0); // is_bigendian
+        u32v(&mut p, 6); // step
+        u32v(&mut p, 12);
+        p.extend_from_slice(&[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]);
+        p
+    }
+    const IMAGE_SCHEMA: &str = "std_msgs/Header header\nuint32 height\nuint32 width\nstring encoding\nuint8 is_bigendian\nuint32 step\nuint8[] data\n================================================================================\nMSG: std_msgs/Header\nbuiltin_interfaces/Time stamp\nstring frame_id\n================================================================================\nMSG: builtin_interfaces/Time\nint32 sec\nuint32 nanosec";
     fn binary_message(sub_id: u32, ts: u64, payload: &[u8]) -> Vec<u8> {
         let mut f = vec![0x01];
         f.extend_from_slice(&sub_id.to_le_bytes());
@@ -717,7 +772,8 @@ mod tests {
             write.send(Message::Text(json!({"op":"advertise","channels":[
                 {"id":1,"topic":"/chatter","encoding":"cdr","schemaName":"std_msgs/msg/String","schemaEncoding":"ros2msg","schema":"string data"},
                 {"id":2,"topic":"/custom","encoding":"json","schemaName":"","schemaEncoding":"","schema":""},
-                {"id":3,"topic":"/idl_topic","encoding":"cdr","schemaName":"x/msg/Y","schemaEncoding":"ros2idl","schema":"module x { struct Y {}; };"}
+                {"id":3,"topic":"/idl_topic","encoding":"cdr","schemaName":"x/msg/Y","schemaEncoding":"ros2idl","schema":"module x { struct Y {}; };"},
+                {"id":4,"topic":"/camera/image_raw","encoding":"cdr","schemaName":"sensor_msgs/msg/Image","schemaEncoding":"ros2msg","schema":IMAGE_SCHEMA}
             ],"services":[]}).to_string().into())).await.unwrap();
             let mut ts = 1_000u64;
             while let Some(Ok(msg)) = read.next().await {
@@ -760,6 +816,13 @@ mod tests {
                                 .await
                                 .unwrap();
                         }
+                        4 => {
+                            let payload = cdr_image_payload();
+                            write
+                                .send(Message::Binary(binary_message(sub_id, ts, &payload).into()))
+                                .await
+                                .unwrap();
+                        }
                         _ => {}
                     }
                 }
@@ -780,7 +843,7 @@ mod tests {
         let frames = collect_until(&mut rx, Duration::from_secs(2), |f| {
             f.iter().any(|x| {
                 x["type"] == "ros.channels"
-                    && x["channels"].as_array().is_some_and(|a| a.len() == 3)
+                    && x["channels"].as_array().is_some_and(|a| a.len() == 4)
             })
         })
         .await;
@@ -871,6 +934,42 @@ mod tests {
             .unwrap();
         assert!(de["message"].as_str().unwrap_or("").contains("ros2idl"));
 
+        // 图像富数据：通用 Raw 也拿到值，同时 ros.rich 携带完整像素 base64 供图像视图
+        tx.send(RosCmd::Subscribe {
+            channel_id: 4,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+        let frames = collect_until(&mut rx, Duration::from_secs(2), |f| {
+            f.iter()
+                .any(|x| x["type"] == "ros.rich" && x["channelId"] == 4)
+        })
+        .await;
+        let rich = frames
+            .iter()
+            .find(|x| x["type"] == "ros.rich" && x["channelId"] == 4)
+            .unwrap();
+        assert_eq!(rich["kind"], "image");
+        assert_eq!(rich["data"]["width"], 2);
+        assert_eq!(rich["data"]["height"], 2);
+        assert_eq!(rich["data"]["encoding"], "rgb8");
+        assert_eq!(
+            rich["data"]["dataBase64"].as_str().unwrap_or("").len(),
+            16,
+            "12 字节原始像素 -> base64 16 字符"
+        );
+        let img_msg = frames
+            .iter()
+            .find(|x| x["type"] == "ros.message" && x["channelId"] == 4)
+            .unwrap();
+        assert_eq!(img_msg["seq"], rich["seq"]);
+        assert_eq!(img_msg["value"]["width"], 2);
+        assert_eq!(
+            img_msg["value"]["data"].as_array().map(|a| a.len()),
+            Some(12)
+        );
+
         // 快照请求：state + channels + 已订阅频道最新消息
         tx.send(RosCmd::Get).await.unwrap();
         let frames = collect_until(&mut rx, Duration::from_secs(2), |f| {
@@ -882,7 +981,7 @@ mod tests {
         .await;
         let st = frames.iter().find(|x| x["type"] == "ros.state").unwrap();
         assert_eq!(st["serverName"], "fake_foxglove_bridge");
-        assert_eq!(st["subscribed"], json!([1, 2, 3]));
+        assert_eq!(st["subscribed"], json!([1, 2, 3, 4]));
 
         // 断开：回到 idle 且频道清空
         tx.send(RosCmd::Disconnect).await.unwrap();

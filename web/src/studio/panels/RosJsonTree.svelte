@@ -14,8 +14,8 @@
 
   function primitiveText(v: unknown): string {
     if (typeof v === 'string') {
-      const shown = v.length > 500 ? v.slice(0, 500) + `…（共 ${v.length} 字符）` : v;
-      return JSON.stringify(shown);
+      // 完整显示字符串（日志 / 文本类消息不截断）；换行由 CSS 保留。
+      return JSON.stringify(v);
     }
     return String(v);
   }

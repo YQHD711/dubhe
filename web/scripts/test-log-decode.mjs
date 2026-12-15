@@ -318,7 +318,7 @@ test('请求帧不会被误认成响应帧：log.analysis ≠ log.analysis.data'
   // 等于凭空造一份没有内容的分析结果。这里钉住那个方向边界。
   const f = parseControlFrame(encodeLogAnalysis());
   assert.ok(f !== null);
-  assert.equal(f.type, 'unknown');
+  assert.equal(f.type, 'log.analysis');
   assert.equal(f.unknownType, 'log.analysis');
 });
 // ---------------------------------------------------------------------------

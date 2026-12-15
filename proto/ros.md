@@ -53,6 +53,8 @@ RGCS 作为 **WebSocket 客户端**连接 `foxglove_bridge`（ROS 2 示例：
 | `ros.channels` | `channels[]`: `{id,topic,encoding,schemaName,schemaEncoding,messageCount}` | advertise/unadvertise 后广播完整列表；**不包含完整 schema 文本**；`messageCount` 为成功解码的消息数 |
 | `ros.message` | `channelId` `topic` `seq` `timestampNs` `truncated` `droppedFrames` `value` | 解码后的 JSON 值（`value` 可能含上述 `$truncated` 预览占位对象）；`seq` 每频道从 1 递增 |
 | `ros.decodeError` | `channelId` `topic` `message` | 解码失败；每频道 5 秒最多一次，成功后清除页面记录的该频道错误 |
+| `ros.rich` | `channelId` `seq` `kind` `data` | 富数据专用视图载荷；与同 seq 的 `ros.message` 配套；`kind` 见 §4.2 |
+| `ros.richError` | `channelId` `seq` `message` | 富数据提取错误（例如超过 16 MiB 上限、尺寸与数据不符）；普通 Raw 仍可用 |
 | `ros.error` | `code` `message` | 命令/订阅错误：`bad_request` / `busy` / `not_supported` / `no_channel` |
 
 ### 4.1 限速与内存
@@ -62,11 +64,31 @@ RGCS 作为 **WebSocket 客户端**连接 `foxglove_bridge`（ROS 2 示例：
 - 前端每频道保留最近 **300** 个样本（`MAX_SAMPLES`），用于数值曲线；
 - 后端只保留每频道最新一条已广播消息用于 `ros.get` 快照，不缓存完整历史。
 
+## 4.2 富数据（`ros.rich`）
+
+仅对 CDR/ros2 + ros2msg 的已知传感器 schema 提取（其它 schema 只有 `ros.message`），单条原始二进制载荷上限 **16 MiB**（`MAX_RICH_BYTES`）：
+
+| kind | schemaName（/msg/ 可省略） | data 字段 |
+|---|---|---|
+| `image` | `sensor_msgs/Image` | `width height encoding step isBigendian dataBase64`（完整像素字节；前端支持 rgb8 / bgr8 / rgba8 / bgra8 / mono8 / mono16 / 32FC1，其它编码给出提示） |
+| `compressed_image` | `sensor_msgs/CompressedImage` | `format dataBase64`（JPEG/PNG 以 data URL 显示） |
+| `occupancy_grid` | `nav_msgs/OccupancyGrid` | `width height resolution origin{x,y,z,qx,qy,qz,qw} dataBase64`（int8 栅格字节；-1 未知、0 空闲、100 占用；尺寸必须等于 width×height） |
+| `laser_scan` | `sensor_msgs/LaserScan` | `angleMin angleMax angleIncrement timeIncrement scanTime rangeMin rangeMax ranges[] intensities[]`（NaN/Inf → null；数组上限 200000 点） |
+| `point_cloud2` | `sensor_msgs/PointCloud2` | `width height fields[{name,offset,datatype,count}] isBigendian pointStep rowStep isDense dataBase64`（完整点数据；前端读取 x/y/z 与可选 intensity，支持 datatype 1–8） |
+
+注意事项：
+
+- 富数据与通用 Raw 解码相互独立，`seq` 相同；通用 Raw 的大数组仍保持 4096 项截断预览，而专用视图使用完整载荷；
+- 点云前端抽样最多 40000 点绘制（按 z 着色，可切换 XY / XZ / YZ 投影）；
+- `ros.rich` 缓存在管理器，`ros.get` 会重发已订阅频道的最新一条；频道 unadvertise / disconnect / reconfigure 时清理；
+- 收到新的 `ros.rich` 清除页面记录的该频道 `ros.richError`；提取失败会保留旧视图并显示错误条。
+
 ## 5. 前端面板 `ros`（仅拓展版，调试分析预设）
 
 - 地址输入、连接/断开/刷新、状态徽标、服务端错误与命令错误；
 - Topic/Schema 过滤列表与订阅复选框，显示每个频道成功消息数，解码错误标红；
-- 右侧 `Raw 消息`：递归 JSON 树（`RosJsonTree.svelte`），对象/数组可折叠，截断占位对象带标签；
+- 按 schema 自动选择专用标签页（`RosRichView.svelte`）：图像 / 压缩图像 → Canvas / img；栅格地图、激光扫描、点云 → Canvas；`std_msgs/String`、`rcl_interfaces/Log`、`rosgraph_msgs/Log` 与 `DiagnosticArray` → 完整文本 / 日志 / 诊断卡片视图；
+- 其他 schema 默认 `Raw 消息`；`Raw 消息`：递归 JSON 树（`RosJsonTree.svelte`），对象/数组可折叠，字符串不截断；截断的大数组占位对象带标签；
 - 右侧 `数值曲线`：从最新消息提取数值叶子路径（跳过 `$` 预览占位对象），最多同时选择 4 条共享 Y 轴的实时曲线，显示每个样本最近值与图例；
 - 页面刷新 200 ms 读取快照；`ros.get` 用于重载补齐；数据源不依赖飞控链路或回放源（只需页面 ↔ gcsd 在线且拓展版）。
 
@@ -74,5 +96,6 @@ RGCS 作为 **WebSocket 客户端**连接 `foxglove_bridge`（ROS 2 示例：
 
 - `cargo test -p gcsd --offline --lib -- ros2:: ros_bridge::`：解码器单测 + 管理/客户端假桥端到端测试；
 - `.tmp/ros-smoke.mjs`（开发期脚本）：假 Foxglove Bridge + 真实 debug gcsd + 主 `/ws`，验证配置、频道、CDR/JSON 解码、10 Hz 节流与丢弃上报、解码错误、快照、退订、无效频道与断开；
-- `web/scripts/test-ros.mjs`：前端快照、数值路径与命令封装单测；
+- `web/scripts/test-ros.mjs`：前端快照、数值路径、命令封装、富数据类型识别与缓存、长字符串保持单测（8 项）；
+- 假 Foxglove Bridge + 真实 debug gcsd + Edge headless（CDP）真实浏览器冒烟：图像像素逐点校验、栅格灰度/未知色、LaserScan 蓝色点、PointCloud2 绘图与 XZ 投影切换、String 完整文本、无未捕获异常（6 项）；
 - 未在真实 ROS 2 / foxglove_bridge 环境实测（需安装 ROS 2 与 foxglove_bridge）。

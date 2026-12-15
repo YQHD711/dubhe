@@ -250,8 +250,9 @@ check('坏控制帧降级：非法 JSON 返回 null，未知 type 归 UnknownFra
   assert.equal(parseControlFrame('"str"'), null);
   const u = parseControlFrame(JSON.stringify({ type: 'future_thing', x: 1 }));
   assert.ok(u);
-  assert.equal(u.type, 'unknown');
+  assert.equal(u.type, 'future_thing');
   assert.equal(u.unknownType, 'future_thing');
+  assert.equal(u.x, 1);
 });
 
 // ---------------------------------------------------------------------------

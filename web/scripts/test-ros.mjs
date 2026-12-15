@@ -17,6 +17,10 @@ import {
   collectNumericLeaves,
   getAtPath,
   formatRosTime,
+  richKindForSchema,
+  richKindLabel,
+  textKindForSchema,
+  textKindLabel,
   MAX_SAMPLES
 } from '../src/studio/rosFeed.ts';
 
@@ -195,4 +199,86 @@ test('发送封装：configure / subscribe / get / disconnect 生成正确 JSON'
   setRosTransport(null);
   assert.equal(requestRosGet(), false);
   assert.ok(rosState.commandError.includes('未连接'));
+});
+
+test('富数据类型识别：按 schemaName 选择专用视图与文本视图', () => {
+  assert.equal(richKindForSchema('sensor_msgs/msg/Image'), 'image');
+  assert.equal(richKindForSchema('sensor_msgs/CompressedImage'), 'compressed_image');
+  assert.equal(richKindForSchema('nav_msgs/msg/OccupancyGrid'), 'occupancy_grid');
+  assert.equal(richKindForSchema('sensor_msgs/LaserScan'), 'laser_scan');
+  assert.equal(richKindForSchema('sensor_msgs/msg/PointCloud2'), 'point_cloud2');
+  assert.equal(richKindForSchema('geometry_msgs/msg/PoseStamped'), null);
+  assert.equal(richKindLabel('image'), '图像');
+  assert.equal(richKindLabel('point_cloud2'), '点云');
+  assert.equal(richKindLabel(null), '专用视图');
+  assert.equal(textKindForSchema('std_msgs/msg/String'), 'string');
+  assert.equal(textKindForSchema('rcl_interfaces/msg/Log'), 'log');
+  assert.equal(textKindForSchema('diagnostic_msgs/DiagnosticArray'), 'diagnostics');
+  assert.equal(textKindForSchema('sensor_msgs/msg/Image'), null);
+  assert.equal(textKindLabel('diagnostics'), '诊断');
+});
+
+test('ros.rich / ros.richError：按频道保存富数据，成功后清除错误，频道移除时清理', () => {
+  resetRosState();
+  ingestRosFrame({
+    type: 'ros.state',
+    url: 'ws://x:8765/',
+    status: 'connected',
+    error: '',
+    channelCount: 1,
+    subscribed: [4],
+    droppedFrames: 0
+  });
+  ingestRosFrame({
+    type: 'ros.channels',
+    channels: [
+      {
+        id: 4,
+        topic: '/camera/image_raw',
+        encoding: 'cdr',
+        schemaName: 'sensor_msgs/msg/Image',
+        schemaEncoding: 'ros2msg',
+        messageCount: 0
+      }
+    ]
+  });
+  ingestRosFrame({ type: 'ros.richError', channelId: 4, seq: 1, message: '超过显示上限' });
+  assert.equal(rosState.richErrors[4], '超过显示上限');
+  ingestRosFrame({
+    type: 'ros.rich',
+    channelId: 4,
+    seq: 2,
+    kind: 'image',
+    data: { width: 2, height: 2, encoding: 'rgb8', step: 6, isBigendian: false, dataBase64: '////' }
+  });
+  assert.equal(rosState.rich[4].kind, 'image');
+  assert.equal(rosState.rich[4].seq, 2);
+  assert.equal(rosState.rich[4].data.width, 2);
+  assert.equal(rosState.richErrors[4], undefined, '收到新的富数据后清除该频道错误');
+  ingestRosFrame({ type: 'ros.channels', channels: [] });
+  assert.deepEqual(rosState.rich, {}, '频道下线后清理富数据缓存');
+});
+
+test('Raw 视图不截断长字符串（由组件完整渲染，数据层保持原样）', () => {
+  resetRosState();
+  ingestRosFrame({
+    type: 'ros.state',
+    url: 'ws://x:8765/',
+    status: 'connected',
+    error: '',
+    channelCount: 1,
+    subscribed: [9],
+    droppedFrames: 0
+  });
+  const long = 'x'.repeat(5000);
+  ingestRosFrame({
+    type: 'ros.message',
+    channelId: 9,
+    topic: '/log',
+    seq: 1,
+    timestampNs: 1,
+    truncated: false,
+    value: { data: long }
+  });
+  assert.equal(rosState.latest[9].value.data.length, 5000);
 });

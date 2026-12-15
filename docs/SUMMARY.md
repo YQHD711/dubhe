@@ -54,7 +54,7 @@
 | 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化） |
 | 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 → RTP / AVCC → WebCodecs → Canvas；截图、全屏、重连；真实笔记本摄像头与 Edge 实测通过 |
 | 诊断与配置 | MAVLink Console（SHELL 全命令透传）；串口直通（TELEM / GPS / SERIAL0–9）；DShot 直通（ArduPilot AP_BLHeli 4way：接口查询、ESC 扫描、通用请求）；SERVO / RELAY 全量元数据 |
-| 内置 ROS 2 | 拓展版 `ros` 面板：Foxglove Bridge 只读客户端（连接/自动重连）、频道发现与 `advertise/unadvertise`、订阅管理、`ros2msg` + CDR 与 JSON 解码、Raw JSON 树、数值字段曲线；每频道 ≤10 Hz 广播、最近 300 样本、大数组截断预览 |
+| 内置 ROS 2 | 拓展版 `ros` 面板：Foxglove Bridge 只读客户端（连接/自动重连）、频道发现与 `advertise/unadvertise`、订阅管理、`ros2msg` + CDR 与 JSON 解码、Raw JSON 树、数值字段曲线；按 schema 自动切换图像（Image / CompressedImage）、栅格地图（OccupancyGrid）、激光扫描（LaserScan）、点云（PointCloud2，XY/XZ/YZ 投影）、文本 / 日志 / 诊断专用视图；富数据单条上限 16 MiB，每频道 ≤10 Hz 广播、最近 300 样本、Raw 大数组截断预览；前端核心控制帧解析已改为透传未知扩展帧全部字段 |
 | 扩展 | MCP 工具层、站内 AI、可选的 Foxglove 实时端点（互通用）、MCAP 录制与回放 |
 
 ---
@@ -63,15 +63,15 @@
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **641 passed / 0 failed** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **646 passed / 0 failed** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **262 passed / 0 failed** |
+| 前端测试 | `cd web; pnpm test` | **265 passed / 0 failed** |
 | 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
-| ROS 2 接入 | Rust 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + `test-ros.mjs` 5 项 | 全部通过（ROS 2 `ros2msg`+CDR / JSON / 限速 / 错误 / 重连）；未在真实 ROS 2 环境实测 |
+| ROS 2 接入 | Rust 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 全部通过（ROS 2 `ros2msg`+CDR / JSON / 富数据专用视图 / 限速 / 错误 / 重连）；未在真实 ROS 2 环境实测 |
 | 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头 640×480 | 28 项断言通过 |
 | 签名冒烟 | 真实 debug gcsd + 假 TCP 飞控 | 设置脱敏、自动重连发签名帧、水位落盘与重启递增通过 |
 

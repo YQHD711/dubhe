@@ -1135,9 +1135,11 @@ if let Some(prev) = busy_with { /* 拒绝 */ }   // inner: Option<Pending>
 | ros2msg 解析 + CDR 解码 | `cargo test -p gcsd --offline --lib -- ros2::` | 基础类型、嵌套 Header/Time、对齐、定长/变长数组、大数组截断、提前结束错误、bounded string、ros2idl 拒绝提示 |
 | 假 Foxglove Bridge 集成 | `cargo test -p gcsd --offline --lib -- ros_bridge::tests::end_to_end_with_fake_foxglove_bridge` | 连接 / serverInfo / advertise / 订阅 / CDR+JSON 解码 / 10 Hz 突发节流与 droppedFrames / 解码错误 / ros.get 快照 / unsubscribe / 断开全部通过 |
 | 真实 gcsd WS 控制面冒烟 | 假 Foxglove Bridge + `target/debug/gcsd.exe` + 主 `/ws`（`.tmp/ros-smoke.mjs`） | 9 项断言通过 |
-| 前端逻辑 | `node --test web/scripts/test-ros.mjs` | 5 项通过（状态/频道/样本快照、数值路径提取、错误、发送封装） |
-| 前端检查与构建 | `pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | 0 errors，262 passed / 0 failed |
-| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check` | 641 passed / 0 failed；clippy、fmt 通过 |
+| 前端逻辑 | `node --test web/scripts/test-ros.mjs` | 8 项通过（状态/频道/样本快照、数值路径提取、错误、发送封装、富数据类型识别与缓存、长字符串保持） |
+| 富数据解码 | `cargo test -p gcsd --offline --lib -- ros2::tests` / 假桥集成测试 | Image 完整像素 base64、LaserScan ranges NaN→null、超大载荷上限错误、未知/JSON 跳过；假桥 Image 频道 `ros.rich` 事件与 Raw 同 seq 通过 |
+| 富数据真实浏览器 | Edge headless（CDP）+ 假 Foxglove Bridge + 真实 debug gcsd | 6 项通过：Image 2×2 像素逐点正确；OccupancyGrid 4×3 灰度/未知色正确；LaserScan 绘制蓝色扫描点；PointCloud2 三向投影绘制并可切换 XZ；String 完整文本显示；页面无未捕获异常 |
+| 前端检查与构建 | `pnpm check && pnpm lint && pnpm test && pnpm format:check && pnpm build` | 0 errors，265 passed / 0 failed |
+| 全量回归 | `cargo test --workspace --offline` / `clippy -D warnings` / `cargo fmt --check` | 646 passed / 0 failed；clippy、fmt 通过 |
 
 边界：仅拓展版；仅 `ws://`；只读订阅；支持 `ros2msg` + CDR 与 JSON，不支持 `ros2idl` / ROS 1；每频道 UI 广播 ≤10 Hz，前端保留最近 300 样本；大数组仅预览；未在真实 ROS 2 / foxglove_bridge 上实测。
 
