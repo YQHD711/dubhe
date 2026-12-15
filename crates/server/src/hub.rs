@@ -119,6 +119,8 @@ struct Channels {
     passthrough: Option<crate::passthrough_cmd::PassthroughTx>,
     /// 通用命令队列（proto/command.md）
     command: Option<crate::command_cmd::CommandTx>,
+    /// OSD 屏幕读写队列（osd.read / osd.write）：由持有链路的 gcsd 消费。
+    osd: Option<crate::osd::OsdTx>,
     /// 手动控制（虚拟摇杆）。与命令队列分开：高频无回执，不排队。
     manual: Option<tokio::sync::mpsc::Sender<crate::manual_cmd::ManualInput>>,
     /// 执行器测试（310）的高频通道。与 manual 同理：不排队、满了丢帧。
@@ -197,6 +199,9 @@ pub struct Hub {
     /// None = 本进程尚未收到过任何 GNSS_INTEGRITY；`gnss.get` 此时回 available:false。
     /// 到达时刻用于给后连客户端计算 `age_ms`，避免把断开前的旧快照当成刚收到的数据。
     gnss_integrity: std::sync::Mutex<Option<(serde_json::Value, Instant)>>,
+    /// 最近一次 OSD 读/写后的状态快照（`osd.state` 的 body）：gcsd 在结果出来时更新，
+    /// 新连上的客户端用 `osd.get` 取回；链路清空时一并清掉。
+    osd_state: std::sync::Mutex<Option<Arc<serde_json::Value>>>,
     /// 因队列满被丢掉的 RTCM 字节数
     rtcm_dropped: AtomicU64,
     ///
@@ -260,6 +265,7 @@ impl Hub {
                 "state": "disabled"
             })),
             gnss_integrity: std::sync::Mutex::new(None),
+            osd_state: std::sync::Mutex::new(None),
             rtcm_dropped: AtomicU64::new(0),
             last_pos: std::sync::Mutex::new(None),
             armed_now: std::sync::atomic::AtomicBool::new(false),
@@ -313,11 +319,13 @@ impl Hub {
         ch.console = None;
         ch.passthrough = None;
         ch.command = None;
+        ch.osd = None;
         ch.manual = None;
         ch.actuator = None;
         ch.guided = None;
         ch.rtcm = None;
         ch.log_remote = None;
+        *self.osd_state.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// 请求切换数据源。回 Err 表示当前没有可切换的链路（回放模式）。
@@ -736,6 +744,41 @@ impl Hub {
             tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
         })?;
         Ok(id)
+    }
+
+    /// 由 gcsd 在每条链路启动时注入 OSD 命令队列（断开时随通道集合一起清空）。
+    pub fn set_osd(&self, tx: crate::osd::OsdTx) {
+        self.channels().osd = Some(tx);
+    }
+
+    /// 提交一条 OSD 读/写命令。没有链路（回放/未连接）→ not_supported；队列满 → busy。
+    pub fn submit_osd(&self, cmd: crate::osd::OsdCmd) -> Result<(), String> {
+        let tx = self.channels().osd.clone();
+        let Some(tx) = tx else {
+            return Err("not_supported".into());
+        };
+        tx.try_send(cmd).map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => "busy".to_string(),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => "not_supported".to_string(),
+        })
+    }
+
+    /// 当前链路是否接上了 OSD 通道（前端据此区分“回放/未连接”与“已连接可读写”）。
+    pub fn osd_available(&self) -> bool {
+        self.channels().osd.is_some()
+    }
+
+    /// 最近一次 OSD 读/写后的状态快照（`osd.state` 帧，不含 available 的实时修正）。
+    pub fn osd_state(&self) -> Option<Arc<serde_json::Value>> {
+        self.osd_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// gcsd 更新 OSD 状态快照；`None` 清空。
+    pub fn set_osd_state(&self, state: Option<serde_json::Value>) {
+        *self.osd_state.lock().unwrap_or_else(|e| e.into_inner()) = state.map(Arc::new);
     }
 
     pub fn set_mission(&self, tx: crate::mission_cmd::MissionTx) {

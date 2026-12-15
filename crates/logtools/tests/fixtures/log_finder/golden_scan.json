@@ -1,0 +1,603 @@
+{
+ "tool": "log_finder",
+ "reference_version": "G:/RGCS/.tmp/webtools-upstream/LogFinder (commit 6a1e594) + mirror modules; Edge headless; native showDirectoryPicker replaced by a mock FileSystemDirectoryHandle over the same fixture directory (same names, relative paths, bytes); all upstream load_log/setup_table/get_param_diff code executed unchanged",
+ "reference_date": "2026-12-15",
+ "input": {
+  "directory": "logs",
+  "files": [
+   {
+    "rel_path": "apm-copter.bin",
+    "sha256": "8f60efb4daf249c650d1eb9d90eca5319184a53bb1e4f91ef81c6eba52ca6ae4",
+    "bytes": 3627277
+   },
+   {
+    "rel_path": "apm-copter-2.bin",
+    "sha256": "41fb23ba00925ff80b144e04d1d0c67afd289316ffb0a434a77d8f833bc65e0f",
+    "bytes": 5623933
+   },
+   {
+    "rel_path": "sample.bin",
+    "sha256": "d85c4165ae42c5ad060342d15cab79b48e92a7d8095af5771fce8f408dbf903f",
+    "bytes": 3887104
+   }
+  ],
+  "non_bin": [
+   "notes.txt"
+  ],
+  "params": {
+   "ignore_expected_changes": true
+  }
+ },
+ "reference": {
+  "tables": [
+   {
+    "rows": [
+     {
+      "info": {
+       "name": "apm-copter-2.bin",
+       "rel_path": "logs/apm-copter-2.bin",
+       "size": 5623933,
+       "fw_string": "ArduCopter V4.6.2 (1ebd4d99)",
+       "git_hash": "1ebd4d99",
+       "board_id": 53,
+       "fc_string": "Pixhawk6X 004A0037 30335101 33383936",
+       "os_string": "ChibiOS: 88b84600",
+       "board_name": "PX4_FMU_V6X",
+       "build_type": 2,
+       "flight_time": 159,
+       "distance_traveled": 79.2969336706269,
+       "watchdog": false,
+       "crash_dump": false,
+       "time_stamp": "2026-06-12T18:22:37.719+08:00",
+       "param_count": 1081,
+       "available_log_messages": [
+        "CTUN",
+        "DU32",
+        "PARM",
+        "XKF1",
+        "XKF2",
+        "XKF3",
+        "XKF4",
+        "XKF5",
+        "XKFS",
+        "XKQ",
+        "XKT",
+        "XKV1",
+        "XKV2",
+        "XKY0",
+        "XKY1",
+        "MSG",
+        "RCIN",
+        "RCI2",
+        "RCOU",
+        "BARO",
+        "POWR",
+        "MCU",
+        "AHR2",
+        "ATT",
+        "ORGN",
+        "POS",
+        "RATE",
+        "MAVC",
+        "TERR",
+        "BAT",
+        "CMD",
+        "GPS",
+        "GPA",
+        "UBX1",
+        "UBX2",
+        "PIDR",
+        "PIDP",
+        "PIDY",
+        "PIDA",
+        "PIDN",
+        "PIDE",
+        "MAG",
+        "FMTU",
+        "UNIT",
+        "MULT",
+        "MODE",
+        "FMT",
+        "IMU",
+        "VIBE",
+        "DSF",
+        "SRTL",
+        "PM",
+        "EV",
+        "MAV",
+        "ERR",
+        "ARM",
+        "PSCN",
+        "PSCE",
+        "PSCD",
+        "ANG",
+        "STAK",
+        "FILE",
+        "MOTB",
+        "VER",
+        "RCO2",
+        "UART",
+        "CAND",
+        "CTRL",
+        "FTN2",
+        "FTN1",
+        "TSYN",
+        "AUXF",
+        "SURF",
+        "LDET",
+        "EAHR",
+        "DCM",
+        "HEAT",
+        "CANS",
+        "IOMC"
+       ]
+      },
+      "param_diff": {
+       "added": {},
+       "missing": {},
+       "changed": {
+        "INS_ACCOFFS_X": {
+         "from": 0.12067390233278275,
+         "to": -0.01097625307738781
+        },
+        "INS_ACCOFFS_Y": {
+         "from": -0.09553680568933487,
+         "to": -0.26624345779418945
+        },
+        "INS_ACCOFFS_Z": {
+         "from": -0.03582954406738281,
+         "to": -0.029394149780273438
+        },
+        "INS_ACC2OFFS_X": {
+         "from": 0.1982542872428894,
+         "to": 0.06038833037018776
+        },
+        "INS_ACC2OFFS_Y": {
+         "from": -0.07364152371883392,
+         "to": -0.23752084374427795
+        },
+        "INS_ACC2OFFS_Z": {
+         "from": 0.01977825164794922,
+         "to": 0.0003490447998046875
+        },
+        "INS_ACC3OFFS_X": {
+         "from": 0.05331391841173172,
+         "to": -0.10910658538341522
+        },
+        "INS_ACC3OFFS_Y": {
+         "from": -0.09313543140888214,
+         "to": -0.19616390764713287
+        },
+        "INS_ACC3OFFS_Z": {
+         "from": -0.38027000427246094,
+         "to": -0.3340339660644531
+        },
+        "INS_ACC1_CALTEMP": {
+         "from": 42.57246398925781,
+         "to": 36.95652389526367
+        },
+        "INS_ACC2_CALTEMP": {
+         "from": 41.875,
+         "to": 36.5
+        },
+        "INS_ACC3_CALTEMP": {
+         "from": 42.64375686645508,
+         "to": 40.00898742675781
+        },
+        "AHRS_TRIM_X": {
+         "from": 0.0273903738707304,
+         "to": 0
+        },
+        "AHRS_TRIM_Y": {
+         "from": -0.03915880620479584,
+         "to": 0
+        },
+        "FFT_FREQ_HOVER": {
+         "from": 113.98633575439453,
+         "to": 122.44226837158203
+        },
+        "FFT_THR_REF": {
+         "from": 0.048579808324575424,
+         "to": 0.034447081387043
+        },
+        "FFT_BW_HOVER": {
+         "from": 176.5004119873047,
+         "to": 158.15548706054688
+        }
+       }
+      }
+     },
+     {
+      "info": {
+       "name": "apm-copter.bin",
+       "rel_path": "logs/apm-copter.bin",
+       "size": 3627277,
+       "fw_string": "ArduCopter V4.6.2 (1ebd4d99)",
+       "git_hash": "1ebd4d99",
+       "board_id": 53,
+       "fc_string": "Pixhawk6X 004A0037 30335101 33383936",
+       "os_string": "ChibiOS: 88b84600",
+       "board_name": "PX4_FMU_V6X",
+       "build_type": 2,
+       "flight_time": 84,
+       "distance_traveled": 152.12490787214966,
+       "watchdog": false,
+       "crash_dump": false,
+       "time_stamp": "2026-06-11T16:22:14.064+08:00",
+       "param_count": 1081,
+       "available_log_messages": [
+        "CTUN",
+        "D32",
+        "DU32",
+        "PARM",
+        "XKF1",
+        "XKF2",
+        "XKF3",
+        "XKF4",
+        "XKF5",
+        "XKFS",
+        "XKQ",
+        "XKT",
+        "XKV1",
+        "XKV2",
+        "XKY0",
+        "XKY1",
+        "MSG",
+        "RCIN",
+        "RCI2",
+        "RCOU",
+        "BARO",
+        "POWR",
+        "MCU",
+        "AHR2",
+        "ATT",
+        "ORGN",
+        "POS",
+        "RATE",
+        "MAVC",
+        "TERR",
+        "BAT",
+        "MISE",
+        "CMD",
+        "GPS",
+        "GPA",
+        "UBX1",
+        "UBX2",
+        "PIDR",
+        "PIDP",
+        "PIDY",
+        "PIDA",
+        "PIDN",
+        "PIDE",
+        "MAG",
+        "FMTU",
+        "UNIT",
+        "MULT",
+        "MODE",
+        "FMT",
+        "IMU",
+        "VIBE",
+        "DSF",
+        "SRTL",
+        "PM",
+        "EV",
+        "MAV",
+        "ERR",
+        "ARM",
+        "PSCN",
+        "PSCE",
+        "PSCD",
+        "PSOT",
+        "ANG",
+        "STAK",
+        "FILE",
+        "MOTB",
+        "VER",
+        "RCO2",
+        "UART",
+        "CAND",
+        "CTRL",
+        "FTN2",
+        "FTN1",
+        "TSYN",
+        "AUXF",
+        "SURF",
+        "LDET",
+        "EAHR",
+        "DCM",
+        "HEAT",
+        "CANS",
+        "IOMC"
+       ]
+      },
+      "param_diff": null
+     }
+    ]
+   },
+   {
+    "rows": [
+     {
+      "info": {
+       "name": "sample.bin",
+       "rel_path": "logs/sample.bin",
+       "size": 3887104,
+       "fw_string": "ArduPlane V4.7.0-dev (f0ea3094)",
+       "git_hash": "f0ea3094",
+       "board_id": 56,
+       "fc_string": "Pixhawk6C 00360024 33335102 31313837",
+       "os_string": "ChibiOS: c6d0293e",
+       "build_type": 3,
+       "flight_time": 100,
+       "distance_traveled": 1165.236753187764,
+       "watchdog": false,
+       "crash_dump": false,
+       "time_stamp": "2026-05-27T18:30:14.379+08:00",
+       "param_count": 1064,
+       "available_log_messages": [
+        "CTUN",
+        "NTUN",
+        "STAT",
+        "AETR",
+        "PARM",
+        "XKF1",
+        "XKF2",
+        "XKF3",
+        "XKF4",
+        "XKF5",
+        "XKFS",
+        "XKQ",
+        "XKT",
+        "XKV1",
+        "XKV2",
+        "XKY0",
+        "XKY1",
+        "MSG",
+        "RCIN",
+        "RCI2",
+        "RCOU",
+        "BARO",
+        "POWR",
+        "MCU",
+        "AHR2",
+        "AOA",
+        "ATT",
+        "ORGN",
+        "POS",
+        "BAT",
+        "MISE",
+        "CMD",
+        "GPS",
+        "GPA",
+        "PIDR",
+        "PIDP",
+        "PIDY",
+        "MAG",
+        "ARSP",
+        "FMTU",
+        "UNIT",
+        "MULT",
+        "MODE",
+        "FMT",
+        "IMU",
+        "VIBE",
+        "DSF",
+        "PM",
+        "EV",
+        "MAV",
+        "ARM",
+        "STAK",
+        "FILE",
+        "VER",
+        "RCO2",
+        "UART",
+        "TECS",
+        "TEC4",
+        "TEC3",
+        "TEC2",
+        "LAND",
+        "AUXF",
+        "DCM",
+        "HEAT",
+        "CANS",
+        "IOMC"
+       ]
+      },
+      "param_diff": null
+     }
+    ]
+   }
+  ],
+  "raw_param_diffs_sorted": [
+   [
+    null,
+    {
+     "added": {},
+     "missing": {},
+     "changed": {
+      "COMPASS_DEC": {
+       "from": -0.04550189897418022,
+       "to": -0.04550173133611679
+      },
+      "INS_GYROFFS_X": {
+       "from": 0.0014639581786468625,
+       "to": 0.0009510820964351296
+      },
+      "INS_GYROFFS_Y": {
+       "from": 0.0007167588919401169,
+       "to": -0.0003641711373347789
+      },
+      "INS_GYROFFS_Z": {
+       "from": -0.0007266394095495343,
+       "to": 0.000021072661184007302
+      },
+      "INS_GYR2OFFS_X": {
+       "from": -0.0029100459069013596,
+       "to": -0.0022398829460144043
+      },
+      "INS_GYR2OFFS_Y": {
+       "from": 0.0020543879363685846,
+       "to": 0.000547584262676537
+      },
+      "INS_GYR2OFFS_Z": {
+       "from": 0.0016627543373033404,
+       "to": 0.002387580694630742
+      },
+      "INS_GYR3OFFS_X": {
+       "from": 0.007125329691916704,
+       "to": 0.0007526888512074947
+      },
+      "INS_GYR3OFFS_Y": {
+       "from": 0.0011099500115960836,
+       "to": -0.000021752661268692464
+      },
+      "INS_GYR3OFFS_Z": {
+       "from": 0.001278004259802401,
+       "to": -0.0025104540400207043
+      },
+      "INS_ACCOFFS_X": {
+       "from": 0.12067390233278275,
+       "to": -0.01097625307738781
+      },
+      "INS_ACCOFFS_Y": {
+       "from": -0.09553680568933487,
+       "to": -0.26624345779418945
+      },
+      "INS_ACCOFFS_Z": {
+       "from": -0.03582954406738281,
+       "to": -0.029394149780273438
+      },
+      "INS_ACC2OFFS_X": {
+       "from": 0.1982542872428894,
+       "to": 0.06038833037018776
+      },
+      "INS_ACC2OFFS_Y": {
+       "from": -0.07364152371883392,
+       "to": -0.23752084374427795
+      },
+      "INS_ACC2OFFS_Z": {
+       "from": 0.01977825164794922,
+       "to": 0.0003490447998046875
+      },
+      "INS_ACC3OFFS_X": {
+       "from": 0.05331391841173172,
+       "to": -0.10910658538341522
+      },
+      "INS_ACC3OFFS_Y": {
+       "from": -0.09313543140888214,
+       "to": -0.19616390764713287
+      },
+      "INS_ACC3OFFS_Z": {
+       "from": -0.38027000427246094,
+       "to": -0.3340339660644531
+      },
+      "INS_ACC1_CALTEMP": {
+       "from": 42.57246398925781,
+       "to": 36.95652389526367
+      },
+      "INS_GYR1_CALTEMP": {
+       "from": 26.328502655029297,
+       "to": 40.79106140136719
+      },
+      "INS_ACC2_CALTEMP": {
+       "from": 41.875,
+       "to": 36.5
+      },
+      "INS_GYR2_CALTEMP": {
+       "from": 12.3125,
+       "to": 19.375
+      },
+      "INS_ACC3_CALTEMP": {
+       "from": 42.64375686645508,
+       "to": 40.00898742675781
+      },
+      "INS_GYR3_CALTEMP": {
+       "from": 28.382625579833984,
+       "to": 39.71675491333008
+      },
+      "SR2_RAW_SENS": {
+       "from": 0,
+       "to": 2
+      },
+      "SR2_EXT_STAT": {
+       "from": 0,
+       "to": 2
+      },
+      "SR2_RC_CHAN": {
+       "from": 0,
+       "to": 2
+      },
+      "SR2_POSITION": {
+       "from": 0,
+       "to": 2
+      },
+      "SR2_EXTRA1": {
+       "from": 0,
+       "to": 4
+      },
+      "SR2_EXTRA2": {
+       "from": 0,
+       "to": 4
+      },
+      "SR2_EXTRA3": {
+       "from": 0,
+       "to": 2
+      },
+      "AHRS_TRIM_X": {
+       "from": 0.0273903738707304,
+       "to": 0
+      },
+      "AHRS_TRIM_Y": {
+       "from": -0.03915880620479584,
+       "to": 0
+      },
+      "BARO1_GND_PRESS": {
+       "from": 101333.65625,
+       "to": 100754.765625
+      },
+      "BARO2_GND_PRESS": {
+       "from": 101360.8515625,
+       "to": 100771.9140625
+      },
+      "FFT_FREQ_HOVER": {
+       "from": 113.98633575439453,
+       "to": 122.44226837158203
+      },
+      "FFT_THR_REF": {
+       "from": 0.048579808324575424,
+       "to": 0.034447081387043
+      },
+      "FFT_BW_HOVER": {
+       "from": 176.5004119873047,
+       "to": 158.15548706054688
+      },
+      "STAT_BOOTCNT": {
+       "from": 331,
+       "to": 342
+      },
+      "STAT_FLTTIME": {
+       "from": 27201,
+       "to": 27790
+      },
+      "STAT_RUNTIME": {
+       "from": 148337,
+       "to": 152048
+      }
+     }
+    }
+   ],
+   [
+    null
+   ]
+  ],
+  "dom_summaries": [
+   "Pixhawk6X 004A0037 30335101 33383936: logs/apm-copter",
+   "Pixhawk6C 00360024 33335102 31313837: logs/sample.bin"
+  ]
+ },
+ "differences": [
+  "groups 排序：参考为目录遍历插入顺序（Pixhawk6X 先、Pixhawk6C 后）；RGCS 按 hardware_id 字典序（Pixhawk6C 先、Pixhawk6X 后），组内排序（时间升序）与 diff 一致",
+  "参考 tables.rows 是 Tabulator getRows 的插入顺序（apm-copter-2 在前），不是显示排序；filtered param_diff 是 dataSorted 后挂在对应日志上的值，RGCS 按日志名对齐；raw_param_diffs_sorted 是关闭忽略后按显示排序（时间升序）调用上游 get_param_diff 的结果",
+  "non-bin notes.txt: 参考忽略，RGCS 在 other_files 列出",
+  "available_log_messages 排序与上游 messageTypes 插入顺序不同"
+ ]
+}

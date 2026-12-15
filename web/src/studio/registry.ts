@@ -169,6 +169,7 @@ const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_ST
       wizard: lazyPanel(() => import('./panels/WizardPanel.svelte')),
       backup: lazyPanel(() => import('./panels/ParamBackupPanel.svelte')),
       log: lazyPanel(() => import('./panels/LogPanel.svelte')),
+      osd: lazyPanel(() => import('./panels/OsdPanel.svelte')),
       scene3d: lazyPanel(() => import('./panels/Scene3DPanel.svelte')),
       firmware: lazyPanel(() => import('./panels/FirmwarePanel.svelte')),
       // 声明式面板共用同一个渲染器（PanelEditor），差异只在 defs/*.json；按面板粒度保留 loader
@@ -471,6 +472,14 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '数据与日志',
     description: '原始消息流：逐条查看飞控发出的数据，可暂停与过滤'
+  },
+  {
+    type: 'osd',
+    title: 'OSD 屏幕',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '参数与机型配置',
+    description: 'OSD 屏幕 5/6 的 18 个可调参数槽位：离线 JSON/.param 编辑、经 RGCS 链路读取/写入飞控（写入需差异确认）'
   },
   {
     type: 'backup',

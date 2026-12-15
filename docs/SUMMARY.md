@@ -20,7 +20,7 @@
 |---|---|
 | Rust crate | 13 个（含协议层 `media`） |
 | 前后端契约 | 19 份 `proto/*.md` |
-| 面板 | **49 个**（含 14 个 DSL 独立面板） |
+| 面板 | **50 个**（含 14 个 DSL 独立面板） |
 | 预设布局 | 21 套 |
 | DSL 定义 | 19 份 / 355 个参数项 |
 | 三档累计面板 | 核心版 12 / 标准版 40 / 拓展版 49 |
@@ -33,8 +33,8 @@
 | 版本 | 面板数 | 后端域 |
 |---|---:|---|
 | 核心版 Core | 12 | 基础飞行与参数 / 任务 / 动作；RTK、GPS 完整性、MAVLink 签名标配 |
-| 标准版 Standard | 40 | + 校准、围栏 / Rally、日志、固件、视频、声明式参数面板 |
-| 拓展版 Extended（默认） | 49 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
+| 标准版 Standard | 41 | + 校准、围栏 / Rally、日志、固件、视频、声明式参数面板 |
+| 拓展版 Extended（默认） | 50 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
 
 单一真源为 [editions.json](../editions.json)；机制与构建命令见 [EDITIONS.md](EDITIONS.md)。
 
@@ -63,11 +63,11 @@
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **660 passed / 0 failed** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **814 passed / 0 failed** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **273 passed / 0 failed** |
+| 前端测试 | `cd web; pnpm test` | **277 passed / 0 failed** |
 | 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |

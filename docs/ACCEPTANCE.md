@@ -872,7 +872,7 @@ loading: 0                全部加载完成
 
 | 维度 | rgcs | Mission Planner | 评价 |
 |---|---|---|---|
-| 面板数 | **49** | 20+ 页 | 相当 |
+| 面板数 | **50** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
 | 预设/布局 | **21 套** | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
@@ -1244,3 +1244,45 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 ---
 
 ## 29. 固件刷写（2026-12-09，2026-12-13 补 PX4 与真机结论）
+
+---
+
+## 35. 原生日志分析工具一期验收（2026-12-15，标准版/拓展版）
+
+设计共识、每工具对标口径与来源许可见 [NATIVE-ANALYSIS.md](NATIVE-ANALYSIS.md)；协议见 `proto/analysis.md`、`proto/osd.md`、`proto/firmware.md` §8。**不内嵌 WebTools**：没有快照/iframe/代理/外链 JS 资源；全部为 RGCS 的 Rust 算法/Svelte 视图。
+
+### 35.1 交付范围
+
+- `crates/logtools`：`magfit`、`filter_review`、`pid_review`、`filter_tool`、`hardware_report`、`log_finder`；`logtools::run` + `Ctl`（进度/取消）+ 统一错误码。
+- 日志分析面板左栏第 5 页签「工具」：17 项原生工具目录（一期 6 个日志/调参视图 + 二期/三期标注）；`AnalysisToolView` + 6 个视图；MAGFit 提供时间窗/位置/拟合自由度/电机/姿态源/方向检查、结果表格/误差曲线/.param 导出/送入参数确认写入。
+- 新增「OSD 屏幕」面板（`standard` 起，加入 `setup` 预设）：离线 JSON/.param 编辑、经 RGCS 链路的读取/写入（差异确认 + 回读校验）；MAVLink OSD_PARAM_* 状态机与 hub/gcsd 链路接线。
+- 新增 Rust USB DFU（`crates/firmware/src/dfu*.rs`、`dfuse.rs`、nusb）与固件面板「USB DFU」区：协议/DfuSe/image/取消/回读校验；server API `/firmware/dfu/*` 与 `firmware.progress/result` 帧。
+- 分档：`osd` 仅 standard/extended；面板 **12 / 41 / 50**、预设 21；核心版不新增入口。
+
+### 35.2 自动化门禁（2026-12-15 实测）
+
+| 项 | 结果 |
+|---|---|
+| Rust workspace 全量 | **814 passed / 0 failed / 2 ignored**（原 660 → +154；含 logtools 103、OSD 23、DFU/firmware +33 等） |
+| `cargo clippy -p logtools -p server -p firmware -p gcsd --all-targets -- -D warnings` | 通过（OSD 模块对若干纯风格 lint 局部 allow，详见 osd.rs 顶部） |
+| `cargo fmt --all -- --check` | 通过 |
+| 前端全量 `pnpm test` | **277 passed / 0 failed**（原 273 → +4 `test-analysis.mjs`；edition/presets 更新后 108/108） |
+| `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors（7 个既有 CSS warning）/ lint 通过 / 格式通过 / 构建通过 |
+| `node scripts/check-doc-counts.mjs` | 通过：面板 50、声明式 14、defs 19、预设 21 |
+| 黄金参考 | 全部真实 WebTools（upstream `6a1e594`）在 Edge headless + CDP 跑出；元数据/日志 SHA-256/容差在 fixtures；数值/导出见 NATIVE-ANALYSIS §7.1 |
+
+### 35.3 真实界面与端到端
+
+- Edge headless + 真实 debug gcsd + `data/logs` 真实日志：日志分析→工具页签 17 项目录；MAGFit（apm-copter.bin）75 ms 出 2 罗盘结果；FilterTool 8 ms；FilterReview（2026-10-05 日志，142–150 s，22 窗）出谱/RMS/候选；PIDReview（RATE_R，按上游口径标 unreliable 并给原因）；HardwareReport 197 ms（3 IMU/2 罗盘/1056 参数/16 路输出）；LogFinder 11 日志/4 组/7 份解析；OSD 面板与固件 USB DFU 区可渲染。
+- OSD：mock 飞控 + 真实 gcsd + 真实 WS：`read → write（差异）→ 回读校验 → get` E2E PASS；`not_confirmed`/`stale` 拒绝路径通过。
+- DFU：`cargo test -p firmware dfu` 25 passed；无 DFU 设备时设备列表返回 `{ok:true, usb_available:true, devices:[]}` 与中文提示；Windows 上 nusb 后端默认编译通过。
+
+### 35.4 未验证 / 已知限制
+
+- **DFU 真机**（STM32 DfuSe 擦写、WinUSB 驱动、udev）未测；标准 DFU 1.1 非 DfuSe 为尽力支持；真机未测前不要用于救砖。
+- **OSD 真机/SITL** 未测（仅 mock + 单元/状态机）；真实固件 OSD_PARAM_* 行为、EN 副作用、typed 槽范围需台架确认；真机写入前先备份 JSON 并确认未解锁。
+- FilterReview：batch（ISBH/ISBD）路径为上游 JS 改写 + 合成单测，无真实 batch 日志黄金；RPM/ESC/mode4 dynamic 跟踪未实现（warning 明示）；`.param` 导出与 8 个候选预测已对标。
+- PIDReview：Rover / Plane QuadPlane 分支无真实日志黄金；未做 Spectrogram/逐窗阶跃曲线；低采样率下保留上游正则化 quirk（标 unreliable）。
+- MAGFit：方向 fix 仅合成单测；`motor=throttle` 是 RGCS 扩展、无参考数值；只处理罗盘实例 0–2；不输出 yaw-change/器件名。
+- HardwareReport：未移植 Plotly 图表与 GitHub 版本核对（离线）；`@SYS/storage.bin` 修正上游 NUL bug（输出 65536 B，参考 5974/7414 B）；LogFinder 无地图缩略图/Open In。
+- 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）与三期 5 个（AILogAnalyzer、VideoOverlay、TelemetryDashboard、SimpleGCS、SysID）尚未实现；目录中已用“二期/三期”标签标注，点击显示阶段说明。

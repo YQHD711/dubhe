@@ -794,3 +794,202 @@ pub(crate) async fn manifest_refresh_handler(
     });
     Json(json!({"ok": true, "started": true})).into_response()
 }
+
+// ============================================================================
+// 原生 USB DFU（proto/firmware.md §8）
+// ----------------------------------------------------------------------------
+// 与串口刷写（/firmware/flash）的关系：
+//   * 鉴权相同：回环来源放行，非回环必须带 ?token=；
+//   * 不走串口、不断开 MAVLink 链路；DFU 走 USB 控制传输；
+//   * busy / cancel 独立：/firmware/cancel 只取消串口任务，DFU 用 /firmware/dfu/cancel；
+//   * 进度复用 firmware.progress（StageEvent），结果复用 firmware.result，
+//     成功时 report.transport = "dfu"，失败 code = dfu_failed / dfu_cancelled / dfu_busy。
+// ============================================================================
+
+/// `GET /firmware/dfu/devices` —— 枚举本机 USB DFU 接口（Runtime 与 DFU 模式都列出）。
+///
+/// 没发现设备是**成功**（`ok:true, devices:[]` + `hint`），不是错误；只有枚举本身失败才
+/// `ok:false`（例如平台不支持或 USB 后端未编译）。
+pub(crate) async fn dfu_devices_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    if st.fw.is_none() {
+        return no_service();
+    }
+    let out = tokio::task::spawn_blocking(firmware::dfu_service::list_dfu_devices).await;
+    let usb_available = firmware::dfu_service::usb_available();
+    match out {
+        Ok(Ok(devices)) => {
+            let hint = if devices.is_empty() {
+                "未发现 USB DFU 设备：请把飞控置于 DFU 模式（通常按住 BOOT 键再上电/插 USB），并确认 Windows 已为 STM32 BOOTLOADER 安装 WinUSB 驱动（Zadig）或 Linux 用户有 usbfs 权限"
+            } else {
+                ""
+            };
+            Json(json!({
+                "ok": true,
+                "usb_available": usb_available,
+                "devices": devices,
+                "hint": hint,
+            }))
+            .into_response()
+        }
+        Ok(Err(e)) => Json(json!({
+            "ok": false,
+            "usb_available": usb_available,
+            "devices": [],
+            "error": e.to_string(),
+        }))
+        .into_response(),
+        Err(e) => Json(json!({
+            "ok": false,
+            "usb_available": usb_available,
+            "devices": [],
+            "error": format!("枚举 USB DFU 设备任务异常：{e}"),
+        }))
+        .into_response(),
+    }
+}
+
+/// `GET /firmware/dfu/status` —— 当前 DFU 任务阶段/进度/取消位/最近成功报告。
+pub(crate) async fn dfu_status_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    if st.fw.is_none() {
+        return no_service();
+    }
+    let mut body = st.dfu.status_json();
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("ok".into(), json!(true));
+    }
+    Json(body).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct DfuFlashReq {
+    /// bootloader 镜像：本机 `.bin` / `.hex` 路径，或 `/firmware/upload` 返回的缓存路径。
+    pub file: String,
+    /// `GET /firmware/dfu/devices` 返回的 id；缺省 = 第一个 DFU 模式设备。
+    #[serde(default)]
+    pub device_id: Option<String>,
+    /// DfuSe 起始地址覆盖（缺省：HEX 自带地址合法则用之，否则第一个可写段）。
+    #[serde(default)]
+    pub start_address: Option<u32>,
+    /// 写完后 UPLOAD 回读逐字节校验（默认 true）。
+    #[serde(default = "default_true")]
+    pub verify: bool,
+    /// 写完后发送 manifest 离开 DFU / 复位（默认 true）。
+    #[serde(default = "default_true")]
+    pub leave: bool,
+}
+
+/// `POST /firmware/dfu/flash` —— 开始 USB DFU 刷写；立刻返回，进度/结果走 WS。
+///
+/// 文件校验（存在、扩展名 `.bin`/`.hex`）在启动前同步做，返回 400；
+/// 设备打开失败（未发现 DFU 设备、Runtime 模式、WinUSB/权限问题）走 `firmware.result` 的
+/// `dfu_failed` 帧，message 是中文可操作提示。
+pub(crate) async fn dfu_flash_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+    Json(req): Json<DfuFlashReq>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    if st.fw.is_none() {
+        return no_service();
+    }
+    let file = req.file.trim().to_string();
+    if file.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "没有指定 bootloader 文件路径"})),
+        )
+            .into_response();
+    }
+    let path = std::path::PathBuf::from(&file);
+    if !path.is_file() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": format!("bootloader 文件不存在：{file}")})),
+        )
+            .into_response();
+    }
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "bin" | "hex" | "ihx") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": format!("USB DFU 只接受 .bin / .hex 的 bootloader 文件；收到 .{ext}（.apj/.px4 请走串口刷写）")
+            })),
+        )
+            .into_response();
+    }
+    if st.dfu.is_busy() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"ok": false, "error": "已有 DFU 刷写任务在进行；请等它结束或先取消"})),
+        )
+            .into_response();
+    }
+    let freq = firmware::DfuFlashRequest {
+        file: path,
+        device_id: req.device_id.clone(),
+        start_address: req.start_address,
+        verify: req.verify,
+        leave: req.leave,
+    };
+    let mgr = st.dfu.clone();
+    let hub = st.hub.clone();
+    info!(file = %file, device = ?req.device_id, verify = req.verify, leave = req.leave, "开始 USB DFU 刷写");
+    tokio::spawn(async move {
+        let res = mgr.flash(freq).await;
+        match &res {
+            Ok(rep) => hub.broadcast_control(
+                json!({"type": "firmware.result", "ok": true, "report": rep}).to_string(),
+            ),
+            Err(e) => {
+                let code = match e {
+                    firmware::DfuError::Cancelled => "dfu_cancelled",
+                    firmware::DfuError::Busy(_) => "dfu_busy",
+                    _ => "dfu_failed",
+                };
+                hub.broadcast_control(
+                    json!({"type": "firmware.result", "ok": false, "code": code, "message": e.to_string()}).to_string(),
+                );
+            }
+        }
+    });
+    Json(json!({"ok": true, "started": true, "file": file})).into_response()
+}
+
+/// `POST /firmware/dfu/cancel` —— 置 DFU 取消位；在下一个扇区/块边界生效，且不执行 manifest。
+pub(crate) async fn dfu_cancel_handler(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<TokenQ>,
+    State(st): State<AppState>,
+) -> Response {
+    if !authed(&addr, st.token.as_deref(), q.token.as_deref()) {
+        return forbidden();
+    }
+    if st.fw.is_none() {
+        return no_service();
+    }
+    st.dfu.cancel();
+    Json(json!({"ok": true, "cancelling": true, "busy": st.dfu.is_busy()})).into_response()
+}

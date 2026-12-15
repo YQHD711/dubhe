@@ -1,0 +1,99 @@
+{
+  "tool": "MAGFit",
+  "upstream": {
+    "repo": "https://github.com/ArduPilot/WebTools",
+    "commit": "6a1e594e0d26f7905c6dcdbdbb68e4f529c58e49",
+    "path": "MAGFit",
+    "files": {
+      "magfit.js": "b33e35946de1cae18400135376fcb72359ad6db4e6071a9303d262d66a8b13af",
+      "index.html": "563935a20ae80808b41f7c0b93203f78b074258a806c2f7b61c0e64e8fd837cb",
+      "quaternion.js": "9a3001c151d8f43122bc1c982750d6f625eca88c15d3da9888ec4f61acc4b502",
+      "wmm.js": "4dd4a250cf3dd6fc84e417d4389aef0ac34d9fe769cf416af55739cb9bbeb89c",
+      "params.json": "42762b6acf43c29ac26cfd5be1764f0f3382a5e408540139d8a20497390939a7"
+    }
+  },
+  "reference_site": {
+    "scratch_dir": "G:/RGCS/.tmp/ref-web-magfit (调研草稿，不入库)",
+    "construction": "复制 upstream 的 MAGFit/、Libraries/、images/、modules/，再用 G:/RGCS/.tmp/webtools-mirror/modules 覆盖/补齐（plotly、JsDataflashParser、matrix、floating-ui、tippy 等）",
+    "note": "参考页面不随 RGCS 分发；仅用于生成下列 *.ref.json。"
+  },
+  "runtime": "Microsoft Edge headless (msedge.exe --headless=new) + CDP：DOM.setFileInputFiles 上传 .bin；等待 MAGFit 计算完成后读取页面真实状态（window.MAG_Data / earth_field / orientation 的 console 输出），并点击 Save Parameters 捕获 MAGFit.param 文本。",
+  "captured_at": "2026-12-15T12:42:00+08:00",
+  "logs": {
+    "apm-copter.bin": {
+      "sha256": "8f60efb4daf249c650d1eb9d90eca5319184a53bb1e4f91ef81c6eba52ca6ae4",
+      "bytes": 3627277
+    },
+    "sample.bin": {
+      "sha256": "d85c4165ae42c5ad060342d15cab79b48e92a7d8095af5771fce8f408dbf903f",
+      "bytes": 3887104
+    },
+    "apm-copter-2.bin": {
+      "sha256": "41fb23ba00925ff80b144e04d1d0c67afd289316ffb0a434a77d8f833bc65e0f",
+      "bytes": 5623933
+    }
+  },
+  "cases": [
+    {
+      "name": "apm-copter.default",
+      "log": "logs/apm-copter.bin",
+      "params": {},
+      "reference": "apm-copter.default.ref.json",
+      "note": "copter；2 个罗盘（内部 + 外部 Yaw270）；BAT.Curr 电流源；orientation check 正确且可信 (7.94)"
+    },
+    {
+      "name": "apm-copter.window",
+      "log": "logs/apm-copter.bin",
+      "params": {
+        "time_start_s": 550,
+        "time_end_s": 800
+      },
+      "reference": "apm-copter.window.ref.json",
+      "note": "时间窗；覆盖 1/80 格；外部罗盘方向检查 best=8:Roll180、second=20:Roll270、ratio=1.02 不可信；保持当前方向 6"
+    },
+    {
+      "name": "apm-copter.dcm",
+      "log": "logs/apm-copter.bin",
+      "params": {
+        "attitude": "dcm"
+      },
+      "reference": "apm-copter.dcm.ref.json",
+      "note": "姿态源切到 AHR2(DCM)"
+    },
+    {
+      "name": "apm-copter.customloc",
+      "log": "logs/apm-copter.bin",
+      "params": {
+        "lat": 40,
+        "lon": -105
+      },
+      "reference": "apm-copter.customloc.ref.json",
+      "note": "自定义经纬度 → 不同 WMM 期望场"
+    },
+    {
+      "name": "sample.default",
+      "log": "logs/sample.bin",
+      "params": {},
+      "reference": "sample.default.ref.json",
+      "note": "plane；高覆盖 0.625；罗盘 1 现有校准异常导致 scale/iron invalid（范围/秩亏）；罗盘 2 部分拟合 valid"
+    },
+    {
+      "name": "apm-copter-2.default",
+      "log": "logs/apm-copter-2.bin",
+      "params": {},
+      "reference": "apm-copter-2.default.ref.json",
+      "note": "低覆盖 0.0625；多个 iron fit invalid；外部罗盘方向正确但 ratio=1.40 不可信"
+    }
+  ],
+  "tolerances": {
+    "earth_field_vector_mgauss": 0.001,
+    "lat_lon_deg": 0.000001,
+    "coverage": 1e-12,
+    "original_mean_error_mgauss": 0.01,
+    "offsets_mgauss": 0.05,
+    "scale_diagonals_off_diagonals_motor": 0.0002,
+    "mean_error_mgauss": 0.01,
+    "cost_ratio": 0.01,
+    "note": "实测我们与参考的最大绝对差 < 1e-9（QR 与 ml-matrix QR 同构、WMM/四元数公式逐行移植）；容差留约 4–7 个数量级余量以吸收跨平台 libm/浮点差异。param_text 有效参数对比用 1e-4（按 f32 参数文件精度）。"
+  }
+}

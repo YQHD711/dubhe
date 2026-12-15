@@ -33,6 +33,7 @@
         "accelcal",
         "compasscal",
         "calib",
+        "osd",
         "rc",
         "airframe",
         "actuators",

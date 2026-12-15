@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -157,7 +157,6 @@ pub struct FirmwareService {
     inner: std::sync::Mutex<Inner>,
     cancel: AtomicBool,
     busy: AtomicBool,
-    next_exec: AtomicU64,
     events: broadcast::Sender<StageEvent>,
 }
 
@@ -175,7 +174,6 @@ impl FirmwareService {
             }),
             cancel: AtomicBool::new(false),
             busy: AtomicBool::new(false),
-            next_exec: AtomicU64::new(1),
             events,
         })
     }
@@ -262,7 +260,7 @@ impl FirmwareService {
             return Err(FlashError::Busy(g.execution));
         }
         self.cancel.store(false, Ordering::Relaxed);
-        let exec = self.next_exec.fetch_add(1, Ordering::Relaxed);
+        let exec = crate::next_execution();
         self.emit(exec, FlashStage::Downloading, 0.0, "开始下载固件".into());
 
         let me = self.clone();
@@ -334,7 +332,7 @@ impl FirmwareService {
             return Err(FlashError::Busy(g.execution));
         }
         self.cancel.store(false, Ordering::Relaxed);
-        let exec = self.next_exec.fetch_add(1, Ordering::Relaxed);
+        let exec = crate::next_execution();
         let me = self.clone();
         let out = tokio::task::spawn_blocking(move || me.flash_sync(exec, &req)).await;
         self.busy.store(false, Ordering::SeqCst);

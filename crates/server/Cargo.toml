@@ -24,6 +24,8 @@ num-traits = { workspace = true }
 mission = { workspace = true }
 # 日志文件解析（log_ws / frames::log_analysis）属于 domain-logtools
 logparse = { workspace = true, optional = true }
+# 原生日志分析算法（对标 WebTools 的效果）；由 log_analysis 在 domain-logtools 下调用
+logtools = { workspace = true, optional = true }
 # 串口枚举（数据源表单要列出本机 COM 口 / tty）
 transport = { workspace = true }
 # 参数通道（proto/params.md）：元数据索引与 PARAM_VALUE 快照都在这个 crate 里
@@ -53,7 +55,8 @@ domain-ai = ["dep:agent"]
 domain-recorder = []
 domain-tuning = []
 domain-firmware = ["dep:firmware"]
-domain-logtools = ["dep:logparse"]
+domain-logtools = ["dep:logparse", "dep:logtools"]
+
 
 [dev-dependencies]
 # 本地基准（benches/frame.rs）。CI 里跑的是 tests/perf_guard.rs 的粗阈值护栏，

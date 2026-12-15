@@ -1159,6 +1159,36 @@ export interface LogRemoteErasedFrame {
 }
 
 // ---------------------------------------------------------------------------
+// proto/analysis.md：原生日志分析作业（log.analyze.*）
+// ---------------------------------------------------------------------------
+
+export interface LogAnalyzeProgressFrame {
+  type: 'log.analyze.progress';
+  req_id: string;
+  tool: string;
+  stage: string;
+  pct: number;
+}
+
+export interface LogAnalyzeResultFrame {
+  type: 'log.analyze.result';
+  req_id: string;
+  tool: string;
+  /** 工具专属结果；字段由各工具模块/golden 定义（见 docs/NATIVE-ANALYSIS.md） */
+  data: Record<string, unknown>;
+  elapsed_ms: number;
+}
+
+export interface LogAnalyzeErrorFrame {
+  type: 'log.analyze.error';
+  req_id: string;
+  tool: string;
+  /** no_log / not_bin / unsupported / bad_params / cancelled / internal */
+  code: string;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
 // proto/command.md：命令通道（控制动作）
 // ---------------------------------------------------------------------------
 
@@ -1363,6 +1393,9 @@ export type ControlFrame =
   | LogRemoteEntriesFrame
   | LogDownloadProgressFrame
   | LogRemoteErasedFrame
+  | LogAnalyzeProgressFrame
+  | LogAnalyzeResultFrame
+  | LogAnalyzeErrorFrame
   | LogErrorFrame
   | CommandAckFrame
   | CommandErrorFrame
@@ -1984,6 +2017,34 @@ export function parseControlFrame(text: string): ControlFrame | null {
         events,
         checks,
         notes
+      };
+    }
+    case 'log.analyze.progress': {
+      return {
+        type: 'log.analyze.progress',
+        req_id: str(o, 'req_id', ''),
+        tool: str(o, 'tool', ''),
+        stage: str(o, 'stage', ''),
+        pct: num(o, 'pct', 0)
+      };
+    }
+    case 'log.analyze.result': {
+      const data = objOf(o, 'data');
+      return {
+        type: 'log.analyze.result',
+        req_id: str(o, 'req_id', ''),
+        tool: str(o, 'tool', ''),
+        data,
+        elapsed_ms: num(o, 'elapsed_ms', 0)
+      };
+    }
+    case 'log.analyze.error': {
+      return {
+        type: 'log.analyze.error',
+        req_id: str(o, 'req_id', ''),
+        tool: str(o, 'tool', ''),
+        code: str(o, 'code', 'internal'),
+        message: str(o, 'message', '')
       };
     }
     case 'log.remote.entries': {

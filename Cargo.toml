@@ -7,6 +7,7 @@ members = [
     "crates/params",
     "crates/mission",
     "crates/logparse",
+    "crates/logtools",
     "crates/server",
     "crates/recorder",
     "crates/gcsd",
@@ -81,6 +82,9 @@ uuid = "1.16"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # APJ 的 image 是 base64 文本（crates.io 已有 0.22，与现有锁文件一致）
 base64 = { version = "0.22" }
+# USB DFU bootloader 刷写（crates/firmware/src/dfu_usb.rs）：纯 Rust 用户态 USB，
+# Windows 走 WinUSB、Linux 走 usbfs；不依赖 libusb / WebUSB。MIT OR Apache-2.0，与 GPL 兼容。
+nusb = "0.2.9"
 
 # 瓦片「无数据占位图」识别（crates/server/src/tiles.rs）。
 # 上游对没有覆盖的区域**不返回 404**，而是回 200 + 一张灰底白字的
@@ -96,6 +100,7 @@ telemetry = { path = "crates/telemetry" }
 params = { path = "crates/params" }
 mission = { path = "crates/mission" }
 logparse = { path = "crates/logparse" }
+logtools = { path = "crates/logtools" }
 server = { path = "crates/server" }
 recorder = { path = "crates/recorder" }
 firmware = { path = "crates/firmware" }

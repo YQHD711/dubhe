@@ -1,0 +1,1006 @@
+{
+ "title": "MAGFit: apm-copter.bin",
+ "logs": [
+  "EF: 341.6871565734483, -15.558158484107791, 375.55758885315964 at Lat: 30.293764499999998 Lng: 104.3780558",
+  "Binning took: 4.800000004470348 ms",
+  "Mag 2 correct orientation 6:Yaw270, second best orientation: 0:None, cost ratio: 7.94",
+  "Orientation check took: 9 ms",
+  "Fit took: 78.70000000298023 ms",
+  "Binning took: 8.899999998509884 ms",
+  "Mag 2 incorrect orientation 6:Yaw270, best orientation: 8:Roll180, second best orientation: 20:Roll270, cost ratio: 1.02",
+  "Orientation check took: 1.9000000059604645 ms",
+  "Fit took: 6.300000004470348 ms"
+ ],
+ "earth_field": {
+  "declination": -2.607067641895396,
+  "inclination": 47.67413245237203,
+  "intensity": 0.5079721171559161,
+  "vector": [
+   341.6871565734483,
+   -15.558158484107791,
+   375.55758885315964
+  ]
+ },
+ "sources": [
+  {
+   "name": "DCM",
+   "checked": false
+  },
+  {
+   "name": "EKF 3 IMU 1",
+   "checked": true
+  }
+ ],
+ "time": {
+  "start": 550,
+  "end": 800,
+  "lat": 30.293764499999998,
+  "lng": 104.3780558
+ },
+ "mag": [
+  {
+   "names": {
+    "use": "COMPASS_USE",
+    "offsets": [
+     "COMPASS_OFS_X",
+     "COMPASS_OFS_Y",
+     "COMPASS_OFS_Z"
+    ],
+    "diagonals": [
+     "COMPASS_DIA_X",
+     "COMPASS_DIA_Y",
+     "COMPASS_DIA_Z"
+    ],
+    "off_diagonals": [
+     "COMPASS_ODI_X",
+     "COMPASS_ODI_Y",
+     "COMPASS_ODI_Z"
+    ],
+    "motor": [
+     "COMPASS_MOT_X",
+     "COMPASS_MOT_Y",
+     "COMPASS_MOT_Z"
+    ],
+    "scale": "COMPASS_SCALE",
+    "orientation": "COMPASS_ORIENT",
+    "external": "COMPASS_EXTERNAL",
+    "id": "COMPASS_DEV_ID"
+   },
+   "params": {
+    "offsets": [
+     71.69276428222656,
+     -89.57347869873047,
+     29.957996368408203
+    ],
+    "diagonals": [
+     1.001752495765686,
+     0.9437471032142639,
+     1.0437054634094238
+    ],
+    "off_diagonals": [
+     -0.003377120941877365,
+     0.008031009696424007,
+     -0.00766897713765502
+    ],
+    "scale": 1.2003480195999146,
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "id": 1122305,
+    "use": 1,
+    "external": 0,
+    "orientation": 0
+   },
+   "rotate": false,
+   "coverage": 0.0125,
+   "orig_mean_error": 30.68906911918795,
+   "n": 1211,
+   "t0": 486.964969,
+   "t1": 864.2646619999999,
+   "fits": [
+    {
+     "name": "No motor comp",
+     "type": 0,
+     "value_first": null,
+     "offsets": {
+      "valid": 1,
+      "params": {
+       "offsets": [
+        98.35676534501371,
+        -100.78561295159857,
+        102.07452275022004
+       ],
+       "motor": [
+        0,
+        0,
+        0
+       ],
+       "fit_type": 0,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "scale": 1,
+       "orientation": 0
+      },
+      "mean_error": 1.3079842063247036,
+      "error_first": [
+       5.062990879950769,
+       5.261963546456011,
+       5.430344678351544
+      ]
+     },
+     "scale": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        758.1782073378141,
+        -816.0971446094633,
+        1169.9292258613668
+       ],
+       "scale": 0.26013288210084384,
+       "motor": [
+        0,
+        0,
+        0
+       ],
+       "fit_type": 0,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "orientation": 0
+      },
+      "mean_error": 121.81108917990662,
+      "error_first": [
+       62.42839422782399,
+       58.74862117826738,
+       57.673520453368
+      ]
+     },
+     "iron": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        -1637.8654135644952,
+        -79.77489905788389,
+        -2259.3571294770118
+       ],
+       "scale": 0.25100977434620214,
+       "diagonals": [
+        1.594162471483816,
+        0.6699731396506944,
+        0.7358643888654897
+       ],
+       "off_diagonals": [
+        1.5443132173572103,
+        -1.8520638610523819,
+        -0.7429468062388243
+       ],
+       "motor": [
+        0,
+        0,
+        0
+       ],
+       "fit_type": 0,
+       "orientation": 0
+      },
+      "mean_error": 116.80969647726212,
+      "error_first": [
+       45.920345106063756,
+       42.92228858966968,
+       40.88361870603344
+      ]
+     }
+    },
+    {
+     "name": "Battery 1 current",
+     "type": 2,
+     "value_first": [
+      0.98876953125,
+      0.9888117196488704,
+      1.3720703125
+     ],
+     "offsets": {
+      "valid": 1,
+      "params": {
+       "offsets": [
+        102.76865927853042,
+        -101.63879619926625,
+        103.43940139673764
+       ],
+       "motor": [
+        -4.3614926738183595,
+        0.8434365241326252,
+        -1.349286339867331
+       ],
+       "fit_type": 2,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "scale": 1,
+       "orientation": 0
+      },
+      "mean_error": 1.2971798323099122,
+      "error_first": [
+       5.028723271483206,
+       5.298860213177143,
+       4.198168729909336
+      ]
+     },
+     "scale": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        767.3879736401633,
+        -807.5035782431457,
+        1163.1388457528485
+       ],
+       "scale": 0.2612917492947673,
+       "motor": [
+        -3.400628610088185,
+        -1.112170448119015,
+        0.10050876444654219
+       ],
+       "fit_type": 2,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "orientation": 0
+      },
+      "mean_error": 118.81987221951896,
+      "error_first": [
+       61.121069136002625,
+       58.07076130347383,
+       58.21695575342734
+      ]
+     },
+     "iron": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        -1793.212673412949,
+        823.5826608774478,
+        -1753.7290862197115
+       ],
+       "scale": 0.25475089390377476,
+       "diagonals": [
+        1.658889542102117,
+        0.6318494443628475,
+        0.7092610135350357
+       ],
+       "off_diagonals": [
+        1.4793769334083446,
+        -1.807050943741186,
+        -0.7084580004999252
+       ],
+       "motor": [
+        -1.7092626741569952,
+        -1.5137702672323745,
+        0.3797077543589883
+       ],
+       "fit_type": 2,
+       "orientation": 0
+      },
+      "mean_error": 115.86530682997399,
+      "error_first": [
+       47.429018857923786,
+       43.17587777364385,
+       40.85856412414065
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "names": {
+    "use": "COMPASS_USE2",
+    "offsets": [
+     "COMPASS_OFS2_X",
+     "COMPASS_OFS2_Y",
+     "COMPASS_OFS2_Z"
+    ],
+    "diagonals": [
+     "COMPASS_DIA2_X",
+     "COMPASS_DIA2_Y",
+     "COMPASS_DIA2_Z"
+    ],
+    "off_diagonals": [
+     "COMPASS_ODI2_X",
+     "COMPASS_ODI2_Y",
+     "COMPASS_ODI2_Z"
+    ],
+    "motor": [
+     "COMPASS_MOT2_X",
+     "COMPASS_MOT2_Y",
+     "COMPASS_MOT2_Z"
+    ],
+    "scale": "COMPASS_SCALE2",
+    "orientation": "COMPASS_ORIENT2",
+    "external": "COMPASS_EXTERN2",
+    "id": "COMPASS_DEV_ID2"
+   },
+   "params": {
+    "offsets": [
+     49.0033073425293,
+     162.119384765625,
+     154.79119873046875
+    ],
+    "diagonals": [
+     1.1083675622940063,
+     1.0730254650115967,
+     1.158625602722168
+    ],
+    "off_diagonals": [
+     -0.018326368182897568,
+     0.02563464269042015,
+     0.12144552916288376
+    ],
+    "scale": 1.0125713348388672,
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "id": 658961,
+    "use": 1,
+    "external": 1,
+    "orientation": 6
+   },
+   "rotate": true,
+   "rotation": 6,
+   "coverage": 0.0125,
+   "orig_mean_error": 85.95602549351473,
+   "n": 1211,
+   "t0": 486.964969,
+   "t1": 864.2646619999999,
+   "fits": [
+    {
+     "name": "No motor comp",
+     "type": 0,
+     "value_first": null,
+     "offsets": {
+      "valid": 1,
+      "params": {
+       "offsets": [
+        20.87351981791611,
+        196.4138586184086,
+        152.8696395168655
+       ],
+       "motor": [
+        0,
+        0,
+        0
+       ],
+       "fit_type": 0,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "scale": 1,
+       "orientation": 6
+      },
+      "mean_error": 2.7619010532448396,
+      "error_first": [
+       5.810918735112156,
+       10.682269313955087,
+       12.598403105866414
+      ]
+     },
+     "scale": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        -2199.676398326195,
+        2603.7090175528483,
+        -3440.8672757638205
+       ],
+       "scale": -0.11666191906595026,
+       "motor": [
+        0,
+        0,
+        0
+       ],
+       "fit_type": 0,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "orientation": 6
+      },
+      "mean_error": 182.2191086194541,
+      "error_first": [
+       58.635806302591426,
+       55.03879105264335,
+       50.82449658106977
+      ]
+     },
+     "iron": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        2109.797798146893,
+        -1916.326780772919,
+        -26835.90395682011
+       ],
+       "scale": -0.10922266916196884,
+       "diagonals": [
+        1.2018790368669099,
+        1.6651782184702415,
+        0.1329427446628491
+       ],
+       "off_diagonals": [
+        2.13944560939167,
+        -0.005437207526956852,
+        -0.047872318881064455
+       ],
+       "motor": [
+        0,
+        0,
+        0
+       ],
+       "fit_type": 0,
+       "orientation": 6
+      },
+      "mean_error": 177.2296823202218,
+      "error_first": [
+       75.20827315868813,
+       74.14729414464111,
+       71.62400320222892
+      ]
+     }
+    },
+    {
+     "name": "Battery 1 current",
+     "type": 2,
+     "value_first": [
+      0.98876953125,
+      0.9888117196488704,
+      1.3720703125
+     ],
+     "offsets": {
+      "valid": 1,
+      "params": {
+       "offsets": [
+        26.584033868348765,
+        221.28429108538813,
+        127.95183353321394
+       ],
+       "motor": [
+        -5.645277418273292,
+        -24.58631386746928,
+        24.633146191412607
+       ],
+       "fit_type": 2,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "scale": 1,
+       "orientation": 6
+      },
+      "mean_error": 2.450454188575988,
+      "error_first": [
+       6.355412369300565,
+       11.194421341892644,
+       13.464636820336624
+      ]
+     },
+     "scale": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        -1908.527923895581,
+        2276.4869473751996,
+        -2957.479212627309
+       ],
+       "scale": -0.1382833860367625,
+       "motor": [
+        -2.703360935560005,
+        1.3465329690324808,
+        -2.7082204197207123
+       ],
+       "fit_type": 2,
+       "diagonals": [
+        1,
+        1,
+        1
+       ],
+       "off_diagonals": [
+        0,
+        0,
+        0
+       ],
+       "orientation": 6
+      },
+      "mean_error": 179.84112129661895,
+      "error_first": [
+       52.489102504820536,
+       46.151428163980476,
+       41.58352637162714
+      ]
+     },
+     "iron": {
+      "valid": 0,
+      "params": {
+       "offsets": [
+        499.0365615332107,
+        -9948.657225312441,
+        -89613.92525288259
+       ],
+       "scale": -0.1287802542485283,
+       "diagonals": [
+        1.0413346564878831,
+        1.9013045726413582,
+        0.0573607708707586
+       ],
+       "off_diagonals": [
+        2.064462401938307,
+        -0.2120316757318977,
+        -0.22702934909417585
+       ],
+       "motor": [
+        3.998687600450633,
+        5.163779929134978,
+        -0.30076948172091766
+       ],
+       "fit_type": 2,
+       "orientation": 6
+      },
+      "mean_error": 176.32135044783445,
+      "error_first": [
+       52.27036291744853,
+       48.78489796374592,
+       45.38859128361074
+      ]
+     }
+    }
+   ]
+  },
+  null
+ ],
+ "param_inputs": {
+  "COMPASS_OFS_X": "98.35676534501371",
+  "COMPASS_OFS_Y": "-100.78561295159857",
+  "COMPASS_OFS_Z": "102.07452275022004",
+  "COMPASS_DIA_X": "1",
+  "COMPASS_DIA_Y": "1",
+  "COMPASS_DIA_Z": "1",
+  "COMPASS_ODI_X": "0",
+  "COMPASS_ODI_Y": "0",
+  "COMPASS_ODI_Z": "0",
+  "COMPASS_MOT_X": "0",
+  "COMPASS_MOT_Y": "0",
+  "COMPASS_MOT_Z": "0",
+  "COMPASS_SCALE": "1",
+  "COMPASS_OFS2_X": "20.87351981791611",
+  "COMPASS_OFS2_Y": "196.4138586184086",
+  "COMPASS_OFS2_Z": "152.8696395168655",
+  "COMPASS_DIA2_X": "1",
+  "COMPASS_DIA2_Y": "1",
+  "COMPASS_DIA2_Z": "1",
+  "COMPASS_ODI2_X": "0",
+  "COMPASS_ODI2_Y": "0",
+  "COMPASS_ODI2_Z": "0",
+  "COMPASS_MOT2_X": "0",
+  "COMPASS_MOT2_Y": "0",
+  "COMPASS_MOT2_Z": "0",
+  "COMPASS_SCALE2": "1",
+  "COMPASS_OFS3_X": "",
+  "COMPASS_OFS3_Y": "",
+  "COMPASS_OFS3_Z": "",
+  "COMPASS_DIA3_X": "",
+  "COMPASS_DIA3_Y": "",
+  "COMPASS_DIA3_Z": "",
+  "COMPASS_ODI3_X": "",
+  "COMPASS_ODI3_Y": "",
+  "COMPASS_ODI3_Z": "",
+  "COMPASS_MOT3_X": "",
+  "COMPASS_MOT3_Y": "",
+  "COMPASS_MOT3_Z": "",
+  "COMPASS_SCALE3": ""
+ },
+ "param_info": [
+  "Offsets, No motor comp",
+  "Offsets, No motor comp",
+  "Not found"
+ ],
+ "alerts": [
+  "Saved:\n\tCompass 1: Offsets, No motor comp\n\tCompass 2: Offsets, No motor comp\n"
+ ],
+ "param_selection": [
+  [
+   {
+    "name": "Offsets, No motor comp",
+    "show": true,
+    "fit_type": 0,
+    "offsets": [
+     98.35676534501371,
+     -100.78561295159857,
+     102.07452275022004
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "scale": 1,
+    "orientation": 0
+   },
+   {
+    "name": "Offsets and scale, No motor comp",
+    "show": false,
+    "fit_type": 0,
+    "offsets": [
+     758.1782073378141,
+     -816.0971446094633,
+     1169.9292258613668
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "scale": 0.26013288210084384,
+    "orientation": 0
+   },
+   {
+    "name": "Offsets and iron, No motor comp",
+    "show": false,
+    "fit_type": 0,
+    "offsets": [
+     -1637.8654135644952,
+     -79.77489905788389,
+     -2259.3571294770118
+    ],
+    "diagonals": [
+     1.594162471483816,
+     0.6699731396506944,
+     0.7358643888654897
+    ],
+    "off_diagonals": [
+     1.5443132173572103,
+     -1.8520638610523819,
+     -0.7429468062388243
+    ],
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "scale": 0.25100977434620214,
+    "orientation": 0
+   },
+   {
+    "name": "Offsets, Battery 1 current",
+    "show": false,
+    "fit_type": 2,
+    "offsets": [
+     102.76865927853042,
+     -101.63879619926625,
+     103.43940139673764
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     -4.3614926738183595,
+     0.8434365241326252,
+     -1.349286339867331
+    ],
+    "scale": 1,
+    "orientation": 0
+   },
+   {
+    "name": "Offsets and scale, Battery 1 current",
+    "show": false,
+    "fit_type": 2,
+    "offsets": [
+     767.3879736401633,
+     -807.5035782431457,
+     1163.1388457528485
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     -3.400628610088185,
+     -1.112170448119015,
+     0.10050876444654219
+    ],
+    "scale": 0.2612917492947673,
+    "orientation": 0
+   },
+   {
+    "name": "Offsets and iron, Battery 1 current",
+    "show": false,
+    "fit_type": 2,
+    "offsets": [
+     -1793.212673412949,
+     823.5826608774478,
+     -1753.7290862197115
+    ],
+    "diagonals": [
+     1.658889542102117,
+     0.6318494443628475,
+     0.7092610135350357
+    ],
+    "off_diagonals": [
+     1.4793769334083446,
+     -1.807050943741186,
+     -0.7084580004999252
+    ],
+    "motor": [
+     -1.7092626741569952,
+     -1.5137702672323745,
+     0.3797077543589883
+    ],
+    "scale": 0.25475089390377476,
+    "orientation": 0
+   }
+  ],
+  [
+   {
+    "name": "Offsets, No motor comp",
+    "show": true,
+    "fit_type": 0,
+    "offsets": [
+     20.87351981791611,
+     196.4138586184086,
+     152.8696395168655
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "scale": 1,
+    "orientation": 6
+   },
+   {
+    "name": "Offsets and scale, No motor comp",
+    "show": false,
+    "fit_type": 0,
+    "offsets": [
+     -2199.676398326195,
+     2603.7090175528483,
+     -3440.8672757638205
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "scale": -0.11666191906595026,
+    "orientation": 6
+   },
+   {
+    "name": "Offsets and iron, No motor comp",
+    "show": false,
+    "fit_type": 0,
+    "offsets": [
+     2109.797798146893,
+     -1916.326780772919,
+     -26835.90395682011
+    ],
+    "diagonals": [
+     1.2018790368669099,
+     1.6651782184702415,
+     0.1329427446628491
+    ],
+    "off_diagonals": [
+     2.13944560939167,
+     -0.005437207526956852,
+     -0.047872318881064455
+    ],
+    "motor": [
+     0,
+     0,
+     0
+    ],
+    "scale": -0.10922266916196884,
+    "orientation": 6
+   },
+   {
+    "name": "Offsets, Battery 1 current",
+    "show": false,
+    "fit_type": 2,
+    "offsets": [
+     26.584033868348765,
+     221.28429108538813,
+     127.95183353321394
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     -5.645277418273292,
+     -24.58631386746928,
+     24.633146191412607
+    ],
+    "scale": 1,
+    "orientation": 6
+   },
+   {
+    "name": "Offsets and scale, Battery 1 current",
+    "show": false,
+    "fit_type": 2,
+    "offsets": [
+     -1908.527923895581,
+     2276.4869473751996,
+     -2957.479212627309
+    ],
+    "diagonals": [
+     1,
+     1,
+     1
+    ],
+    "off_diagonals": [
+     0,
+     0,
+     0
+    ],
+    "motor": [
+     -2.703360935560005,
+     1.3465329690324808,
+     -2.7082204197207123
+    ],
+    "scale": -0.1382833860367625,
+    "orientation": 6
+   },
+   {
+    "name": "Offsets and iron, Battery 1 current",
+    "show": false,
+    "fit_type": 2,
+    "offsets": [
+     499.0365615332107,
+     -9948.657225312441,
+     -89613.92525288259
+    ],
+    "diagonals": [
+     1.0413346564878831,
+     1.9013045726413582,
+     0.0573607708707586
+    ],
+    "off_diagonals": [
+     2.064462401938307,
+     -0.2120316757318977,
+     -0.22702934909417585
+    ],
+    "motor": [
+     3.998687600450633,
+     5.163779929134978,
+     -0.30076948172091766
+    ],
+    "scale": -0.1287802542485283,
+    "orientation": 6
+   }
+  ],
+  null
+ ],
+ "saved_param": {
+  "name": "MAGFit.param",
+  "text": "COMPASS_OFS_X,98.356766\nCOMPASS_OFS_Y,-100.785614\nCOMPASS_OFS_Z,102.074524\nCOMPASS_DIA_X,1\nCOMPASS_DIA_Y,1\nCOMPASS_DIA_Z,1\nCOMPASS_ODI_X,0\nCOMPASS_ODI_Y,0\nCOMPASS_ODI_Z,0\nCOMPASS_MOT_X,0\nCOMPASS_MOT_Y,0\nCOMPASS_MOT_Z,0\nCOMPASS_SCALE,1\nCOMPASS_ORIENT,0\nCOMPASS_OFS2_X,20.87352\nCOMPASS_OFS2_Y,196.41386\nCOMPASS_OFS2_Z,152.86964\nCOMPASS_DIA2_X,1\nCOMPASS_DIA2_Y,1\nCOMPASS_DIA2_Z,1\nCOMPASS_ODI2_X,0\nCOMPASS_ODI2_Y,0\nCOMPASS_ODI2_Z,0\nCOMPASS_MOT2_X,0\nCOMPASS_MOT2_Y,0\nCOMPASS_MOT2_Z,0\nCOMPASS_SCALE2,1\nCOMPASS_ORIENT2,6\nCOMPASS_MOTCT,0\n"
+ },
+ "meta": {
+  "url": "http://127.0.0.1:8791/MAGFit/",
+  "log": "G:\\RGCS\\nextgcs\\data\\logs\\apm-copter.bin",
+  "edge": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "extractedAt": "2026-12-15T04:39:40.520Z",
+  "extra": {
+   "start": 550,
+   "end": 800
+  },
+  "parserReady": true,
+  "ready": true,
+  "waitedMs": 1690,
+  "magfitSha256": "b33e35946de1cae18400135376fcb72359ad6db4e6071a9303d262d66a8b13af"
+ }
+}

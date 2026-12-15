@@ -8,7 +8,7 @@
 //!    整个 WebSocket（同一 runtime 线程上的遥测推送会停顿）。
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -20,7 +20,8 @@ pub struct LogState {
 }
 
 struct Loaded {
-    log: logparse::LogFile,
+    /// 解析结果放 Arc：分析作业拿快照后释放锁，之后用户切换/关闭日志不会串数据。
+    log: Arc<logparse::LogFile>,
     /// 打开时的文件名。删除时要用它判断「这个文件正被解析」，
     /// 所以存在这里而不是从 log 里反查（LogFile 不记路径）。
     name: String,
@@ -36,6 +37,13 @@ impl LogState {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// 当前日志的只读快照（名字 + 解析结果）；没有打开日志时 `None`。
+    /// 分析作业只拿快照、不再持锁，避免数秒的分析阻塞日志列表/曲线命令。
+    pub fn snapshot(&self) -> Option<(Arc<logparse::LogFile>, String)> {
+        let guard = self.current.lock().ok()?;
+        guard.as_ref().map(|l| (Arc::clone(&l.log), l.name.clone()))
     }
 }
 
@@ -341,7 +349,7 @@ pub fn open(state: &LogState, rel: &str) -> Value {
     });
 
     *state.current.lock().expect("log lock") = Some(Loaded {
-        log,
+        log: Arc::new(log),
         name: rel.to_string(),
     });
     out
@@ -708,6 +716,7 @@ mod tests {
         Loaded, LogState, clean_before, clean_older_than, delete_files, downsample, same_open_file,
         slice_window,
     };
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -835,7 +844,7 @@ mod tests {
             std::fs::write(dir.join("old.bin"), b"old").unwrap();
             let state = LogState::new(dir.clone());
             *state.current.lock().expect("current lock") = Some(Loaded {
-                log: logparse::LogFile::default(),
+                log: Arc::new(logparse::LogFile::default()),
                 name: recorded.to_string(),
             });
 

@@ -7,7 +7,7 @@
 //! |---|---|
 //! | ArduPilot / PX4 的 `apj`、`.px4`、裸 `.bin`（指定起始地址） | 各厂家的私有 DFU 工具链 |
 //! | 经典 bootloader 协议（`opcode/data/EOC`，AP_Bootloader 与 PX4 BL 共用） | SWD / JTAG 烧写 |
-//! | 直连串口（USB CDC / UART），可先重启进 BL | 通过 libusb 的 STM32 DFU |
+//! | 直连串口（USB CDC / UART），可先重启进 BL；原生 USB DFU / STM32 DfuSe（`dfu*` 模块，nusb，不依赖浏览器 WebUSB） | 通过 libusb 的 DFU、浏览器 WebUSB、各厂家的私有 DFU 工具链 |
 //! | 先备份、后校验 CRC、可取消 | 「恢复出厂」这类没有回滚路径的操作 |
 //!
 //! ## 协议来源
@@ -35,6 +35,12 @@
 pub mod apj;
 pub mod bl;
 pub mod crc;
+pub mod dfu;
+pub mod dfu_image;
+pub mod dfu_service;
+#[cfg(feature = "usb")]
+pub mod dfu_usb;
+pub mod dfuse;
 pub mod manifest;
 pub mod mock;
 pub mod port;
@@ -44,6 +50,20 @@ pub mod source;
 
 pub use apj::{Apj, ApjError};
 pub use bl::{BlError, BlInfo, Bootloader};
+pub use dfu::{
+    DfuCancel, DfuDevice, DfuError, DfuOptions, DfuProgress, DfuState, DfuStatus,
+    DfuStatusResponse, DfuTransport, ManifestOutcome, TransportError,
+};
+pub use dfu_service::{DfuFlashRequest, DfuManager, DfuReport};
+pub use dfuse::{DfuSe, MemoryInfo, MemorySegment};
 pub use manifest::{Manifest, ManifestEntry};
 pub use service::{FirmwareService, FirmwareState, FlashRequest, FlashStage, StageEvent};
 pub use source::{DlError, Downloaded, Downloader, Mirror};
+
+/// 全局任务号计数器：串口刷写（`service.rs`）与 USB DFU（`dfu_service.rs`）共用，
+/// 保证 `firmware.progress` 的 `execution` 单调递增（前端据此丢弃迟到帧）。
+pub(crate) fn next_execution() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}

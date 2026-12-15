@@ -1,0 +1,88 @@
+# 原生分析作业协议（`log.analyze.*`）
+
+> 状态：与 `docs/NATIVE-ANALYSIS.md` 配套。v1 只实现 `log.analyze` / `.cancel` 与 progress/result/error 四类帧；全部只读分析，不写飞控。
+>
+> **实现状态（2026-12-15）**：一期已上线 `magfit`、`filter_review`、`pid_review`、`filter_tool`、`hardware_report`、`log_finder` 六个工具（`crates/logtools`）。各工具 `data` 的精确 schema/参数见对应模块头注释与 `crates/logtools/tests/fixtures/<tool>/` 的参考元数据；这里只约定信封与工具 id。`hardware_report` 也可由前端读 `.param` 文本后用 `params.param_text` 传入；`log_finder` 忽略当前日志快照、由 server 扫描 `--log-dir`（不接受客户端路径）。DFU 见 `proto/firmware.md` §8；OSD 见 `proto/osd.md`。
+
+## 0. 范围
+
+- 服务于「日志分析」面板的「分析工具」页签（17 个日志/参数上下文工具）。
+- 需要先通过 WS 鉴权（与 `log.open` 相同）；`domain-logtools` 关闭的发行版回 `log.error`（`not_supported`）。
+- 分析在已打开日志的**快照**上运行；切换日志不会把结果串到新日志上。
+- 只支持 ArduPilot DataFlash `.bin` 的深度分析在 `data.kind` 中返回 `bin`；对 `.tlog`/`.ulg` 请求返回 `code: "not_bin"`。
+
+## 1. 命令
+
+### 1.1 `log.analyze`
+
+```json
+{"type":"log.analyze","req_id":"magfit-1","tool":"magfit","params":{"time_start_s":0,"time_end_s":120}}
+```
+
+- `req_id`：客户端生成、在同一连接内唯一（字符串；数字也接受，回包按字符串归一化）。
+- `tool`：见 §3 工具 id；未知/未实现回 `log.analyze.error` `code:"unsupported"`。
+- `params`：工具专属 JSON 对象；缺省字段取工具默认值；非法值回 `code:"bad_params"`（不要静默纠正）。
+- 同连接可同时运行多个作业；每完成一个回一条 result/error。
+
+### 1.2 `log.analyze.cancel`
+
+```json
+{"type":"log.analyze.cancel","req_id":"magfit-1"}
+```
+
+- 置取消标志；工具在可中断点检查后返回 `log.analyze.error` `code:"cancelled"`。
+- 未找到的 req_id（已完成/已取消）静默忽略；重复取消幂等。
+- 断开连接时该连接上的作业随取消标志/通道回收；迟到的结果被丢弃。
+
+## 2. 响应帧
+
+| type | 字段 | 说明 |
+|---|---|---|
+| `log.analyze.progress` | `req_id, tool, stage, pct` | 非必需；`pct` 0–100 的粗粒度进度，`stage` 是短文本（中文）。同一作业可发多条；不保证严格单调。 |
+| `log.analyze.result` | `req_id, tool, data, elapsed_ms` | 成功；`data` 为工具专属对象（含 `schema`/`kind` 等）。 |
+| `log.analyze.error` | `req_id, tool, code, message` | 失败/取消；`message` 给用户看。 |
+
+错误 code：
+
+| code | 含义 |
+|---|---|
+| `no_log` | 还没有打开日志（需要日志的工具） |
+| `not_bin` | 当前日志不是 DataFlash `.bin`，而该工具只对标 `.bin` |
+| `unsupported` | 未知工具 / 该发行版未实现 |
+| `bad_params` | 参数缺失或越界（message 指明字段） |
+| `cancelled` | 用户取消 |
+| `internal` | 解析/线程/IO 异常 |
+
+示例：
+
+```json
+{"type":"log.analyze.progress","req_id":"m1","tool":"magfit","stage":"拟合罗盘 0","pct":40}
+{"type":"log.analyze.result","req_id":"m1","tool":"magfit","data":{"schema":1,"kind":"bin","log":"sample.bin","compasses":[...]},"elapsed_ms":123}
+{"type":"log.analyze.error","req_id":"m1","tool":"magfit","code":"bad_params","message":"time_end_s 必须大于 time_start_s"}
+```
+
+## 3. 工具 id 与 `data`
+
+| tool | 输入 | 输出（`data` 顶层，示意；实际字段由工具模块与 golden 定义） |
+|---|---|---|
+| `magfit` | `.bin`；`time_start_s?`, `time_end_s?`, `lat?`, `lon?`, `fits?`（`offsets`/`scale`/`iron`），`motor?`（`none`/`current`/`throttle`） | `log`, `log_sha256?`, `compasses:[{index, present, params, fits:[{name, values, residual, plot...}], orientation...}]`, `warnings` |
+| `filter_review` | `.bin`；时间窗、胞/滤波选项 | 工具模块定义（频谱/滤波前后/预计噪声/参数建议） |
+| `pid_review` | `.bin`；轴/时间窗/参数变更分段 | 工具模块定义（时域/频域/阶跃/分段） |
+| `filter_tool` | 无日志；手填参数或 `.param` 文本 | 工具模块定义（Bode 幅相、PID 响应） |
+| `hardware_report` | `.bin` 或 `.param`（由服务端当前日志/或文本参数） | 工具模块定义（硬件/固件/参数集/传感器偏移） |
+| `log_finder` | 日志目录（服务端 log-dir，不接受客户端路径；无需当前日志） | `{directory, groups:[{hardware_id,logs,param_changes,total_param_diff}], other_files, summary, warnings}` |
+| `dfu`（非 WS；固件面板 REST 流程，见 `proto/firmware.md` 扩展） | `.bin/.hex` + USB DFU 设备 | 进度/结果帧在 firmware.* 族内扩展 |
+| `osd` | 走 RGCS 参数/链路命令（`osd.get`/`osd.set` 可后续定义为 params.* 的包装） | 见 `proto/params.md` 扩展与 OSD 面板文档 |
+
+> 说明：OSD 与 DFU 属于硬件写路径，不走只读 `log.analyze`：OSD 用 `osd.*`（`proto/osd.md`），DFU 用 `firmware.dfu.*` REST/`firmware.*` 状态帧（`proto/firmware.md` §8）。
+
+## 4. 前端处理约定
+
+- `analysisFeed.ts` 维护 `Map<req_id, {tool, state, pct, stage, result?, error?}>`；新请求生成 `req_id`（`<tool>-<n>`）。
+- 组件卸载/切工具时自动 `log.analyze.cancel`（若仍在运行）。
+- 成功后清空该工具的旧结果再展示新结果；失败保留旧结果但显示错误。
+
+## 5. 兼容性
+
+- 不修改既有 `log.*` 帧语义；新增帧只追加。
+- 新增工具 = 新增 `tool` 值与 `logtools` 模块；`unsupported` 行为对旧服务端友好（旧 gcsd 可能不回该命令，前端要有超时/无响应提示）。

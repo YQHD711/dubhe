@@ -786,6 +786,23 @@ async fn start_recorder(
     Ok(Some(rec))
 }
 
+/// OSD 状态机动作执行器：发 MAVLink / 广播 JSON / 更新 hub 的 osd.state 快照。
+async fn apply_osd_actions(
+    session: &mav_core::MavSession,
+    hub: &Arc<server::hub::Hub>,
+    actions: Vec<server::osd::OsdAction>,
+) {
+    for action in actions {
+        match action {
+            server::osd::OsdAction::Send(msg) => {
+                let _ = session.sender().send(msg).await;
+            }
+            server::osd::OsdAction::Broadcast(s) => hub.broadcast_control(s),
+            server::osd::OsdAction::Snapshot(v) => hub.set_osd_state(Some(v)),
+        }
+    }
+}
+
 /// 把任务状态机要发的消息转成 MAVLink 并发出去。
 ///
 /// target 用 1 / 0：飞控 sysid 从心跳学到之前，1 是 ArduPilot 的默认值；
@@ -1552,6 +1569,13 @@ async fn pump(
     let mut command_rx: Option<tokio::sync::mpsc::Receiver<server::command_cmd::CommandCmd>> =
         Some(crx);
 
+    // ---- OSD 屏幕（osd.read / osd.write）：状态机在本链路内独占，断开即丢弃基线与参数表 ----
+    // 命令来自 server（`osd.*` 帧经 hub 入队）；这里消费命令、发 OSD_PARAM_* / PARAM_*、
+    // 把回帧喂回状态机，并把结果/快照广播给所有客户端。
+    let (osd_tx, mut osd_rx) = tokio::sync::mpsc::channel::<server::osd::OsdCmd>(4);
+    hub.set_osd(osd_tx);
+    let mut osd = server::osd::OsdMachine::new();
+
     // ---- 手动控制（虚拟摇杆）----
     // 与命令队列分开：手动控制是**高频无回执**的流，塞进命令队列会把队列打满。
     // 容量 2 就够了：满了丢当前帧，50 ms 后下一帧就到——积压反而让摇杆有延迟。
@@ -1835,6 +1859,16 @@ async fn pump(
                         log_transfer
                             .on_message(&f.msg, f.header.system_id as u8, f.header.component_id)
                             .await;
+                        // ---- OSD 屏幕：回包喂状态机（SHOW/CONFIG_REPLY、PARAM_VALUE、HEARTBEAT）----
+                        {
+                            let acts = osd.on_message(
+                                &f.msg,
+                                f.header.system_id as u8,
+                                f.header.component_id,
+                                std::time::Instant::now(),
+                            );
+                            apply_osd_actions(&session, &hub, acts).await;
+                        }
                         // 记住飞控 sysid：PARAM_SET 必须发给它（收到心跳才知道对面是谁）
                         if matches!(f.msg, MavMessage::HEARTBEAT(_)) {
                             log_transfer.set_sysid(f.header.system_id as u8);
@@ -2044,6 +2078,12 @@ async fn pump(
             cmd = async { command_rx.as_mut().expect("checked").recv().await }, if command_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
                 commander.submit(cmd.id, cmd.command, cmd.params).await;
+            }
+            // ---- OSD 屏幕读写命令（osd.read / osd.write）----
+            cmd = osd_rx.recv() => {
+                let Some(cmd) = cmd else { continue };
+                let acts = osd.submit(cmd, std::time::Instant::now());
+                apply_osd_actions(&session, &hub, acts).await;
             }
             // ---- 任务命令（阶段 3）----
             cmd = async { mission_rx.as_mut().expect("checked").recv().await }, if mission_rx.is_some() => {
@@ -2271,6 +2311,9 @@ async fn pump(
                 hub.pump_ticks.fetch_add(1, Ordering::Relaxed);
                 // 机载日志下载：打开超时 / 分段重传 / 列表静默（协议细节在 log_link.rs）
                 log_transfer.tick().await;
+                // OSD 屏幕：参数列表收齐/稳定判定与各阶段超时（100 ms 粒度）
+                let osd_acts = osd.tick(std::time::Instant::now());
+                apply_osd_actions(&session, &hub, osd_acts).await;
                 // 集结点/围栏：逐条推点节奏与握手超时重试
                 let acts = site.tick(std::time::Instant::now());
                 apply_site_actions(&session, &hub, &mut site, acts).await;
@@ -2435,6 +2478,15 @@ async fn pump(
             hub.broadcast_control(s);
         }
     }
+    // OSD：中止在途操作并作废基线/快照；下一次链路必须重新心跳 + Read 才能写。
+    for a in osd.on_link_down() {
+        match a {
+            server::osd::OsdAction::Broadcast(s) => hub.broadcast_control(s),
+            server::osd::OsdAction::Snapshot(_) => hub.set_osd_state(None),
+            server::osd::OsdAction::Send(_) => {}
+        }
+    }
+    hub.set_osd_state(None);
     let had_pending_console = console.has_pending();
     console.on_link_down();
     // 串口直通 / BLHeli 直通随链路结束一起收尾（旧路径的字节不会写进下一条链路）

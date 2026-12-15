@@ -13,11 +13,13 @@
    * 注意 truncated_tail：末尾掉电截断是**正常现象**（PITFALLS A8），这里显示成一条中性提示，
    * 不报错、不变红——把它当错误会让人以为日志文件坏了。
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { createLogPlot, type LogPlotHandle, type LogPlotStats } from '../../render/logPlot';
   import { registerPanelFps } from '../fpsBus';
   import type { PanelProps } from '../registry';
+  import { ANALYSIS_TOOLS, ANALYSIS_BY_ID, PHASE_LABEL, buildAnalysisGroups } from '../analysisCatalog';
+  import AnalysisToolView from './analysis/AnalysisToolView.svelte';
   import type { LogSeries } from '../logFeed';
   import {
     addSeriesGroup,
@@ -48,12 +50,32 @@
     setMapLinked
   } from '../logFeed';
 
-  let { panelId }: PanelProps = $props();
+  let { panelId, config, updateConfig }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
   let plot: LogPlotHandle | null = null;
 
-  /** 侧栏页签：机载下载 / 本机文件 / 消息列表 / 参数变化 */
-  let tab = $state<'remote' | 'files' | 'msgs' | 'params'>('files');
+  /** 侧栏页签：机载下载 / 本机文件 / 消息列表 / 参数变化 / 分析工具 */
+  let tab = $state<'remote' | 'files' | 'msgs' | 'params' | 'analysis'>('files');
+  /** 分析工具：当前工具（记在 panel config 里）+ 侧栏筛选 */
+  // 只取初值（之后由 pickAnalysisTool 写回 config）；untrack 明确告诉编译器这是有意的。
+  let analysisTool = $state<string>(
+    untrack(() =>
+      typeof config.analysisTool === 'string' && ANALYSIS_BY_ID[config.analysisTool] ? config.analysisTool : 'magfit'
+    )
+  );
+  let analysisSearch = $state('');
+  const analysisGroups = $derived(buildAnalysisGroups(ANALYSIS_TOOLS, analysisSearch));
+
+  function pickAnalysisTool(id: string): void {
+    analysisTool = id;
+    updateConfig?.({ analysisTool: id });
+  }
+
+  /** 侧栏切到「工具」：关掉飞行概要（否则两套主区状态打架）；给个「去选文件」的入口。 */
+  function openAnalysisTab(): void {
+    tab = 'analysis';
+    showAnalysis = false;
+  }
   /** 参数页签的搜索框与「只看改过的」开关 */
   let paramFilter = $state('');
   let onlyChanged = $state(false);
@@ -516,6 +538,8 @@
         class="tb"
         class:on={showAnalysis}
         onclick={() => {
+          // 在「工具」页签上点飞行概要：左栏回到文件列表，主区再切到概览（否则两套视图打架）。
+          if (tab === 'analysis') tab = 'files';
           showAnalysis = !showAnalysis;
           if (showAnalysis) requestAnalysis();
         }}
@@ -558,6 +582,14 @@
         <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>文件</button>
         <button class="tab" class:on={tab === 'msgs'} onclick={() => (tab = 'msgs')}>消息</button>
         <button class="tab" class:on={tab === 'params'} onclick={() => (tab = 'params')}>参数</button>
+        <button
+          class="tab"
+          class:on={tab === 'analysis'}
+          title="原生分析工具：日志复盘 / 调校与滤波 / 规划与检查"
+          onclick={openAnalysisTab}
+        >
+          工具
+        </button>
       </div>
 
       {#if tab === 'remote'}
@@ -858,11 +890,43 @@
             </button>
           </div>
         {/each}
+      {:else if tab === 'analysis'}
+        <div class="analysis-side">
+          <input
+            class="psearch"
+            type="search"
+            placeholder="筛选分析工具…"
+            aria-label="筛选分析工具"
+            bind:value={analysisSearch}
+          />
+          <div class="analysis-list">
+            {#each analysisGroups as g (g.name)}
+              <div class="agroup">
+                <div class="agtitle">{g.name}</div>
+                {#each g.tools as t (t.id)}
+                  <button
+                    type="button"
+                    class="aitem"
+                    class:on={analysisTool === t.id}
+                    title={t.summary}
+                    onclick={() => pickAnalysisTool(t.id)}
+                  >
+                    <span class="anm">{t.name}</span>
+                    {#if t.phase !== 1}<span class="aphase">{PHASE_LABEL[t.phase]}</span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {/each}
+            {#if analysisGroups.length === 0}<div class="empty">没有匹配「{analysisSearch}」的工具</div>{/if}
+          </div>
+        </div>
       {/if}
     </div>
 
     <div class="main">
-      {#if showAnalysis}
+      {#if tab === 'analysis'}
+        <AnalysisToolView tool={analysisTool} logPath={snap.path} logKind={snap.kind} />
+      {:else if showAnalysis}
         <div class="an">
           {#if snap.analysis === null}
             <div class="empty">
@@ -957,7 +1021,7 @@
         曲线还在画（画在看不见的旧 canvas 上），但框选/缩放全都没反应」。
         所以用 CSS 隐藏而不是条件渲染。
       -->
-      <div class="plotwrap" class:hidden={showAnalysis}>
+      <div class="plotwrap" class:hidden={showAnalysis || tab === 'analysis'}>
         <div class="cw"><canvas bind:this={el}></canvas></div>
         {#if snap.groups.length > 0}
           <div class="groups">
@@ -1680,5 +1744,79 @@
     color: #5d7486;
     font-size: 11px;
     line-height: 1.6;
+  }
+  /* 5 个页签（机载/文件/消息/参数/工具）挤在 240px 里：禁止 CJK 逐字换行 */
+  .tabs .tab {
+    white-space: nowrap;
+  }
+
+  /* ---------- 原生分析工具页签 ---------- */
+  .analysis-side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+    padding: 6px;
+    gap: 5px;
+  }
+  .analysis-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 8px;
+  }
+  .agroup {
+    margin-top: 5px;
+  }
+  .agtitle {
+    color: #5d7486;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    padding: 3px 5px;
+  }
+  .aitem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    font-size: 11px;
+    color: #a9bbc9;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 4px 6px;
+    cursor: pointer;
+    line-height: 1.45;
+  }
+  .aitem:hover {
+    background: #0f1c27;
+    color: #e6eef7;
+  }
+  .aitem.on {
+    background: #10283c;
+    border-color: #23557d;
+    color: #ffffff;
+  }
+  .anm {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .aphase {
+    flex: 0 0 auto;
+    font-size: 9px;
+    color: #9c8253;
+    background: #1a1307;
+    border: 1px solid #38290f;
+    border-radius: 3px;
+    padding: 0 3px;
+  }
+  .aitem.on .aphase {
+    color: #e3b96e;
+    border-color: #5c451b;
   }
 </style>

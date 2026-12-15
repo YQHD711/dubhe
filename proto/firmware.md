@@ -14,10 +14,10 @@ README 曾经把「固件刷写 / bootloader」列为**硬边界**。现在改�
 
 | 做 | 不做 |
 |---|---|
-| ArduPilot / PX4 的 `.apj` / `.px4` / 裸 `.bin` | 厂家私有 DFU 工具链 |
+| ArduPilot / PX4 的 `.apj` / `.px4` / 裸 `.bin`；bootloader 的 `.bin` / `.hex` | 厂家私有 DFU 工具链 |
 | 经典 bootloader 协议（AP_Bootloader 与 PX4 BL 共用） | SWD / JTAG |
-| 直连串口（USB CDC / UART），可先重启进 BL | 通过 libusb 的 STM32 DFU |
-| 备份 + CRC 校验 + 可取消 | 「恢复出厂」这类无回滚路径的操作 |
+| 直连串口（USB CDC / UART），可先重启进 BL；原生 USB DFU / STM32 DfuSe（nusb，§8） | 通过 libusb 的 DFU、浏览器 WebUSB |
+| 备份 + CRC 校验 + 可取消；DFU 回读校验 / 取消不 manifest | 「恢复出厂」这类无回滚路径的操作 |
 
 ## 1. 端口（REST）
 
@@ -185,3 +185,188 @@ POST /firmware/flash
 | 擦除/写入的真实耗时 | 🔴 未验证 | 硬件（mock 里是 5 ms） |
 | 分片下载在国内网络的实际倍数 | 🟡 有探针脚本 | 需要现场网络跑 `firmware-probe` |
 | 重启后 COM 号变化的处理 | 🟡 逻辑已写 | 硬件 |
+
+## 8. 原生 USB DFU（bootloader 刷写，`dfu*` 模块）
+
+> 对标 ArduPilot WebTools 的 **DFULoader**（`dfu.js` / `dfuse.js` / `dfu-util.js`，基于 devanlai/webdfu，ISC）。
+> RGCS 用 **纯 Rust + nusb** 在桌面端原生实现 USB DFU 1.1 与 STM32 DfuSe，**不是浏览器 WebUSB、不内嵌 WebTools**；
+> 前端只调 RGCS 自己的 REST + WS。协议层与 mock 流程已测；**真机刷写未测**（见 §8.7）。
+
+### 8.1 与串口刷写的边界
+
+| | 串口 bootloader（§1–§6） | 原生 USB DFU（本节） |
+|---|---|---|
+| 传输 | 串口 `opcode/data/EOC`（AP_Bootloader） | USB 控制传输（DFU 1.1 / DfuSe），nusb |
+| 镜像 | `.apj` / `.px4` / `.bin`（带 board_id 校验） | bootloader 的 `.bin` / `.hex`（**不是**主固件 .apj） |
+| 链路 | 先断开 MAVLink、独占串口 | 不占用串口、不断开 MAVLink |
+| 任务 | `FirmwareService`，`/firmware/flash`、`/firmware/cancel` | `DfuManager`，`/firmware/dfu/*` |
+| 前端入口 | 固件面板上半部 | 固件面板内嵌 `DfuPanel.svelte`（「USB DFU」区） |
+| 鉴权 | 回环来源或 `?token=` | **相同**（回环来源或 `?token=`） |
+
+两套任务共用一个全局单调递增的 `execution` 计数器（`firmware/src/lib.rs::next_execution`），
+共用 `firmware.progress` 广播与 `firmware.result` 结果帧；busy / cancel 相互独立，**不要**拿 `/firmware/cancel` 取消 DFU。
+
+### 8.2 REST 端点
+
+鉴权与 `/firmware/flash` 一致：回环来源放行，非回环必须带 `?token=<--token 的值>`，否则 403。
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/firmware/dfu/devices` | 枚举本机 USB DFU 接口（Runtime 与 DFU 模式都列出，用 `mode` 区分） |
+| GET | `/firmware/dfu/status` | 当前 DFU 任务阶段 / 进度 / 取消位 / 最近一次成功报告 |
+| POST | `/firmware/dfu/flash` | `{file, device_id?, start_address?, verify?, leave?}` → 立刻返回，进度/结果走 WS |
+| POST | `/firmware/dfu/cancel` | 置取消位（在下一个扇区 / 块边界生效；取消后**不**执行 manifest） |
+
+`file` 是后端能打开的 `.bin` / `.hex` 路径；浏览器选的本地文件先走既有 `POST /firmware/upload?name=`
+上传到缓存目录，再把返回的 `path` 传给 `file`（`/firmware/upload` 已允许 `.bin` / `.hex`）。
+`device_id` 取 `GET /firmware/dfu/devices` 的 `id`；缺省 = 第一个 DFU 模式设备。
+
+```json
+GET /firmware/dfu/devices
+{ "ok": true, "usb_available": true,
+  "devices": [{
+    "id": "0483:df11:ABC123:0:0", "vendor_id": 1155, "product_id": 57089,
+    "manufacturer": "STMicroelectronics", "product": "STM32 BOOTLOADER", "serial": "ABC123",
+    "bus_id": "1-2", "interface_number": 0, "alternate_setting": 0,
+    "mode": "dfu", "protocol": 2, "interface_name": "@Internal Flash  /0x08000000/04*016Kg,01*064Kg,07*128Kg",
+    "dfuse": true, "memory": { "name": "Internal Flash", "segments": [ … ] },
+    "memory_summary": "Internal Flash: 0x08000000-0x0800ffff RE4x16K …"
+  }],
+  "hint": "" }
+```
+
+* 无设备是**成功**：`{ok:true, usb_available:true, devices:[], hint:"未发现 USB DFU 设备：…"}`；
+* 枚举本身失败（例如构建未启用 `usb` feature）才是 `{ok:false, devices:[], error:"…"}`；
+* `mode: "runtime"` 的接口只列出、不刷写（`/firmware/dfu/flash` 会以 `dfu_failed` 提示进 DFU 模式）；
+* `memory` / `dfuse:true` 表示接口字符串是合法 DfuSe 内存映射（ArduPilot 的 STM32 bootloader）。
+
+```json
+POST /firmware/dfu/flash
+{ "file": "G:/RGCS/rgcs/data/firmware/upload-CubeOrange_bl.hex",
+  "device_id": "0483:df11:ABC123:0:0",
+  "start_address": null, "verify": true, "leave": true }
+→ 200 { "ok": true, "started": true, "file": "…" }
+→ 400 文件不存在 / 扩展名不是 .bin/.hex；409 已有 DFU 任务；403 未鉴权；501 固件子系统未启用
+```
+
+`start_address`：DfuSe 起始地址覆盖（`u32`）。缺省优先级：HEX 自带起始地址（在可写 flash 内）→
+设备第一个可写段；`.bin` 无地址信息，用第一个可写段。`verify` 默认 true（写后 UPLOAD 回读逐字节比对），
+`leave` 默认 true（发 manifest 离开 DFU / 复位）。
+
+`GET /firmware/dfu/status`：
+```json
+{ "ok": true, "transport": "dfu", "usb_available": true, "busy": false,
+  "execution": 7, "stage": "idle", "progress": 0.0, "detail": "",
+  "cancel_requested": false, "last_report": { "transport": "dfu", … } }
+```
+
+### 8.3 WS 帧（复用既有 `firmware.progress` / `firmware.result`）
+
+为不改 `decode.ts` / `App.svelte` 的帧路由，DFU **不新增帧类型**：
+
+* 进度：仍发 `{ "type": "firmware.progress", "data": { execution, stage, progress, detail, bytes, total } }`。
+  DFU 阶段：`preparing`（读镜像）→ `opening`（打开 USB 设备）→ `erasing` → `programming` → `verifying` →
+  `manifesting`（离开 DFU/复位）→ 终态 `done` / `failed` / `cancelled`。`progress` 为全局 0–1；
+  `bytes/total` 在擦除/写入/回读阶段是本阶段字节数。`execution` 与串口任务共用全局计数器。
+* 结果：仍发 `firmware.result`。**成功**时 `report.transport = "dfu"`（前端据此与串口刷写结果区分）：
+
+```json
+{ "type": "firmware.result", "ok": true,
+  "report": { "transport": "dfu", "device_id": "0483:df11:ABC123:0:0",
+    "vendor_id": 1155, "product_id": 57089, "product": "STM32 BOOTLOADER", "serial": "ABC123",
+    "interface_number": 0, "interface_name": "@Internal Flash  /0x08000000/…",
+    "mode": "dfuse", "dfu_version": "1.1a", "transfer_size": 1024,
+    "image_file": "…/upload-CubeOrange_bl.hex", "image_format": "hex", "image_bytes": 20000,
+    "image_crc32": 123456789, "start_address": 134217728, "start_source": "hex",
+    "erased_sectors": 3, "erased_bytes": 49152,
+    "verified": true, "verify_skipped": null,
+    "manifest": true, "manifest_outcome": "manifested", "elapsed_ms": 4120 } }
+{ "type": "firmware.result", "ok": false, "code": "dfu_failed", "message": "未发现 USB DFU 设备：…" }
+```
+
+* 失败 `code`：`dfu_failed`（设备/协议/校验/超时等，`message` 为中文可操作提示）、
+  `dfu_cancelled`（用户取消；`message` 提示镜像可能不完整需重刷）、`dfu_busy`（并发冲突）。
+* `report.mode`：`dfuse`（STM32 DfuSe 主路径）或 `standard`（标准 DFU 1.1 尽力支持，无扇区擦除，起始地址记 0 / `start_source:"standard"`）。
+* `manifest_outcome`：`manifested`（设备报 dfuMANIFEST）、`idle`（manifestation tolerant，回到 dfuIDLE）、
+  `reset`（轮询时设备复位断开/回 appIDLE）、`timed_out`（空块已被接受但预算内没等到最终状态，与上游 WebDFU 一样宽容）、`skipped`。
+* `verify_skipped` 非空表示没做回读校验的原因（如标准 DFU 设备 `CanUpload=false`）。
+
+### 8.4 DfuSe 流程（`dfuse.rs`，后端权威流程）
+
+```text
+0. 读镜像：.bin / .hex（Intel HEX 校验和、02/04 扩展地址、EOF；记录最小数据地址作为 HEX 起始地址）
+1. 枚举/打开 USB DFU 接口（class FE / subclass 01 / protocol 02）；读配置描述符里的
+   DFU Functional Descriptor（wTransferSize、bcdDFUVersion、bmAttributes）与接口字符串
+2. 起始地址：override → HEX 自带（合法可写时）→ 第一个可写段；校验整个镜像落在可写段内
+   （越界在这里就报错，**不产生任何擦除命令**）
+3. 恢复 IDLE：dfuERROR/非 OK → CLRSTATUS；非 IDLE → ABORT → GETSTATE（必要时再 CLRSTATUS）
+4. 按扇区擦除：对 [起始扇区, 末字节所在扇区] 中每个可擦扇区发
+   DNLOAD(block=0, [0x41, addr LE32]) → GETSTATUS 直到 state != dfuDNBUSY → bStatus==OK
+5. 逐块写入：SET_ADDRESS(addr)（[0x21, addr LE32]，同上轮询）→
+   DNLOAD(block=2, chunk≤wTransferSize) → 轮询到 dfuDNLOAD-IDLE 且 bStatus==OK；addr += len
+6. （verify=true）回读：GETSTATE 非 IDLE 先 ABORT → SET_ADDRESS(start) → ABORT 回 IDLE（地址保留）→
+   UPLOAD(block=2,3,…) 读回并逐字节比较；不一致立即 VerifyMismatch(offset)，不 manifest
+7. （leave=true）离开 DFU：SET_ADDRESS(start) → DNLOAD(block=0, 空数据) → 轮询 dfuMANIFEST
+   （设备复位断开视为 reset；超时宽容为 timed_out；设备明确报 ERROR 仍失败）
+```
+
+取消检查在每次命令、每个扇区、每个块、每次回读块与轮询睡眠之前：取消 / 校验失败 / 设备报错时
+**尽力 ABORT 回 IDLE，且绝不发空块进入 manifest**。`leave=false` 时写完/校验后 ABORT 回 IDLE、留在 DFU 模式。
+
+标准 DFU 1.1（非 DfuSe）：`ensure_idle → write_chunks`（块号从 0 递增，每块后等 dfuDNLOAD-IDLE）→
+`verify`（仅当 `CanUpload`；从 block 0 回读比较）→ `download(next_block, 空块)` + 轮询 manifest。
+**未在真机验证**，仅作非 DfuSe 设备的尽力支持。
+
+### 8.5 协议层与单测（`dfu*.rs`）
+
+* `dfu.rs`：DFU 1.1 请求/状态常量、6 字节 GETSTATUS 解析、`DfuTransport` trait（`control_out/control_in`）、
+  `DfuDevice`（GETSTATUS/GETSTATE/CLRSTATUS/ABORT/DETACH/DNLOAD/UPLOAD、`poll_until`、`abort_to_idle`、
+  `ensure_idle`、标准 DFU `write_chunks`/`do_download`/`upload_blocks`）、`DfuCancel`、`DfuOptions`、`DfuError`。
+  `wValue`：DETACH=超时毫秒、DNLOAD/UPLOAD=块号、其余=0；`wIndex`=接口号；GETSTATUS wLength=6、GETSTATE=1。
+  轮询有确定性预算（`poll_budget` 默认 15 s、`manifest_budget` 默认 5 s），睡眠通过可注入 sleeper 完成（测试不真等）。
+* `dfuse.rs`：DfuSe 内存描述符解析（`@Name /0xADDR/N*SIZE[ BKM]p,…`，a..g 属性位）、扇区查找/擦除规划、
+  `DfuSe`（erase / program / verify / manifest / flash）、`DfuSeOutcome`。
+* `dfu_image.rs`：`.bin` / Intel HEX 加载；校验和错误拒绝、空洞填 0xFF、记录 HEX 起始地址、上限 8 MiB、拒绝 `.apj`。
+* `dfu_usb.rs`（`feature = "usb"`，默认开）：nusb 枚举/打开/claim、功能描述符与接口字符串解析、
+  `DfuUsbTransport` 实现 `DfuTransport`；权限/驱动/占用/断开的错误映射为中文提示。
+* `dfu_service.rs`：`DfuManager`（busy/cancel/状态/广播/执行）、`DfuFlashRequest`、`DfuReport`；
+  `--no-default-features` 时保留协议层与 mock，后端返回 `Unsupported`。
+* 测试：`crates/firmware/tests/dfu_flow.rs`（21 条，mock STM32 DfuSe 设备）+ `dfu_usb::tests`（4 条，描述符/ID 解析）。
+  运行：`cargo test -p firmware dfu`。
+
+Mock 覆盖：描述符解析与非法输入、扇区查找/擦除规划/越界拒绝、Intel HEX（扩展地址/校验和/空洞/畸形）、
+GETSTATUS 解析、wValue/wIndex 序列、DETACH、ABORT→CLRSTATUS 恢复、完整擦除→写入→回读校验→manifest、
+自定义起始地址、verify/leave 关闭、设备错误状态（errWRITE）、校验不一致（定位偏移）、写入中取消 / 擦除中取消 / 未开始取消、
+轮询超时（设备常忙）、manifest 超时宽容、manifest 断开视为复位、块大小（wTransferSize）变化。
+
+### 8.6 与 WebTools 参考实现的有意差异
+
+| 项 | WebTools（dfu.js/dfuse.js/dfu-util.js） | RGCS | 理由 |
+|---|---|---|---|
+| Intel HEX 校验和 | 不校验；忽略扩展线性地址对数据记录的作用（数据从偏移 0 平铺） | 校验和错误拒绝；按绝对地址定位并记录起始地址 | 避免刷入损坏镜像；HEX 自带地址比“猜第一个可写段”更准确（起始地址 0 时仍退回第一个可写段） |
+| 地址越界 | 只检查起始地址是否在映射内，越界由设备写时报错 | 擦除前校验整个镜像落在可写段内 | 在破坏性擦除前失败 |
+| 回读校验 | 无 | 可选 UPLOAD 逐字节比对（默认开） | 写后可验证；失败不 manifest |
+| 等待超时 | 无限轮询（manifest 轮询的异常被忽略） | `poll_budget` / `manifest_budget` 预算；manifest 超时宽容返回 `timed_out`；设备 ERROR 仍失败 | 不无限挂起；保留“设备复位时轮询会失败”的宽容 |
+| 取消 | 无取消 | `DfuCancel` 在扇区/块边界生效，取消/失败后 ABORT 回 IDLE 且不 manifest | 不把不完整镜像当完成 |
+| 标准 DFU verify | 无 | 设备 `CanUpload` 时从 block 0 回读比较 | 同 DfuSe |
+
+### 8.7 未验证清单（诚实）
+
+| 项 | 状态 | 缺什么 |
+|---|---|---|
+| 真机 STM32 DfuSe 刷写（擦除/写入/回读/manifest） | 🔴 未验证 | ArduPilot 飞控 + USB 线（进入 DFU 模式） |
+| 真机 Windows 枚举/打开（WinUSB 驱动） | 🔴 未验证 | 绑定 WinUSB 的 STM32 BOOTLOADER；无驱动时的打开失败提示已写但未真机验证 |
+| 真机 Linux usbfs/udev 权限 | 🔴 未验证 | Linux 主机 + udev 规则 |
+| 标准 DFU 1.1 设备（非 DfuSe） | 🔴 未验证 | 非 DfuSe 的 DFU 设备 |
+| manifest 后设备复位/重新枚举时间 | 🔴 未验证 | 硬件；当前 `manifest_budget` 5 s，断开/超时宽容处理 |
+| 无设备时设备列表/启动刷写的优雅错误 | 🟡 逻辑已写 + 本机枚举可验证 | 真机设备场景 |
+| 协议层 + mock 完整流程/错误/超时/取消 | 🟢 已测（25 条 `dfu` 测试） | — |
+
+### 8.8 平台/驱动提示
+
+* **Windows**：需要为 DFU 接口绑定 **WinUSB** 驱动（Zadig → Options → List All Devices → 选 `STM32 BOOTLOADER` →
+  Install/Replace Driver）；nusb 能枚举到但打开失败时会提示权限/驱动/占用，并给出该建议。
+* **Linux**：当前用户需有 `/dev/bus/usb/XXX/YYY` 写权限（udev 规则或 `plugdev` 组）；`usb` feature 默认开启。
+* 固件 crate 新增依赖 `nusb 0.2.9`（MIT OR Apache-2.0，与 GPL-3.0-or-later 兼容）；无 libusb、无 WebUSB、无 WebTools JS 资源。
+* 前端改动：`web/src/studio/firmwareFeed.ts`（DFU 状态/API/结果解析）、`web/src/studio/panels/DfuPanel.svelte`（新组件）、
+  `web/src/studio/panels/FirmwarePanel.svelte`（引入 `<DfuPanel />`）。入口在固件面板底部「USB DFU」区，仅标准版/拓展版可见（固件面板本身已仅标准版+）。

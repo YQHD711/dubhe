@@ -13,11 +13,14 @@ pub mod firmware_api;
 pub mod frames;
 pub mod guided_cmd;
 pub mod hub;
+#[cfg(feature = "domain-logtools")]
+pub mod log_analysis;
 pub mod log_remote;
 #[cfg(feature = "domain-logtools")]
 pub mod log_ws;
 pub mod manual_cmd;
 pub mod mission_cmd;
+pub mod osd;
 pub mod param_write;
 pub mod params_ws;
 pub mod passthrough_cmd;
@@ -142,6 +145,9 @@ pub(crate) struct AppState {
     /// 固件刷写（proto/firmware.md）
     #[cfg(feature = "domain-firmware")]
     fw: Option<Arc<firmware::FirmwareState>>,
+    /// 原生 USB DFU 刷写（proto/firmware.md §8）：与串口刷写独立的 busy / cancel / 状态。
+    #[cfg(feature = "domain-firmware")]
+    dfu: Arc<firmware::DfuManager>,
     /// MCP + 站内 AI（agent crate）
     #[cfg(feature = "domain-ai")]
     agent: Option<Arc<agent::Ctx>>,
@@ -677,6 +683,9 @@ pub async fn serve_on(
     // 为空则保持 idle、不发起任何网络连接。supervisor 任务只持 Weak，随服务生命周期回收。
     let video =
         crate::video::VideoManager::spawn(hub.clone(), settings.clone(), settings_path.clone());
+    // 原生 USB DFU 任务管理器（proto/firmware.md §8）；不依赖串口，独立于 FirmwareService。
+    #[cfg(feature = "domain-firmware")]
+    let dfu = firmware::DfuManager::new();
     let state = AppState {
         hub: hub.clone(),
         token: cfg.token.clone(),
@@ -688,6 +697,8 @@ pub async fn serve_on(
         rtk,
         #[cfg(feature = "domain-firmware")]
         fw: cfg.firmware.clone(),
+        #[cfg(feature = "domain-firmware")]
+        dfu: dfu.clone(),
         #[cfg(feature = "domain-ai")]
         agent: cfg.agent.clone(),
         settings,
@@ -770,6 +781,26 @@ pub async fn serve_on(
         info!("固件刷写已启用（/firmware/*）");
     }
 
+    // ---- USB DFU 进度 → WS 控制帧（复用 firmware.progress；execution 与串口共用全局计数器）----
+    #[cfg(feature = "domain-firmware")]
+    {
+        let hub2 = hub.clone();
+        let mut rx = dfu.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => hub2.broadcast_control(
+                        json!({"type": "firmware.progress", "data": ev}).to_string(),
+                    ),
+                    Err(RecvError::Lagged(n)) => {
+                        warn!(skipped = n, "DFU 进度事件积压，跳过若干帧");
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+
     // core 下没有可选路由追加，mut 只在启用 domain-* 时才用得上。
     #[allow(unused_mut)]
     let mut app = Router::new()
@@ -849,6 +880,24 @@ pub async fn serve_on(
                 "/firmware/manifest/refresh",
                 axum::routing::post(firmware_api::manifest_refresh_handler),
             );
+        // ---- 原生 USB DFU（proto/firmware.md §8）：列设备 / 开始 / 取消 / 状态 ----
+        app = app
+            .route(
+                "/firmware/dfu/devices",
+                get(firmware_api::dfu_devices_handler),
+            )
+            .route(
+                "/firmware/dfu/status",
+                get(firmware_api::dfu_status_handler),
+            )
+            .route(
+                "/firmware/dfu/flash",
+                axum::routing::post(firmware_api::dfu_flash_handler),
+            )
+            .route(
+                "/firmware/dfu/cancel",
+                axum::routing::post(firmware_api::dfu_cancel_handler),
+            );
     }
 
     // ---- MCP + 站内 AI（agent crate）· domain-ai ----
@@ -915,6 +964,13 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
     let mut params_subscribed = false;
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // 原生日志分析作业：每连接一个回送通道 + 运行中作业的取消句柄（req_id → flag）。
+    // 非 domain-logtools 发行版里通道永远没有生产者（recv 永久 pending），这样 select! 的
+    // 分支无需 cfg 属性——tokio::select! 不接受分支级 #[cfg]。
+    #[allow(unused_variables)]
+    let (analysis_tx, mut analysis_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut analysis_jobs: std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>> =
+        std::collections::HashMap::new();
 
     if authed {
         if !send_hello(&mut socket, &st.hub).await {
@@ -1521,6 +1577,15 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 };
                                 if send_text(&mut socket, &reply.to_string()).await.is_err() { break }
                             }
+                            // ---- OSD 屏幕（osd.*：离线校验/元数据 + 经 gcsd 链路的槽位读写）----
+                            // 在线结果由 gcsd 链路任务广播（osd.progress / osd.read.result /
+                            // osd.write.result / osd.error）；这里只做入队与离线命令应答。
+                            // 写入必须带 confirm:true，由 osd::ws_dispatch 拒绝无确认请求。
+                            "osd.get" | "osd.set" | "osd.meta" | "osd.read" | "osd.write" => {
+                                if !authed { continue }
+                                let reply = crate::osd::ws_dispatch(&v, &st.hub);
+                                if send_text(&mut socket, &reply).await.is_err() { break }
+                            }
                             // ---- 枚举本机串口（数据源表单用）----
                             // 无副作用、无阻塞（available_ports 是本机调用，微秒级），
                             // 但**不要求 authed**：它只暴露端口名，不含任何飞控数据。
@@ -1542,7 +1607,8 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             // 而不是静默丢帧让前端一直等。机载日志下载（log.remote.*）不受影响。
                             #[cfg(not(feature = "domain-logtools"))]
                             "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series"
-                            | "log.track" | "log.params" | "log.close" | "log.analysis" => {
+                            | "log.track" | "log.params" | "log.close" | "log.analysis"
+                            | "log.analyze" | "log.analyze.cancel" => {
                                 if !authed { continue }
                                 let out = json!({
                                     "type": "log.error",
@@ -1700,6 +1766,63 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                         "message":"解析线程异常"}).to_string(),
                                 };
                                 if send_text(&mut socket, &out).await.is_err() { break }
+                            }
+                            // ---- 原生日志分析作业（proto/analysis.md）----
+                            // 计算在 spawn_blocking 里跑；进度/结果经每连接 mpsc 通道回到 select 的
+                            // analysis_rx 分支再发送，所以长分析不会堵住该连接的接收循环。
+                            #[cfg(feature = "domain-logtools")]
+                            "log.analyze" => {
+                                if !authed { continue }
+                                let tool = v.get("tool").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let Some(req_id) = crate::log_analysis::normalize_req_id(&v) else {
+                                    let out = crate::log_analysis::error_frame(
+                                        "", &tool, "bad_params", "缺少 req_id（非空字符串或数字）",
+                                    );
+                                    if send_text(&mut socket, &out).await.is_err() { break }
+                                    continue;
+                                };
+                                let params = v.get("params").cloned().unwrap_or_else(|| json!({}));
+                                // 取当前日志快照后立刻释放日志锁：分析期间用户可切/关日志而不串数据。
+                                let snapshot = st.log.snapshot();
+                                let (log, log_name) = match snapshot {
+                                    Some((l, n)) => (Some(l), Some(n)),
+                                    None => (None, None),
+                                };
+                                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                analysis_jobs.insert(req_id.clone(), cancel.clone());
+                                // log_finder 扫描日志目录；目录来自 LogState（启动参数/默认 data/logs），不接受客户端路径。
+                                let log_dir = st.log.dir().to_path_buf();
+                                let tx = analysis_tx.clone();
+                                let req_for_job = req_id.clone();
+                                let tool_for_job = tool.clone();
+                                let req_for_msg = req_id.clone();
+                                let tool_for_msg = tool.clone();
+                                tokio::spawn(async move {
+                                    let tx_for_job = tx.clone();
+                                    let out = tokio::task::spawn_blocking(move || {
+                                        crate::log_analysis::execute(
+                                            &req_for_job, &tool_for_job, &params, log, log_name.as_deref(),
+                                            Some(log_dir.as_path()), &cancel, &tx_for_job,
+                                        )
+                                    })
+                                    .await;
+                                    let line = match out {
+                                        Ok(line) => line,
+                                        Err(_) => crate::log_analysis::error_frame(
+                                            &req_for_msg, &tool_for_msg, "internal", "分析线程异常",
+                                        ),
+                                    };
+                                    let _ = tx.send(line);
+                                });
+                            }
+                            #[cfg(feature = "domain-logtools")]
+                            "log.analyze.cancel" => {
+                                if !authed { continue }
+                                if let Some(req_id) = crate::log_analysis::normalize_req_id(&v)
+                                    && let Some(flag) = analysis_jobs.get(&req_id)
+                                {
+                                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
                             }
                             // ---- 机载日志下载（LOG_REQUEST_* 那条协议）----
                             //
@@ -2225,6 +2348,21 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                     }
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
+                }
+            }
+
+            // ---- 原生日志分析作业的进度/结果（每连接通道）----
+            msg = analysis_rx.recv() => {
+                if let Some(msg) = msg {
+                    if let Ok(v) = serde_json::from_str::<Value>(&msg) {
+                        let ty = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                        if (ty == "log.analyze.result" || ty == "log.analyze.error")
+                            && let Some(id) = v.get("req_id").and_then(|x| x.as_str())
+                        {
+                            analysis_jobs.remove(id);
+                        }
+                    }
+                    if send_text(&mut socket, &msg).await.is_err() { break }
                 }
             }
 

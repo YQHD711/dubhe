@@ -11,7 +11,7 @@
  *      挤在一屏里既看不清又要来回拖分隔条，比多按一次下拉贵得多。
  *   4. **主次靠位置，不靠颜色**：左上是主角，右侧竖列是"看结果/改参数"的配角。
  *
- * 面板全集共 49 个，这份清单保证**每一个都在某个预设里有归属场景**——
+ * 面板全集共 50 个，这份清单保证**每一个都在某个预设里有归属场景**——
  * 新加面板时请顺手给它找个家（找不到就说明它该并进已有面板，而不是再开一页）。
  *
  * 找面板的顺序是「我现在要干什么」，所以预设按 5 组排列（下拉里是 optgroup）：
@@ -129,7 +129,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'setup',
     name: '装机检查',
     group: '装机与校准',
-    summary: '向导 + 健康度 + 飞控消息 + 校准/遥控：新机组装完的第一屏',
+    summary: '向导 + 健康度 + 飞控消息 + 校准/遥控/OSD 屏幕：新机组装完的第一屏',
     build: () => ({
       version: 1,
       name: '装机检查',
@@ -141,7 +141,7 @@ export const RAW_PRESETS: readonly Preset[] = [
         [
           panel('wizard'),
           col([1, 1], [panel('status'), panel('messages')]),
-          col([0.55, 0.45], [panel('calib'), panel('rc')])
+          col([0.36, 0.32, 0.32], [panel('calib'), panel('rc'), panel('osd')])
         ]
       )
     })
@@ -469,7 +469,7 @@ export const RAW_PRESETS: readonly Preset[] = [
   }
 ];
 
-/** 全部 20 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
+/** 全部 21 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
 /**
  * 对外只给**一屏单列**版本。
  *
@@ -583,7 +583,7 @@ export function buildPresets(presets: readonly Preset[], isEnabled: (type: strin
   return out;
 }
 
-/** 对外只暴露当前发行版可用的预设（default extended 下全部 20 套） */
+/** 对外只暴露当前发行版可用的预设（default extended 下全部 21 套） */
 export const PRESETS: readonly Preset[] = buildPresets(RAW_PRESETS, isPanelEnabled);
 
 export function presetById(id: string): Preset | undefined {

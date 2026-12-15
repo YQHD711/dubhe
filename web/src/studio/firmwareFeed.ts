@@ -303,6 +303,8 @@ export async function startFlash(o: FlashOptions): Promise<string> {
 
 export async function cancel(): Promise<void> {
   await postJson('/firmware/cancel', {});
+  // 顶部「取消」按钮在 DFU 任务期间也要能取消 DFU（DFU 的 busy 与串口独立）
+  if (dfuState.busy) await cancelDfu();
 }
 
 /** 上传本机选的固件文件，返回后端路径。 */
@@ -363,8 +365,14 @@ export function ingestFirmwareFrame(frame: ControlFrame): boolean {
     }
     case 'firmware.result': {
       fwState.resultOk = frame.ok;
-      if (frame.ok && frame.report !== null) {
-        const r = frame.report;
+      const report = frame.report;
+      // DFU 结果复用 firmware.result：成功时 report.transport === 'dfu'，失败 code 以 dfu_ 开头
+      const isDfu =
+        (frame.ok && report !== null && report.transport === 'dfu') || (!frame.ok && frame.code.startsWith('dfu_'));
+      if (frame.ok && report !== null && isDfu) {
+        fwState.resultText = dfuResultText(report);
+      } else if (frame.ok && report !== null) {
+        const r = report;
         const parts: string[] = [];
         if (typeof r.board_id === 'number') parts.push('board_id ' + r.board_id);
         if (typeof r.crc === 'number') parts.push('CRC 0x' + (r.crc >>> 0).toString(16));
@@ -375,6 +383,22 @@ export function ingestFirmwareFrame(frame: ControlFrame): boolean {
         fwState.resultText = frame.message !== '' ? frame.message : '刷写失败';
       }
       fwState.busy = false;
+      if (isDfu) {
+        dfuState.busy = false;
+        dfuState.resultOk = frame.ok;
+        dfuState.lastReport = report;
+        dfuState.stage = frame.ok ? 'done' : frame.code === 'dfu_cancelled' ? 'cancelled' : 'failed';
+        dfuState.progress = 1;
+        if (frame.ok && report !== null) {
+          dfuState.resultText = dfuResultText(report);
+          dfuState.detail = dfuState.resultText;
+          dfuState.execution = fwState.execution;
+        } else {
+          dfuState.resultText = frame.message !== '' ? frame.message : 'DFU 刷写失败';
+          dfuState.detail = dfuState.resultText;
+          dfuState.execution = fwState.execution;
+        }
+      }
       return true;
     }
     case 'firmware.error': {
@@ -407,9 +431,11 @@ export const STAGE_TEXT: Record<string, string> = {
   preparing: '读取固件',
   enter_bootloader: '进入 bootloader',
   identifying: '识别设备',
+  opening: '打开 USB DFU 设备',
   erasing: '擦除 flash',
   programming: '写入固件',
   verifying: '校验 CRC',
+  manifesting: '离开 DFU（复位）',
   rebooting: '重启飞控',
   done: '完成',
   failed: '失败',
@@ -486,5 +512,228 @@ export async function loadPx4(boardId?: number): Promise<void> {
     px4Cache.error = '';
   } catch (e) {
     px4Cache.error = e instanceof Error ? e.message : '请求失败';
+  }
+}
+
+// ============================================================================
+// 原生 USB DFU（proto/firmware.md §8）
+// ----------------------------------------------------------------------------
+// 独立于串口刷写：自己的设备列表 / busy / 结果；进度帧复用 firmware.progress，
+// 结果帧复用 firmware.result（成功 report.transport='dfu'；失败 code='dfu_failed'|'dfu_cancelled'）。
+// 这样不用改 decode.ts / App.svelte 的帧路由。
+// ============================================================================
+
+/** `GET /firmware/dfu/devices` 的一项（与 firmware::dfu_usb::DfuDeviceInfo 对应）。 */
+export interface DfuDevice {
+  id: string;
+  vendor_id: number;
+  product_id: number;
+  manufacturer: string;
+  product: string;
+  serial: string;
+  bus_id: string;
+  interface_number: number;
+  alternate_setting: number;
+  /** `dfu` = 可直接刷写；`runtime` = 只能 DETACH，需要重新上电进 DFU */
+  mode: string;
+  protocol: number;
+  interface_name: string;
+  dfuse: boolean;
+  memory_summary: string;
+}
+
+export interface DfuUi {
+  devices: DfuDevice[];
+  devicesLoading: boolean;
+  devicesError: string;
+  devicesHint: string;
+  usbAvailable: boolean;
+  loaded: boolean;
+  busy: boolean;
+  stage: string;
+  progress: number;
+  detail: string;
+  execution: number;
+  /** 选中的 bootloader 文件在后端缓存目录里的路径 */
+  filePath: string;
+  fileName: string;
+  resultOk: boolean | null;
+  resultText: string;
+  lastReport: Record<string, unknown> | null;
+  refreshedAt: number;
+}
+
+export const dfuState: DfuUi = {
+  devices: [],
+  devicesLoading: false,
+  devicesError: '',
+  devicesHint: '',
+  usbAvailable: true,
+  loaded: false,
+  busy: false,
+  stage: 'idle',
+  progress: 0,
+  detail: '',
+  execution: 0,
+  filePath: '',
+  fileName: '',
+  resultOk: null,
+  resultText: '',
+  lastReport: null,
+  refreshedAt: 0
+};
+
+/** 把 DFU 成功报告变成一句人话（面板与共享结果区共用）。 */
+export function dfuResultText(report: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof report.mode === 'string') parts.push(report.mode === 'dfuse' ? 'DfuSe' : '标准 DFU');
+  if (report.verified === true) parts.push('已回读校验');
+  else if (typeof report.verify_skipped === 'string' && report.verify_skipped !== '')
+    parts.push('未校验：' + report.verify_skipped);
+  else parts.push('未回读校验');
+  if (typeof report.image_bytes === 'number') parts.push((report.image_bytes / 1024).toFixed(1) + ' KB');
+  if (typeof report.start_address === 'number' && report.start_source !== 'standard') {
+    parts.push('@0x' + (report.start_address >>> 0).toString(16).padStart(8, '0'));
+  }
+  if (report.manifest === true) {
+    const m = typeof report.manifest_outcome === 'string' ? report.manifest_outcome : '';
+    parts.push(m === 'timed_out' ? '已发 manifest（未确认复位）' : '已离开 DFU');
+  }
+  if (typeof report.elapsed_ms === 'number') parts.push((report.elapsed_ms / 1000).toFixed(1) + ' s');
+  return 'DFU 刷写成功：' + parts.join(' · ');
+}
+
+/** 拉一次 DFU 设备列表（枚举 USB；无设备是成功 + 提示，不是错误）。 */
+export async function loadDfuDevices(): Promise<void> {
+  dfuState.devicesLoading = true;
+  try {
+    const res = await fetch(url('/firmware/dfu/devices'));
+    const text = await res.text();
+    let v: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed !== null && typeof parsed === 'object') v = parsed as Record<string, unknown>;
+    } catch {
+      v = { ok: false, error: 'HTTP ' + res.status + '：' + text.slice(0, 160) };
+    }
+    dfuState.usbAvailable = v.usb_available !== false;
+    if (v.ok !== true) {
+      dfuState.devices = [];
+      dfuState.devicesHint = '';
+      dfuState.devicesError = typeof v.error === 'string' ? v.error : '枚举 USB DFU 设备失败';
+    } else {
+      const raw = Array.isArray(v.devices) ? v.devices : [];
+      const list: DfuDevice[] = [];
+      for (const item of raw) {
+        if (item === null || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        list.push({
+          id: typeof r.id === 'string' ? r.id : '',
+          vendor_id: typeof r.vendor_id === 'number' ? r.vendor_id : 0,
+          product_id: typeof r.product_id === 'number' ? r.product_id : 0,
+          manufacturer: typeof r.manufacturer === 'string' ? r.manufacturer : '',
+          product: typeof r.product === 'string' ? r.product : '',
+          serial: typeof r.serial === 'string' ? r.serial : '',
+          bus_id: typeof r.bus_id === 'string' ? r.bus_id : '',
+          interface_number: typeof r.interface_number === 'number' ? r.interface_number : 0,
+          alternate_setting: typeof r.alternate_setting === 'number' ? r.alternate_setting : 0,
+          mode: typeof r.mode === 'string' ? r.mode : 'unknown',
+          protocol: typeof r.protocol === 'number' ? r.protocol : 0,
+          interface_name: typeof r.interface_name === 'string' ? r.interface_name : '',
+          dfuse: r.dfuse === true,
+          memory_summary: typeof r.memory_summary === 'string' ? r.memory_summary : ''
+        });
+      }
+      dfuState.devices = list.filter((d) => d.id !== '');
+      dfuState.devicesError = '';
+      dfuState.devicesHint = typeof v.hint === 'string' ? v.hint : '';
+    }
+    dfuState.loaded = true;
+  } catch (e) {
+    dfuState.devicesError = '无法连接后端：' + (e instanceof Error ? e.message : String(e));
+  } finally {
+    dfuState.devicesLoading = false;
+    dfuState.refreshedAt = Date.now();
+  }
+}
+
+/** 拉一次 DFU 任务状态（页面刷新后恢复进度/结果）。 */
+export async function refreshDfu(): Promise<void> {
+  try {
+    const res = await fetch(url('/firmware/dfu/status'));
+    if (!res.ok) return;
+    const v: unknown = await res.json();
+    if (v === null || typeof v !== 'object') return;
+    const o = v as Record<string, unknown>;
+    if (o.ok !== true) return;
+    dfuState.usbAvailable = o.usb_available !== false;
+    dfuState.busy = o.busy === true;
+    dfuState.stage = typeof o.stage === 'string' ? o.stage : 'idle';
+    dfuState.progress = typeof o.progress === 'number' ? o.progress : 0;
+    dfuState.detail = typeof o.detail === 'string' ? o.detail : '';
+    dfuState.execution = typeof o.execution === 'number' ? o.execution : 0;
+    if (o.last_report !== null && typeof o.last_report === 'object') {
+      dfuState.lastReport = o.last_report as Record<string, unknown>;
+      // 页面刷新/重新挂载后恢复上一次成功结果（只在还没有新结果时）
+      if (!dfuState.busy && dfuState.resultOk === null) {
+        dfuState.resultOk = true;
+        dfuState.resultText = dfuResultText(dfuState.lastReport);
+        dfuState.detail = dfuState.resultText;
+        dfuState.stage = 'done';
+        dfuState.progress = 1;
+      }
+    }
+    // 后端已有任务在跑（如刷新了页面）：把快照镜像进共享进度，让顶部进度条也显示
+    if (dfuState.busy) {
+      fwState.busy = true;
+      fwState.stage = dfuState.stage;
+      fwState.progress = dfuState.progress;
+      fwState.detail = dfuState.detail;
+      fwState.execution = dfuState.execution;
+    }
+  } catch {
+    /* 后端没起 / 网络抖动：保持上一次状态 */
+  }
+}
+
+export interface DfuFlashOptions {
+  /** 后端能打开的 `.bin` / `.hex` 路径（通常来自 upload() 的返回值） */
+  file: string;
+  /** `GET /firmware/dfu/devices` 的 id；空串 = 第一个 DFU 模式设备 */
+  deviceId: string;
+  /** DfuSe 起始地址覆盖；null = 自动（HEX 自带地址 / 第一个可写段） */
+  startAddress: number | null;
+  verify: boolean;
+  leave: boolean;
+}
+
+/** 开始 USB DFU 刷写。**不碰串口/MAVLink 链路**；进度走 firmware.progress，结果走 firmware.result。 */
+export async function startDfuFlash(o: DfuFlashOptions): Promise<string> {
+  const body: Record<string, unknown> = { file: o.file, verify: o.verify, leave: o.leave };
+  if (o.deviceId !== '') body.device_id = o.deviceId;
+  if (o.startAddress !== null) body.start_address = o.startAddress;
+  let r: Record<string, unknown> = {};
+  try {
+    r = await postJson('/firmware/dfu/flash', body);
+  } catch (e) {
+    return '无法连接后端：' + (e instanceof Error ? e.message : String(e));
+  }
+  if (r.ok !== true) return typeof r.error === 'string' ? r.error : 'DFU 刷写没能启动';
+  dfuState.busy = true;
+  dfuState.resultOk = null;
+  dfuState.resultText = '';
+  dfuState.stage = 'preparing';
+  dfuState.progress = 0;
+  dfuState.detail = '正在启动 DFU 刷写…';
+  return '';
+}
+
+/** 取消 DFU 任务（在下一个扇区/块边界生效；取消后不会 manifest）。 */
+export async function cancelDfu(): Promise<void> {
+  try {
+    await postJson('/firmware/dfu/cancel', {});
+    dfuState.detail = '已请求取消 DFU，等待当前块结束…';
+  } catch {
+    /* 状态以 result 帧为准 */
   }
 }

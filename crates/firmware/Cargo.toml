@@ -22,6 +22,12 @@ base64 = { workspace = true }
 # 刷写走串口时复用既有传输层（Windows 的 \\\.\\COM10 规范化在这里）
 transport = { workspace = true }
 serialport = { workspace = true }
+# 原生 USB DFU 后端（纯 Rust，不引 libusb）：默认启用；`--no-default-features` 时只保留协议层与 mock。
+nusb = { workspace = true, optional = true }
+
+[features]
+default = ["usb"]
+usb = ["dep:nusb"]
 [dev-dependencies]
 # 只为 examples/bl_bench 的对照实验：绕开 transport 的 NoEof 包装，
 # 直接量 tokio-serial 的往返延迟（定位「比官方脚本慢 30 倍」）。

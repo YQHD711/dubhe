@@ -17,6 +17,7 @@
    */
   import { onMount } from 'svelte';
   import { currentVehicleInfo } from '../../lib/vehicleInfo';
+  import DfuPanel from './DfuPanel.svelte';
   import {
     cancel,
     identifyBoard,
@@ -505,6 +506,9 @@
       <div class="hint">没有串口：USB 没插好 / 驱动没装 / 飞控已在 bootloader 但设备没枚举</div>
     {/if}
   {/if}
+
+  <!-- ---- 原生 USB DFU（proto/firmware.md §8）：独立组件，与上面的串口刷写互不影响 ---- -->
+  <DfuPanel />
 </div>
 
 <style>

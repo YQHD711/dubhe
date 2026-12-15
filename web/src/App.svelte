@@ -45,6 +45,8 @@
   } from './studio/paramsFeed';
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
+  import { ingestAnalysisFrame, setAnalysisTransport } from './studio/analysisFeed.svelte.ts';
+  import { ingestOsdFrame, setOsdAvailable, setOsdTransport } from './studio/osdFeed';
   import { ingestRallyFrame, setRallyAvailable, setRallyTransport } from './studio/rallyFeed';
   import { ingestFenceFrame, setFenceAvailable, setFenceTransport } from './studio/fenceFeed';
   import { ingestConsoleFrame, setConsoleAvailable, setConsoleTransport } from './studio/consoleFeed';
@@ -820,6 +822,7 @@
           setSigningAvailable(state === 'connected');
           setGnssAvailable(state === 'connected');
           setLogAvailable(state === 'connected');
+          setOsdAvailable(state === 'connected' && ui.datasource !== 'replay');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
           setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
           if (state === 'connected') onLogLinkReady();
@@ -837,6 +840,8 @@
           if (ingestSigningFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestGnssFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestAnalysisFrame(frame)) return;
+          if (ingestOsdFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
           if (ingestFirmwareFrame(frame)) return;
@@ -982,6 +987,9 @@
     setGnssTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    // 原生分析作业同样走主 /ws；断线把在途作业标为中断
+    setAnalysisTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    setOsdTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setCommandTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setParamsTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 回放控制帧从 studio/replay.ts 构造，这里只给它一个发送口
