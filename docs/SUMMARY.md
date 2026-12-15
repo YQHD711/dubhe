@@ -63,11 +63,11 @@
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **933 passed / 0 failed** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **941 passed / 0 failed / 2 ignored** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **278 passed / 0 failed** |
+| 前端测试 | `cd web; pnpm test` | **281 passed / 0 failed** |
 | 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |

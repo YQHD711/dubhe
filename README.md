@@ -30,19 +30,23 @@
 
 ## 当前状态
 
-**最新发布：[v0.3.0](https://github.com/YQHD711/rgcs/releases/tag/v0.3.0)**。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
+**最新发布：[v0.4.0](https://github.com/YQHD711/rgcs/releases/tag/v0.4.0)**。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 
-**`main` 分支在 v0.3.0 之后追加（尚未发版）**：
+**v0.4.0 新内容（相对 v0.3.0）**：
 
-- 原生日志分析工具套件（标准版/拓展版）：一期 6 个（MAGFit、FilterReview、PIDReview、FilterTool、HardwareReport、LogFinder）+ 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）共 14 个原生工具（Rust 算法 + 真实黄金对标 + 原生视图）+ OSD 屏幕/原生 USB DFU；见 docs/NATIVE-ANALYSIS.md；
+- **原生日志分析工具套件**（标准版/拓展版）：一期 6 个（MAGFit、FilterReview、PIDReview、FilterTool、HardwareReport、LogFinder）+ 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）共 14 个原生工具（Rust 算法 + 真实黄金对标 + 原生视图）；工具页支持时间区间框选与逐工具提示；OSD 屏幕与原生 USB DFU；见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)；
+- **MCP**：14 个分析工具接入为 `analysis.<id>`（总计 29 个只读 MCP 工具）；补齐 Claude Code / Codex / Cursor 三端接入配置；见 [proto/agent.md](proto/agent.md) 与 [docs/MCP-CLIENT-SETUP.md](docs/MCP-CLIENT-SETUP.md)；
+- **蓝牙修复**：识别 Microchip BM70/RN4870 透传服务、按属性选 write type、正确唤醒与整帧写入；修复 T10 连上但参数拉不到（真机 1062/1062 参数）；
+- **任务格式互导**：QGC `.plan` / Mission Planner `.waypoints` 导入导出；
 - MAVLink v2 消息签名与设置界面（协议层 + 状态广播 + 防重放水位落盘）；
 - `GNSS_INTEGRITY`（MAVLink 441）GPS 干扰 / 欺骗 / 认证 / RAIM 指示面板（核心版标配）；
-- SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等）；
+- SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等），新增全量数值表；
 - 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与 DShot 直通（ArduPilot `AP_BLHeli` BLHeli 4way：接口查询、ESC 扫描、通用请求）；
-- 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、Raw 树与数值曲线；
-- 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键）。
+- 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、专用视图、Raw 树与数值曲线；
+- 预设优化：新增串口与直通、ROS 2 数据专用布局（21 套预设）；
+- 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键；安装包/APK 归档统一 `RGCS-*`）。
 
 功能盘点与对标缺口见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9，其中 4 项为明确不做）。
 
@@ -146,9 +150,9 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **933 passed / 0 failed** |
+| Rust 测试 | `cargo test --workspace --offline` | **941 passed / 0 failed / 2 ignored** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **278 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **281 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |

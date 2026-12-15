@@ -1330,3 +1330,50 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **主区头部**：已上线工具标 `原生 · 已上线`，移除旧的 `一期/二期` 阶段标签；已上线工具常驻提示「原生本地计算 · 只读分析；导出、送入参数或下发都需要你显式确认，不会自动写飞控」。需要 `.bin` 的工具（MAGFit、FilterReview、PIDReview、StreamStats、AirspeedFit、AnalyticTune）在未打开/非 DataFlash 日志时显示黄色提示（去「文件」页打开 .bin）；可选/纯参数工具不显示。
 - **规划项页面**：重写为「『工具名』尚未实现」+ 规划中·三期徽标 + 计划包含清单 + 额外前提说明 + 「可以先用这些已上线工具」按钮（点击直接切换到对应已上线工具）+ 「已上线 14（一期 6 + 二期 8）/ 规划中 3」说明；删除了旧文案「当前先交付一期 8 个」与「计划在三期实现」。
 - **测试**：`web/scripts/test-analysis.mjs` 新增第 5 个测试覆盖状态/计数/计划内容/替代工具/日志提示；`pnpm test` **278 passed**。Edge headless 实测：侧栏 `已上线 14 / 规划中 3`、无「二期」字样；MAGFit 无日志黄色提示；AI 日志分析规划页展示计划/提示/替代按钮并可切到硬件报告；搜索空结果提示；流统计头部显示 `原生 · 已上线`。
+
+---
+
+## 38. 工具页时间区间框选与逐工具提示（2026-12-15）
+
+在 §37 的状态标识之上，工具页补齐「选一段日志来分析」和「每个工具怎么用」：
+
+- **时间轴**：以日志绝对时间为基线，显示整段范围与选区（相对飞行起点的起止秒、时长）；在轴上拖拽新建、拖中间平移、拖两端微调，点击过短不产生选区。「清除」按钮与复选框「应用时间区间」分开：关掉开关只停止注入，选区仍保留可见。
+- **曲线联动**：日志曲线左键框选放大、平移/滚轮缩放得到的视口实时同步到工具页时间轴；双击回到全览即清空选区。没有曲线数据点时不把 0..1 的占位范围当日志时间发出去。
+- **注入边界**：只对支持时间窗的 6 个工具（MAGFit / FilterReview / PIDReview / StreamStats / AirspeedFit / AnalyticTune）发送 `time_start_s` / `time_end_s`；表单里手填的时间优先。换日志/关日志自动清空，其它工具（参数型、目录型、规划中）不会收到这两个参数。
+- **逐工具提示**：17 个工具各有一条具体操作提示（前提/输入、重点看什么、结果边界）；时间轴旁明确标出当前工具「将使用此区间」「支持时间窗 · 当前未应用」或「不使用时间窗」。
+- **验证**：`web/scripts/test-analysis.mjs` 由 5 项增至 8 项（提示 specificity、区间校验/夹取/整段判定、参数注入三条护栏）；`pnpm test` **281 passed / 0 failed**，`pnpm check` 0 error / 7 既有 warning，`pnpm lint` / `pnpm format:check` 通过。未做真机写入：本功能全程只读，不改变导出的参数文本与确认流程。
+
+---
+
+## 39. 14 个原生分析工具接入 MCP（2026-12-15）
+
+把「日志分析→工具」页的 14 个已上线分析工具，作为独立 MCP 工具对外暴露给 Claude Code / Codex / Cursor 等 agent（按用户选择：逐个独立，不合并成单一 `log.analyze`）：
+
+- **工具面**：新增 14 个 `analysis.<id>`（一期 6 + 二期 8），与基础 15 个合计 **29 个工具**；全部归 `read` 级（只读、不写飞控）。每项 description 复用工具页的具体提示（前提/看什么/边界），inputSchema 写明 `path` 与 `params` 关键字段。原「24 个上限」上调到 38 并在契约记录决策。
+- **判据单点**：`crates/agent/src/analysis.rs` 只做机械三件事——解析 `path`→`Arc<LogFile>`、造不取消的 `Ctl` 并收集 stages、把 `ToolError::code()` 原样映射成结构化错误；算法与错误码仍在 `logtools` 一处，未复制。`log_finder` 走 `run_log_finder`、扫后端 `--log-dir`、不接受客户端路径。
+- **契约**：新建 `proto/agent.md`（传输/鉴权、分级、14 工具参数表、错误码、审计、安全边界）；`docs/AGENT-MCP.md` 落地状态更新到第 1/4/6 项、数量锚点 15→29、probe 预期改为 20/29；`scripts/mcp-probe.mjs` 增加 14 个调用用例。
+- **验证**：`cargo test -p logtools -p agent` 全过（agent 22 项，含工具数=29、14 工具均在 tools/list 且有 schema/描述、未知名/坏参数/缺日志/纯参数工具四类）；`cargo clippy -p agent --all-targets -D warnings`、`cargo fmt --check`、`check-doc-counts`、`check-proto-types` 均通过。stdio 端到端实测 magfit/hardware_report/pid_review 成功（返回 data + stages + elapsed_ms），越界时间窗回 `bad_params`。HTTP probe 20/29 无错：基础 4 个是 `FileBackend` 预期不支持，分析 5 个是样本日志缺 GYR/ARSP/SIDD 或需用户提供几何/推力表——均回结构化 code + 中文原因，属判据生效。
+- **未做**：gcsd 内嵌 Backend 仍未落地，故 MCP 此刻只能读日志、不能读实时遥测或控制真机；分析工具全只读，参数导出/围栏/参数文本只生成文本，不上传、不下发。
+
+---
+
+## 40. MCP 对外服务：三端接入配置（2026-12-15）
+
+在 §39 已接入 14 个分析工具之上，补齐「外部 agent 怎么连进来」的交付物（按用户选择：只出接入配置，不实际启动服务、不发布公网）：
+
+- **选型依据**：实测 `agentd` 的 HTTP 是极简实现——`POST /mcp` 一请求一 JSON 回包（带 `Accept: text/event-stream` 仍回 JSON）、`GET /mcp` 回 404（无 SSE 通道）、无 id 通知回 `{}`、协议固定 `2024-11-05`；与标准 Streamable HTTP 客户端存在握手差异。因此 **stdio 定为默认形态**（客户端拉起、无需鉴权、三端全支持），HTTP 仅作跨机备选并在文档明确「接不上就换 stdio，不要调客户端参数」。
+- **交付物**：新建 `docs/MCP-CLIENT-SETUP.md`（形态选择表、6 个启动参数语义、对外强制 token 与连接上限约束、Claude Code / Codex CLI / Cursor 三端 stdio+HTTP 两套配置、验证命令、8 条排障）；`docs/mcp-client-examples/` 下三份可直接复制的 stdio 配置模板（`claude-code.mcp.json` / `codex.toml` / `cursor.mcp.json`）。token 一律走客户端的环境变量引用，不写进可入库配置。
+- **鉴权口径对齐**：本服务要的是 `x-gcs-token` 头而非 Bearer，文档逐端写清——Claude Code 用 `headers: {"x-gcs-token":"${RGCS_AGENT_TOKEN}"}`、Cursor 用 `${env:RGCS_AGENT_TOKEN}` 插值、Codex 必须用 `env_http_headers` 映射头名到环境变量名并明确**不能**用 `bearer_token_env_var`（会发错头）。
+- **验证**：两份 JSON 用 Node 解析、TOML 用 python tomllib 解析，均通过且参数形状正确（command + 5 个 args）；按配置原样以 `target/release/agentd.exe --stdio --log … --params-from …` 拉起，`tools/list` 返回 29 个工具、其中 14 个 `analysis.*`、每个都有 description 与 inputSchema。HTTP 侧实测无 token 回 401、带 token 回正确 initialize、`GET /mcp` 回 404、通知回 `{}` —— 与文档选型依据一致。
+
+---
+
+## 41. 修复 BLE 连上但拉不到参数（2026-12-15，真机 T10）
+
+用户报障：Windows 安装版用蓝牙 `btle:T10_894` 连接，遥测正常但参数一条都拉不到。
+
+- **定位**：起独立 gcsd（`RUST_LOG=info,transport=debug`）连同一设备抓日志——链路 connected、6 秒 99 帧遥测、`hb_age≈0.35`，但 `params.progress` 为 `fetching/retrying`、`received=0`，`vehicle.info` 同样不可用（AUTOPILOT_VERSION 无应答）。dump 全部 BLE 特征后发现设备是 Microchip BM70 透传服务；原代码按"第一个可写 + 第一个可通知"退化，写选中了配置特征 `...6daa...` 而非透传 RX `...8841...`。写调用返回成功但数据进配置通道，飞控永远收不到 PARAM_REQUEST_LIST。详见 `docs/PITFALLS.md` F27。
+- **修复**（`crates/transport/src/ble.rs`）：① 新增 Microchip BM70/BM71/RN4870 透传服务识别，`select_transport_chars()` 按 NUS→HM-10→Microchip→通用退化 排序，写选 `8841`、收选 `1e4d`；② `write_type_for()` 按属性选 WriteType（有 WRITE 用 WithResponse）；③ `poll_write` 队列满时用 `AtomicWaker` 正确注册唤醒（原来返回 Pending 却不注册 = 永久死锁）；④ 整帧入队、写任务内部切片，避免半帧被 CRC 丢弃。
+- **真机验证**：修复前 `received=0 / total=0`；修复后 `参数拉取结束 received=1062 total=1062 elapsed_ms=10204`，WS `params.progress {stage:"done", received:1062, total:1062}`、`params.coverage {fw_count:1062, matched:1062, ratio:1}`（覆盖率 100%，无缺失参数）。写特征日志确认选中 `49535343-8841-43f4-a8d4-ecbe34729bb3`。
+- **回归**：新增 4 个 BLE 单测（BM70 选对透传特征、write_type 按属性、NUS/HM-10 不回归、无透传特征报错）；`cargo test -p transport` 13/13 通过；`cargo clippy -p transport -p gcsd --all-targets -D warnings` 与 `cargo fmt --check` 通过。
+- **交付**：需重新安装/替换 `gcsd` 二进制才对安装版生效（源码改动已就绪）。
