@@ -96,7 +96,7 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 | `studio/rawFeed.ts` | 任意消息订阅（有缓冲上限） |
 | `studio/guidedFeed.ts` | GUIDED 位置目标（ack / error / cancelled） |
 | `studio/registry.ts` | 面板注册表（`type` → 组件/配置） |
-| `studio/presets.ts` | 21 套预设布局 |
+| `studio/presets.ts` | 22 套预设布局 |
 | `studio/layout.ts` / `storage.ts` | 布局树校验、localStorage 存取 |
 | `studio/panelMigration.ts` | 旧面板类型迁移（别名替换或直接摘掉） |
 | `studio/fancySelect.ts` | 把原生 `<select>` 换成自绘下拉（全局增强器） |

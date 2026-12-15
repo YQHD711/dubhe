@@ -874,7 +874,7 @@ loading: 0                全部加载完成
 |---|---|---|---|
 | 面板数 | **50** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
-| 预设/布局 | **21 套** | 无（MP 固定布局） | 超出 |
+| 预设/布局 | **22 套**（含 PX4 日志回顾） | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
 | 校验 | 按位 `requires` + 服务端白名单 | 无统一校验 | **超出** |
 
@@ -1388,11 +1388,11 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 
 - **`crates/logtools/src/px4_review.rs`**：Rust 原生 PX4 ULog 飞行回顾（约 180KB；11 个模块内单测）；`logtools::run("px4_review")` 经 `require_ulog`（非 `.ulg` → `not_ulog`）。
 - **`crates/logtools/tests/px4_review_golden.rs` + `fixtures/px4_review/`**：10 个测试；3 份真实 ULog（`sample.ulg` 旧固件、`px4-log40.ulg` 新固件无 GPS、`px4-log11.ulg` 带 GPS；共 12.7MB）+ `golden.json`（7.78MB，9 cases）+ `reference.py`（pyulog 独立参考）+ README；整段/时间窗/错误参数/not_ulog/no_log/取消/抽稀/非有限/旧新固件/模式/failsafe。
-- **`web/src/studio/panels/analysis/Px4ReviewView.svelte`**：原生视图（总览卡片、自动检查、模式、事件、10 组 AnalysisChart、缺数据提示、复制/下载 JSON、QGC 只读选择器）；已注册进 `AnalysisToolView`，目录加入 `px4_review`（日志复盘第 2 位），`ULOG_REQUIRED` 提示：DataFlash 工具遇 `.ulg` 会指路到 PX4 飞行回顾；`TIME_WINDOW_TOOLS` 加入 `px4_review`。
+- **`web/src/studio/panels/analysis/Px4ReviewView.svelte`**：原生视图（总览卡片、自动检查、模式、事件、10 组 AnalysisChart、缺数据提示、复制/下载 JSON、PX4 日志只读选择器）；已注册进 `AnalysisToolView`，目录加入 `px4_review`（日志复盘第 2 位），`ULOG_REQUIRED` 提示：DataFlash 工具遇 `.ulg` 会指路到 PX4 飞行回顾；`TIME_WINDOW_TOOLS` 加入 `px4_review`。
 - **QGC Logs 只读**：`crates/server/src/log_ws.rs`（自动识别 `RGCS_QGC_LOG_DIR` / `%USERPROFILE%\Documents\QGroundControl\Logs` / `$HOME/Documents/QGroundControl/Logs`；`list_qgc` 只列 `.ulg`、mtime 毫秒降序 ≤500；`open_qgc` 纯文件名+`.ulg`+普通文件校验、只读解析、`log.opened` + `source:"qgc"`；不复制/不移动/不删除/不改原文件）；`crates/server/src/lib.rs` 接线 `log.qgc.list` / `log.qgc.open`；`web/src/studio/logFeed.ts` 新增 `logState.qgc`、`requestQgcList()`、`openQgcLog(name)` 与 `log.qgc.list` 帧处理；`web/scripts/test-qgc-feed.mjs` 11 例。
-- **工具页交互**：QGC 下拉选 `.ulg` 后保持在「工具」页并自动重跑（`LogPanel` 仅在非 analysis 页签才自动切「消息」）；导出文件名去 `.ulg`（`PX4Review_px4-log11.json`）；`battery.cells=0` 显示“串数未知”。
+- **工具页交互**：PX4 日志下拉选 `.ulg` 后保持在「工具」页并自动重跑（`LogPanel` 仅在非 analysis 页签才自动切「消息」）；导出文件名去 `.ulg`（`PX4Review_px4-log11.json`）；`battery.cells=0` 显示“串数未知”。
 - **MCP**：新增 `analysis.px4_review`（`crates/agent/src/{analysis,lib,mcp,tools}.rs`、`scripts/mcp-probe.mjs`）；分析工具 14→15、总工具 29→30；`proto/agent.md` / `docs/AGENT-MCP.md` 同步。
-- **不改分档/面板**：面板仍 **12 / 41 / 50**、预设 21；工具页 **18 项**（已上线 **15** / 规划中 3）。
+- **不改分档/面板**：面板仍 **12 / 41 / 50**；预设当时 21（§44 新增「PX4 日志回顾」后为 **22**）；工具页 **18 项**（已上线 **15** / 规划中 3）。
 
 ### 42.2 验证（2026-12-15 实测）
 
@@ -1402,9 +1402,9 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 | `cargo test -p logtools` | 243 passed（lib 152 + 集成 91；其中 px4 lib 11 + golden 10）；`cargo test -p server` 184 + 3 perf；`cargo test -p agent` 22 |
 | clippy / fmt | `cargo clippy -p logtools -p server -p agent --all-targets -- -D warnings` 0 告警；`cargo fmt --all -- --check` 通过 |
 | 前端 | `pnpm test` **294 passed / 0 failed**（281 → +13：`test-qgc-feed.mjs` 12 项 + `test-analysis` 8→9 项；已更新为 18 工具/15 已上线并新增按日志类型匹配断言）；`pnpm check` 0 errors（7 既有 warning）；eslint/prettier/build 通过 |
-| 契约 | `check-doc-counts`（面板 50、defs 19、预设 21）、`check-proto-types`（忽略工具/错误码表的误报后）等全部通过 |
-| **独立 pyulog 审计**（`.tmp/px4_review_audit.md`） | 自写 pyulog 参考 vs Rust 实际：3 仓库日志整段 + 4 时间窗 + 8 额外 QGC 日志 + 16 边界/参数用例的 summary 全字段/modes/events/12 checks severity/10 charts 每个采样点/抽稀下标/labels/unit/null 列 **0 差异**；golden vs 参考 vs 实际三方 0 差异；13 份唯一 QGC + 3 仓库日志无 panic/NaN/Infinity |
-| 真实界面 E2E（Edge headless + 真实 gcsd + QGC 日志，30 PASS/0 FAIL） | QGC log_40（2026-12-02）自动完成 ~0.7–0.9s，15 卡/12 检查/15 canvas，模式 `OFFBOARD #14 → AUTO_LAND #18 → POSCTL #2`；2025 `log_16`（GPS 23–26 颗、eph≤0.67、fix 3·3D）切换自动重跑、18 canvas；`sample.ulg` 旧固件 9 canvas + 缺 battery/GPS/RC 提示；`px4-log11.ulg` 全段 + 时间框选 11.79–21.90s→结果 1446.23–1456.33s（62.4→10.1s，12 检查/18 canvas）；`.bin` 正确提示非 ULog；QGC 选择后留工具页；下载名 `PX4Review_px4-log11.json`；无 console error |
+| 契约 | `check-doc-counts`（面板 50、defs 19、预设 22，见 §44）、`check-proto-types`（忽略工具/错误码表的误报后）等全部通过 |
+| **独立 pyulog 审计**（`.tmp/px4_review_audit.md`） | 自写 pyulog 参考 vs Rust 实际：3 仓库日志整段 + 4 时间窗 + 8 额外 PX4 日志 + 16 边界/参数用例的 summary 全字段/modes/events/12 checks severity/10 charts 每个采样点/抽稀下标/labels/unit/null 列 **0 差异**；golden vs 参考 vs 实际三方 0 差异；13 份唯一 QGC + 3 仓库日志无 panic/NaN/Infinity |
+| 真实界面 E2E（Edge headless + 真实 gcsd + PX4 日志，30 PASS/0 FAIL） | QGC log_40（2026-12-02）自动完成 ~0.7–0.9s，15 卡/12 检查/15 canvas，模式 `OFFBOARD #14 → AUTO_LAND #18 → POSCTL #2`；2025 `log_16`（GPS 23–26 颗、eph≤0.67、fix 3·3D）切换自动重跑、18 canvas；`sample.ulg` 旧固件 9 canvas + 缺 battery/GPS/RC 提示；`px4-log11.ulg` 全段 + 时间框选 11.79–21.90s→结果 1446.23–1456.33s（62.4→10.1s，12 检查/18 canvas）；`.bin` 正确提示非 ULog；QGC 选择后留工具页；下载名 `PX4Review_px4-log11.json`；无 console error |
 
 ### 42.3 关键口径/审计修正
 
@@ -1422,11 +1422,13 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 
 ### 43.1 行为
 
-- **文件页接入 QGC Logs 只读来源**：`文件` 页签顶部 `RGCS 日志 | QGC 日志（只读）` 切换；QGC 列表只读列出本机 `QGroundControl/Logs` 的 **49 `.ulg` + 2 `.bin` = 51** 个日志（mtime 毫秒降序），名称/大小/日期 + 类型徽标（`.ulg`→PX4 ULog、`.bin`→ArduPilot DataFlash；打开后以服务端魔数解析的 `kind` 为准）；只读说明、刷新、空/缺失/错误态；**无勾选/删除/清理**；不复制/不移动/不修改原文件（E2E 校验 51 文件 sha256/size/mtime 前后一致）。QGC `log.qgc.list`/`log.qgc.open` 扩展为 `.ulg`+`.bin`（`.tlog`/`.px4`/大写扩展名仍拒绝，`.bin` 走 `parse_any_file` → `kind=dataflash`/`autopilot=ArduPilot`）。
+> **界面命名（本次同步）**：用户要求「QGC 日志应该叫 px4 日志」。所有用户可见文案统一叫 **PX4 日志**（`PX4 日志（只读）`、`PX4 日志选择器/下拉`、`PX4 日志目录` 等）；实际目录仍是 `QGroundControl/Logs`（`RGCS_QGC_LOG_DIR`），WS 命令/字段仍是 `log.qgc.list/open`、`source:"qgc"`，技术标识不改。原「QGC 日志」仅保留在历史技术说明与协议标识中。
+
+- **文件页接入 QGC Logs 只读来源**：`文件` 页签顶部 `RGCS 日志 | PX4 日志（只读）` 切换；PX4 日志列表只读列出本机 `QGroundControl/Logs` 的 **49 `.ulg` + 2 `.bin` = 51** 个日志（mtime 毫秒降序），名称/大小/日期 + 类型徽标（`.ulg`→PX4 ULog、`.bin`→ArduPilot DataFlash；打开后以服务端魔数解析的 `kind` 为准）；只读说明、刷新、空/缺失/错误态；**无勾选/删除/清理**；不复制/不移动/不修改原文件（E2E 校验 51 文件 sha256/size/mtime 前后一致）。QGC `log.qgc.list`/`log.qgc.open` 扩展为 `.ulg`+`.bin`（`.tlog`/`.px4`/大写扩展名仍拒绝，`.bin` 走 `parse_any_file` → `kind=dataflash`/`autopilot=ArduPilot`）。
 - **「分析」主视图按日志类型自动匹配**：`showAnalysis` 时 `kind==='ulog'` → 渲染原生 **PX4 飞行回顾**（`Px4ReviewView`）；`kind==='dataflash'`（及 tlog 等）→ 现有 **ArduPilot 飞行概要**（`.an`）。「分析」按钮 title 自动变成「PX4 飞行回顾…」或「飞行概要…」。
-- **打开文件后自动显示匹配分析**：从文件页 RGCS 列表或 QGC 列表点击打开，保持在「文件」页并自动显示匹配分析（`.ulg` → PX4 回顾自动运行；`.bin` → AP 飞行概要 `log.analysis`），不再需要手动切页/点分析；打开失败清除待显示标记；工具页 QGC 下拉/恢复日志等其它路径原行为保持。
+- **打开文件后自动显示匹配分析**：从文件页 RGCS 列表或 PX4 日志列表点击打开，保持在「文件」页并自动显示匹配分析（`.ulg` → PX4 回顾自动运行；`.bin` → AP 飞行概要 `log.analysis`），不再需要手动切页/点分析；打开失败清除待显示标记；工具页 PX4 日志下拉/恢复日志等其它路径原行为保持。
 - **工具页按日志类型自动筛选 + 自动选中**：`toolsForLogKind`（`analysisCatalog.ts`）——`ulog` → 仅「PX4 飞行回顾」1 项，自动选中并自动出结果；`dataflash` → 17 个 AP 工具（隐藏仅支持 `.ulg` 的 PX4 飞行回顾；已上线 14/规划中 3），自动选中/回退到上次 AP 工具（默认 MAGFit；若当前是 PX4 回顾则回退上次 AP 工具，并写回配置）；tlog/无日志 → 全部 18 项。状态行显示「当前日志：PX4 ULog · 已匹配 1 个工具」/「当前日志：ArduPilot DataFlash · 已匹配 17 个工具」/「未打开日志 · 显示全部 18 个工具」。切换日志类型自动切换工具选择。
-- **Px4ReviewView 自带 QGC 下拉**：仅列 `.ulg`（49 项，计数含「另有 2 个 .bin」），提示完整 QGC 列表（含 AP `.bin`）见「文件」页 → QGC 日志；工具页下拉选 QGC `.ulg` 仍留工具页并自动重跑。
+- **Px4ReviewView 自带 PX4 日志下拉**：仅列 `.ulg`（49 项，计数含「另有 2 个 .bin」），提示完整 PX4 日志列表（含 AP `.bin`）见「文件」页 → PX4 日志；工具页下拉选 QGC `.ulg` 仍留工具页并自动重跑。
 
 ### 43.2 验证（最终，2026-12-15）
 
@@ -1441,5 +1443,32 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 ### 43.3 限制/未做
 
 - QGC 只读列表只认小写 `.ulg`/`.bin`（QGC 的 `.tlog` 在 Telemetry 目录，本版未接；`.px4` 固件不列）；只读列表不提供删除/清理/导入。
-- 自动匹配以服务端解析出的 `kind` 为准；QGC 列表徽标暂按扩展名显示（`.ulg`→PX4、`.bin`→AP），若扩展名与内容不符，打开后主区/工具页按实际 kind 匹配。
-- 非目标：仍不做 FFT/PSD/地图/PDF/上传；AP「分析」主视图沿用现有飞行概要（未新增 AP Flight Review 式独立回顾）；QGC 日志 49/51 只读抽查与 E2E 覆盖主要样本，其余同样字段逻辑。
+- 自动匹配以服务端解析出的 `kind` 为准；PX4 日志列表徽标暂按扩展名显示（`.ulg`→PX4、`.bin`→AP），若扩展名与内容不符，打开后主区/工具页按实际 kind 匹配。
+- 非目标：仍不做 FFT/PSD/地图/PDF/上传；AP「分析」主视图沿用现有飞行概要（未新增 AP Flight Review 式独立回顾）；PX4 日志 49/51 只读抽查与 E2E 覆盖主要样本，其余同样字段逻辑。
+
+---
+
+## 44. 界面命名统一「PX4 日志」+ 面板预设「PX4 日志回顾」（2026-12-15 用户追加）
+
+用户要求：「QGC 日志应该叫 px4 日志」「做好面板预设」。
+
+### 44.1 命名
+
+- 所有**用户可见文案**统一为 **PX4 日志**：文件页来源按钮 `PX4 日志（只读）`、Px4ReviewView 下拉/目录/错误/空态/提示、工具提示、server `log.qgc.*` 错误文案（「PX4 日志目录（QGroundControl/Logs）…」）、目录/列表/只读脚注等；`catalog` 里「上方「PX4 日志」选择本机 QGroundControl/Logs 里的 .ulg」。
+- **技术标识不改**：实际目录仍是 `%USERPROFILE%\Documents\QGroundControl\Logs`（`RGCS_QGC_LOG_DIR` 覆盖），WS 仍是 `log.qgc.list` / `log.qgc.open`、`log.opened.source:"qgc"`、前端 `logState.qgc` / `requestQgcList` / `openQgcLog`、CSS 类 `qgc*`。界面简称 PX4 日志；列表含 `.ulg`（PX4 ULog）+ `.bin`（ArduPilot DataFlash），仍按类型自动匹配。
+- 文档同步：README/SUMMARY/STUDIO/DEVELOPMENT/GAP-MP-QGC/MP-PLUGINS-COMPARISON/ACCEPTANCE/NATIVE-ANALYSIS/PITFALLS（F29 命名条）；`proto/log.md` 标题/说明注明「界面统一称 PX4 日志」。
+
+### 44.2 预设「PX4 日志回顾」（第 22 套）
+
+- `web/src/studio/presets.ts` 新增 `id:'px4-log'` / `name:'PX4 日志回顾'` / group `规划与数据`（放在「日志分析」前）；原 21 套（含「日志分析」：log + map + plot，默认 RGCS 来源）保持不变。
+- 布局：`row([0.6,0.4], [panel('log', {fileSource:'qgc', analysisTool:'px4_review'}), panel('plot', plotSeries(120))])` → 导出的一屏网格为 **log | plot 两列**；不摆地图：QGC 目录 2026 的 PX4 日志大多没有 GPS topic，空地图占地方；需要看航迹切「日志分析」预设（log + map + plot）。
+- `LogPanel` 支持从 `config.fileSource` 读初值（`untrack`；`'qgc'` → `PX4 日志（只读）`来源，否则 `rgcs`）；`analysisTool` 初值沿用 config（预设传 `px4_review`）；挂载即拉 QGC/PX4 列表。选「PX4 日志回顾」预设后直接是 PX4 日志（只读）51 行列表（无需再点来源），点 `.ulg` → 自动 PX4 飞行回顾、点 `.bin` → 自动 AP 飞行概要；「日志分析」预设仍默认 RGCS 来源。
+- 计数：**预设 21 → 22 套**；面板仍 50（12/41/50）、工具 18/15/3 不变；`check-doc-counts` 通过（预设 22，14 处）；`test-edition` 12/12（21→22）；`test-presets` 108→**114/114**（新增 PX4 日志回顾专项断言）；前端 `pnpm test` 仍 **294 passed**（预设脚本非 node:test 子测试）。
+- 文档：README（22 套预设/列表/当前能力）、SUMMARY、STUDIO 预设表、DEVELOPMENT、GAP-MP-QGC、MP-PLUGINS-COMPARISON、NATIVE-ANALYSIS §7.8；ACCEPTANCE 本 §44。
+
+### 44.3 E2E（真实 gcsd + web/dist + 真实 QGC 目录；改名/预设后）
+
+- `.tmp/px4-panel-e2e.mjs`：**54 PASS / 0 FAIL**（含 6 条预设断言）：改名后按钮 `PX4 日志（只读）`；QGC 51 行（49 `.ulg`+2 `.bin`）；QGC `.ulg`→自动 PX4 回顾；QGC 两份 `.bin`→自动 AP 概要；RGCS `.bin`/`.ulg` 自动匹配；工具页 1↔17 项/回退；关闭/再开分析；预设 `px4-log` 下日志面板直接是 PX4 日志来源并可自动回顾；QGC 51 文件 sha256/size/mtime 不变；无 console error。
+- `.tmp/px4-panel-preset-e2e.mjs`：**8 PASS / 0 FAIL**（全新 profile、无日志）：切「PX4 日志回顾」→ 文件页来源= `PX4 日志（只读）`、51 行；点 QGC `.ulg` 自动 PX4 回顾、点 `.bin` 自动 AP 概要；关日志切「日志分析」→ 默认 RGCS 来源。
+- `.tmp/px4-panel-binsonly-e2e.mjs`：**18 PASS / 0 FAIL**（`RGCS_QGC_LOG_DIR` 仅 2 `.bin` 目录）：PX4 下拉禁用提示、文件页 2 条 `.bin` 自动 AP 概要、config 写回、未打开日志 18 项。
+- 静态：`pnpm check` 0 errors / 7 既有 warning；eslint 0；prettier OK；build OK；`pnpm test` 294 passed；预设 114/114；edition 12/12；`check-doc-counts` 预设 22 通过；Rust 侧未改逻辑（server 错误文案更新，见最终全量门禁）。

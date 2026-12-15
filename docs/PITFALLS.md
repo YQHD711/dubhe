@@ -1582,8 +1582,9 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 
 ---
 
-### F29. QGC 日志接入/面板自动匹配的两个小坑（2026-12-15）
+### F29. PX4 日志（QGC 目录）接入/面板自动匹配的小坑（2026-12-15）
 
+0. **命名**：用户要求界面统一叫「PX4 日志」（原「QGC 日志」）；目录/协议标识仍是 `QGroundControl/Logs`、`log.qgc.*`、`RGCS_QGC_LOG_DIR`，别把技术字符串一起改掉。
 1. **mtime 单位不同**：`log.list`/`logState.files.mtime` 是 Unix **秒**，`log.qgc.list` 的 `mtime` 是 **毫秒**。LogPanel 的 `fmtDate(t)` 按秒格式化，QGC 条目要传 `fmtDate(e.mtime / 1000)`，否则日期变成 1970 或 NaN。
 2. **扩展名只用于徽标，类型以魔数为准**：QGC Logs 目录里 `.ulg` 是 PX4、`.bin` 是 ArduPilot；列表徽标按扩展名先显示，但打开后 `log.opened.kind` 由 `parse_any_file` 按内容魔数决定，主区/工具页自动匹配以实际 kind 为准；`.tlog`/`.px4`/大写扩展名不进 QGC 只读列表也不允许 `log.qgc.open`。
 3. **「分析」主区按 kind 分流**：`showAnalysis && tab==='files'` 时 `ulog` 渲染 Px4ReviewView（自身自动运行），其它走现有 AP 概览并需 `requestAnalysis()`；`打开文件→自动显示匹配分析` 只对文件页列表点击生效（`pendingAutoAnalysis`），工具页 QGC 下拉/恢复日志仍走原逻辑。

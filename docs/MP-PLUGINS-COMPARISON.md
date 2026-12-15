@@ -14,7 +14,7 @@
 | Message Interval | `def-stream-rates`（SR0/SR1 各类消息 Hz） |
 | Param Restore / Param gen | 「参数备份」面板 + `export-param-file.mjs` |
 | 3D map | 「3D 场景」面板 |
-| Dashboard | 21 套预设布局 + 自由拆分 |
+| Dashboard | 22 套预设布局（含 PX4 日志回顾）+ 自由拆分 |
 | Toggle Safety Switch | 「动作」面板的模式/解锁按钮 |
 | Force Accel Cal / Force Compass Cal / mag cal log | 「传感器校准」+ `INS_ACCOFFS` 判据 |
 | gimbal test | 「相机/云台」面板 |

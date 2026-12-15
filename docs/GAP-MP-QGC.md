@@ -38,7 +38,7 @@
 | 声明式面板 | 19 份 DSL / 355 项（其中 14 个注册为独立面板） | [PANEL_DSL](PANEL_DSL.md) |
 | 固件刷写 | AP/PX4 官方索引 + 版本选择 + URL + 本地文件，擦/写/CRC/重启 | [D-014](DECISIONS.md)；真机各一次 |
 | RTK | NTRIP + RTCM 注入，5 种数据源，固定/浮点/基线 | `proto/rtk.md`；RtkPanel |
-| 布局 | 21 套预设 + 自由拆分 | `presets.ts`（MP/QGC 都没有对等物） |
+| 布局 | 22 套预设（含 PX4 日志回顾）+ 自由拆分 | `presets.ts`（MP/QGC 都没有对等物） |
 | 多端 | Win / Linux x64+arm64 / Android / Web | README |
 | AI | MCP 15 工具 + 站内 AI | [AGENT-MCP](AGENT-MCP.md) |
 
