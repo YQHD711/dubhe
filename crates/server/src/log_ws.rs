@@ -6,6 +6,9 @@
 //!    所以 `resolve` 里先 canonicalize 再比前缀，绝对路径与 `..` 一律拒绝。
 //! 2. **解析放阻塞线程**。4 MB 文件 40 ms，看起来不久，但放在 async 任务里会卡住
 //!    整个 WebSocket（同一 runtime 线程上的遥测推送会停顿）。
+//! 3. **QGC Logs 只读接入**（`log.qgc.*`）：目录自动识别（`RGCS_QGC_LOG_DIR` 优先，
+//!    否则 `Documents/QGroundControl/Logs`），只列/只读 `.ulg`，不复制、不移动、
+//!    不删除原文件；打开只接受纯文件名，路径越界一律拒绝。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -13,9 +16,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+/// QGC Logs 目录的环境变量覆盖（便携安装 / 测试用）。
+const QGC_DIR_ENV: &str = "RGCS_QGC_LOG_DIR";
+/// `log.qgc.list` 一次最多返回多少条（按 mtime 降序截断）。
+const QGC_LIST_LIMIT: usize = 500;
+
 /// 服务端缓存的日志状态。一次只开一个（用户是在分析，不是比对）。
 pub struct LogState {
     dir: PathBuf,
+    /// QGC Logs 只读目录（与可写的 `dir` 完全分离，永不参与删除/清理/导入）。
+    qgc_dir: PathBuf,
     current: Mutex<Option<Loaded>>,
 }
 
@@ -29,8 +39,14 @@ struct Loaded {
 
 impl LogState {
     pub fn new(dir: PathBuf) -> Self {
+        Self::with_qgc_dir(dir, resolve_qgc_dir())
+    }
+
+    /// 指定 QGC Logs 目录构造状态（单测直接注入临时目录，不依赖进程环境变量）。
+    pub fn with_qgc_dir(dir: PathBuf, qgc_dir: PathBuf) -> Self {
         Self {
             dir,
+            qgc_dir,
             current: Mutex::new(None),
         }
     }
@@ -39,12 +55,52 @@ impl LogState {
         &self.dir
     }
 
+    /// QGC Logs 只读目录；不存在时 `log.qgc.list` 返回 `available:false`。
+    pub fn qgc_dir(&self) -> &Path {
+        &self.qgc_dir
+    }
+
     /// 当前日志的只读快照（名字 + 解析结果）；没有打开日志时 `None`。
     /// 分析作业只拿快照、不再持锁，避免数秒的分析阻塞日志列表/曲线命令。
     pub fn snapshot(&self) -> Option<(Arc<logparse::LogFile>, String)> {
         let guard = self.current.lock().ok()?;
         guard.as_ref().map(|l| (Arc::clone(&l.log), l.name.clone()))
     }
+}
+
+/// 解析 QGC Logs 目录：`RGCS_QGC_LOG_DIR` 优先；否则 Windows 用
+/// `%USERPROFILE%\Documents\QGroundControl\Logs`，Unix 用
+/// `$HOME/Documents/QGroundControl/Logs`。
+///
+/// 环境查询与平台标志做成参数：纯函数便于单测，不用改进程级 env（Rust 2024 的
+/// `set_var` 是 unsafe，且并行测试里会互相污染）。
+fn qgc_dir_from(env: &dyn Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> PathBuf {
+    if let Some(v) = env(QGC_DIR_ENV).filter(|v| !v.is_empty()) {
+        return PathBuf::from(v);
+    }
+    // 规范只要求 Windows 认 USERPROFILE、Unix 认 HOME；另一侧的环境变量仅作
+    // 兜底（例如 Git Bash / 精简环境里缺一个时仍能自动找到目录）。
+    let home = if windows {
+        env("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .or_else(|| env("HOME").filter(|v| !v.is_empty()))
+    } else {
+        env("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| env("USERPROFILE").filter(|v| !v.is_empty()))
+    };
+    match home {
+        Some(h) => PathBuf::from(h)
+            .join("Documents")
+            .join("QGroundControl")
+            .join("Logs"),
+        None => PathBuf::new(),
+    }
+}
+
+/// 当前进程实际使用的 QGC Logs 目录（`LogState::new` 会自动调用）。
+pub fn resolve_qgc_dir() -> PathBuf {
+    qgc_dir_from(&|k| std::env::var_os(k), cfg!(windows))
 }
 
 /// 正在解析的文件名是否就是磁盘上的这个条目。
@@ -293,6 +349,111 @@ fn clean_before(state: &LogState, cutoff: SystemTime, dry_run: bool, days: u32) 
     })
 }
 
+/// QGC Logs 只读列表（`log.qgc.list`）。**在 spawn_blocking 里调用**（列目录 I/O）。
+///
+/// 只列一层 `.ulg` 普通文件（不递归、不跟随符号链接），按 mtime（毫秒）降序、
+/// 同 mtime 按文件名升序，最多 500 条。目录缺失/不可读只是 `available:false`
+/// 与空列表——不是错误，也绝不创建目录。
+pub fn list_qgc(state: &LogState) -> Value {
+    let dir = state.qgc_dir();
+    let directory = dir.display().to_string();
+    let mut rows: Vec<(u64, String, u64)> = Vec::new();
+    let mut available = false;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        available = true;
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            // 只认小写 `.ulg`（与 log.list 的白名单口径一致）；.bin/.tlog/.txt/目录都不列。
+            if Path::new(&name).extension().and_then(|x| x.to_str()) != Some("ulg") {
+                continue;
+            }
+            // DirEntry::metadata 不跟随符号链接：指向外部的链接不会被列出来。
+            let Ok(md) = e.metadata() else { continue };
+            if !md.file_type().is_file() {
+                continue;
+            }
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis().min(u128::from(u64::MAX)) as u64);
+            rows.push((mtime, name, md.len()));
+        }
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    rows.truncate(QGC_LIST_LIMIT);
+    let entries: Vec<Value> = rows
+        .into_iter()
+        .map(|(mtime, name, size)| json!({"name": name, "size": size, "mtime": mtime}))
+        .collect();
+    json!({
+        "type": "log.qgc.list",
+        "available": available,
+        "directory": directory,
+        "entries": entries,
+    })
+}
+
+/// QGC Logs 只读打开（`log.qgc.open`）。**在 spawn_blocking 里调用**。
+///
+/// 只接受纯文件名且扩展名为 `.ulg`：拒绝任何路径分隔符、`..`、盘符/绝对路径与
+/// 其它扩展名；随后 canonicalize 并确认仍位于 QGC Logs 目录内（符号链接越界也会被拦）。
+/// 只读解析，不复制/不移动/不写入源文件；成功时与 `log.open` 回同一个 `log.opened`
+/// 帧（额外带 `source:"qgc"`），并把 current 设为该日志快照（name 用文件名）。
+pub fn open_qgc(state: &LogState, name: &str) -> Value {
+    let bad =
+        |code: &str, message: String| json!({"type":"log.error","code":code,"message":message});
+    if name.is_empty() || name.trim() != name {
+        return bad("bad_request", "缺少合法的日志文件名".to_string());
+    }
+    // 纯文件名白名单：任何分隔符、..、盘符/冒号、NUL 都视为越权尝试。
+    if name == "."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.contains(':')
+        || name.contains('\0')
+    {
+        return bad(
+            "forbidden",
+            "只允许 QGC Logs 目录下的纯文件名（不能包含路径、.. 或盘符）".to_string(),
+        );
+    }
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("");
+    if ext != "ulg" {
+        return bad(
+            "bad_request",
+            format!("只支持 .ulg 格式的 PX4 日志（收到「{name}」）"),
+        );
+    }
+    let dir = state.qgc_dir();
+    if !dir.is_dir() {
+        return bad(
+            "not_found",
+            format!("QGC 日志目录不存在：{}", dir.display()),
+        );
+    }
+    // 复用 log.open 同一条路径校验：canonicalize 后必须仍在基目录之内。
+    let path = match resolve(dir, name) {
+        Ok(p) => p,
+        Err(code) if code == "denied" => {
+            return bad("forbidden", "路径越出 QGC 日志目录，已拒绝".to_string());
+        }
+        Err(_) => {
+            return bad("not_found", format!("QGC 日志目录里找不到「{name}」"));
+        }
+    };
+    match std::fs::metadata(&path) {
+        Ok(md) if md.is_file() => {}
+        Ok(_) => return bad("not_found", format!("「{name}」不是普通文件")),
+        Err(_) => return bad("not_found", format!("QGC 日志目录里找不到「{name}」")),
+    }
+    open_resolved(state, &path, name, Some("qgc"))
+}
+
 /// 解析并缓存。**在 spawn_blocking 里调用**。
 ///
 /// 格式按**魔数**识别（logparse::parse_any_file），不看扩展名：
@@ -302,9 +463,13 @@ pub fn open(state: &LogState, rel: &str) -> Value {
         Ok(p) => p,
         Err(code) => return json!({"type":"log.error","code":code,"message":"路径不在日志目录内"}),
     };
+    open_resolved(state, &path, rel, None)
+}
 
+/// 解析真实路径并更新 current。`source` 只在 QGC 只读来源时写进 `log.opened`。
+fn open_resolved(state: &LogState, path: &Path, current_name: &str, source: Option<&str>) -> Value {
     let t0 = std::time::Instant::now();
-    let log = match logparse::parse_any_file(&path) {
+    let log = match logparse::parse_any_file(path) {
         Ok(l) => l,
         Err(e) => {
             return json!({"type":"log.error","code":"bad_format","message":friendly_parse_error(&e)});
@@ -331,7 +496,7 @@ pub fn open(state: &LogState, rel: &str) -> Value {
             .cmp(&a["count"].as_u64().unwrap_or(0))
     });
 
-    let out = json!({
+    let mut out = json!({
         "type": "log.opened",
         "path": path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
         "kind": log.kind.as_str(),
@@ -347,10 +512,19 @@ pub fn open(state: &LogState, rel: &str) -> Value {
         // 末尾截断是掉电，不是解析失败（PITFALLS A8）
         "truncated_tail": log.stats.first_desync_at.is_some(),
     });
+    if let Some(src) = source {
+        out["source"] = json!(src);
+    }
 
-    *state.current.lock().expect("log lock") = Some(Loaded {
+    let mut guard = match state.current.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return json!({"type":"log.error","code":"busy","message":"日志状态锁异常，请重试"});
+        }
+    };
+    *guard = Some(Loaded {
         log: Arc::new(log),
-        name: rel.to_string(),
+        name: current_name.to_string(),
     });
     out
 }
@@ -713,8 +887,8 @@ pub fn close(state: &LogState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        Loaded, LogState, clean_before, clean_older_than, delete_files, downsample, same_open_file,
-        slice_window,
+        Loaded, LogState, clean_before, clean_older_than, delete_files, downsample, list_qgc,
+        open_qgc, qgc_dir_from, resolve_qgc_dir, same_open_file, slice_window,
     };
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -876,6 +1050,394 @@ mod tests {
             assert!(dir.join("old.bin").exists());
 
             std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // QGC Logs 只读接入（log.qgc.list / log.qgc.open）
+    // -----------------------------------------------------------------------
+
+    /// 一条 ULog 记录：u16 LE 载荷长度 + u8 类型 + 载荷。
+    fn ulog_rec(msg_type: u8, payload: &[u8]) -> Vec<u8> {
+        let mut v = Vec::with_capacity(3 + payload.len());
+        v.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        v.push(msg_type);
+        v.extend_from_slice(payload);
+        v
+    }
+
+    /// 最小合法 ULog：文件头 + B + F + I + A + 两条 vehicle_attitude 数据（t=1s, 2s）。
+    /// 只用于测试解析成功路径，不依赖任何真实日志文件。
+    fn minimal_ulog() -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"ULog\x01\x12\x35");
+        v.push(1);
+        v.extend_from_slice(&0u64.to_le_bytes());
+        // B：compat(8) + incompat(8)，全 0 表示没有不认识的不兼容位。
+        v.extend(ulog_rec(b'B', &[0u8; 16]));
+        // F：timestamp(u64) + q[0..3](f32 * 4)，最小宽度 24 字节。
+        v.extend(ulog_rec(
+            b'F',
+            b"vehicle_attitude:uint64_t timestamp;float[4] q;",
+        ));
+        // I：sys_name 字符串（char[N] 按字符串读，NX 长度不必严格）。
+        let key = b"char[8] sys_name";
+        let mut kv = vec![key.len() as u8];
+        kv.extend_from_slice(key);
+        kv.extend_from_slice(b"PX4QGC");
+        v.extend(ulog_rec(b'I', &kv));
+        // A：订阅 msg_id=0 的 vehicle_attitude。
+        let mut add = vec![0u8];
+        add.extend_from_slice(&0u16.to_le_bytes());
+        add.extend_from_slice(b"vehicle_attitude");
+        v.extend(ulog_rec(b'A', &add));
+        // D：两条数据记录（时间戳 1s / 2s）。
+        for (i, t) in [1_000_000u64, 2_000_000u64].into_iter().enumerate() {
+            let mut d = 0u16.to_le_bytes().to_vec();
+            d.extend_from_slice(&t.to_le_bytes());
+            let q: [f32; 4] = if i == 0 {
+                [1.0, 0.0, 0.0, 0.0]
+            } else {
+                [0.0, 1.0, 0.0, 0.0]
+            };
+            for x in q {
+                d.extend_from_slice(&x.to_le_bytes());
+            }
+            v.extend(ulog_rec(b'D', &d));
+        }
+        v
+    }
+
+    fn write_mtime(path: &std::path::Path, bytes: &[u8], mtime_ms: u64) {
+        std::fs::write(path, bytes).unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(UNIX_EPOCH + Duration::from_millis(mtime_ms))
+            .unwrap();
+    }
+
+    #[test]
+    fn qgc_list_missing_directory_is_unavailable_and_not_created() {
+        let log_dir = temp_dir("qgc-missing-base");
+        let qgc = temp_dir("qgc-missing-dir");
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+        let out = list_qgc(&state);
+        assert_eq!(out["type"], "log.qgc.list");
+        assert_eq!(out["available"], false);
+        assert_eq!(out["directory"], qgc.display().to_string());
+        assert!(out["entries"].as_array().unwrap().is_empty());
+        assert!(!qgc.exists(), "只读：缺目录时不能创建它");
+    }
+
+    #[test]
+    fn qgc_list_filters_to_ulg_regular_files_and_sorts_by_mtime_then_name() {
+        let log_dir = temp_dir("qgc-list-base");
+        let qgc = temp_dir("qgc-list-dir");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let sample = minimal_ulog();
+        // mtime：c 最新；a/b 同 mtime 按文件名升序（a 在 b 前）。
+        write_mtime(&qgc.join("b.ulg"), &sample, 1_700_000_003_000);
+        write_mtime(&qgc.join("a.ulg"), &sample, 1_700_000_003_000);
+        write_mtime(&qgc.join("c.ulg"), &sample, 1_700_000_005_000);
+        // 不该出现的条目：别的扩展名、大写扩展名、目录（即使名字以 .ulg 结尾）。
+        write_mtime(&qgc.join("notes.txt"), b"not a log", 1_700_000_009_000);
+        write_mtime(&qgc.join("flight.bin"), b"not a log", 1_700_000_009_000);
+        write_mtime(&qgc.join("UPPER.ULG"), &sample, 1_700_000_009_000);
+        std::fs::create_dir_all(qgc.join("folder.ulg")).unwrap();
+
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+        let out = list_qgc(&state);
+        assert_eq!(out["type"], "log.qgc.list");
+        assert_eq!(out["available"], true);
+        assert_eq!(out["directory"], qgc.display().to_string());
+        let entries = out["entries"].as_array().unwrap();
+        let names: Vec<&str> = entries
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["c.ulg", "a.ulg", "b.ulg"]);
+        // mtime 必须是毫秒（不是秒），size 是真实字节数。
+        assert_eq!(entries[0]["mtime"], 1_700_000_005_000u64);
+        assert_eq!(entries[0]["size"], sample.len() as u64);
+        assert_eq!(entries[1]["mtime"], 1_700_000_003_000u64);
+        assert_eq!(entries[2]["mtime"], 1_700_000_003_000u64);
+        assert!(entries.iter().all(|e| e["name"] != "folder.ulg"));
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
+    fn qgc_list_caps_at_500_entries_after_sorting() {
+        let log_dir = temp_dir("qgc-cap-base");
+        let qgc = temp_dir("qgc-cap-dir");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let base = 1_700_000_000_000u64;
+        for i in 0..505u64 {
+            write_mtime(&qgc.join(format!("f{i:04}.ulg")), b"x", base + i);
+        }
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+        let out = list_qgc(&state);
+        let entries = out["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 500, "上限 500");
+        // mtime 降序：第一条是最新的 f0504，最后一条是 f0005。
+        assert_eq!(entries[0]["name"], "f0504.ulg");
+        assert_eq!(entries[0]["mtime"], base + 504);
+        assert_eq!(entries[499]["name"], "f0005.ulg");
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
+    fn qgc_open_rejects_traversal_and_non_ulg_names() {
+        let log_dir = temp_dir("qgc-deny-base");
+        let root = temp_dir("qgc-deny-root");
+        let qgc = root.join("Logs");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let sample = minimal_ulog();
+        std::fs::write(qgc.join("flight.ulg"), &sample).unwrap();
+        // 目录外的合法 ULog：任何越界写法都不能读到它。
+        std::fs::write(root.join("secret.ulg"), &sample).unwrap();
+        std::fs::write(qgc.join("notes.txt"), b"x").unwrap();
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+
+        for bad in [
+            "../secret.ulg",
+            "..\\secret.ulg",
+            "sub/flight.ulg",
+            "sub\\flight.ulg",
+            "C:\\flight.ulg",
+            "/etc/passwd.ulg",
+            "a..b.ulg",
+            ".",
+            "..",
+        ] {
+            let out = open_qgc(&state, bad);
+            assert_eq!(out["type"], "log.error", "{bad}: {out}");
+            assert_eq!(out["code"], "forbidden", "{bad}: {out}");
+            assert!(
+                out["message"].as_str().is_some_and(|m| !m.is_empty()),
+                "{bad}: 必须带中文原因"
+            );
+        }
+
+        for bad in [
+            "",
+            " ",
+            " flight.ulg",
+            "flight.ulg ",
+            "notes.txt",
+            "flight.bin",
+            "flight.ulg.bak",
+            ".ulg",
+        ] {
+            let out = open_qgc(&state, bad);
+            assert_eq!(out["type"], "log.error", "{bad}: {out}");
+            assert_eq!(out["code"], "bad_request", "{bad}: {out}");
+            assert!(out["message"].as_str().is_some_and(|m| !m.is_empty()));
+        }
+
+        assert!(state.snapshot().is_none(), "被拒绝的打开不能设置 current");
+        assert!(
+            root.join("secret.ulg").exists(),
+            "只读：不得移动/删除越界目标"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn qgc_open_missing_or_non_regular_or_missing_dir_is_not_found() {
+        let log_dir = temp_dir("qgc-open-miss-base");
+        let qgc = temp_dir("qgc-open-miss-dir");
+        std::fs::create_dir_all(qgc.join("folder.ulg")).unwrap();
+        let state = LogState::with_qgc_dir(log_dir.clone(), qgc.clone());
+        for name in ["missing.ulg", "folder.ulg"] {
+            let out = open_qgc(&state, name);
+            assert_eq!(out["type"], "log.error", "{name}: {out}");
+            assert_eq!(out["code"], "not_found", "{name}: {out}");
+            assert!(out["message"].as_str().is_some_and(|m| !m.is_empty()));
+        }
+        assert!(state.snapshot().is_none());
+
+        // QGC 目录本身不存在：not_found，且不得创建目录。
+        let absent = temp_dir("qgc-open-absent-dir");
+        let state2 = LogState::with_qgc_dir(log_dir, absent.clone());
+        let out = open_qgc(&state2, "flight.ulg");
+        assert_eq!(out["type"], "log.error");
+        assert_eq!(out["code"], "not_found");
+        assert!(!absent.exists(), "只读：缺目录时不能创建它");
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
+    fn qgc_open_success_returns_log_opened_with_source_and_sets_current_readonly() {
+        let log_dir = temp_dir("qgc-open-ok-base");
+        let qgc = temp_dir("qgc-open-ok-dir");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let sample = minimal_ulog();
+        let file = qgc.join("flight.ulg");
+        std::fs::write(&file, &sample).unwrap();
+        let before_mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+        let out = open_qgc(&state, "flight.ulg");
+        assert_eq!(out["type"], "log.opened", "{out}");
+        assert_eq!(out["source"], "qgc");
+        assert_eq!(out["path"], "flight.ulg");
+        assert_eq!(out["kind"], "ulog");
+        assert_eq!(out["autopilot"], "PX4");
+        assert_eq!(out["records"], 3, "2 条数据 + 1 条 F 格式");
+        assert_eq!(out["duration_s"], 1.0);
+        let messages = out["messages"].as_array().unwrap();
+        assert!(messages.iter().any(|m| m["name"] == "vehicle_attitude"));
+
+        // current 快照：name 用文件名，内容是该日志（能取到两条 attitude）。
+        let (log, name) = state.snapshot().expect("打开成功后必须设置 current");
+        assert_eq!(name, "flight.ulg");
+        assert_eq!(log.count_of("vehicle_attitude"), 2);
+
+        // 只读：原文件字节与 mtime 完全不变，没有多出/少掉任何文件。
+        assert_eq!(std::fs::read(&file).unwrap(), sample);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            before_mtime
+        );
+        let names: Vec<String> = std::fs::read_dir(&qgc)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["flight.ulg".to_string()]);
+
+        // 打开 QGC 日志后，QGC 列表仍可用（与 log.list 的可写目录互不影响）。
+        let list = list_qgc(&state);
+        assert_eq!(list["available"], true);
+        assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
+    fn qgc_open_bad_format_reports_bad_format_and_keeps_current() {
+        let log_dir = temp_dir("qgc-badfmt-base");
+        let qgc = temp_dir("qgc-badfmt-dir");
+        std::fs::create_dir_all(&qgc).unwrap();
+        std::fs::write(qgc.join("flight.ulg"), minimal_ulog()).unwrap();
+        std::fs::write(
+            qgc.join("broken.ulg"),
+            b"this is definitely not a ULog file",
+        )
+        .unwrap();
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+
+        let ok = open_qgc(&state, "flight.ulg");
+        assert_eq!(ok["type"], "log.opened");
+        let out = open_qgc(&state, "broken.ulg");
+        assert_eq!(out["type"], "log.error", "{out}");
+        assert_eq!(out["code"], "bad_format");
+        let msg = out["message"].as_str().unwrap();
+        assert!(
+            msg.contains("认不出"),
+            "复用现有 open 的中文解析错误文案：{msg}"
+        );
+        assert_eq!(
+            state.snapshot().unwrap().1,
+            "flight.ulg",
+            "解析失败不能顶掉已打开的日志"
+        );
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
+    fn qgc_directory_resolution_prefers_env_then_platform_home() {
+        fn env_of<'a>(
+            pairs: &'a [(&'a str, &'a str)],
+        ) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| std::ffi::OsString::from(v))
+            }
+        }
+        // RGCS_QGC_LOG_DIR 优先于平台默认目录。
+        let env = env_of(&[
+            ("RGCS_QGC_LOG_DIR", "/custom/qgc"),
+            ("USERPROFILE", "/home/u"),
+            ("HOME", "/home/u"),
+        ]);
+        assert_eq!(
+            qgc_dir_from(&env, true),
+            std::path::PathBuf::from("/custom/qgc")
+        );
+        assert_eq!(
+            qgc_dir_from(&env, false),
+            std::path::PathBuf::from("/custom/qgc")
+        );
+
+        // 空环境变量忽略；Windows 用 USERPROFILE、Unix 用 HOME。
+        let env = env_of(&[
+            ("RGCS_QGC_LOG_DIR", ""),
+            ("USERPROFILE", "/win/u"),
+            ("HOME", "/unix/u"),
+        ]);
+        let win = std::path::PathBuf::from("/win/u")
+            .join("Documents")
+            .join("QGroundControl")
+            .join("Logs");
+        let unix = std::path::PathBuf::from("/unix/u")
+            .join("Documents")
+            .join("QGroundControl")
+            .join("Logs");
+        assert_eq!(qgc_dir_from(&env, true), win);
+        assert_eq!(qgc_dir_from(&env, false), unix);
+        // 单独只有 HOME 时 Windows 也能兜底找到。
+        let env = env_of(&[("HOME", "/only/u")]);
+        assert_eq!(
+            qgc_dir_from(&env, true),
+            std::path::PathBuf::from("/only/u")
+                .join("Documents")
+                .join("QGroundControl")
+                .join("Logs")
+        );
+        // 完全没有 home：空路径，不 panic（list 会 available:false）。
+        let env = env_of(&[]);
+        assert_eq!(qgc_dir_from(&env, true), std::path::PathBuf::new());
+        assert_eq!(qgc_dir_from(&env, false), std::path::PathBuf::new());
+    }
+
+    /// 真机自检：本机若存在 QGC Logs（或设置了 RGCS_QGC_LOG_DIR），只读列出并打开最新一条。
+    /// 目录不存在时直接跳过（CI / 干净环境不失败）。只读，不复制/不修改任何文件。
+    #[test]
+    fn qgc_real_directory_lists_and_opens_newest_readonly_if_present() {
+        let dir = resolve_qgc_dir();
+        if !dir.is_dir() {
+            return;
+        }
+        let log_dir = temp_dir("qgc-real-base");
+        let state = LogState::with_qgc_dir(log_dir, dir.clone());
+        let out = list_qgc(&state);
+        assert_eq!(out["type"], "log.qgc.list");
+        assert_eq!(out["available"], true);
+        let entries = out["entries"].as_array().unwrap();
+        assert!(entries.len() <= 500);
+        for e in entries {
+            let name = e["name"].as_str().unwrap();
+            assert!(name.ends_with(".ulg"), "只列 .ulg：{name}");
+            assert!(
+                e["mtime"].as_u64().unwrap() > 0,
+                "mtime 应为毫秒时间戳：{name}"
+            );
+        }
+        if let Some(first) = entries.first() {
+            let name = first["name"].as_str().unwrap().to_string();
+            let path = dir.join(&name);
+            let before = std::fs::read(&path).unwrap();
+            let opened = open_qgc(&state, &name);
+            assert_eq!(opened["type"], "log.opened", "{name}: {opened}");
+            assert_eq!(opened["source"], "qgc");
+            assert_eq!(opened["kind"], "ulog");
+            assert_eq!(state.snapshot().unwrap().1, name);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "只读：原文件字节不能变"
+            );
         }
     }
 }

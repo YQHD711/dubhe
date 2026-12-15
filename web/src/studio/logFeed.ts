@@ -94,6 +94,29 @@ export interface LogDownloadState {
   message: string;
 }
 
+/** QGC Logs 只读目录里的一条 .ulg（mtime 为毫秒时间戳，与 log.files 的秒不同）。 */
+export interface QgcLogEntry {
+  name: string;
+  size: number;
+  mtime: number;
+}
+
+/**
+ * QGC Logs 只读接入状态（log.qgc.list / log.qgc.open）。
+ *
+ * - loading：列表请求或只读打开在途；loaded：至少成功收到过一次列表响应；
+ * - available：服务端能否读到 QGC Logs 目录；entries 按 mtime 降序（服务端排好）；
+ * - error：QGC 请求失败原因（code：message）或无连接提示；成功列表/打开会清掉。
+ */
+export interface QgcLogState {
+  loading: boolean;
+  loaded: boolean;
+  available: boolean;
+  directory: string;
+  entries: QgcLogEntry[];
+  error: string;
+}
+
 export const logState = {
   /** 上一次删除成功的条数（给 UI 一句「已删除 N 个」的反馈） */
   lastDeleted: 0,
@@ -178,6 +201,18 @@ export const logState = {
   },
   /** 下载进度（log.download.progress） */
   download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' } as LogDownloadState,
+  /**
+   * QGC Logs 只读选择器状态（本机 QGroundControl/Logs；不复制、不修改原文件）。
+   * 初始值齐全，视图可直接读取；列表请求见 requestQgcList()。
+   */
+  qgc: {
+    loading: false,
+    loaded: false,
+    available: false,
+    directory: '',
+    entries: [] as QgcLogEntry[],
+    error: ''
+  } as QgcLogState,
   /** 图上所有组（最多 3 组 / 共 6 条曲线） */
   groups: [] as SeriesGroupState[],
   /** 正在编辑字段的那一组（字段 chip 作用在它身上） */
@@ -252,6 +287,12 @@ function resetInterrupted(reason: string): boolean {
     logState.remote.error = reason;
     hit = true;
   }
+  if (logState.qgc.loading) {
+    logState.qgc.loading = false;
+    logState.qgc.error = reason;
+    qgcPending = null;
+    hit = true;
+  }
   if (hit) logState.error = reason;
   return hit;
 }
@@ -273,9 +314,21 @@ export function setLogTransport(fn: ((text: string) => boolean) | null): void {
     pendingList = false;
     requestList();
   }
+  if (pendingQgcList) {
+    pendingQgcList = false;
+    requestQgcList();
+  }
 }
 
 let pendingList = false;
+
+/**
+ * 在途的 QGC 请求类型。log.error 不带请求类型，靠它判断错误该不该落到 qgc.error；
+ * 也用来保证 log.opened 只在 QGC 只读打开之后清 qgc.loading（不动 qgc.entries）。
+ */
+let qgcPending: 'list' | 'open' | null = null;
+/** 链路未就绪时请求过 QGC 列表：连上后补发一次（与 pendingList 同一模式）。 */
+let pendingQgcList = false;
 
 export function setLogAvailable(v: boolean): void {
   logState.available = v;
@@ -319,6 +372,86 @@ export function onLogLinkReady(): void {
     logState.error = '';
     send(encodeLogList());
   }
+  if (pendingQgcList) {
+    pendingQgcList = false;
+    requestQgcList();
+  }
+}
+
+/**
+ * 刷新 QGC Logs 只读列表（log.qgc.list）。
+ *
+ * 目录由服务端自动识别（RGCS_QGC_LOG_DIR 优先，否则用户 Documents 下的
+ * QGroundControl/Logs），这里不传任何路径。返回是否已发出；无 transport /
+ * 发送失败时写 qgc.error 并返回 false，不抛异常。
+ * 链路尚未就绪时与 requestList 同模式：记下待发，连上后补一次。
+ */
+export function requestQgcList(): boolean {
+  if (transport === null) {
+    pendingQgcList = true;
+    logState.qgc.loading = false;
+    logState.qgc.error = '没有可用的连接';
+    logState.error = '没有可用的连接';
+    return false;
+  }
+  qgcPending = 'list';
+  pendingQgcList = false;
+  logState.qgc.loading = true;
+  logState.qgc.error = '';
+  logState.error = '';
+  if (!send(JSON.stringify({ type: 'log.qgc.list' }))) {
+    qgcPending = null;
+    pendingQgcList = true;
+    logState.qgc.loading = false;
+    logState.qgc.error = logState.error || '控制帧发送失败';
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 只读打开一份 QGC 日志（log.qgc.open）。name 必须是 log.qgc.list 返回的纯文件名。
+ *
+ * 同步发帧并返回是否已发出（不是 Promise）：结果由后续 log.opened / log.error
+ * 帧落地。无 transport / 发送失败时写 qgc.error 并返回 false，不抛异常。
+ * 与 openFile 一样，立刻清掉上一份日志的分析结果/曲线/参数，避免旧数据挂在新日志上；
+ * 打开的 QGC 日志与 log.open 共用服务端 current，所以成功后 log.opened 照常填充
+ * path/kind/messages，并且**保留 qgc.entries**。
+ */
+export function openQgcLog(name: string): boolean {
+  if (typeof name !== 'string' || name === '') {
+    logState.qgc.error = '缺少日志文件名';
+    logState.error = '缺少日志文件名';
+    return false;
+  }
+  if (transport === null) {
+    logState.qgc.error = '没有可用的连接';
+    logState.error = '没有可用的连接';
+    return false;
+  }
+  qgcPending = 'open';
+  logState.qgc.loading = true;
+  logState.qgc.error = '';
+  logState.error = '';
+  logState.loading = true;
+  logState.analysis = null;
+  logState.groups = [];
+  logState.series = [];
+  logState.msg = '';
+  logState.fields = [];
+  logState.params = { list: [], total: 0, changed: 0, note: '', loading: false };
+  inflight = null;
+  queue = [];
+  seriesWindow = null;
+  seriesKeepView = false;
+  if (!send(JSON.stringify({ type: 'log.qgc.open', name }))) {
+    qgcPending = null;
+    logState.qgc.loading = false;
+    logState.qgc.error = logState.error || '控制帧发送失败';
+    logState.loading = false;
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -890,6 +1023,39 @@ function toSeries(item: { field: string; points: [number, number][] }): LogSerie
 }
 
 export function ingestLogFrame(frame: ControlFrame): boolean {
+  // log.qgc.* 尚未进入 decode.ts 的 ControlFrame 联合（decode.ts 不在本任务可改范围）：
+  // parseControlFrame 的默认分支会原样透传 type 与全部字段，这里按运行时 type 先接住。
+  const frameType: string = frame.type;
+  if (frameType === 'log.qgc.list') {
+    const f = frame as unknown as {
+      available?: unknown;
+      directory?: unknown;
+      entries?: unknown;
+    };
+    const entries: QgcLogEntry[] = [];
+    if (Array.isArray(f.entries)) {
+      for (const it of f.entries) {
+        if (it === null || typeof it !== 'object') continue;
+        const r = it as Record<string, unknown>;
+        const name = typeof r.name === 'string' ? r.name : '';
+        if (name === '') continue;
+        const size = typeof r.size === 'number' && Number.isFinite(r.size) ? r.size : 0;
+        const mtime = typeof r.mtime === 'number' && Number.isFinite(r.mtime) ? r.mtime : 0;
+        entries.push({ name, size, mtime });
+      }
+    }
+    logState.qgc = {
+      loading: false,
+      loaded: true,
+      available: f.available === true,
+      directory: typeof f.directory === 'string' ? f.directory : '',
+      entries,
+      error: ''
+    };
+    qgcPending = null;
+    logState.error = '';
+    return true;
+  }
   switch (frame.type) {
     case 'log.files':
       logState.files = frame.files;
@@ -973,6 +1139,13 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
     case 'log.opened': {
       const f = frame as LogOpenedFrame;
       logState.loading = false;
+      // QGC 只读打开成功：停掉 qgc.loading 并清 qgc.error；**保留 qgc.entries**
+      // （选择器里的列表不能因为打开成功就消失）。非 QGC 的 log.opened 不动 qgc 状态。
+      if (qgcPending === 'open') {
+        qgcPending = null;
+        logState.qgc.loading = false;
+        logState.qgc.error = '';
+      }
       logState.path = f.path;
       logState.kind = f.kind;
       logState.autopilot = f.autopilot;
@@ -1165,6 +1338,13 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
           requestedDryRun: false,
           error: reason
         };
+      }
+      // QGC 列表或只读打开失败：只有确有 QGC 请求在途时才写 qgc.error，
+      // 免得别的 log.error 污染选择器；已加载的 qgc.entries 保留。
+      if (qgcPending !== null) {
+        qgcPending = null;
+        logState.qgc.loading = false;
+        logState.qgc.error = reason;
       }
       logState.error = reason;
       return true;

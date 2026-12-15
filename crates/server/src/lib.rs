@@ -1608,7 +1608,8 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             #[cfg(not(feature = "domain-logtools"))]
                             "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series"
                             | "log.track" | "log.params" | "log.close" | "log.analysis"
-                            | "log.analyze" | "log.analyze.cancel" => {
+                            | "log.analyze" | "log.analyze.cancel" | "log.qgc.list"
+                            | "log.qgc.open" => {
                                 if !authed { continue }
                                 let out = json!({
                                     "type": "log.error",
@@ -1680,6 +1681,37 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 // 解析放阻塞线程：4MB/40ms 放在 async 任务里会卡住整个 WS
                                 let out = match tokio::task::spawn_blocking(move || {
                                     crate::log_ws::open(&log, &path)
+                                }).await {
+                                    Ok(v) => v,
+                                    Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- QGC Logs 只读接入（不复制/不移动/不删除原文件）----
+                            // 目录由服务端自动识别（RGCS_QGC_LOG_DIR 优先，否则用户 Documents 下），
+                            // 客户端只传列表里的纯文件名；列目录与解析都走 spawn_blocking。
+                            #[cfg(feature = "domain-logtools")]
+                            "log.qgc.list" => {
+                                if !authed { continue }
+                                let log = st.log.clone();
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::list_qgc(&log)
+                                }).await {
+                                    Ok(v) => v,
+                                    Err(_) => json!({"type":"log.error","code":"busy",
+                                        "message":"读取 QGC 日志目录失败"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            #[cfg(feature = "domain-logtools")]
+                            "log.qgc.open" => {
+                                if !authed { continue }
+                                // 非字符串/缺字段按空名处理：open_qgc 回 bad_request，不 panic。
+                                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let log = st.log.clone();
+                                // 解析放阻塞线程：和 log.open 一样，别卡住遥测推送。
+                                let out = match tokio::task::spawn_blocking(move || {
+                                    crate::log_ws::open_qgc(&log, &name)
                                 }).await {
                                     Ok(v) => v,
                                     Err(_) => json!({"type":"log.error","code":"busy","message":"解析线程异常"}),
