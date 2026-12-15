@@ -42,7 +42,7 @@ function check(name, fn) {
 }
 
 function flatten(node, w, h, path = '') {
-  if (node.kind === 'panel') return [{ type: node.type, w, h, path: path + '/' + node.type }];
+  if (node.kind === 'panel') return [{ type: node.type, w, h, path: path + '/' + node.type, config: node.config }];
   const out = [];
   let sum = 0;
   for (const s of node.sizes) sum += s;
@@ -147,6 +147,22 @@ for (const preset of PRESETS) {
     walk(preset.build().root);
   });
 }
+
+check('PX4 日志回顾预设：日志面板默认 PX4 日志来源 + PX4 飞行回顾，与 plot 同屏', () => {
+  const p = presetById('px4-log');
+  assert.ok(p, '缺少 px4-log 预设');
+  assert.equal(p.name, 'PX4 日志回顾');
+  assert.equal(p.group, '规划与数据');
+  const doc = p.build();
+  assert.equal(doc.name, 'PX4 日志回顾');
+  const flat = flatten(doc.root, VIEW_W, VIEW_H);
+  assert.equal(flat.length, 2, '应为 log + plot 两块');
+  const log = flat.find((x) => x.type === 'log');
+  const plot = flat.find((x) => x.type === 'plot');
+  assert.ok(log && plot, '应有 log 与 plot');
+  assert.equal(log.config.fileSource, 'qgc');
+  assert.equal(log.config.analysisTool, 'px4_review');
+});
 
 check('每个注册面板都至少有一个预设收留', () => {
   const registrySrc = readFileSync(resolve(here, '../src/studio/registry.ts'), 'utf8');

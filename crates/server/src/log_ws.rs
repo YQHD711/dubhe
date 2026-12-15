@@ -429,7 +429,8 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
     {
         return bad(
             "forbidden",
-            "只允许 QGC Logs 目录下的纯文件名（不能包含路径、.. 或盘符）".to_string(),
+            "只允许 PX4 日志目录（QGroundControl/Logs）下的纯文件名（不能包含路径、.. 或盘符）"
+                .to_string(),
         );
     }
     let ext = Path::new(name)
@@ -446,23 +447,37 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
     if !dir.is_dir() {
         return bad(
             "not_found",
-            format!("QGC 日志目录不存在：{}", dir.display()),
+            format!(
+                "PX4 日志目录（QGroundControl/Logs）不存在：{}",
+                dir.display()
+            ),
         );
     }
     // 复用 log.open 同一条路径校验：canonicalize 后必须仍在基目录之内。
     let path = match resolve(dir, name) {
         Ok(p) => p,
         Err(code) if code == "denied" => {
-            return bad("forbidden", "路径越出 QGC 日志目录，已拒绝".to_string());
+            return bad(
+                "forbidden",
+                "路径越出 PX4 日志目录（QGroundControl/Logs），已拒绝".to_string(),
+            );
         }
         Err(_) => {
-            return bad("not_found", format!("QGC 日志目录里找不到「{name}」"));
+            return bad(
+                "not_found",
+                format!("PX4 日志目录（QGroundControl/Logs）里找不到「{name}」"),
+            );
         }
     };
     match std::fs::metadata(&path) {
         Ok(md) if md.is_file() => {}
         Ok(_) => return bad("not_found", format!("「{name}」不是普通文件")),
-        Err(_) => return bad("not_found", format!("QGC 日志目录里找不到「{name}」")),
+        Err(_) => {
+            return bad(
+                "not_found",
+                format!("PX4 日志目录（QGroundControl/Logs）里找不到「{name}」"),
+            );
+        }
     }
     open_resolved(state, &path, name, Some("qgc"))
 }

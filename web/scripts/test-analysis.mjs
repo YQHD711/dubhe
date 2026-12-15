@@ -120,7 +120,7 @@ test('状态标识：已上线 15 / 规划中 3；规划项有说明与替代工
   // PX4 飞行回顾：ULog-only；缺日志/非 .ulg 给提示；.ulg 不提示；DataFlash 工具遇到 .ulg 会指路到它
   assert.deepEqual([...ULOG_REQUIRED], ['px4_review']);
   assert.equal(analysisStatus(ANALYSIS_BY_ID.px4_review.phase), 'ready');
-  assert.ok(analysisLogHint('px4_review', '', 'dataflash').includes('QGC 日志'));
+  assert.ok(analysisLogHint('px4_review', '', 'dataflash').includes('PX4 日志'));
   assert.ok(analysisLogHint('px4_review', 'x.bin', 'dataflash').includes('仅支持 PX4 ULog'));
   assert.equal(analysisLogHint('px4_review', 'x.ulg', 'ulog'), '');
   assert.ok(analysisLogHint('magfit', 'x.ulg', 'ulog').includes('PX4 飞行回顾'));

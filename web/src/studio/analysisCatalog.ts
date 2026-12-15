@@ -61,7 +61,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     category: '日志复盘',
     phase: 2,
     summary: 'PX4 ULog (.ulg) 原生飞行回顾：总览、自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS 曲线。',
-    hint: '仅支持 PX4 ULog（.ulg）：可直接用上方「QGC 日志」只读选择本机 QGroundControl/Logs 里的 .ulg，或在文件页打开/导入。先看总览与自动检查，再按警告定位姿态/电池/振动/执行器等曲线；检查阈值是 RGCS 启发式，不替代试飞。缺 topic 会明确说没有数据；时间区间只分析框选段；结果只读，可复制/下载 JSON。'
+    hint: '仅支持 PX4 ULog（.ulg）：可直接用上方「PX4 日志」只读选择本机 QGroundControl/Logs 里的 .ulg，或在文件页打开/导入。先看总览与自动检查，再按警告定位姿态/电池/振动/执行器等曲线；检查阈值是 RGCS 启发式，不替代试飞。缺 topic 会明确说没有数据；时间区间只分析框选段；结果只读，可复制/下载 JSON。'
   },
   {
     id: 'stream_stats',
@@ -258,7 +258,7 @@ export const TIME_WINDOW_TOOLS: ReadonlySet<string> = new Set([
   'px4_review'
 ]);
 
-/** 这些工具只支持 PX4 ULog (.ulg)；需要 QGC 日志或 .ulg 文件。 */
+/** 这些工具只支持 PX4 ULog (.ulg)；需要 PX4 日志（QGroundControl/Logs）或 .ulg 文件。 */
 export const ULOG_REQUIRED: ReadonlySet<string> = new Set(['px4_review']);
 
 /** 这些工具必须先在「文件」页打开一份 ArduPilot DataFlash .bin 日志。 */
@@ -275,9 +275,9 @@ export const DATAFLASH_REQUIRED: ReadonlySet<string> = new Set([
 export function analysisLogHint(tool: string, logPath: string, logKind: string): string {
   if (ULOG_REQUIRED.has(tool)) {
     if (logPath === '')
-      return '该工具需要 PX4 ULog 日志：可在上方「QGC 日志」里选一份 .ulg，或先在「文件」页打开/导入 .ulg。';
+      return '该工具需要 PX4 ULog 日志：可在上方「PX4 日志」里选一份 .ulg，或先在「文件」页打开/导入 .ulg。';
     if (logKind !== 'ulog')
-      return 'PX4 飞行回顾仅支持 PX4 ULog (.ulg)；当前日志不是 .ulg。请换一份 PX4 日志，或用上方「QGC 日志」下拉选择。';
+      return 'PX4 飞行回顾仅支持 PX4 ULog (.ulg)；当前日志不是 .ulg。请换一份 PX4 日志，或用上方「PX4 日志」下拉选择。';
     return '';
   }
   if (!DATAFLASH_REQUIRED.has(tool)) return '';

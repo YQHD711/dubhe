@@ -248,10 +248,10 @@ test('log.qgc.list 失败：log.error 写进 qgc.error、停 loading，保留旧
   ingestLogFrame(listFrame({ entries: [entry('keep.ulg')] }));
   assert.equal(requestQgcList(), true);
   assert.equal(logState.qgc.loading, true);
-  const f = frame({ type: 'log.error', code: 'forbidden', message: '路径越出 QGC 日志目录' });
+  const f = frame({ type: 'log.error', code: 'forbidden', message: '路径越出 PX4 日志目录' });
   assert.equal(ingestLogFrame(f), true);
   assert.equal(logState.qgc.loading, false);
-  assert.equal(logState.qgc.error, 'forbidden：路径越出 QGC 日志目录');
+  assert.equal(logState.qgc.error, 'forbidden：路径越出 PX4 日志目录');
   assert.match(logState.error, /forbidden/);
   assert.equal(logState.qgc.entries.length, 1);
   assert.equal(logState.qgc.entries[0].name, 'keep.ulg');
@@ -262,7 +262,7 @@ test('openQgcLog 失败（not_found/bad_format）：qgc.error 落原因、停 lo
   wire(true);
   assert.equal(openQgcLog('missing.ulg'), true);
   assert.equal(logState.loading, true);
-  ingestLogFrame(frame({ type: 'log.error', code: 'not_found', message: 'QGC 日志目录里找不到「missing.ulg」' }));
+  ingestLogFrame(frame({ type: 'log.error', code: 'not_found', message: 'PX4 日志目录里找不到「missing.ulg」' }));
   assert.equal(logState.loading, false);
   assert.equal(logState.qgc.loading, false);
   assert.match(logState.qgc.error, /not_found/);

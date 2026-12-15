@@ -1,7 +1,7 @@
 /**
  * 预设布局。**按场景挑面板，不是把所有面板塞满**。
  *
- * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，21 套）：
+ * 一屏塞几块才不挤？这版按"可读下限"定规矩（2026-12 重排，22 套）。其中 PX4 日志回顾（px4-log）是打开 QGC/PX4 日志做回顾的专用一页。
  *
  *   1. **每列最多 2 块面板**。三块竖排在 1080p 上每块只剩 ~280 px 高，
  *      面板内部两行表格就开始滚动条打架——原「传感器调校」一屏 9 块正是这么挤的。
@@ -80,7 +80,7 @@ function plotSeries(windowS: number) {
   };
 }
 
-/** 完整的 20 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
+/** 完整的 22 套预设定义（不做任何发行版过滤；供 buildPresets / 测试使用） */
 export const RAW_PRESETS: readonly Preset[] = [
   // ---------------------------------------------------------------- 飞行操作
   {
@@ -451,6 +451,25 @@ export const RAW_PRESETS: readonly Preset[] = [
     })
   },
   {
+    id: 'px4-log',
+    name: 'PX4 日志回顾',
+    group: '规划与数据',
+    summary:
+      '左：PX4 日志（只读）列表 + 自动匹配的飞行回顾（PX4 飞行回顾 / AP 飞行概要）；右：大曲线细看原始消息——打开一条日志即可复盘',
+    build: () => ({
+      version: 1,
+      name: 'PX4 日志回顾',
+      // 日志面板默认落在「PX4 日志（只读）」来源（QGroundControl/Logs；.ulg → PX4 飞行回顾、.bin → AP 飞行概要）；
+      // 两栏：log 占一半看总览/检查/曲线，plot 在右侧随时叠加原始消息曲线。
+      // 不摆地图：QGC 目录里 2026 的 PX4 日志大多没有 GPS topic，空地图只会占地方；
+      // 需要看航迹时切回「日志分析」预设（log + map + plot）。
+      root: row(
+        [0.6, 0.4],
+        [panel('log', { fileSource: 'qgc', analysisTool: 'px4_review' }), panel('plot', plotSeries(120))]
+      )
+    })
+  },
+  {
     id: 'log',
     name: '日志分析',
     group: '规划与数据',
@@ -469,7 +488,7 @@ export const RAW_PRESETS: readonly Preset[] = [
   }
 ];
 
-/** 全部 21 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
+/** 全部 22 套原始定义（不做发行版过滤；供 buildPresets / 测试使用） */
 /**
  * 对外只给**一屏单列**版本。
  *
@@ -583,7 +602,7 @@ export function buildPresets(presets: readonly Preset[], isEnabled: (type: strin
   return out;
 }
 
-/** 对外只暴露当前发行版可用的预设（default extended 下全部 21 套） */
+/** 对外只暴露当前发行版可用的预设（default extended 下全部 22 套） */
 export const PRESETS: readonly Preset[] = buildPresets(RAW_PRESETS, isPanelEnabled);
 
 export function presetById(id: string): Preset | undefined {

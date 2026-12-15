@@ -8,7 +8,7 @@
    * - modes：模式分段；events.text：窗口内文本事件（≤50 条）；
    * - charts：attitude/altitude/velocity/battery/actuators/vibration/ekf/gps/rc/cpu，序列等长、每序列 ≤ max_points，非有限为 null。
    *
-   * 本视图只读：不发参数、不写飞控、不上传日志。QGC 日志目录仅只读列出并只读打开 .ulg（不复制/不修改/不删除原文件）。
+   * 本视图只读：不发参数、不写飞控、不上传日志。PX4 日志目录（QGroundControl/Logs，界面简称 PX4 日志）仅只读列出并只读打开 .ulg（不复制/不修改/不删除原文件）。
    * 时间区间由工具页 TimeRangeBrush 经 runAnalysis 自动注入；本视图不重复传 time_start_s/time_end_s。
    * 自动运行：当前日志为 .ulg 且 logPath 变化/首次挂载时自动跑一次（lastKey 防重复）；也可点「重新分析」。
    */
@@ -261,7 +261,7 @@
     warnings: string[];
   }
 
-  // ---- QGC 只读选择器：logState 是普通对象，200 ms 轮询镜像（同 LogPanel 的做法） ----
+  // ---- PX4 日志只读选择器（QGC Logs）：logState 是普通对象，200 ms 轮询镜像（同 LogPanel 的做法） ----
   interface QgcEntry {
     name: string;
     size: number;
@@ -304,33 +304,33 @@
     }
   }
 
-  /** 本视图只列/只开 .ulg；QGC 目录里的 AP .bin 在「文件」页 →「QGC 日志（只读）」打开。 */
+  /** 本视图只列/只开 .ulg；PX4 日志目录（QGroundControl/Logs）里的 AP .bin 在「文件」页 →「PX4 日志（只读）」打开。 */
   const ulgEntries = $derived(qgc.entries.filter((e) => e.name.toLowerCase().endsWith('.ulg')));
   const qgcBinCount = $derived(qgc.entries.length - ulgEntries.length);
   const qgcNote = $derived.by(() => {
     if (qgcOpening !== '' && qgc.loading) return '正在只读打开 ' + qgcOpening + ' …';
-    if (qgc.error !== '') return 'QGC 日志：' + qgc.error + '（不影响在「文件」页手工打开/导入 .ulg）';
-    if (qgc.loading && !qgc.loaded) return '正在读取 QGC 日志目录…';
+    if (qgc.error !== '') return 'PX4 日志：' + qgc.error + '（不影响在「文件」页手工打开/导入 .ulg）';
+    if (qgc.loading && !qgc.loaded) return '正在读取 PX4 日志目录…';
     if (qgc.loaded && !qgc.available) {
       return (
-        '未检测到 QGC 日志目录' +
-        (qgc.directory ? '（' + qgc.directory + '）' : '') +
+        '未检测到 PX4 日志目录' +
+        (qgc.directory ? '（' + qgc.directory + '）' : '（QGroundControl/Logs）') +
         '；可在「文件」页手工打开/导入 .ulg，不影响手工路径。'
       );
     }
     if (qgc.loaded && qgc.available && qgc.entries.length === 0) {
-      return 'QGC 日志目录（' + (qgc.directory || '…') + '）中没有 .ulg / .bin 文件。';
+      return 'PX4 日志目录（' + (qgc.directory || 'QGroundControl/Logs') + '）中没有 .ulg / .bin 文件。';
     }
     if (qgc.loaded && qgc.available && ulgEntries.length === 0 && qgcBinCount > 0) {
       return (
-        'QGC 日志目录（' +
-        (qgc.directory || '…') +
+        'PX4 日志目录（' +
+        (qgc.directory || 'QGroundControl/Logs') +
         '）中没有 .ulg 文件（只有 ' +
         qgcBinCount +
-        ' 个 .bin）；AP .bin 日志请在「文件」页 →「QGC 日志（只读）」打开。'
+        ' 个 .bin）；AP .bin 日志请在「文件」页 →「PX4 日志（只读）」打开。'
       );
     }
-    if (!qgc.loaded && !qgc.loading) return '尚未读取 QGC 日志目录；点「刷新」读取。';
+    if (!qgc.loaded && !qgc.loading) return '尚未读取 PX4 日志目录；点「刷新」读取。';
     return '';
   });
   const qgcSelectValue = $derived.by(() => {
@@ -993,22 +993,22 @@
       {:else}
         <span class="dim">（未打开日志）</span>
       {/if}
-      <span class="ro">只读打开，不修改/不复制 QGC 原文件</span>
+      <span class="ro">只读打开，不修改/不复制原文件（QGroundControl/Logs）</span>
     </div>
     <div class="trow qgcrow">
       <label class="qsel">
-        QGC 日志
+        PX4 日志
         <select
-          aria-label="QGC 日志"
+          aria-label="PX4 日志"
           value={qgcSelectValue}
           onchange={pickQgc}
           disabled={qgc.loading || !qgc.available || ulgEntries.length === 0}
-          title="只读列出本机 QGroundControl/Logs 下的 .ulg（AP .bin 请在「文件」页 → QGC 日志（只读）打开）；选择后只读打开，不复制/不修改原文件"
+          title="只读列出本机 QGroundControl/Logs 下的 .ulg（AP .bin 请在「文件」页 →「PX4 日志（只读）」打开）；选择后只读打开，不复制/不修改原文件"
         >
           {#if (qgc.loading || (!qgc.loaded && qgc.error === '')) && qgc.entries.length === 0}
             <option value="">读取中…</option>
           {:else if !qgc.available && qgc.loaded}
-            <option value="">QGC 日志目录不可用</option>
+            <option value="">PX4 日志目录不可用</option>
           {:else if qgc.entries.length === 0}
             <option value="">没有 .ulg 文件</option>
           {:else if ulgEntries.length === 0}
@@ -1029,7 +1029,7 @@
           {ulgEntries.length} 个 .ulg{#if qgcBinCount > 0}（另有 {qgcBinCount} 个 .bin）{/if} · {qgc.directory}
         </span>
       {/if}
-      <span class="qgctip">完整 QGC 日志列表（含 AP .bin）见「文件」页 → QGC 日志</span>
+      <span class="qgctip">完整日志列表（含 AP .bin）见「文件」页 → PX4 日志</span>
     </div>
     {#if qgcNote !== ''}
       <div class="qgcnote" class:err={qgc.error !== ''}>{qgcNote}</div>
@@ -1040,11 +1040,11 @@
     <div class="hint">
       <div>
         {#if logPath === ''}
-          <b>需要 PX4 ULog（.ulg）日志。</b>可在上方「QGC 日志」选择器只读选取 QGC 日志，或在左侧「文件」页打开/导入
+          <b>需要 PX4 ULog（.ulg）日志。</b>可在上方「PX4 日志」选择器只读选取 .ulg 日志，或在左侧「文件」页打开/导入
           .ulg 文件。
         {:else}
           <b>当前日志不是 PX4 ULog（.ulg）</b>，当前格式：<code>{logKind || '未知'}</code>。PX4 飞行回顾仅支持
-          .ulg；可在上方「QGC 日志」选择器只读选取，或在「文件」页打开/导入 .ulg 文件。
+          .ulg；可在上方「PX4 日志」选择器只读选取，或在「文件」页打开/导入 .ulg 文件。
         {/if}
       </div>
       <div class="dim small">
@@ -1082,7 +1082,7 @@
           {:else if job.code === 'bad_params'}
             <div class="dim small">时间区间无效（例如与日志范围无重叠或起止倒置）；请调整上方时间区间后重新分析。</div>
           {:else if job.code === 'no_log'}
-            <div class="dim small">尚无已打开的日志；请先在「文件」页打开或在上方 QGC 选择器选取 .ulg。</div>
+            <div class="dim small">尚无已打开的日志；请先在「文件」页打开或在上方「PX4 日志」选择器选取 .ulg。</div>
           {/if}
         </div>
       {/if}
@@ -1537,8 +1537,8 @@
       <div class="limits">
         <b>口径与免责声明</b>
         <div>
-          · 只读分析：本工具只读取当前已打开的 ULog 与 QGC
-          日志目录（只读打开，不修改、不复制、不上传原文件），不向飞控下发任何参数或指令。
+          · 只读分析：本工具只读取当前已打开的 ULog 与 PX4
+          日志目录（QGroundControl/Logs；只读打开，不修改、不复制、不上传原文件），不向飞控下发任何参数或指令。
         </div>
         <div>
           · 自动检查是 RGCS 的启发式规则，用于快速定位可疑迹象，<b>不替代试飞、厂家检查单或正式事故调查</b>；电池阈值按

@@ -80,8 +80,11 @@
   let analysisSearch = $state('');
   /** 上次使用的 AP 工具（非 px4_review）：ulog→dataflash 切回时回退到它；默认 magfit。 */
   let lastApTool = untrack(() => (analysisTool !== 'px4_review' ? analysisTool : 'magfit'));
-  /** 文件页来源：RGCS 日志目录（可写/可删）或 QGC Logs（只读，不复制/不修改/不删除）。 */
-  let fileSource = $state<'rgcs' | 'qgc'>('rgcs');
+  /**
+   * 文件页来源：RGCS 日志目录（可写/可删）或 PX4 日志 / QGC Logs 只读目录（不复制/不修改/不删除）。
+   * 初值读 panel config.fileSource：预设「PX4 日志回顾」（px4-log）传 'qgc'，未配置时默认 'rgcs'。
+   */
+  let fileSource = $state<'rgcs' | 'qgc'>(untrack(() => (config.fileSource === 'qgc' ? 'qgc' : 'rgcs')));
   /** 文件页（RGCS 列表或 QGC 列表）点击打开后，等 log.opened 到达时自动显示匹配分析。 */
   let pendingAutoAnalysis = false;
   /** logState.qgc 的本地镜像（logState 是普通对象，refresh 每 200 ms 同步一次）。 */
@@ -396,7 +399,7 @@
     refresh();
   }
   /**
-   * 从文件页列表打开（RGCS 文件列表 / QGC 只读列表共用）：
+   * 从文件页列表打开（RGCS 文件列表 / PX4 只读日志列表共用）：
    * 成功后由 refresh 检测到新 path 时自动显示匹配分析（.ulg→PX4 回顾；.bin→AP 飞行概要），且留在文件页。
    */
   function openListedLog(name: string, fromQgc: boolean): void {
@@ -556,7 +559,7 @@
       lastAutoTabPath = logState.path;
       const autoShow = pendingAutoAnalysis;
       // 主区正在文件页显示分析（自动匹配结果）时，再换日志也保持分析视图；
-      // 工具页 QGC 下拉（tab==='analysis'）保持工具页；恢复日志等其它路径仍按原行为切到「消息」。
+      // 工具页 PX4 日志下拉（tab==='analysis'）保持工具页；恢复日志等其它路径仍按原行为切到「消息」。
       const keepAnalysis = !autoShow && showAnalysis && tab === 'files';
       pendingAutoAnalysis = false;
       if (autoShow || keepAnalysis) {
@@ -625,7 +628,7 @@
     // 先尝试恢复上次打开的日志与字段（刷新页面后不该从零开始）
     restoreView();
     requestList();
-    // QGC Logs 只读列表：挂载时若尚未请求过就先取一次（文件页「QGC 日志（只读）」/ PX4 回顾下拉共用）
+    // PX4 只读日志列表（QGC Logs）：挂载时若尚未请求过就先取一次（文件页「PX4 日志（只读）」/ PX4 回顾下拉共用）
     ensureQgcList();
     refresh();
 
@@ -873,10 +876,10 @@
             class="srctab"
             class:on={fileSource === 'qgc'}
             aria-pressed={fileSource === 'qgc'}
-            title="只读列出 QGroundControl/Logs 的 .ulg / .bin；不复制 / 不修改 / 不删除原文件"
+            title="只读列出 QGroundControl/Logs 的 .ulg / .bin（界面简称 PX4 日志）；不复制 / 不修改 / 不删除原文件"
             onclick={() => switchFileSource('qgc')}
           >
-            QGC 日志（只读）
+            PX4 日志（只读）
           </button>
         </div>
         {#if fileSource === 'rgcs'}
@@ -1017,7 +1020,7 @@
           {/if}
         {:else}
           <div class="qgchead">
-            <span class="qread">只读：不复制 / 不修改 / 不删除 QGC 原文件</span>
+            <span class="qread">只读：不复制 / 不修改 / 不删除原文件（QGroundControl/Logs）</span>
             <button class="tb" type="button" onclick={refreshQgc} disabled={qgc.loading}>
               {qgc.loading ? '刷新中…' : '刷新'}
             </button>
@@ -1026,7 +1029,7 @@
             <div class="qgcdir" title={qgc.directory}>目录：{qgc.directory}</div>
           {/if}
           {#if qgc.error !== ''}
-            <div class="note err">QGC 日志：{qgc.error}（只读列表；不影响 RGCS 日志）</div>
+            <div class="note err">PX4 日志：{qgc.error}（只读列表；不影响 RGCS 日志）</div>
           {/if}
           {#if qgc.entries.length > 0}
             <div class="sortbar">
@@ -1036,7 +1039,7 @@
               <span class="grow"></span>
               {#if qgc.loading}<span class="dim">刷新中…</span>{/if}
             </div>
-            <div class="qgclist" aria-label="QGC 只读日志列表">
+            <div class="qgclist" aria-label="PX4 只读日志列表">
               {#each qgc.entries as e (e.name)}
                 <div class="frow qgcrow">
                   <button
@@ -1065,20 +1068,22 @@
               {/each}
             </div>
           {:else if qgc.loading}
-            <div class="empty">正在读取 QGC 日志目录…</div>
+            <div class="empty">正在读取 PX4 日志目录…</div>
           {:else if qgc.loaded && !qgc.available}
             <div class="empty">
-              未检测到 QGC 日志目录（{qgc.directory || '…'}）；只读接入不会创建目录。可切回「RGCS
+              未检测到 PX4 日志目录（{qgc.directory || 'QGroundControl/Logs'}）；只读接入不会创建目录。可切回「RGCS
               日志」，或在「文件」页导入 .ulg / .bin。
             </div>
           {:else if qgc.error === '' && qgc.loaded}
-            <div class="empty">QGC 日志目录（{qgc.directory || '…'}）里没有 .ulg / .bin 文件。</div>
+            <div class="empty">
+              PX4 日志目录（{qgc.directory || 'QGroundControl/Logs'}）里没有 .ulg / .bin 文件。
+            </div>
           {:else if qgc.error === ''}
-            <div class="empty">尚未读取 QGC 日志目录；点「刷新」重试。</div>
+            <div class="empty">尚未读取 PX4 日志目录；点「刷新」重试。</div>
           {/if}
           <div class="qgcfoot">
-            只读列表不显示勾选 / 删除 / 清理；点条目即只读打开并自动显示匹配分析（.ulg → PX4 飞行回顾；.bin → ArduPilot
-            飞行概要）。打开后仍以服务端解析到的实际日志类型为准。
+            PX4 只读日志列表不显示勾选 / 删除 / 清理；点条目即只读打开并自动显示匹配分析（.ulg → PX4 飞行回顾；.bin →
+            ArduPilot 飞行概要）。打开后仍以服务端解析到的实际日志类型为准；目录实际为 QGroundControl/Logs。
           </div>
         {/if}
       {:else if tab === 'params'}
@@ -1204,7 +1209,7 @@
         />
       {:else if showAnalysis}
         {#if snap.kind === 'ulog'}
-          <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带只读 QGC .ulg 选择器） -->
+          <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带只读 PX4 日志 .ulg 选择器 / QGC Logs） -->
           <Px4ReviewView logPath={snap.path} logKind={snap.kind} />
         {:else}
           <div class="an">
@@ -2144,7 +2149,7 @@
     border-color: #5c451b;
   }
 
-  /* ---------- 文件页来源切换（RGCS / QGC 只读）与 QGC 列表 ---------- */
+  /* ---------- 文件页来源切换（RGCS / PX4 只读日志）与 PX4 只读日志列表（QGC Logs） ---------- */
   .srctabs {
     display: flex;
     gap: 3px;

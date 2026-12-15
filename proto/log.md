@@ -36,7 +36,7 @@
 `path` 是**相对路径**，只允许在服务端配置的日志目录（默认 `data/logs`）内。
 **绝对路径与 `..` 一律拒绝** —— 这是唯一可能的目录穿越点。
 
-### `log.qgc.list` —— 只读列出 QGC Logs 目录里的 `.ulg` / `.bin`（2026-12-15 新增，同日扩展 `.bin`）
+### `log.qgc.list` —— 只读列出 QGroundControl/Logs 目录里的 `.ulg` / `.bin`（界面统一称「PX4 日志」；2026-12-15 新增，同日扩展 `.bin`）
 ```json
 { "type": "log.qgc.list" }
 ```
@@ -49,7 +49,7 @@
 ```
 `available:false` 表示目录不存在/不可读（`entries:[]`，不报错）；`mtime` 是**毫秒**时间戳（与 `log.list` 的秒不同）。
 
-### `log.qgc.open` —— 只读打开一份 QGC 日志（`.ulg` / `.bin`；2026-12-15 新增）
+### `log.qgc.open` —— 只读打开一份 PX4 日志（`.ulg` / `.bin`；`QGroundControl/Logs`，2026-12-15 新增）
 ```json
 { "type": "log.qgc.open", "name": "2026-05-27 18-30-14.bin" }
 ```
