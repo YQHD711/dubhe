@@ -1485,8 +1485,10 @@
   }
   .tabs {
     display: flex;
-    gap: 2px;
+    gap: 1px;
     padding: 2px;
+    min-width: 0;
+    flex-wrap: nowrap;
     border-bottom: 1px solid #101a24;
     position: sticky;
     top: 0;
@@ -1494,14 +1496,22 @@
     z-index: 1;
   }
   .tab {
-    flex: 1 1 auto;
+    /*
+      5 个页签要放进 240px 侧栏（约 224px 内容宽，滚动条还占 16px）：
+      flex-basis 0 + min-width 0 让每个页签等分剩余宽度、绝不把最后一个「工具」挤出容器
+      （原先 flex:1 1 auto 按内容宽起算，合计 240px > 224px 被横向裁掉）。
+    */
+    flex: 1 1 0;
+    min-width: 0;
+    box-sizing: border-box;
     font: inherit;
     font-size: 11px;
     color: #5d7486;
     background: transparent;
     border: 1px solid transparent;
     border-radius: 3px;
-    padding: 1px 4px;
+    padding: 1px 2px;
+    text-align: center;
     cursor: pointer;
   }
   .tab.on {
@@ -2152,19 +2162,24 @@
   /* ---------- 文件页来源切换（RGCS / PX4 只读日志）与 PX4 只读日志列表（QGC Logs） ---------- */
   .srctabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 3px;
+    row-gap: 2px;
     padding: 4px 6px 2px;
     flex: 0 0 auto;
+    min-width: 0;
   }
   .srctab {
-    flex: 1 1 auto;
+    /* 可长可满但不收缩：两个来源按钮都完整；极窄时换行而不是截字 */
+    flex: 1 0 auto;
+    min-width: 0;
     font: inherit;
     font-size: 10.5px;
     color: #8ea4b5;
     background: #0a1219;
     border: 1px solid #1b2a36;
     border-radius: 3px;
-    padding: 2px 4px;
+    padding: 2px 3px;
     cursor: pointer;
     white-space: nowrap;
     text-align: center;

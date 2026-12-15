@@ -13,7 +13,13 @@
    * 自动运行：当前日志为 .ulg 且 logPath 变化/首次挂载时自动跑一次（lastKey 防重复）；也可点「重新分析」。
    */
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { analysisState, runAnalysis, cancelAnalysis } from '../../analysisFeed.svelte.ts';
+  import {
+    analysisState,
+    runAnalysis,
+    cancelAnalysis,
+    runAuxAnalysis,
+    cancelAuxAnalysis
+  } from '../../analysisFeed.svelte.ts';
   import { logState, requestQgcList, openQgcLog } from '../../logFeed';
   import AnalysisChart from './AnalysisChart.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
@@ -390,6 +396,8 @@
     return () => clearInterval(timer);
   });
   onDestroy(() => {
+    // 弹层高分辨率 aux 独立于主作业：卸载时单独取消（主作业仍按原逻辑取消）
+    cancelActiveAux();
     cancelAnalysis('px4_review');
   });
 
@@ -721,9 +729,11 @@
     return out;
   });
 
-  // ---- 曲线：姿态（实测 vs 设定） ----
-  const attitudeSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.attitude;
+  // ---- 曲线 builders（纯函数：主界面用 data.charts，弹层高分辨率用 aux data.charts 走同一套） ----
+  // 每张图一个纯函数（只依赖传入的 charts，不读组件状态）；同一 key 的 builder 既用于主界面 $derived，
+  // 也用于 loadRange 里 aux 结果的 series 构造，保证两处口径/颜色/名称完全一致（18 张图一一对应）。
+  function buildAttitudeSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.attitude;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
@@ -734,31 +744,29 @@
     if (hasFinite(c.pitch_sp_deg)) out.push({ name: '俯仰设定', x, y: c.pitch_sp_deg ?? [], color: '#8fe3b6' });
     if (hasFinite(c.yaw_sp_deg)) out.push({ name: '偏航设定', x, y: c.yaw_sp_deg ?? [], color: '#ffd98a' });
     return out;
-  });
+  }
 
-  // ---- 曲线：高度 / 垂速 ----
-  const altitudeSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.altitude;
+  function buildAltitudeSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.altitude;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
     if (hasFinite(c.alt_m)) out.push({ name: '高度', x, y: c.alt_m, color: '#4aa3ff' });
     if (hasFinite(c.alt_sp_m)) out.push({ name: '高度设定', x, y: c.alt_sp_m ?? [], color: '#9fd0ff' });
     return out;
-  });
-  const vzSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.altitude;
+  }
+  function buildVzSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.altitude;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
     if (hasFinite(c.vz_mps)) out.push({ name: '垂速', x, y: c.vz_mps, color: '#35d07f' });
     if (hasFinite(c.vz_sp_mps)) out.push({ name: '垂速设定', x, y: c.vz_sp_mps ?? [], color: '#8fe3b6' });
     return out;
-  });
+  }
 
-  // ---- 曲线：速度 ----
-  const velocitySeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.velocity;
+  function buildVelocitySeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.velocity;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
@@ -767,37 +775,35 @@
     if (hasFinite(c.vx_mps)) out.push({ name: 'vx 北向', x, y: c.vx_mps, color: '#35d07f' });
     if (hasFinite(c.vy_mps)) out.push({ name: 'vy 东向', x, y: c.vy_mps, color: '#ffb020' });
     return out;
-  });
+  }
 
-  // ---- 曲线：电池 ----
-  const battVoltSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.battery;
+  function buildBattVoltSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.battery;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
     if (hasFinite(c.voltage_v)) out.push({ name: '电压', x, y: c.voltage_v, color: '#4aa3ff' });
     if (hasFinite(c.current_a)) out.push({ name: '电流', x, y: c.current_a, color: '#ffb020' });
     return out;
-  });
-  const battPowerSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.battery;
+  }
+  function buildBattPowerSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.battery;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !hasFinite(c.power_w)) return [];
     return [{ name: '功率', x: xOf(c.t_s), y: c.power_w, color: '#c77dff' }];
-  });
-  const battRemainSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.battery;
+  }
+  function buildBattRemainSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.battery;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !hasFinite(c.remaining_pct)) return [];
     return [{ name: '剩余电量', x: xOf(c.t_s), y: c.remaining_pct ?? [], color: '#35d07f' }];
-  });
-  const battConsumedSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.battery;
+  }
+  function buildBattConsumedSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.battery;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !hasFinite(c.consumed_mah)) return [];
     return [{ name: '已消耗电量', x: xOf(c.t_s), y: c.consumed_mah, color: '#e3b96e' }];
-  });
+  }
 
-  // ---- 曲线：执行器 ----
-  const actuatorSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.actuators;
+  function buildActuatorSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.actuators;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !Array.isArray(c.channels)) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
@@ -806,13 +812,10 @@
       out.push({ name: c.labels?.[i] ?? 'M' + (i + 1), x, y: arr });
     });
     return out;
-  });
-  const actuatorUnit = $derived(ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : '输出 %');
-  const actuatorYLabel = $derived(ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : '%');
+  }
 
-  // ---- 曲线：振动（三轴加速度；陀螺可选） ----
-  const accelSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.vibration;
+  function buildAccelSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.vibration;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
@@ -820,9 +823,9 @@
     if (hasFinite(c.accel_y_mps2)) out.push({ name: 'accel Y', x, y: c.accel_y_mps2, color: '#35d07f' });
     if (hasFinite(c.accel_z_mps2)) out.push({ name: 'accel Z', x, y: c.accel_z_mps2, color: '#ffb020' });
     return out;
-  });
-  const gyroSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.vibration;
+  }
+  function buildGyroSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.vibration;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
@@ -830,7 +833,7 @@
     if (hasFinite(c.gyro_y_rads)) out.push({ name: 'gyro Y', x, y: c.gyro_y_rads ?? [], color: '#c77dff' });
     if (hasFinite(c.gyro_z_rads)) out.push({ name: 'gyro Z', x, y: c.gyro_z_rads ?? [], color: '#e3b96e' });
     return out;
-  });
+  }
 
   // ---- 曲线：EKF 创新比 ----
   const EKF_ORDER = ['pos', 'vel', 'hgt', 'hdg', 'mag', 'tas', 'hagl', 'beta'];
@@ -844,8 +847,8 @@
     hagl: 'hagl 离地',
     beta: 'beta 侧滑'
   };
-  const ekfSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.ekf;
+  function buildEkfSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.ekf;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const ratios = c.ratios ?? {};
@@ -859,32 +862,30 @@
       if (hasFinite(arr)) out.push({ name: EKF_LABELS[k] ?? k, x, y: arr ?? [] });
     }
     return out;
-  });
+  }
 
-  // ---- 曲线：GPS ----
-  const gpsSatSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.gps;
+  function buildGpsSatSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.gps;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !hasFinite(c.sats)) return [];
     return [{ name: '卫星数', x: xOf(c.t_s), y: c.sats, color: '#4aa3ff' }];
-  });
-  const gpsAccSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.gps;
+  }
+  function buildGpsAccSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.gps;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
     if (hasFinite(c.eph_m)) out.push({ name: 'eph 水平', x, y: c.eph_m, color: '#ffb020' });
     if (hasFinite(c.epv_m)) out.push({ name: 'epv 垂直', x, y: c.epv_m ?? [], color: '#c77dff' });
     return out;
-  });
-  const gpsFixSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.gps;
+  }
+  function buildGpsFixSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.gps;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !hasFinite(c.fix_type)) return [];
     return [{ name: 'fix_type', x: xOf(c.t_s), y: c.fix_type, color: '#35d07f' }];
-  });
+  }
 
-  // ---- 曲线：RC ----
-  const rcChannelSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.rc;
+  function buildRcChannelSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.rc;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !Array.isArray(c.channels)) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
@@ -893,23 +894,222 @@
       out.push({ name: c.labels?.[i] ?? 'CH' + (i + 1), x, y: arr });
     });
     return out;
-  });
-  const rcRssiSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.rc;
+  }
+  function buildRcRssiSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.rc;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0 || !hasFinite(c.rssi)) return [];
     return [{ name: 'RSSI', x: xOf(c.t_s), y: c.rssi ?? [], color: '#ffb020' }];
-  });
+  }
 
-  // ---- 曲线：CPU ----
-  const cpuSeries = $derived.by((): AnalysisChartSeries[] => {
-    const c = ch?.cpu;
+  function buildCpuSeries(cs: Px4Charts | null | undefined): AnalysisChartSeries[] {
+    const c = cs?.cpu;
     if (!c || !Array.isArray(c.t_s) || c.t_s.length === 0) return [];
     const x = xOf(c.t_s);
     const out: AnalysisChartSeries[] = [];
     if (hasFinite(c.load_pct)) out.push({ name: 'CPU 负载', x, y: c.load_pct, color: '#4aa3ff' });
     if (hasFinite(c.ram_pct)) out.push({ name: 'RAM 使用', x, y: c.ram_pct, color: '#c77dff' });
     return out;
+  }
+
+  /** 18 张图的 key（与 AnalysisChart 调用一一对应；loadRange 用它从 aux charts 取同一张图）。 */
+  type ChartKey =
+    | 'attitude'
+    | 'altitude'
+    | 'vz'
+    | 'velocity'
+    | 'battVolt'
+    | 'battPower'
+    | 'battRemain'
+    | 'battConsumed'
+    | 'actuators'
+    | 'accel'
+    | 'gyro'
+    | 'ekf'
+    | 'gpsSat'
+    | 'gpsAcc'
+    | 'gpsFix'
+    | 'rcChannel'
+    | 'rcRssi'
+    | 'cpu';
+
+  const SERIES_BUILDERS: Record<ChartKey, (cs: Px4Charts | null | undefined) => AnalysisChartSeries[]> = {
+    attitude: buildAttitudeSeries,
+    altitude: buildAltitudeSeries,
+    vz: buildVzSeries,
+    velocity: buildVelocitySeries,
+    battVolt: buildBattVoltSeries,
+    battPower: buildBattPowerSeries,
+    battRemain: buildBattRemainSeries,
+    battConsumed: buildBattConsumedSeries,
+    actuators: buildActuatorSeries,
+    accel: buildAccelSeries,
+    gyro: buildGyroSeries,
+    ekf: buildEkfSeries,
+    gpsSat: buildGpsSatSeries,
+    gpsAcc: buildGpsAccSeries,
+    gpsFix: buildGpsFixSeries,
+    rcChannel: buildRcChannelSeries,
+    rcRssi: buildRcRssiSeries,
+    cpu: buildCpuSeries
+  };
+
+  /** 弹层标题（18 张图各自可区分；传给 AnalysisChart 的 label）。 */
+  const CHART_LABELS: Record<ChartKey, string> = {
+    attitude: '姿态：实测 vs 设定',
+    altitude: '高度',
+    vz: '垂速',
+    velocity: '速度',
+    battVolt: '电池电压 / 电流',
+    battPower: '电池功率',
+    battRemain: '电池剩余电量',
+    battConsumed: '电池已消耗电量',
+    actuators: '执行器通道',
+    accel: '振动：三轴加速度',
+    gyro: '振动：三轴角速度',
+    ekf: 'EKF 新息测试比',
+    gpsSat: 'GPS 卫星数',
+    gpsAcc: 'GPS 定位精度 eph / epv',
+    gpsFix: 'GPS 定位类型',
+    rcChannel: 'RC 遥控通道',
+    rcRssi: 'RC RSSI',
+    cpu: 'CPU / RAM 占用'
+  };
+
+  // 主界面：用主 data.charts 走同一套 builder（与改造前口径完全一致）
+  const attitudeSeries = $derived(buildAttitudeSeries(ch));
+  const altitudeSeries = $derived(buildAltitudeSeries(ch));
+  const vzSeries = $derived(buildVzSeries(ch));
+  const velocitySeries = $derived(buildVelocitySeries(ch));
+  const battVoltSeries = $derived(buildBattVoltSeries(ch));
+  const battPowerSeries = $derived(buildBattPowerSeries(ch));
+  const battRemainSeries = $derived(buildBattRemainSeries(ch));
+  const battConsumedSeries = $derived(buildBattConsumedSeries(ch));
+  const actuatorSeries = $derived(buildActuatorSeries(ch));
+  const actuatorUnit = $derived(ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : '输出 %');
+  const actuatorYLabel = $derived(ch?.actuators?.unit === 'pwm_us' ? 'PWM µs' : '%');
+  const accelSeries = $derived(buildAccelSeries(ch));
+  const gyroSeries = $derived(buildGyroSeries(ch));
+  const ekfSeries = $derived(buildEkfSeries(ch));
+  const gpsSatSeries = $derived(buildGpsSatSeries(ch));
+  const gpsAccSeries = $derived(buildGpsAccSeries(ch));
+  const gpsFixSeries = $derived(buildGpsFixSeries(ch));
+  const rcChannelSeries = $derived(buildRcChannelSeries(ch));
+  const rcRssiSeries = $derived(buildRcRssiSeries(ch));
+  const cpuSeries = $derived(buildCpuSeries(ch));
+
+  // ---- 弹层高分辨率（aux 请求）：独立于主作业 / 主 data；失败保留本地缩放 ----
+  interface ChartRange {
+    series: AnalysisChartSeries[];
+    start: number;
+    end: number;
+  }
+  /** 当前在途的 aux 高分辨率请求（含 generation，用于丢弃迟到结果）。 */
+  let auxActive: { gen: number; reqId: string } | null = null;
+  let auxGen = 0;
+  let lastMainData: Px4ReviewData | null = null;
+
+  /** 取消在途 aux（新请求 / 主 data 变化 / 卸载时）；generation 递增让旧回调静默作废。 */
+  function cancelActiveAux(): void {
+    if (auxActive === null) return;
+    const rec = auxActive;
+    auxActive = null;
+    auxGen += 1;
+    cancelAuxAnalysis(rec.reqId);
+  }
+
+  // 主 data 变化（重新分析 / 切日志 / 时间窗变化）→ 取消在途 aux；弹层由组件在 series 变化时自动关闭/重置。
+  // 用对象引用守卫：aux 结果只写独立 aux job，不会让主 data 引用变化而误取消自身。
+  $effect(() => {
+    const d = data;
+    if (d !== lastMainData) {
+      lastMainData = d;
+      cancelActiveAux();
+    }
   });
+
+  /** 把 [startS,endS] 夹到主分析窗口并保证 end>start（至少约 1 ms 或窗口的很小一段）。 */
+  function clampAuxRange(d: Px4ReviewData, startS: number, endS: number): [number, number] | null {
+    const w = d.window;
+    if (!Number.isFinite(w.start_s) || !Number.isFinite(w.end_s) || !(w.end_s > w.start_s)) return null;
+    let a = Number.isFinite(startS) ? startS : w.start_s;
+    let b = Number.isFinite(endS) ? endS : w.end_s;
+    if (a > b) {
+      const t = a;
+      a = b;
+      b = t;
+    }
+    a = Math.max(w.start_s, Math.min(w.end_s, a));
+    b = Math.max(w.start_s, Math.min(w.end_s, b));
+    const span = w.end_s - w.start_s;
+    const minSpan = Math.min(0.001, span);
+    if (b - a < minSpan) {
+      const mid = (a + b) / 2;
+      a = Math.max(w.start_s, mid - minSpan / 2);
+      b = Math.min(w.end_s, a + minSpan);
+      a = Math.max(w.start_s, b - minSpan);
+    }
+    return b > a ? [a, b] : null;
+  }
+
+  /**
+   * AnalysisChart 的 loadRange 实现（PX4 专用）：
+   * - 夹到主分析窗口 → runAuxAnalysis('px4_review', {time_start_s,time_end_s,max_points:2000})；
+   * - 成功后用同一 builder 从 aux.charts 构造该图 series，返回 {series, start, end}；
+   * - 新请求会 cancel 上一个 aux；被取消/被新请求取代的旧调用静默作废（永不 settle，避免旧提示/旧图）；
+   * - 真正的后端失败/空数据 → reject（组件保留本地缩放并显示失败提示）；主 data/job 完全不动。
+   */
+  async function loadAuxRange(key: ChartKey, startS: number, endS: number): Promise<ChartRange | null> {
+    const d = data;
+    if (!d) throw new Error('没有主分析结果');
+    if (auxActive !== null) cancelActiveAux();
+    const range = clampAuxRange(d, startS, endS);
+    if (range === null) throw new Error('可见区间无效');
+    const my = ++auxGen;
+    const { reqId, promise } = runAuxAnalysis('px4_review', {
+      time_start_s: range[0],
+      time_end_s: range[1],
+      max_points: 2000
+    });
+    const rec = { gen: my, reqId };
+    auxActive = rec;
+    try {
+      const aux = (await promise) as unknown as Px4ReviewData | null;
+      if (auxActive !== rec || auxGen !== my) return await new Promise<never>(() => {});
+      auxActive = null;
+      if (!aux || !aux.charts || !aux.window) throw new Error('高分辨率结果为空');
+      const series = SERIES_BUILDERS[key](aux.charts);
+      if (!Array.isArray(series) || series.length === 0) {
+        throw new Error('该区间内没有此图的高分辨率数据');
+      }
+      return { series, start: aux.window.start_s, end: aux.window.end_s };
+    } catch (err) {
+      if (auxActive !== rec || auxGen !== my) return await new Promise<never>(() => {});
+      auxActive = null;
+      throw err;
+    }
+  }
+
+  /** 18 张图各一个稳定身份的 loadRange 回调（不随渲染重建，避免弹层因 prop 身份变化被重置）。 */
+  const LOAD_RANGE: Record<ChartKey, (startS: number, endS: number) => Promise<ChartRange | null>> = {
+    attitude: (s, e) => loadAuxRange('attitude', s, e),
+    altitude: (s, e) => loadAuxRange('altitude', s, e),
+    vz: (s, e) => loadAuxRange('vz', s, e),
+    velocity: (s, e) => loadAuxRange('velocity', s, e),
+    battVolt: (s, e) => loadAuxRange('battVolt', s, e),
+    battPower: (s, e) => loadAuxRange('battPower', s, e),
+    battRemain: (s, e) => loadAuxRange('battRemain', s, e),
+    battConsumed: (s, e) => loadAuxRange('battConsumed', s, e),
+    actuators: (s, e) => loadAuxRange('actuators', s, e),
+    accel: (s, e) => loadAuxRange('accel', s, e),
+    gyro: (s, e) => loadAuxRange('gyro', s, e),
+    ekf: (s, e) => loadAuxRange('ekf', s, e),
+    gpsSat: (s, e) => loadAuxRange('gpsSat', s, e),
+    gpsAcc: (s, e) => loadAuxRange('gpsAcc', s, e),
+    gpsFix: (s, e) => loadAuxRange('gpsFix', s, e),
+    rcChannel: (s, e) => loadAuxRange('rcChannel', s, e),
+    rcRssi: (s, e) => loadAuxRange('rcRssi', s, e),
+    cpu: (s, e) => loadAuxRange('cpu', s, e)
+  };
 
   // ---- 导出 ----
   function jsonText(): string {
@@ -1293,7 +1493,17 @@
             {#if ch?.attitude}<span class="dim small">{ch.attitude.t_s?.length ?? 0} 点</span>{/if}
           </div>
           {#if attitudeSeries.length > 0}
-            <AnalysisChart title="" xLabel="时间 s" yLabel="角度 °" series={attitudeSeries} height={185} />
+            <AnalysisChart
+              title=""
+              xLabel="时间 s"
+              yLabel="角度 °"
+              series={attitudeSeries}
+              height={185}
+              label={CHART_LABELS.attitude}
+              loadRange={LOAD_RANGE.attitude}
+              onmodalclose={cancelActiveAux}
+              onreset={cancelActiveAux}
+            />
             <div class="dim small">
               实测：vehicle_attitude q[0..3] → 321
               欧拉角（roll/pitch/yaw，deg）；设定：vehicle_attitude_setpoint（四元数或
@@ -1312,11 +1522,31 @@
           {#if altitudeSeries.length + vzSeries.length > 0}
             {#if altitudeSeries.length > 0}
               <div class="subh">高度（m）· alt_m = −z，相对 EKF 局部原点</div>
-              <AnalysisChart title="" xLabel="时间 s" yLabel="高度 m" series={altitudeSeries} height={138} />
+              <AnalysisChart
+                title=""
+                xLabel="时间 s"
+                yLabel="高度 m"
+                series={altitudeSeries}
+                height={138}
+                label={CHART_LABELS.altitude}
+                loadRange={LOAD_RANGE.altitude}
+                onmodalclose={cancelActiveAux}
+                onreset={cancelActiveAux}
+              />
             {/if}
             {#if vzSeries.length > 0}
               <div class="subh">垂速（m/s）· 正 = 爬升，vz = −vehicle_local_position.vz</div>
-              <AnalysisChart title="" xLabel="时间 s" yLabel="垂速 m/s" series={vzSeries} height={128} />
+              <AnalysisChart
+                title=""
+                xLabel="时间 s"
+                yLabel="垂速 m/s"
+                series={vzSeries}
+                height={128}
+                label={CHART_LABELS.vz}
+                loadRange={LOAD_RANGE.vz}
+                onmodalclose={cancelActiveAux}
+                onreset={cancelActiveAux}
+              />
             {/if}
             <div class="dim small">
               基准为 vehicle_local_position 采样；高度/垂速设定取 vehicle_local_position_setpoint（最近时间对齐 ≤ 0.25
@@ -1333,7 +1563,17 @@
             {#if ch?.velocity}<span class="dim small">{ch.velocity.t_s?.length ?? 0} 点</span>{/if}
           </div>
           {#if velocitySeries.length > 0}
-            <AnalysisChart title="" xLabel="时间 s" yLabel="速度 m/s" series={velocitySeries} height={185} />
+            <AnalysisChart
+              title=""
+              xLabel="时间 s"
+              yLabel="速度 m/s"
+              series={velocitySeries}
+              height={185}
+              label={CHART_LABELS.velocity}
+              loadRange={LOAD_RANGE.velocity}
+              onmodalclose={cancelActiveAux}
+              onreset={cancelActiveAux}
+            />
             <div class="dim small">
               水平速度 = hypot(vx, vy)；设定来自 vehicle_local_position_setpoint.vx_sp/vy_sp（最近对齐 ≤ 0.25 s）；vx/vy
               为局部坐标北/东分量。
@@ -1353,25 +1593,65 @@
               {#if battVoltSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">电压（V）/ 电流（A）</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="V / A" series={battVoltSeries} height={125} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="V / A"
+                    series={battVoltSeries}
+                    height={125}
+                    label={CHART_LABELS.battVolt}
+                    loadRange={LOAD_RANGE.battVolt}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
               {#if battPowerSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">功率（W）= 电压 × 电流</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="功率 W" series={battPowerSeries} height={125} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="功率 W"
+                    series={battPowerSeries}
+                    height={125}
+                    label={CHART_LABELS.battPower}
+                    loadRange={LOAD_RANGE.battPower}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
               {#if battRemainSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">剩余电量（%）= remaining × 100</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="剩余 %" series={battRemainSeries} height={125} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="剩余 %"
+                    series={battRemainSeries}
+                    height={125}
+                    label={CHART_LABELS.battRemain}
+                    loadRange={LOAD_RANGE.battRemain}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
               {#if battConsumedSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">已消耗电量（mAh）= discharged_mah</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="消耗 mAh" series={battConsumedSeries} height={125} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="消耗 mAh"
+                    series={battConsumedSeries}
+                    height={125}
+                    label={CHART_LABELS.battConsumed}
+                    loadRange={LOAD_RANGE.battConsumed}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
             </div>
@@ -1393,7 +1673,17 @@
             {/if}
           </div>
           {#if actuatorSeries.length > 0}
-            <AnalysisChart title="" xLabel="时间 s" yLabel={actuatorYLabel} series={actuatorSeries} height={185} />
+            <AnalysisChart
+              title=""
+              xLabel="时间 s"
+              yLabel={actuatorYLabel}
+              series={actuatorSeries}
+              height={185}
+              label={CHART_LABELS.actuators}
+              loadRange={LOAD_RANGE.actuators}
+              onmodalclose={cancelActiveAux}
+              onreset={cancelActiveAux}
+            />
             <div class="dim small">
               来源：{data.summary.actuators?.source ?? '—'} · 单位：{actuatorUnit}{#if ch?.actuators?.unit === 'pwm_us'}
                 （PWM µs 按 (v−1000)/10 换算为百分比）{/if}。饱和占比 = 任一通道 ≥ 95% 的采样占比；通道不均衡 = 每采样
@@ -1415,11 +1705,31 @@
           {#if accelSeries.length + gyroSeries.length > 0}
             {#if accelSeries.length > 0}
               <div class="subh">加速度 X / Y / Z（m/s²）· 来自 sensor_combined</div>
-              <AnalysisChart title="" xLabel="时间 s" yLabel="加速度 m/s²" series={accelSeries} height={140} />
+              <AnalysisChart
+                title=""
+                xLabel="时间 s"
+                yLabel="加速度 m/s²"
+                series={accelSeries}
+                height={140}
+                label={CHART_LABELS.accel}
+                loadRange={LOAD_RANGE.accel}
+                onmodalclose={cancelActiveAux}
+                onreset={cancelActiveAux}
+              />
             {/if}
             {#if gyroSeries.length > 0}
               <div class="subh">角速度 X / Y / Z（rad/s）</div>
-              <AnalysisChart title="" xLabel="时间 s" yLabel="角速度 rad/s" series={gyroSeries} height={130} />
+              <AnalysisChart
+                title=""
+                xLabel="时间 s"
+                yLabel="角速度 rad/s"
+                series={gyroSeries}
+                height={130}
+                label={CHART_LABELS.gyro}
+                loadRange={LOAD_RANGE.gyro}
+                onmodalclose={cancelActiveAux}
+                onreset={cancelActiveAux}
+              />
             {/if}
             <div class="dim small">
               振动源：{data.summary.vibration?.source ?? '—'}；夹振计数/振动指标/vibe 最大值见总览与振动检查项（来自
@@ -1437,7 +1747,17 @@
             {#if ch?.ekf}<span class="dim small">{ch.ekf.t_s?.length ?? 0} 点</span>{/if}
           </div>
           {#if ekfSeries.length > 0}
-            <AnalysisChart title="" xLabel="时间 s" yLabel="测试比" series={ekfSeries} height={185} />
+            <AnalysisChart
+              title=""
+              xLabel="时间 s"
+              yLabel="测试比"
+              series={ekfSeries}
+              height={185}
+              label={CHART_LABELS.ekf}
+              loadRange={LOAD_RANGE.ekf}
+              onmodalclose={cancelActiveAux}
+              onreset={cancelActiveAux}
+            />
             <div class="dim small">
               来源：{data.summary.ekf?.source ?? 'estimator_status'}；各字段取有限值最大值。测试比 &gt; 1
               提示新息超出预期（可能传感器/模型异常，警告），&gt; 5 为「错误」阈值（RGCS
@@ -1463,19 +1783,49 @@
               {#if gpsSatSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">卫星数（satellites_used）</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="颗" series={gpsSatSeries} height={118} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="颗"
+                    series={gpsSatSeries}
+                    height={118}
+                    label={CHART_LABELS.gpsSat}
+                    loadRange={LOAD_RANGE.gpsSat}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
               {#if gpsAccSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">精度估计 eph / epv（m，越小越好）</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="m" series={gpsAccSeries} height={118} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="m"
+                    series={gpsAccSeries}
+                    height={118}
+                    label={CHART_LABELS.gpsAcc}
+                    loadRange={LOAD_RANGE.gpsAcc}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
               {#if gpsFixSeries.length > 0}
                 <div class="subchart">
                   <div class="subh">定位类型 fix_type（≥ 3 = 3D 定位）</div>
-                  <AnalysisChart title="" xLabel="时间 s" yLabel="fix" series={gpsFixSeries} height={118} />
+                  <AnalysisChart
+                    title=""
+                    xLabel="时间 s"
+                    yLabel="fix"
+                    series={gpsFixSeries}
+                    height={118}
+                    label={CHART_LABELS.gpsFix}
+                    loadRange={LOAD_RANGE.gpsFix}
+                    onmodalclose={cancelActiveAux}
+                    onreset={cancelActiveAux}
+                  />
                 </div>
               {/if}
             </div>
@@ -1502,11 +1852,31 @@
                   ? 'manual_control_setpoint：Roll / Pitch / Yaw / Throttle'
                   : 'input_rc：前 N 通道（上限 8）'}）
               </div>
-              <AnalysisChart title="" xLabel="时间 s" yLabel="通道值" series={rcChannelSeries} height={140} />
+              <AnalysisChart
+                title=""
+                xLabel="时间 s"
+                yLabel="通道值"
+                series={rcChannelSeries}
+                height={140}
+                label={CHART_LABELS.rcChannel}
+                loadRange={LOAD_RANGE.rcChannel}
+                onmodalclose={cancelActiveAux}
+                onreset={cancelActiveAux}
+              />
             {/if}
             {#if rcRssiSeries.length > 0}
               <div class="subh">RSSI（input_rc.rssi）</div>
-              <AnalysisChart title="" xLabel="时间 s" yLabel="RSSI" series={rcRssiSeries} height={118} />
+              <AnalysisChart
+                title=""
+                xLabel="时间 s"
+                yLabel="RSSI"
+                series={rcRssiSeries}
+                height={118}
+                label={CHART_LABELS.rcRssi}
+                loadRange={LOAD_RANGE.rcRssi}
+                onmodalclose={cancelActiveAux}
+                onreset={cancelActiveAux}
+              />
             {/if}
             <div class="dim small">
               来源：{data.summary.rc?.source ?? '—'}；通道数 {data.summary.rc?.channel_count ?? '—'}；rc_lost /
@@ -1523,7 +1893,17 @@
             {#if ch?.cpu}<span class="dim small">{ch.cpu.t_s?.length ?? 0} 点</span>{/if}
           </div>
           {#if cpuSeries.length > 0}
-            <AnalysisChart title="" xLabel="时间 s" yLabel="占用 %" series={cpuSeries} height={185} />
+            <AnalysisChart
+              title=""
+              xLabel="时间 s"
+              yLabel="占用 %"
+              series={cpuSeries}
+              height={185}
+              label={CHART_LABELS.cpu}
+              loadRange={LOAD_RANGE.cpu}
+              onmodalclose={cancelActiveAux}
+              onreset={cancelActiveAux}
+            />
             <div class="dim small">
               来自 cpuload.load 与 ram_usage（0..1 → ×100%）；CPU 峰值 ≥ 80% 警告、≥ 95% 错误，RAM 仅展示（见 CPU
               检查项）。

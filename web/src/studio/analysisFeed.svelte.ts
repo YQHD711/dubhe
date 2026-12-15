@@ -30,6 +30,54 @@ export const analysisState = $state<{
 let transport: ((text: string) => boolean) | null = null;
 let seq = 0;
 
+// ---------------------------------------------------------------------------
+// 辅助（aux）分析作业：PX4 图表弹层的高分辨率按需请求（2026-12 图表放大）
+//
+// 与主作业完全隔离：
+//   * 独立 reqId（`aux-<tool>-...`）与独立 job，只进 analysisState.jobs；
+//   * **绝不改 analysisState.current[tool]，也不取消/影响主作业**；
+//   * 不套用全局时间框选（analysisWindowState / mergeTimeWindowParams）——调用方显式给
+//     time_start_s / time_end_s / max_points；
+//   * result/error 帧在更新 job 之后 resolve/reject 对应 Promise；断线 reject；
+//   * 完成/取消的旧 aux job 只保留最近 1 个，避免长期积累。
+// ---------------------------------------------------------------------------
+export interface AuxAnalysisError {
+  code: string;
+  message: string;
+}
+export interface AuxAnalysisHandle {
+  reqId: string;
+  promise: Promise<Record<string, unknown>>;
+}
+interface AuxPending {
+  resolve: (data: Record<string, unknown>) => void;
+  reject: (err: AuxAnalysisError) => void;
+}
+const auxPending = new Map<string, AuxPending>();
+/** aux job 的创建顺序（用于清理旧 job；不包含主 job） */
+const auxJobIds: string[] = [];
+let auxSeq = 0;
+/** 已结束的 aux job 最多保留几个（运行中的永远保留，由完成/取消/断线收尾） */
+const AUX_KEEP_FINISHED = 1;
+
+function pruneAuxJobs(): void {
+  // 清理已不在 jobs 里的 id
+  for (let i = auxJobIds.length - 1; i >= 0; i--) {
+    if (analysisState.jobs[auxJobIds[i]] === undefined) auxJobIds.splice(i, 1);
+  }
+  const finished = auxJobIds.filter((id) => {
+    const j = analysisState.jobs[id];
+    return j !== undefined && j.status !== 'running';
+  });
+  while (finished.length > AUX_KEEP_FINISHED) {
+    const id = finished.shift();
+    if (id === undefined) break;
+    delete analysisState.jobs[id];
+    const at = auxJobIds.indexOf(id);
+    if (at >= 0) auxJobIds.splice(at, 1);
+  }
+}
+
 export function setAnalysisTransport(fn: ((text: string) => boolean) | null): void {
   transport = fn;
   if (fn === null) {
@@ -40,6 +88,15 @@ export function setAnalysisTransport(fn: ((text: string) => boolean) | null): vo
         job.code = 'disconnected';
         job.error = '连接已断开，分析中断；请重连后重试';
       }
+    }
+    // 在途 aux 请求：同样 reject，让等待高分辨率的调用方收尾（不影响主作业语义）。
+    for (const [id, pending] of [...auxPending]) {
+      auxPending.delete(id);
+      const job = analysisState.jobs[id];
+      pending.reject({
+        code: 'disconnected',
+        message: job?.error || '连接已断开，分析中断；请重连后重试'
+      });
     }
   }
 }
@@ -58,6 +115,88 @@ export function cancelAnalysis(tool: string): void {
   if (!id) return;
   const job = analysisState.jobs[id];
   if (job && job.status === 'running') cancelJob(id);
+}
+
+/**
+ * 发起一次**辅助**分析（图表放大后的高分辨率按需请求）。
+ *
+ * - 独立 reqId/job，绝不改 `analysisState.current[tool]`，也不取消主作业；
+ * - 显式 params 原样发送（不套全局时间框选）；
+ * - 返回的 Promise：result 帧 resolve `data`；error 帧 / 断线 / 发送失败 reject `{code,message}`；
+ * - `cancelAuxAnalysis(reqId)` 取消并 reject `{code:'cancelled'}`（不传给主作业）。
+ */
+export function runAuxAnalysis(tool: string, params: Record<string, unknown> = {}): AuxAnalysisHandle {
+  auxSeq += 1;
+  const reqId = `aux-${tool}-${Date.now().toString(36)}-${auxSeq}`;
+  const job: AnalysisJobView = {
+    reqId,
+    tool,
+    status: 'running',
+    stage: '已排队',
+    pct: 0,
+    result: null,
+    elapsedMs: 0,
+    code: '',
+    error: '',
+    startedAt: Date.now()
+  };
+  analysisState.jobs[reqId] = job;
+  // 之后一律通过 $state 代理（jv）改 job：raw 对象在 prune 读过 .status 后再直接改不会更新代理缓存。
+  const jv = analysisState.jobs[reqId];
+  auxJobIds.push(reqId);
+  pruneAuxJobs();
+
+  let resolveFn!: (data: Record<string, unknown>) => void;
+  let rejectFn!: (err: AuxAnalysisError) => void;
+  const promise = new Promise<Record<string, unknown>>((resolve, reject) => {
+    resolveFn = resolve;
+    rejectFn = reject;
+  });
+  auxPending.set(reqId, { resolve: resolveFn, reject: rejectFn });
+
+  if (transport === null) {
+    jv.status = 'error';
+    jv.code = 'disconnected';
+    jv.error = '没有可用的连接（gcsd 未连接）';
+    auxPending.delete(reqId);
+    rejectFn({ code: 'disconnected', message: jv.error });
+    return { reqId, promise };
+  }
+  // 注意：不调用 mergeTimeWindowParams —— 高分辨率只需调用方给的显式区间。
+  const sent = transport(JSON.stringify({ type: 'log.analyze', req_id: reqId, tool, params }));
+  if (!sent) {
+    jv.status = 'error';
+    jv.code = 'send_failed';
+    jv.error = '控制帧发送失败';
+    auxPending.delete(reqId);
+    rejectFn({ code: 'send_failed', message: jv.error });
+  }
+  return { reqId, promise };
+}
+
+/**
+ * 取消一个在途的辅助请求：发 `log.analyze.cancel`，清理 resolver 与 job，并 reject 对应 Promise。
+ * 只对 aux reqId 生效（传主作业 reqId 会被忽略，避免误伤主作业 / 主 `cancelAnalysis`）。
+ */
+export function cancelAuxAnalysis(reqId: string): void {
+  if (typeof reqId !== 'string' || reqId === '') return;
+  const pending = auxPending.get(reqId);
+  const isAux = pending !== undefined || auxJobIds.includes(reqId);
+  if (!isAux) return;
+  const job = analysisState.jobs[reqId];
+  if (job && job.status === 'running') cancelJob(reqId);
+  auxPending.delete(reqId);
+  if (job) {
+    job.status = 'error';
+    job.code = 'cancelled';
+    job.error = '已取消';
+    job.stage = '已取消';
+  }
+  // 取消后立即移除 job（迟到帧因 job/resolver 均不存在而静默丢弃）
+  delete analysisState.jobs[reqId];
+  const at = auxJobIds.indexOf(reqId);
+  if (at >= 0) auxJobIds.splice(at, 1);
+  if (pending) pending.reject({ code: 'cancelled', message: '已取消' });
 }
 
 /**
@@ -124,6 +263,12 @@ export function ingestAnalysisFrame(frame: ControlFrame): boolean {
         job.error = '';
         job.code = '';
       }
+      const pending = auxPending.get(frame.req_id);
+      if (pending) {
+        auxPending.delete(frame.req_id);
+        pending.resolve(frame.data);
+      }
+      pruneAuxJobs();
       return true;
     }
     case 'log.analyze.error': {
@@ -133,6 +278,12 @@ export function ingestAnalysisFrame(frame: ControlFrame): boolean {
         job.code = frame.code;
         job.error = frame.message || frame.code;
       }
+      const pending = auxPending.get(frame.req_id);
+      if (pending) {
+        auxPending.delete(frame.req_id);
+        pending.reject({ code: frame.code, message: frame.message || frame.code });
+      }
+      pruneAuxJobs();
       return true;
     }
     default:
@@ -146,4 +297,8 @@ export function resetAnalysisForTest(): void {
   analysisState.jobs = {};
   transport = null;
   seq = 0;
+  // aux：清空 resolver / job 索引 / 序号（不 reject：测试复位不应产生未处理的 rejection）
+  auxPending.clear();
+  auxJobIds.length = 0;
+  auxSeq = 0;
 }
