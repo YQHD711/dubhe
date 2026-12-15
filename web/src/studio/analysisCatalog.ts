@@ -290,6 +290,32 @@ export function analysisLogHint(tool: string, logPath: string, logKind: string):
   return '';
 }
 
+/**
+ * 按当前日志类型自动匹配工具（2026-12-15，用户要求）：
+ * - PX4 ULog (`ulog`)：只列「PX4 飞行回顾」（AP WebTools 工具只支持 .bin / 参数，不在此日志类型下干扰）；
+ * - ArduPilot DataFlash (`dataflash`)：列 17 个 AP/WebTools 工具（隐藏只支持 .ulg 的 PX4 飞行回顾）；
+ * - tlog / 未打开日志 / 其它：返回全部（不按类型裁剪；各工具自己提示需要什么日志）。
+ */
+export function toolsForLogKind(tools: readonly AnalysisToolDef[], logKind: string): readonly AnalysisToolDef[] {
+  if (logKind === 'ulog') return tools.filter((t) => t.id === 'px4_review');
+  if (logKind === 'dataflash') return tools.filter((t) => t.id !== 'px4_review');
+  return tools;
+}
+
+/** 日志类型短标签（工具页自动匹配提示用）。 */
+export function logKindLabel(kind: string): string {
+  switch (kind) {
+    case 'dataflash':
+      return 'ArduPilot DataFlash';
+    case 'ulog':
+      return 'PX4 ULog';
+    case 'tlog':
+      return 'MAVLink tlog';
+    default:
+      return kind !== '' ? kind : '未打开日志';
+  }
+}
+
 export function buildAnalysisGroups(tools: readonly AnalysisToolDef[], query: string) {
   const q = query.trim().toLowerCase();
   const matched = q

@@ -25,9 +25,12 @@
     ANALYSIS_READY_COUNT,
     STATUS_LABEL,
     analysisStatus,
-    buildAnalysisGroups
+    buildAnalysisGroups,
+    toolsForLogKind,
+    logKindLabel
   } from '../analysisCatalog';
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
+  import Px4ReviewView from './analysis/Px4ReviewView.svelte';
   import { setAnalysisFullRange, setAnalysisWindow, syncAnalysisWindowLog } from '../analysisWindow.svelte.ts';
   import type { LogSeries } from '../logFeed';
   import {
@@ -40,11 +43,13 @@
     invalidateCleanPreview,
     logState,
     openFile,
+    openQgcLog,
     removeGroup,
     requestAnalysis,
     requestClean,
     requestDelete,
     requestList,
+    requestQgcList,
     requestRemoteDownload,
     requestRemoteErase,
     requestRemoteList,
@@ -73,9 +78,32 @@
     )
   );
   let analysisSearch = $state('');
-  const analysisGroups = $derived(buildAnalysisGroups(ANALYSIS_TOOLS, analysisSearch));
+  /** 上次使用的 AP 工具（非 px4_review）：ulog→dataflash 切回时回退到它；默认 magfit。 */
+  let lastApTool = untrack(() => (analysisTool !== 'px4_review' ? analysisTool : 'magfit'));
+  /** 文件页来源：RGCS 日志目录（可写/可删）或 QGC Logs（只读，不复制/不修改/不删除）。 */
+  let fileSource = $state<'rgcs' | 'qgc'>('rgcs');
+  /** 文件页（RGCS 列表或 QGC 列表）点击打开后，等 log.opened 到达时自动显示匹配分析。 */
+  let pendingAutoAnalysis = false;
+  /** logState.qgc 的本地镜像（logState 是普通对象，refresh 每 200 ms 同步一次）。 */
+  interface QgcSnapshot {
+    loading: boolean;
+    loaded: boolean;
+    available: boolean;
+    directory: string;
+    entries: { name: string; size: number; mtime: number }[];
+    error: string;
+  }
+  let qgc = $state<QgcSnapshot>({
+    loading: false,
+    loaded: false,
+    available: false,
+    directory: '',
+    entries: [],
+    error: ''
+  });
 
   function pickAnalysisTool(id: string): void {
+    if (id !== 'px4_review') lastApTool = id;
     analysisTool = id;
     updateConfig?.({ analysisTool: id });
   }
@@ -296,6 +324,96 @@
 
   const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
 
+  // ---- 按日志类型自动匹配分析工具（ulog→仅 PX4 飞行回顾；dataflash→17 个 AP 工具；其它/未打开→全部 18） ----
+  const matchedTools = $derived(toolsForLogKind(ANALYSIS_TOOLS, snap.kind));
+  const analysisGroups = $derived(buildAnalysisGroups(matchedTools, analysisSearch));
+  const matchedReady = $derived(matchedTools.filter((t) => analysisStatus(t.phase) === 'ready').length);
+  const matchedPlanned = $derived(matchedTools.length - matchedReady);
+  const analysisMatchText = $derived.by(() => {
+    if (snap.kind === 'ulog' || snap.kind === 'dataflash') {
+      return '当前日志：' + logKindLabel(snap.kind) + ' · 已匹配 ' + matchedTools.length + ' 个工具';
+    }
+    if (snap.kind === '') return '未打开日志 · 显示全部 ' + matchedTools.length + ' 个工具';
+    return '当前日志：' + logKindLabel(snap.kind) + ' · 显示全部 ' + matchedTools.length + ' 个工具';
+  });
+  const analysisTipText = $derived.by(() => {
+    if (snap.kind === 'ulog') {
+      return '当前是 PX4 ULog：已自动匹配并选中「PX4 飞行回顾」；只支持 DataFlash 的 AP 工具已隐藏。打开 .bin 日志会自动切回 AP 工具。';
+    }
+    if (snap.kind === 'dataflash') {
+      return (
+        '当前是 ArduPilot DataFlash：已匹配 ' +
+        matchedTools.length +
+        ' 个 AP 工具（「PX4 飞行回顾」仅支持 .ulg，已隐藏）；打开 .ulg 会自动切到 PX4 飞行回顾。'
+      );
+    }
+    return (
+      '未打开日志或其它格式：显示全部 ' + ANALYSIS_TOOLS.length + ' 个工具；打开 .bin / .ulg 后自动匹配并选中对应工具。'
+    );
+  });
+
+  const qgcUlgs = $derived(qgc.entries.filter((e) => qgcExt(e.name) === 'ulg'));
+  const qgcBins = $derived(qgc.entries.filter((e) => qgcExt(e.name) === 'bin'));
+
+  /** 日志类型自动选择工具：kind 变化或初始 config 与当前日志不匹配时归一化，并写回 config。 */
+  $effect(() => {
+    const kind = snap.kind;
+    if (kind === 'ulog') {
+      if (analysisTool !== 'px4_review') {
+        if (analysisTool !== '' && ANALYSIS_BY_ID[analysisTool] !== undefined) lastApTool = analysisTool;
+        analysisTool = 'px4_review';
+        updateConfig?.({ analysisTool: 'px4_review' });
+      }
+    } else if (kind !== '' && analysisTool === 'px4_review') {
+      // dataflash（以及 tlog 等非 PX4 日志）：回退到上次 AP 工具（默认 magfit）
+      const fb = lastApTool !== 'px4_review' && ANALYSIS_BY_ID[lastApTool] !== undefined ? lastApTool : 'magfit';
+      analysisTool = fb;
+      updateConfig?.({ analysisTool: fb });
+    }
+  });
+
+  /** QGC 条目扩展名（只读列表按扩展名给类型徽标；最终 kind 以打开后服务端解析为准）。 */
+  function qgcExt(name: string): 'ulg' | 'bin' | '' {
+    const low = name.toLowerCase();
+    if (low.endsWith('.ulg')) return 'ulg';
+    if (low.endsWith('.bin')) return 'bin';
+    return '';
+  }
+  function qgcKindLabel(name: string): string {
+    const e = qgcExt(name);
+    return e === 'ulg' ? 'PX4 ULog' : e === 'bin' ? 'ArduPilot DataFlash' : '未知';
+  }
+  function ensureQgcList(): void {
+    if (!logState.qgc.loaded && !logState.qgc.loading) requestQgcList();
+  }
+  function switchFileSource(src: 'rgcs' | 'qgc'): void {
+    fileSource = src;
+    if (src === 'qgc') ensureQgcList();
+    refresh();
+  }
+  function refreshQgc(): void {
+    requestQgcList();
+    refresh();
+  }
+  /**
+   * 从文件页列表打开（RGCS 文件列表 / QGC 只读列表共用）：
+   * 成功后由 refresh 检测到新 path 时自动显示匹配分析（.ulg→PX4 回顾；.bin→AP 飞行概要），且留在文件页。
+   */
+  function openListedLog(name: string, fromQgc: boolean): void {
+    pendingAutoAnalysis = true;
+    const ok = fromQgc ? openQgcLog(name) : openFile(name);
+    if (!ok) {
+      pendingAutoAnalysis = false;
+    } else if (snap.path === name) {
+      // 已是当前日志：path 不会变化，直接消费 flag 并显示匹配分析
+      pendingAutoAnalysis = false;
+      showAnalysis = true;
+      tab = 'files';
+      if (snap.kind !== 'ulog') requestAnalysis();
+    }
+    refresh();
+  }
+
   /** 勾选的文件总大小——确认时要让用户看到「即将删掉 12.4 MB」 */
   const pickedBytes = $derived(snap.files.filter((f) => picked.has(f.name)).reduce((s, f) => s + f.size, 0));
 
@@ -361,6 +479,15 @@
   function refresh(): void {
     // 换日志就把上一次的框选区间丢掉；200 ms 轮询里同一个路径是幂等的
     syncAnalysisWindowLog(logState.path);
+    const q = logState.qgc;
+    qgc = {
+      loading: q.loading,
+      loaded: q.loaded,
+      available: q.available,
+      directory: q.directory,
+      entries: q.entries.map((e) => ({ name: e.name, size: e.size, mtime: e.mtime })),
+      error: q.error
+    };
     snap = {
       available: logState.available,
       files: logState.files,
@@ -427,10 +554,22 @@
     }
     if (logState.path !== '' && logState.path !== lastAutoTabPath) {
       lastAutoTabPath = logState.path;
-      // 在「工具」页里从 QGC 下拉选日志时保持在工具页（PX4 飞行回顾会自动重跑）；
-      // 其它页签打开新日志仍按原行为切到「消息」。
-      if (tab !== 'analysis') tab = 'msgs';
+      const autoShow = pendingAutoAnalysis;
+      // 主区正在文件页显示分析（自动匹配结果）时，再换日志也保持分析视图；
+      // 工具页 QGC 下拉（tab==='analysis'）保持工具页；恢复日志等其它路径仍按原行为切到「消息」。
+      const keepAnalysis = !autoShow && showAnalysis && tab === 'files';
+      pendingAutoAnalysis = false;
+      if (autoShow || keepAnalysis) {
+        showAnalysis = true;
+        tab = 'files';
+        // PX4 飞行回顾自带自动运行；AP 概要需要显式请求 log.analysis
+        if (logState.kind !== 'ulog') requestAnalysis();
+      } else if (tab !== 'analysis') {
+        tab = 'msgs';
+      }
     }
+    // 打开失败 / 其它 error：清掉待自动分析标记，避免影响下一次打开
+    if (logState.error !== '') pendingAutoAnalysis = false;
   }
 
   /**
@@ -486,6 +625,8 @@
     // 先尝试恢复上次打开的日志与字段（刷新页面后不该从零开始）
     restoreView();
     requestList();
+    // QGC Logs 只读列表：挂载时若尚未请求过就先取一次（文件页「QGC 日志（只读）」/ PX4 回顾下拉共用）
+    ensureQgcList();
     refresh();
 
     return () => {
@@ -558,12 +699,15 @@
         class="tb"
         class:on={showAnalysis}
         onclick={() => {
-          // 在「工具」页签上点飞行概要：左栏回到文件列表，主区再切到概览（否则两套视图打架）。
+          // 在「工具」页签上点分析：左栏回到文件列表，主区再切到分析视图（否则两套视图打架）。
           if (tab === 'analysis') tab = 'files';
           showAnalysis = !showAnalysis;
-          if (showAnalysis) requestAnalysis();
+          // .ulg：主区显示 PX4 飞行回顾（自带自动运行）；其它类型：AP 飞行概要，需要请求 log.analysis。
+          if (showAnalysis && snap.kind !== 'ulog') requestAnalysis();
         }}
-        title="飞行概要：时长/高度/速度/里程/模式/检查/事件"
+        title={snap.kind === 'ulog'
+          ? 'PX4 飞行回顾：总览 / 自动检查 / 姿态·高度·速度·电池·执行器·振动·EKF·GPS·RC·CPU 曲线（.ulg 自动匹配）'
+          : '飞行概要：时长 / 高度 / 速度 / 里程 / 模式 / 检查 / 事件（.bin DataFlash 自动匹配；其它格式也可用）'}
       >
         分析
       </button>
@@ -713,138 +857,228 @@
           </div>
         {/each}
       {:else if tab === 'files'}
-        {#if snap.files.length === 0}
-          <div class="empty">日志目录里没有可解析的文件（可以点上面的「导入」把外部文件放进来）</div>
-        {/if}
-        <div class="sortbar">
-          <span class="dim">共 {snap.files.length} 个 · {formatBytes(totalBytes)}</span>
-          <span class="grow"></span>
-          <!-- 单字标签：三列按钮在 240px 里放不下「按时间/按大小/按名字」 -->
-          <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
-            时
+        <div class="srctabs" role="group" aria-label="日志来源">
+          <button
+            type="button"
+            class="srctab"
+            class:on={fileSource === 'rgcs'}
+            aria-pressed={fileSource === 'rgcs'}
+            title="RGCS 日志目录（可导入 / 删除 / 清理；--log-dir）"
+            onclick={() => switchFileSource('rgcs')}
+          >
+            RGCS 日志
           </button>
-          <button class="tb" class:on={sortBy === 'size'} title="按文件大小" onclick={() => (sortBy = 'size')}>
-            大
+          <button
+            type="button"
+            class="srctab"
+            class:on={fileSource === 'qgc'}
+            aria-pressed={fileSource === 'qgc'}
+            title="只读列出 QGroundControl/Logs 的 .ulg / .bin；不复制 / 不修改 / 不删除原文件"
+            onclick={() => switchFileSource('qgc')}
+          >
+            QGC 日志（只读）
           </button>
-          <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>名</button>
-          <button class="tb" title="按保留天数清理旧日志（先预览再确认）" onclick={openClean}>清</button>
         </div>
-        {#if !snap.clean.loading && snap.clean.error !== ''}
-          <div class="note err">{snap.clean.error}</div>
-        {:else if !snap.clean.loading && !snap.clean.dryRun && snap.clean.removed > 0}
-          <div class="note ok">
-            已清理 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
-          </div>
-        {/if}
-        {#if picked.size > 0}
-          <div class="delbar">
-            <span>已选 {picked.size} 个 · {formatBytes(pickedBytes)}</span>
+        {#if fileSource === 'rgcs'}
+          {#if snap.files.length === 0}
+            <div class="empty">日志目录里没有可解析的文件（可以点上面的「导入」把外部文件放进来）</div>
+          {/if}
+          <div class="sortbar">
+            <span class="dim">共 {snap.files.length} 个 · {formatBytes(totalBytes)}</span>
             <span class="grow"></span>
-            <button class="tb" onclick={() => picked.clear()}>清空选择</button>
-            <button class="tb danger" onclick={() => (confirmDel = true)}>删除</button>
+            <!-- 单字标签：三列按钮在 240px 里放不下「按时间/按大小/按名字」 -->
+            <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
+              时
+            </button>
+            <button class="tb" class:on={sortBy === 'size'} title="按文件大小" onclick={() => (sortBy = 'size')}>
+              大
+            </button>
+            <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>
+              名
+            </button>
+            <button class="tb" title="按保留天数清理旧日志（先预览再确认）" onclick={openClean}>清</button>
           </div>
-        {/if}
-        {#each byDay as [day, list] (day)}
-          {#if day !== ''}<div class="day">{day}（{list.length}）</div>{/if}
-          {#each list as f (f.name)}
-            <div class="frow" class:on={snap.path === f.name}>
-              <input
-                type="checkbox"
-                checked={picked.has(f.name)}
-                title="选中以批量删除"
-                onchange={() => togglePick(f.name)}
-              />
-              <button
-                class="item"
-                onclick={() => {
-                  openFile(f.name);
-                  refresh();
-                }}
-              >
-                <span class="nm">{f.name}</span>
-                <span class="meta">{fmtDate(f.mtime)}</span>
-                <span class="sub">{formatBytes(f.size)}</span>
-              </button>
+          {#if !snap.clean.loading && snap.clean.error !== ''}
+            <div class="note err">{snap.clean.error}</div>
+          {:else if !snap.clean.loading && !snap.clean.dryRun && snap.clean.removed > 0}
+            <div class="note ok">
+              已清理 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
             </div>
-          {/each}
-        {/each}
-
-        {#if confirmDel}
-          <div class="confirm">
-            <b>删除 {picked.size} 个文件，共 {formatBytes(pickedBytes)}？</b>
-            <span class="dim">**没有垃圾桶，删了就没了。** 只允许删 .bin / .ulg / .tlog / .mcap。</span>
-            <div class="cbtn">
-              <button class="tb danger" onclick={doDelete}>确认删除</button>
-              <button class="tb" onclick={() => (confirmDel = false)}>取消</button>
+          {/if}
+          {#if picked.size > 0}
+            <div class="delbar">
+              <span>已选 {picked.size} 个 · {formatBytes(pickedBytes)}</span>
+              <span class="grow"></span>
+              <button class="tb" onclick={() => picked.clear()}>清空选择</button>
+              <button class="tb danger" onclick={() => (confirmDel = true)}>删除</button>
             </div>
-          </div>
-        {/if}
-
-        {#if cleanOpen}
-          <div class="confirm">
-            <b>清理旧日志</b>
-            <span class="dim">
-              **没有垃圾桶，删了就没了。** 只清 .bin / .ulg / .tlog / .mcap；正在解析的文件不动。
-            </span>
-            <div class="cbtn">
-              <label class="days">
-                保留
+          {/if}
+          {#each byDay as [day, list] (day)}
+            {#if day !== ''}<div class="day">{day}（{list.length}）</div>{/if}
+            {#each list as f (f.name)}
+              <div class="frow" class:on={snap.path === f.name}>
                 <input
-                  type="number"
-                  min="1"
-                  max="3650"
-                  value={cleanDays}
-                  disabled={snap.clean.loading}
-                  oninput={(e) => onCleanDaysInput(e.currentTarget.value)}
-                  title="只删除修改时间早于「今天 - N 天」的日志"
+                  type="checkbox"
+                  checked={picked.has(f.name)}
+                  title="选中以批量删除"
+                  onchange={() => togglePick(f.name)}
                 />
-                天
-              </label>
-              <button class="tb" disabled={snap.clean.loading || cleanInputDays === null} onclick={previewClean}>
-                预览
-              </button>
-              <button class="tb danger" disabled={!cleanReady} onclick={doClean}>
-                清理 {cleanList.length} 个
-              </button>
-              <button class="tb" onclick={() => (cleanOpen = false)}>
-                {snap.clean.dryRun ? '取消' : '关闭'}
-              </button>
+                <button
+                  class="item"
+                  onclick={() => {
+                    openListedLog(f.name, false);
+                  }}
+                >
+                  <span class="nm">{f.name}</span>
+                  <span class="meta">{fmtDate(f.mtime)}</span>
+                  <span class="sub">{formatBytes(f.size)}</span>
+                </button>
+              </div>
+            {/each}
+          {/each}
+
+          {#if confirmDel}
+            <div class="confirm">
+              <b>删除 {picked.size} 个文件，共 {formatBytes(pickedBytes)}？</b>
+              <span class="dim">**没有垃圾桶，删了就没了。** 只允许删 .bin / .ulg / .tlog / .mcap。</span>
+              <div class="cbtn">
+                <button class="tb danger" onclick={doDelete}>确认删除</button>
+                <button class="tb" onclick={() => (confirmDel = false)}>取消</button>
+              </div>
             </div>
-            {#if snap.clean.loading}
-              <span class="dim">{snap.clean.dryRun ? '正在检查…' : '正在清理…'}</span>
-            {:else}
-              {#if cleanInputError !== ''}
-                <span class="err">{cleanInputError}</span>
-              {:else if snap.clean.dryRun && !cleanDaysMatch}
-                <span class="err">保留天数已修改，需重新预览后才能清理。</span>
-              {/if}
-              {#if snap.clean.error !== ''}
-                <span class="err">{snap.clean.error}</span>
-              {/if}
-              {#if snap.clean.dryRun && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0}
-                <span class="dim">
-                  {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
-                </span>
-              {:else if snap.clean.dryRun && snap.clean.error === '' && cleanInputError === '' && cleanList.length === 0}
-                <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
-              {/if}
-              {#if !snap.clean.dryRun}
-                {#if snap.clean.failed.length > 0}
-                  <!-- 部分失败：clean.error 已给出「删了 N 个，失败 M 个：原因」摘要，这里再逐条列出失败文件 -->
-                  <div class="faillist">
-                    {#each snap.clean.failed as f, i (i)}
-                      <div>· {f.name}：{f.reason || '原因未知'}</div>
-                    {/each}
-                  </div>
-                {:else if snap.clean.error === '' && snap.clean.removed > 0}
-                  <span class="ok">
-                    已删除 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
+          {/if}
+
+          {#if cleanOpen}
+            <div class="confirm">
+              <b>清理旧日志</b>
+              <span class="dim">
+                **没有垃圾桶，删了就没了。** 只清 .bin / .ulg / .tlog / .mcap；正在解析的文件不动。
+              </span>
+              <div class="cbtn">
+                <label class="days">
+                  保留
+                  <input
+                    type="number"
+                    min="1"
+                    max="3650"
+                    value={cleanDays}
+                    disabled={snap.clean.loading}
+                    oninput={(e) => onCleanDaysInput(e.currentTarget.value)}
+                    title="只删除修改时间早于「今天 - N 天」的日志"
+                  />
+                  天
+                </label>
+                <button class="tb" disabled={snap.clean.loading || cleanInputDays === null} onclick={previewClean}>
+                  预览
+                </button>
+                <button class="tb danger" disabled={!cleanReady} onclick={doClean}>
+                  清理 {cleanList.length} 个
+                </button>
+                <button class="tb" onclick={() => (cleanOpen = false)}>
+                  {snap.clean.dryRun ? '取消' : '关闭'}
+                </button>
+              </div>
+              {#if snap.clean.loading}
+                <span class="dim">{snap.clean.dryRun ? '正在检查…' : '正在清理…'}</span>
+              {:else}
+                {#if cleanInputError !== ''}
+                  <span class="err">{cleanInputError}</span>
+                {:else if snap.clean.dryRun && !cleanDaysMatch}
+                  <span class="err">保留天数已修改，需重新预览后才能清理。</span>
+                {/if}
+                {#if snap.clean.error !== ''}
+                  <span class="err">{snap.clean.error}</span>
+                {/if}
+                {#if snap.clean.dryRun && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0}
+                  <span class="dim">
+                    {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
                   </span>
-                {:else if snap.clean.error === ''}
-                  <span class="dim">清理完成：没有可删除的旧日志。</span>
+                {:else if snap.clean.dryRun && snap.clean.error === '' && cleanInputError === '' && cleanList.length === 0}
+                  <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
+                {/if}
+                {#if !snap.clean.dryRun}
+                  {#if snap.clean.failed.length > 0}
+                    <!-- 部分失败：clean.error 已给出「删了 N 个，失败 M 个：原因」摘要，这里再逐条列出失败文件 -->
+                    <div class="faillist">
+                      {#each snap.clean.failed as f, i (i)}
+                        <div>· {f.name}：{f.reason || '原因未知'}</div>
+                      {/each}
+                    </div>
+                  {:else if snap.clean.error === '' && snap.clean.removed > 0}
+                    <span class="ok">
+                      已删除 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
+                    </span>
+                  {:else if snap.clean.error === ''}
+                    <span class="dim">清理完成：没有可删除的旧日志。</span>
+                  {/if}
                 {/if}
               {/if}
-            {/if}
+            </div>
+          {/if}
+        {:else}
+          <div class="qgchead">
+            <span class="qread">只读：不复制 / 不修改 / 不删除 QGC 原文件</span>
+            <button class="tb" type="button" onclick={refreshQgc} disabled={qgc.loading}>
+              {qgc.loading ? '刷新中…' : '刷新'}
+            </button>
+          </div>
+          {#if qgc.directory !== ''}
+            <div class="qgcdir" title={qgc.directory}>目录：{qgc.directory}</div>
+          {/if}
+          {#if qgc.error !== ''}
+            <div class="note err">QGC 日志：{qgc.error}（只读列表；不影响 RGCS 日志）</div>
+          {/if}
+          {#if qgc.entries.length > 0}
+            <div class="sortbar">
+              <span class="dim">
+                共 {qgc.entries.length} 个 · {qgcUlgs.length} 个 .ulg · {qgcBins.length} 个 .bin
+              </span>
+              <span class="grow"></span>
+              {#if qgc.loading}<span class="dim">刷新中…</span>{/if}
+            </div>
+            <div class="qgclist" aria-label="QGC 只读日志列表">
+              {#each qgc.entries as e (e.name)}
+                <div class="frow qgcrow">
+                  <button
+                    type="button"
+                    class="item qitem"
+                    class:on={snap.path === e.name}
+                    title={e.name +
+                      ' · ' +
+                      qgcKindLabel(e.name) +
+                      ' · ' +
+                      fmtDate(e.mtime / 1000) +
+                      ' · ' +
+                      formatBytes(e.size)}
+                    onclick={() => openListedLog(e.name, true)}
+                  >
+                    <span class="qtop">
+                      <span class="nm">{e.name}</span>
+                      <span class="qbadge {qgcExt(e.name)}">{qgcKindLabel(e.name)}</span>
+                    </span>
+                    <span class="qmeta">
+                      <span class="meta">{fmtDate(e.mtime / 1000)}</span>
+                      <span class="sub">{formatBytes(e.size)}</span>
+                    </span>
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {:else if qgc.loading}
+            <div class="empty">正在读取 QGC 日志目录…</div>
+          {:else if qgc.loaded && !qgc.available}
+            <div class="empty">
+              未检测到 QGC 日志目录（{qgc.directory || '…'}）；只读接入不会创建目录。可切回「RGCS
+              日志」，或在「文件」页导入 .ulg / .bin。
+            </div>
+          {:else if qgc.error === '' && qgc.loaded}
+            <div class="empty">QGC 日志目录（{qgc.directory || '…'}）里没有 .ulg / .bin 文件。</div>
+          {:else if qgc.error === ''}
+            <div class="empty">尚未读取 QGC 日志目录；点「刷新」重试。</div>
+          {/if}
+          <div class="qgcfoot">
+            只读列表不显示勾选 / 删除 / 清理；点条目即只读打开并自动显示匹配分析（.ulg → PX4 飞行回顾；.bin → ArduPilot
+            飞行概要）。打开后仍以服务端解析到的实际日志类型为准。
           </div>
         {/if}
       {:else if tab === 'params'}
@@ -920,10 +1154,11 @@
             bind:value={analysisSearch}
           />
           <div class="analysis-status" aria-label="工具状态总览">
-            <span class="as-ready"><i></i>已上线 {ANALYSIS_READY_COUNT}</span>
-            <span class="as-planned"><i></i>规划中 {ANALYSIS_PLANNED_COUNT}</span>
+            <span class="as-match">{analysisMatchText}</span>
+            <span class="as-ready"><i></i>已上线 {matchedReady}</span>
+            <span class="as-planned"><i></i>规划中 {matchedPlanned}</span>
           </div>
-          <div class="analysis-tip">已上线工具点击即用；规划中工具会显示计划说明与可先用的已上线工具。</div>
+          <div class="analysis-tip">{analysisTipText}</div>
           <div class="analysis-list">
             {#each analysisGroups as g (g.name)}
               <div class="agroup">
@@ -946,8 +1181,8 @@
             {#if analysisGroups.length === 0}
               <div class="empty">
                 没有匹配「{analysisSearch}」的工具。试试名称、英文名或用途关键词（如
-                MAGFit、滤波、围栏、日志）；清空筛选 可查看全部 {ANALYSIS_TOOLS.length} 个（已上线 {ANALYSIS_READY_COUNT}
-                · 规划中 {ANALYSIS_PLANNED_COUNT}）。
+                MAGFit、滤波、围栏、日志）；清空筛选可查看当前类型匹配的 {matchedTools.length} 个工具（已上线 {matchedReady}
+                · 规划中 {matchedPlanned}）。
               </div>
             {/if}
           </div>
@@ -968,93 +1203,98 @@
           }}
         />
       {:else if showAnalysis}
-        <div class="an">
-          {#if snap.analysis === null}
-            <div class="empty">
-              {snap.path === '' ? '先打开一个日志文件' : '正在分析…（事件多的日志要几百毫秒）'}
-            </div>
-          {:else}
-            <div class="anhead">
-              <span class="fw">{snap.analysis.firmware === '' ? '固件版本未知' : snap.analysis.firmware}</span>
-              <span class="grow"></span>
-              <span class="dim">
-                {snap.analysis.records} 记录 · {snap.analysis.messages} 类 · {snap.analysis.params} 参数
-              </span>
-            </div>
-
-            <div class="cards">
-              <div class="card">
-                <span class="cl">总时长</span><span class="cv">{fmtDur(snap.analysis.duration_s)}</span>
+        {#if snap.kind === 'ulog'}
+          <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带只读 QGC .ulg 选择器） -->
+          <Px4ReviewView logPath={snap.path} logKind={snap.kind} />
+        {:else}
+          <div class="an">
+            {#if snap.analysis === null}
+              <div class="empty">
+                {snap.path === '' ? '先打开一个日志文件' : '正在分析…（事件多的日志要几百毫秒）'}
               </div>
-              <div class="card">
-                <span class="cl">解锁时长</span><span class="cv">{fmtDur(snap.analysis.flight.airborne_s)}</span>
-              </div>
-              <div class="card">
-                <span class="cl">最大高度</span><span class="cv">{fmtNum(snap.analysis.flight.max_alt_m, 'm')}</span>
-              </div>
-              <div class="card">
-                <span class="cl">最大地速</span><span class="cv">
-                  {fmtNum(snap.analysis.flight.max_speed_ms, 'm/s')}
+            {:else}
+              <div class="anhead">
+                <span class="fw">{snap.analysis.firmware === '' ? '固件版本未知' : snap.analysis.firmware}</span>
+                <span class="grow"></span>
+                <span class="dim">
+                  {snap.analysis.records} 记录 · {snap.analysis.messages} 类 · {snap.analysis.params} 参数
                 </span>
               </div>
-              <div class="card">
-                <span class="cl">航迹里程</span><span class="cv">{fmtNum(snap.analysis.flight.distance_m, 'm')}</span>
-              </div>
-            </div>
 
-            {#if snap.analysis.flight.modes.length > 0}
+              <div class="cards">
+                <div class="card">
+                  <span class="cl">总时长</span><span class="cv">{fmtDur(snap.analysis.duration_s)}</span>
+                </div>
+                <div class="card">
+                  <span class="cl">解锁时长</span><span class="cv">{fmtDur(snap.analysis.flight.airborne_s)}</span>
+                </div>
+                <div class="card">
+                  <span class="cl">最大高度</span><span class="cv">{fmtNum(snap.analysis.flight.max_alt_m, 'm')}</span>
+                </div>
+                <div class="card">
+                  <span class="cl">最大地速</span><span class="cv">
+                    {fmtNum(snap.analysis.flight.max_speed_ms, 'm/s')}
+                  </span>
+                </div>
+                <div class="card">
+                  <span class="cl">航迹里程</span><span class="cv">{fmtNum(snap.analysis.flight.distance_m, 'm')}</span>
+                </div>
+              </div>
+
+              {#if snap.analysis.flight.modes.length > 0}
+                <div class="sec">
+                  <div class="slabel">模式变化（{snap.analysis.flight.modes.length}）</div>
+                  <div class="modes">
+                    {#each snap.analysis.flight.modes as m, i (i)}
+                      <span class="mode">{m.t_s.toFixed(1)}s <b>{m.name}</b></span>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+
               <div class="sec">
-                <div class="slabel">模式变化（{snap.analysis.flight.modes.length}）</div>
-                <div class="modes">
-                  {#each snap.analysis.flight.modes as m, i (i)}
-                    <span class="mode">{m.t_s.toFixed(1)}s <b>{m.name}</b></span>
-                  {/each}
+                <div class="slabel">
+                  检查（{snap.analysis.checks.length}）
                 </div>
-              </div>
-            {/if}
-
-            <div class="sec">
-              <div class="slabel">
-                检查（{snap.analysis.checks.length}）
-              </div>
-              {#if snap.analysis.checks.length === 0}
-                <div class="dim">没有问题需要说</div>
-              {/if}
-              {#each snap.analysis.checks as c, i (i)}
-                <div class="check">
-                  <span class={lvClass(c.level)}>{c.level}</span>
-                  <b>{c.name}</b>
-                  <span class="ctext">{c.detail}</span>
-                </div>
-              {/each}
-            </div>
-
-            <div class="sec grow2">
-              <div class="slabel">事件（{snap.analysis.events.length}）</div>
-              {#if snap.analysis.events.length === 0}
-                <div class="dim">这份日志没有文本事件</div>
-              {/if}
-              <div class="events">
-                {#each snap.analysis.events as e, i (i)}
-                  <div class="ev">
-                    <span class="et">{e.t_s.toFixed(1)}s</span>
-                    <span class={lvClass(e.level)}>{e.level}</span>
-                    <span class="etext">{e.text}</span>
+                {#if snap.analysis.checks.length === 0}
+                  <div class="dim">没有问题需要说</div>
+                {/if}
+                {#each snap.analysis.checks as c, i (i)}
+                  <div class="check">
+                    <span class={lvClass(c.level)}>{c.level}</span>
+                    <b>{c.name}</b>
+                    <span class="ctext">{c.detail}</span>
                   </div>
                 {/each}
               </div>
-            </div>
 
-            {#if snap.analysis.notes.length > 0}
-              <div class="sec">
-                <div class="slabel">说明</div>
-                {#each snap.analysis.notes as n, i (i)}
-                  <div class="note2">· {n}</div>
-                {/each}
+              <div class="sec grow2">
+                <div class="slabel">事件（{snap.analysis.events.length}）</div>
+                {#if snap.analysis.events.length === 0}
+                  <div class="dim">这份日志没有文本事件</div>
+                {/if}
+                <div class="events">
+                  {#each snap.analysis.events as e, i (i)}
+                    <div class="ev">
+                      <span class="et">{e.t_s.toFixed(1)}s</span>
+                      <span class={lvClass(e.level)}>{e.level}</span>
+                      <span class="etext">{e.text}</span>
+                    </div>
+                  {/each}
+                </div>
               </div>
+
+              {#if snap.analysis.notes.length > 0}
+                <div class="sec">
+                  <div class="slabel">说明</div>
+                  {#each snap.analysis.notes as n, i (i)}
+                    <div class="note2">· {n}</div>
+                  {/each}
+                </div>
+              {/if}
             {/if}
-          {/if}
-        </div>
+          </div>
+        {/if}
       {/if}
       <!--
         canvas **必须常驻**：它一旦被 #if 销毁重建，createLogPlot 里那个 handle
@@ -1902,5 +2142,132 @@
   .aitem.on .aphase {
     color: #e3b96e;
     border-color: #5c451b;
+  }
+
+  /* ---------- 文件页来源切换（RGCS / QGC 只读）与 QGC 列表 ---------- */
+  .srctabs {
+    display: flex;
+    gap: 3px;
+    padding: 4px 6px 2px;
+    flex: 0 0 auto;
+  }
+  .srctab {
+    flex: 1 1 auto;
+    font: inherit;
+    font-size: 10.5px;
+    color: #8ea4b5;
+    background: #0a1219;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    padding: 2px 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .srctab:hover {
+    color: #dbe2ee;
+    border-color: #2f6fa8;
+  }
+  .srctab.on {
+    color: #cfe3f5;
+    background: #10283c;
+    border-color: #2f557f;
+    font-weight: 600;
+  }
+  .qgchead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 3px 6px 1px;
+  }
+  .qread {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #e3c98e;
+    background: #1a1307;
+    border: 1px solid #38290f;
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 9.5px;
+    line-height: 1.55;
+  }
+  .qgcdir {
+    padding: 1px 6px 2px;
+    color: #5d7486;
+    font-size: 9.5px;
+    font-family: ui-monospace, Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qgclist {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .qitem {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1px;
+    padding: 3px 6px;
+    width: 100%;
+  }
+  .qtop {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .qtop .nm {
+    flex: 0 1 auto;
+    color: #c9d5e1;
+  }
+  .qitem.on .nm {
+    color: #9fd0ff;
+    font-weight: 600;
+  }
+  .qmeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .qbadge {
+    flex: 0 0 auto;
+    font-size: 8.5px;
+    line-height: 1.6;
+    padding: 0 3px;
+    border-radius: 3px;
+    border: 1px solid #1b2a36;
+    white-space: nowrap;
+    color: #8ea4b5;
+    background: #0a1219;
+  }
+  .qbadge.ulg {
+    color: #4fd68b;
+    background: #0a1d14;
+    border-color: #1b4a31;
+  }
+  .qbadge.bin {
+    color: #e3b96e;
+    background: #1a1307;
+    border-color: #5c451b;
+  }
+  .qgcfoot {
+    padding: 5px 6px 8px;
+    color: #5d7486;
+    font-size: 9.5px;
+    line-height: 1.6;
+  }
+  .analysis-status {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .as-match {
+    flex: 1 1 100%;
+    color: #c9d5e1;
+    font-weight: 600;
+    line-height: 1.5;
   }
 </style>

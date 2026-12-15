@@ -304,6 +304,9 @@
     }
   }
 
+  /** 本视图只列/只开 .ulg；QGC 目录里的 AP .bin 在「文件」页 →「QGC 日志（只读）」打开。 */
+  const ulgEntries = $derived(qgc.entries.filter((e) => e.name.toLowerCase().endsWith('.ulg')));
+  const qgcBinCount = $derived(qgc.entries.length - ulgEntries.length);
   const qgcNote = $derived.by(() => {
     if (qgcOpening !== '' && qgc.loading) return '正在只读打开 ' + qgcOpening + ' …';
     if (qgc.error !== '') return 'QGC 日志：' + qgc.error + '（不影响在「文件」页手工打开/导入 .ulg）';
@@ -316,15 +319,24 @@
       );
     }
     if (qgc.loaded && qgc.available && qgc.entries.length === 0) {
-      return 'QGC 日志目录（' + (qgc.directory || '…') + '）中没有 .ulg 文件。';
+      return 'QGC 日志目录（' + (qgc.directory || '…') + '）中没有 .ulg / .bin 文件。';
+    }
+    if (qgc.loaded && qgc.available && ulgEntries.length === 0 && qgcBinCount > 0) {
+      return (
+        'QGC 日志目录（' +
+        (qgc.directory || '…') +
+        '）中没有 .ulg 文件（只有 ' +
+        qgcBinCount +
+        ' 个 .bin）；AP .bin 日志请在「文件」页 →「QGC 日志（只读）」打开。'
+      );
     }
     if (!qgc.loaded && !qgc.loading) return '尚未读取 QGC 日志目录；点「刷新」读取。';
     return '';
   });
   const qgcSelectValue = $derived.by(() => {
-    if (qgcOpening !== '' && qgc.entries.some((e) => e.name === qgcOpening)) return qgcOpening;
+    if (qgcOpening !== '' && ulgEntries.some((e) => e.name === qgcOpening)) return qgcOpening;
     const b = baseName(logPath);
-    return qgc.entries.some((e) => e.name === b) ? b : '';
+    return ulgEntries.some((e) => e.name === b) ? b : '';
   });
 
   function refreshQgc(): void {
@@ -990,8 +1002,8 @@
           aria-label="QGC 日志"
           value={qgcSelectValue}
           onchange={pickQgc}
-          disabled={qgc.loading || !qgc.available || qgc.entries.length === 0}
-          title="只读列出本机 QGroundControl/Logs 下的 .ulg；选择后只读打开，不复制/不修改原文件"
+          disabled={qgc.loading || !qgc.available || ulgEntries.length === 0}
+          title="只读列出本机 QGroundControl/Logs 下的 .ulg（AP .bin 请在「文件」页 → QGC 日志（只读）打开）；选择后只读打开，不复制/不修改原文件"
         >
           {#if (qgc.loading || (!qgc.loaded && qgc.error === '')) && qgc.entries.length === 0}
             <option value="">读取中…</option>
@@ -999,9 +1011,11 @@
             <option value="">QGC 日志目录不可用</option>
           {:else if qgc.entries.length === 0}
             <option value="">没有 .ulg 文件</option>
+          {:else if ulgEntries.length === 0}
+            <option value="">没有 .ulg 文件（仅 .bin）</option>
           {:else}
-            <option value="">选择 .ulg 日志（{qgc.entries.length}）…</option>
-            {#each qgc.entries as e (e.name)}
+            <option value="">选择 .ulg 日志（{ulgEntries.length}）…</option>
+            {#each ulgEntries as e (e.name)}
               <option value={e.name} title={e.name + ' · ' + fmtSize(e.size)}>{e.name} · {fmtSize(e.size)}</option>
             {/each}
           {/if}
@@ -1011,8 +1025,11 @@
         {qgc.loading ? '刷新中…' : '刷新'}
       </button>
       {#if qgc.loaded && qgc.available && qgc.entries.length > 0}
-        <span class="dim small qgcdir" title={qgc.directory}>{qgc.entries.length} 个 .ulg · {qgc.directory}</span>
+        <span class="dim small qgcdir" title={qgc.directory}>
+          {ulgEntries.length} 个 .ulg{#if qgcBinCount > 0}（另有 {qgcBinCount} 个 .bin）{/if} · {qgc.directory}
+        </span>
       {/if}
+      <span class="qgctip">完整 QGC 日志列表（含 AP .bin）见「文件」页 → QGC 日志</span>
     </div>
     {#if qgcNote !== ''}
       <div class="qgcnote" class:err={qgc.error !== ''}>{qgcNote}</div>
@@ -1650,6 +1667,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: min(100%, 420px);
+  }
+  .qgctip {
+    color: #5d7486;
+    font-size: 10px;
+    line-height: 1.6;
+    white-space: nowrap;
   }
   .qgcnote {
     color: #8ea4b5;

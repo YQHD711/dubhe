@@ -20,7 +20,9 @@ import {
   analysisLogHint,
   DATAFLASH_REQUIRED,
   ULOG_REQUIRED,
-  TIME_WINDOW_TOOLS
+  TIME_WINDOW_TOOLS,
+  toolsForLogKind,
+  logKindLabel
 } from '../src/studio/analysisCatalog.ts';
 import { clampTimeWindow, isFullWindow, mergeTimeWindowParams, validTimeWindow } from '../src/studio/analysisWindow.ts';
 import { parseControlFrame } from '../src/lib/decode.ts';
@@ -180,4 +182,19 @@ test('时间窗只注入支持的工具；表单显式填写优先；开关关�
   assert.deepEqual(mergeTimeWindowParams('filter_tool', {}, range, true), {});
   assert.deepEqual(mergeTimeWindowParams('magfit', {}, null, true), {});
   assert.deepEqual(mergeTimeWindowParams('magfit', {}, { startS: 2, endS: 2 }, true), {});
+});
+test('日志类型自动匹配工具：ULog→PX4 飞行回顾；DataFlash→17 个 AP 工具；tlog/无日志→全部', () => {
+  const ids = (arr) => arr.map((x) => x.id).sort();
+  assert.deepEqual(ids(toolsForLogKind(ANALYSIS_TOOLS, 'ulog')), ['px4_review']);
+  const df = toolsForLogKind(ANALYSIS_TOOLS, 'dataflash');
+  assert.equal(df.length, 17);
+  assert.ok(!df.some((t) => t.id === 'px4_review'));
+  assert.ok(df.some((t) => t.id === 'magfit') && df.some((t) => t.id === 'analytic_tune'));
+  assert.equal(toolsForLogKind(ANALYSIS_TOOLS, 'tlog').length, 18);
+  assert.equal(toolsForLogKind(ANALYSIS_TOOLS, '').length, 18);
+  assert.equal(toolsForLogKind(ANALYSIS_TOOLS, 'mcap').length, 18);
+  assert.equal(logKindLabel('dataflash'), 'ArduPilot DataFlash');
+  assert.equal(logKindLabel('ulog'), 'PX4 ULog');
+  assert.equal(logKindLabel('tlog'), 'MAVLink tlog');
+  assert.equal(logKindLabel(''), '未打开日志');
 });
