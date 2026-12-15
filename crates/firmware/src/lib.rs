@@ -38,7 +38,8 @@ pub mod crc;
 pub mod dfu;
 pub mod dfu_image;
 pub mod dfu_service;
-#[cfg(feature = "usb")]
+// nusb 0.2.9 没有 Android 的 list_devices（usbfs/WinUSB 后端只在桌面）：Android 目标只用协议层/模拟。
+#[cfg(all(feature = "usb", not(target_os = "android")))]
 pub mod dfu_usb;
 pub mod dfuse;
 pub mod manifest;

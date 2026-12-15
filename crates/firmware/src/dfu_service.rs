@@ -18,16 +18,16 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", not(target_os = "android")))]
 use std::time::Instant;
 
 use serde::Serialize;
 use tokio::sync::broadcast;
 
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", not(target_os = "android")))]
 use crate::dfu::DfuProgress;
 use crate::dfu::{DfuCancel, DfuError};
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", not(target_os = "android")))]
 use crate::dfu_image::{ImageFormat, load_image};
 use crate::service::StageEvent;
 
@@ -176,7 +176,7 @@ impl DfuManager {
         });
     }
 
-    #[cfg(feature = "usb")]
+    #[cfg(all(feature = "usb", not(target_os = "android")))]
     fn emit_bytes(
         &self,
         execution: u64,
@@ -205,7 +205,7 @@ impl DfuManager {
     }
 
     /// 协议层阶段 → 全局 0–1 进度。
-    #[cfg(feature = "usb")]
+    #[cfg(all(feature = "usb", not(target_os = "android")))]
     fn emit_progress(&self, execution: u64, p: DfuProgress) {
         let (base, span): (f64, f64) = match p.stage {
             "erasing" => (0.08, 0.22),
@@ -272,7 +272,7 @@ impl DfuManager {
         r
     }
 
-    #[cfg(feature = "usb")]
+    #[cfg(all(feature = "usb", not(target_os = "android")))]
     fn flash_sync(
         self: &Arc<Self>,
         exec: u64,
@@ -441,7 +441,7 @@ impl DfuManager {
         }
     }
 
-    #[cfg(not(feature = "usb"))]
+    #[cfg(not(all(feature = "usb", not(target_os = "android"))))]
     fn flash_sync(
         self: &Arc<Self>,
         exec: u64,
@@ -461,7 +461,7 @@ impl DfuManager {
 }
 
 /// 标准 DFU 1.1 的写入/校验/离开。出错时由调用方 ABORT 回 IDLE。
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", not(target_os = "android")))]
 fn flash_standard(
     dev: &mut crate::dfu::DfuDevice<crate::dfu_usb::DfuUsbTransport>,
     image: &[u8],
@@ -522,7 +522,7 @@ fn flash_standard(
 }
 
 /// `.bin` 镜像大小与常见 STM32 bootloader 区域差异的提示（只 log，不拦截）。
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", not(target_os = "android")))]
 fn validation_warn(image: &crate::dfu_image::FirmwareImage) {
     if image.bytes.len() > 128 * 1024 {
         tracing::warn!(
@@ -535,13 +535,13 @@ fn validation_warn(image: &crate::dfu_image::FirmwareImage) {
 
 /// 是否编译进了真实 USB 后端（`usb` feature）。
 pub fn usb_available() -> bool {
-    cfg!(feature = "usb")
+    cfg!(all(feature = "usb", not(target_os = "android")))
 }
 
 /// 列出当前在线 USB DFU 接口（JSON 形式，直接进 `GET /firmware/dfu/devices` 的 `devices`）。
 /// 没有 DFU 接口时返回空 Vec（成功）；USB 后端未编译或枚举失败时返回 Err。
 pub fn list_dfu_devices() -> Result<Vec<serde_json::Value>, DfuError> {
-    #[cfg(feature = "usb")]
+    #[cfg(all(feature = "usb", not(target_os = "android")))]
     {
         let list = crate::dfu_usb::list_dfu_devices()?;
         Ok(list
@@ -549,7 +549,7 @@ pub fn list_dfu_devices() -> Result<Vec<serde_json::Value>, DfuError> {
             .filter_map(|d| serde_json::to_value(d).ok())
             .collect())
     }
-    #[cfg(not(feature = "usb"))]
+    #[cfg(not(all(feature = "usb", not(target_os = "android"))))]
     {
         Err(DfuError::Unsupported(
             "此构建未启用 USB DFU 后端（firmware crate 的 `usb` feature 关闭）".into(),
