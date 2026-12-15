@@ -7,8 +7,9 @@
 //! 2. **解析放阻塞线程**。4 MB 文件 40 ms，看起来不久，但放在 async 任务里会卡住
 //!    整个 WebSocket（同一 runtime 线程上的遥测推送会停顿）。
 //! 3. **QGC Logs 只读接入**（`log.qgc.*`）：目录自动识别（`RGCS_QGC_LOG_DIR` 优先，
-//!    否则 `Documents/QGroundControl/Logs`），只列/只读 `.ulg`，不复制、不移动、
-//!    不删除原文件；打开只接受纯文件名，路径越界一律拒绝。
+//!    否则 `Documents/QGroundControl/Logs`），只列/只读 `.ulg`（PX4 ULog）与
+//!    `.bin`（ArduPilot DataFlash）；不复制、不移动、不删除原文件；打开只接受
+//!    纯文件名，路径越界一律拒绝。真实格式由 `parse_any_file` 按魔数判定。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,9 @@ use serde_json::{Value, json};
 const QGC_DIR_ENV: &str = "RGCS_QGC_LOG_DIR";
 /// `log.qgc.list` 一次最多返回多少条（按 mtime 降序截断）。
 const QGC_LIST_LIMIT: usize = 500;
+/// QGC Logs 只读接入接受的小写扩展名：PX4 `.ulg` 与 ArduPilot DataFlash `.bin`。
+/// QGC 目录里的 `.px4` 固件、`.tlog` 等其它文件不列、也不允许打开。
+const QGC_LOG_EXTS: [&str; 2] = ["ulg", "bin"];
 
 /// 服务端缓存的日志状态。一次只开一个（用户是在分析，不是比对）。
 pub struct LogState {
@@ -351,9 +355,11 @@ fn clean_before(state: &LogState, cutoff: SystemTime, dry_run: bool, days: u32) 
 
 /// QGC Logs 只读列表（`log.qgc.list`）。**在 spawn_blocking 里调用**（列目录 I/O）。
 ///
-/// 只列一层 `.ulg` 普通文件（不递归、不跟随符号链接），按 mtime（毫秒）降序、
-/// 同 mtime 按文件名升序，最多 500 条。目录缺失/不可读只是 `available:false`
-/// 与空列表——不是错误，也绝不创建目录。
+/// 只列一层 `.ulg`（PX4 ULog）与 `.bin`（ArduPilot DataFlash）普通文件（不递归、
+/// 不跟随符号链接），按 mtime（毫秒）降序、同 mtime 按文件名升序，最多 500 条。
+/// 条目只有 `{name,size,mtime}`，不带 kind——真实格式由打开后 `log.opened` 的
+/// `kind`/`autopilot` 按魔数判定。目录缺失/不可读只是 `available:false` 与空列表
+/// ——不是错误，也绝不创建目录。
 pub fn list_qgc(state: &LogState) -> Value {
     let dir = state.qgc_dir();
     let directory = dir.display().to_string();
@@ -363,8 +369,13 @@ pub fn list_qgc(state: &LogState) -> Value {
         available = true;
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            // 只认小写 `.ulg`（与 log.list 的白名单口径一致）；.bin/.tlog/.txt/目录都不列。
-            if Path::new(&name).extension().and_then(|x| x.to_str()) != Some("ulg") {
+            // 只认小写 `.ulg` / `.bin`（与 log.list 的白名单口径一致）；
+            // `.px4` 固件、`.tlog`、`.txt`、目录等都不列。
+            let ext = Path::new(&name)
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("");
+            if !QGC_LOG_EXTS.contains(&ext) {
                 continue;
             }
             // DirEntry::metadata 不跟随符号链接：指向外部的链接不会被列出来。
@@ -396,8 +407,10 @@ pub fn list_qgc(state: &LogState) -> Value {
 
 /// QGC Logs 只读打开（`log.qgc.open`）。**在 spawn_blocking 里调用**。
 ///
-/// 只接受纯文件名且扩展名为 `.ulg`：拒绝任何路径分隔符、`..`、盘符/绝对路径与
-/// 其它扩展名；随后 canonicalize 并确认仍位于 QGC Logs 目录内（符号链接越界也会被拦）。
+/// 只接受纯文件名且扩展名为 `.ulg`（PX4）或 `.bin`（ArduPilot DataFlash）：拒绝
+/// 任何路径分隔符、`..`、盘符/绝对路径与其它扩展名；随后 canonicalize 并确认仍位于
+/// QGC Logs 目录内（符号链接越界也会被拦）。解析走 `parse_any_file` 按魔数识别：
+/// `.ulg` 得 `kind:"ulog"/autopilot:"PX4"`，`.bin` 得 `kind:"dataflash"/autopilot:"ArduPilot"`。
 /// 只读解析，不复制/不移动/不写入源文件；成功时与 `log.open` 回同一个 `log.opened`
 /// 帧（额外带 `source:"qgc"`），并把 current 设为该日志快照（name 用文件名）。
 pub fn open_qgc(state: &LogState, name: &str) -> Value {
@@ -423,10 +436,10 @@ pub fn open_qgc(state: &LogState, name: &str) -> Value {
         .extension()
         .and_then(|x| x.to_str())
         .unwrap_or("");
-    if ext != "ulg" {
+    if !QGC_LOG_EXTS.contains(&ext) {
         return bad(
             "bad_request",
-            format!("只支持 .ulg 格式的 PX4 日志（收到「{name}」）"),
+            format!("只支持 .ulg（PX4 ULog）或 .bin（ArduPilot DataFlash）日志（收到「{name}」）"),
         );
     }
     let dir = state.qgc_dir();
@@ -1115,6 +1128,52 @@ mod tests {
             .unwrap();
     }
 
+    /// 拼一条 DataFlash FMT 记录（89 字节：3 字节头 + 86 字节载荷）。
+    fn df_fmt_record(type_id: u8, length: u8, name: &str, format: &str, columns: &str) -> Vec<u8> {
+        let mut v = vec![0xA3, 0x95, 0x80, type_id, length];
+        let mut put = |s: &str, cap: usize| {
+            let b = s.as_bytes();
+            let n = b.len().min(cap);
+            v.extend_from_slice(&b[..n]);
+            v.extend(std::iter::repeat_n(0u8, cap - n));
+        };
+        put(name, 4);
+        put(format, 16);
+        put(columns, 64);
+        assert_eq!(v.len(), 89, "FMT 记录必须是 89 字节");
+        v
+    }
+
+    /// 最小合法 ArduPilot DataFlash：自举 FMT + ATT 定义 + 两条 ATT（t=1.0s / 1.02s）。
+    /// 布局与 logparse/tests/parse.rs 的 built_log 一致：ATT 36 字节（QffffffB）。
+    /// 只用于测试 .bin 的解析成功路径，不依赖任何真实日志文件。
+    fn minimal_dataflash() -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend(df_fmt_record(
+            0x80,
+            89,
+            "FMT",
+            "BBnNZ",
+            "Type,Length,Name,Format,Columns",
+        ));
+        v.extend(df_fmt_record(
+            0x20,
+            36,
+            "ATT",
+            "QffffffB",
+            "TimeUS,DesRoll,Roll,DesPitch,Pitch,DesYaw,Yaw,AEKF",
+        ));
+        for (t, roll) in [(1_000_000u64, 1.5f32), (1_020_000u64, -1.25f32)] {
+            v.extend_from_slice(&[0xA3, 0x95, 0x20]);
+            v.extend_from_slice(&t.to_le_bytes());
+            for x in [0.0f32, roll, -2.0f32, 2.5f32, 0.0f32, 10.0f32] {
+                v.extend_from_slice(&x.to_le_bytes());
+            }
+            v.push(1); // AEKF
+        }
+        v
+    }
+
     #[test]
     fn qgc_list_missing_directory_is_unavailable_and_not_created() {
         let log_dir = temp_dir("qgc-missing-base");
@@ -1129,20 +1188,28 @@ mod tests {
     }
 
     #[test]
-    fn qgc_list_filters_to_ulg_regular_files_and_sorts_by_mtime_then_name() {
+    fn qgc_list_filters_to_ulg_and_bin_regular_files_and_sorts_by_mtime_then_name() {
         let log_dir = temp_dir("qgc-list-base");
         let qgc = temp_dir("qgc-list-dir");
         std::fs::create_dir_all(&qgc).unwrap();
-        let sample = minimal_ulog();
-        // mtime：c 最新；a/b 同 mtime 按文件名升序（a 在 b 前）。
-        write_mtime(&qgc.join("b.ulg"), &sample, 1_700_000_003_000);
-        write_mtime(&qgc.join("a.ulg"), &sample, 1_700_000_003_000);
-        write_mtime(&qgc.join("c.ulg"), &sample, 1_700_000_005_000);
-        // 不该出现的条目：别的扩展名、大写扩展名、目录（即使名字以 .ulg 结尾）。
+        let ulog = minimal_ulog();
+        let dataflash = minimal_dataflash();
+        // mtime：ap-new.bin 与 c.ulg 同为新（5000），按名字 ap-new.bin < c.ulg；
+        // ap-old.bin 4000；a.ulg / b.ulg 同 mtime 3000，按名字 a 在 b 前。
+        write_mtime(&qgc.join("b.ulg"), &ulog, 1_700_000_003_000);
+        write_mtime(&qgc.join("a.ulg"), &ulog, 1_700_000_003_000);
+        write_mtime(&qgc.join("c.ulg"), &ulog, 1_700_000_005_000);
+        write_mtime(&qgc.join("ap-old.bin"), &dataflash, 1_700_000_004_000);
+        write_mtime(&qgc.join("ap-new.bin"), &dataflash, 1_700_000_005_000);
+        // 不该出现的条目：其它扩展名（含 QGC 目录常见的 .px4 固件 / .tlog）、
+        // 大写扩展名、以及名字以 .ulg/.bin 结尾的目录。
         write_mtime(&qgc.join("notes.txt"), b"not a log", 1_700_000_009_000);
-        write_mtime(&qgc.join("flight.bin"), b"not a log", 1_700_000_009_000);
-        write_mtime(&qgc.join("UPPER.ULG"), &sample, 1_700_000_009_000);
+        write_mtime(&qgc.join("link.tlog"), b"not a log", 1_700_000_009_000);
+        write_mtime(&qgc.join("firmware.px4"), b"not a log", 1_700_000_009_000);
+        write_mtime(&qgc.join("UPPER.ULG"), &ulog, 1_700_000_009_000);
+        write_mtime(&qgc.join("UPPER.BIN"), &dataflash, 1_700_000_009_000);
         std::fs::create_dir_all(qgc.join("folder.ulg")).unwrap();
+        std::fs::create_dir_all(qgc.join("folder.bin")).unwrap();
 
         let state = LogState::with_qgc_dir(log_dir, qgc.clone());
         let out = list_qgc(&state);
@@ -1154,13 +1221,32 @@ mod tests {
             .iter()
             .map(|e| e["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["c.ulg", "a.ulg", "b.ulg"]);
+        assert_eq!(
+            names,
+            vec!["ap-new.bin", "c.ulg", "ap-old.bin", "a.ulg", "b.ulg"]
+        );
         // mtime 必须是毫秒（不是秒），size 是真实字节数。
         assert_eq!(entries[0]["mtime"], 1_700_000_005_000u64);
-        assert_eq!(entries[0]["size"], sample.len() as u64);
-        assert_eq!(entries[1]["mtime"], 1_700_000_003_000u64);
-        assert_eq!(entries[2]["mtime"], 1_700_000_003_000u64);
-        assert!(entries.iter().all(|e| e["name"] != "folder.ulg"));
+        assert_eq!(entries[0]["size"], dataflash.len() as u64);
+        assert_eq!(entries[1]["mtime"], 1_700_000_005_000u64);
+        assert_eq!(entries[1]["size"], ulog.len() as u64);
+        assert_eq!(entries[2]["mtime"], 1_700_000_004_000u64);
+        assert_eq!(entries[2]["size"], dataflash.len() as u64);
+        assert_eq!(entries[3]["mtime"], 1_700_000_003_000u64);
+        assert_eq!(entries[4]["mtime"], 1_700_000_003_000u64);
+        // 条目形状只有 name/size/mtime：不加 kind，真实格式由打开后的 log.opened 按魔数判定。
+        for e in entries {
+            let obj = e.as_object().unwrap();
+            assert_eq!(obj.len(), 3, "entries 只含 name/size/mtime：{e}");
+            assert!(
+                obj.contains_key("name") && obj.contains_key("size") && obj.contains_key("mtime")
+            );
+        }
+        assert!(
+            entries
+                .iter()
+                .all(|e| !e["name"].as_str().unwrap().starts_with("folder."))
+        );
         std::fs::remove_dir_all(&qgc).ok();
     }
 
@@ -1185,7 +1271,7 @@ mod tests {
     }
 
     #[test]
-    fn qgc_open_rejects_traversal_and_non_ulg_names() {
+    fn qgc_open_rejects_traversal_and_non_qgc_log_names() {
         let log_dir = temp_dir("qgc-deny-base");
         let root = temp_dir("qgc-deny-root");
         let qgc = root.join("Logs");
@@ -1223,9 +1309,12 @@ mod tests {
             " flight.ulg",
             "flight.ulg ",
             "notes.txt",
-            "flight.bin",
+            "flight.tlog",
+            "firmware.px4",
             "flight.ulg.bak",
+            "log.bin.tmp",
             ".ulg",
+            ".bin",
         ] {
             let out = open_qgc(&state, bad);
             assert_eq!(out["type"], "log.error", "{bad}: {out}");
@@ -1246,8 +1335,9 @@ mod tests {
         let log_dir = temp_dir("qgc-open-miss-base");
         let qgc = temp_dir("qgc-open-miss-dir");
         std::fs::create_dir_all(qgc.join("folder.ulg")).unwrap();
+        std::fs::create_dir_all(qgc.join("folder.bin")).unwrap();
         let state = LogState::with_qgc_dir(log_dir.clone(), qgc.clone());
-        for name in ["missing.ulg", "folder.ulg"] {
+        for name in ["missing.ulg", "missing.bin", "folder.ulg", "folder.bin"] {
             let out = open_qgc(&state, name);
             assert_eq!(out["type"], "log.error", "{name}: {out}");
             assert_eq!(out["code"], "not_found", "{name}: {out}");
@@ -1313,6 +1403,61 @@ mod tests {
     }
 
     #[test]
+    fn qgc_open_bin_returns_dataflash_ardupilot_and_sets_current_readonly() {
+        let log_dir = temp_dir("qgc-bin-ok-base");
+        let qgc = temp_dir("qgc-bin-ok-dir");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let sample = minimal_dataflash();
+        let file = qgc.join("2026-05-27 18-30-14.bin");
+        std::fs::write(&file, &sample).unwrap();
+        let before_mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+
+        let out = open_qgc(&state, "2026-05-27 18-30-14.bin");
+        assert_eq!(out["type"], "log.opened", "{out}");
+        assert_eq!(out["source"], "qgc");
+        assert_eq!(out["path"], "2026-05-27 18-30-14.bin");
+        // .bin 按内容魔数解析成 ArduPilot DataFlash（不是靠扩展名猜的）。
+        assert_eq!(out["kind"], "dataflash");
+        assert_eq!(out["autopilot"], "ArduPilot");
+        assert_eq!(out["records"], 4, "2 条 FMT + 2 条 ATT");
+        assert_eq!(out["formats"], 2);
+        assert!((out["duration_s"].as_f64().unwrap() - 0.02).abs() < 1e-9);
+        let messages = out["messages"].as_array().unwrap();
+        assert!(messages.iter().any(|m| m["name"] == "ATT"));
+
+        // current 快照：name 用文件名，内容是该 DataFlash 日志。
+        let (log, name) = state.snapshot().expect("打开 .bin 后必须设置 current");
+        assert_eq!(name, "2026-05-27 18-30-14.bin");
+        assert_eq!(log.kind, logparse::FileKind::DataFlash);
+        assert_eq!(log.count_of("ATT"), 2);
+        let roll = log.series("ATT", "Roll");
+        assert_eq!(roll.len(), 2);
+        assert!((roll[0].1 - 1.5).abs() < 1e-6);
+        assert!((roll[1].1 + 1.25).abs() < 1e-6);
+
+        // 只读：原文件字节与 mtime 完全不变，没有多出/少掉任何文件。
+        assert_eq!(std::fs::read(&file).unwrap(), sample);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            before_mtime
+        );
+        let names: Vec<String> = std::fs::read_dir(&qgc)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["2026-05-27 18-30-14.bin".to_string()]);
+
+        // 打开 .bin 后 QGC 列表仍能列到它（与可写日志目录互不影响）。
+        let list = list_qgc(&state);
+        assert_eq!(list["available"], true);
+        assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(list["entries"][0]["name"], "2026-05-27 18-30-14.bin");
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
     fn qgc_open_bad_format_reports_bad_format_and_keeps_current() {
         let log_dir = temp_dir("qgc-badfmt-base");
         let qgc = temp_dir("qgc-badfmt-dir");
@@ -1340,6 +1485,12 @@ mod tests {
             "flight.ulg",
             "解析失败不能顶掉已打开的日志"
         );
+        // 坏 .bin 同样走 bad_format，也不能顶掉 current。
+        std::fs::write(qgc.join("broken.bin"), b"not a dataflash log either").unwrap();
+        let out = open_qgc(&state, "broken.bin");
+        assert_eq!(out["type"], "log.error", "{out}");
+        assert_eq!(out["code"], "bad_format");
+        assert_eq!(state.snapshot().unwrap().1, "flight.ulg");
         std::fs::remove_dir_all(&qgc).ok();
     }
 
@@ -1401,7 +1552,8 @@ mod tests {
         assert_eq!(qgc_dir_from(&env, false), std::path::PathBuf::new());
     }
 
-    /// 真机自检：本机若存在 QGC Logs（或设置了 RGCS_QGC_LOG_DIR），只读列出并打开最新一条。
+    /// 真机自检：本机若存在 QGC Logs（或设置了 RGCS_QGC_LOG_DIR），只读列出并打开最新一条；
+    /// 若目录里有 `.bin`（ArduPilot DataFlash），再只读打开最新一条 `.bin` 验证自动识别。
     /// 目录不存在时直接跳过（CI / 干净环境不失败）。只读，不复制/不修改任何文件。
     #[test]
     fn qgc_real_directory_lists_and_opens_newest_readonly_if_present() {
@@ -1418,12 +1570,31 @@ mod tests {
         assert!(entries.len() <= 500);
         for e in entries {
             let name = e["name"].as_str().unwrap();
-            assert!(name.ends_with(".ulg"), "只列 .ulg：{name}");
+            assert!(
+                name.ends_with(".ulg") || name.ends_with(".bin"),
+                "只列 .ulg/.bin：{name}"
+            );
             assert!(
                 e["mtime"].as_u64().unwrap() > 0,
                 "mtime 应为毫秒时间戳：{name}"
             );
         }
+        // 列表条数应与目录里实际的小写 .ulg/.bin 普通文件数一致（≤500）。
+        // 本机 QGC Logs 目前为 49 .ulg + 2 .bin = 51，另有的 .px4 固件不列。
+        let actual = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.metadata().is_ok_and(|m| m.is_file()))
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.ends_with(".ulg") || n.ends_with(".bin")
+            })
+            .count();
+        assert_eq!(
+            entries.len(),
+            actual.min(500),
+            "应列出目录里全部 .ulg/.bin 普通文件（上限 500）"
+        );
         if let Some(first) = entries.first() {
             let name = first["name"].as_str().unwrap().to_string();
             let path = dir.join(&name);
@@ -1431,7 +1602,35 @@ mod tests {
             let opened = open_qgc(&state, &name);
             assert_eq!(opened["type"], "log.opened", "{name}: {opened}");
             assert_eq!(opened["source"], "qgc");
-            assert_eq!(opened["kind"], "ulog");
+            // 扩展名只决定 UI 徽标；真实类型与飞控族以解析结果为准。
+            if name.ends_with(".bin") {
+                assert_eq!(opened["kind"], "dataflash", "{name}");
+                assert_eq!(opened["autopilot"], "ArduPilot", "{name}");
+            } else {
+                assert_eq!(opened["kind"], "ulog", "{name}");
+                assert_eq!(opened["autopilot"], "PX4", "{name}");
+            }
+            assert_eq!(state.snapshot().unwrap().1, name);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "只读：原文件字节不能变"
+            );
+        }
+        // 目录里有 .bin 时：只读打开最新一条，验证 DataFlash / ArduPilot 自动识别与只读。
+        if let Some(bin) = entries
+            .iter()
+            .find(|e| e["name"].as_str().is_some_and(|n| n.ends_with(".bin")))
+        {
+            let name = bin["name"].as_str().unwrap().to_string();
+            let path = dir.join(&name);
+            let before = std::fs::read(&path).unwrap();
+            let opened = open_qgc(&state, &name);
+            assert_eq!(opened["type"], "log.opened", "{name}: {opened}");
+            assert_eq!(opened["source"], "qgc");
+            assert_eq!(opened["kind"], "dataflash", "{name}");
+            assert_eq!(opened["autopilot"], "ArduPilot", "{name}");
+            assert!(opened["records"].as_u64().unwrap() > 0, "{name}");
             assert_eq!(state.snapshot().unwrap().1, name);
             assert_eq!(
                 std::fs::read(&path).unwrap(),

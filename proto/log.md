@@ -36,25 +36,26 @@
 `path` 是**相对路径**，只允许在服务端配置的日志目录（默认 `data/logs`）内。
 **绝对路径与 `..` 一律拒绝** —— 这是唯一可能的目录穿越点。
 
-### `log.qgc.list` —— 只读列出 QGC Logs 目录里的 `.ulg`（2026-12-15 新增）
+### `log.qgc.list` —— 只读列出 QGC Logs 目录里的 `.ulg` / `.bin`（2026-12-15 新增，同日扩展 `.bin`）
 ```json
 { "type": "log.qgc.list" }
 ```
-目录由服务端自动识别（`RGCS_QGC_LOG_DIR` 环境变量优先；否则 Windows `%USERPROFILE%\Documents\QGroundControl\Logs`、Unix `$HOME/Documents/QGroundControl/Logs`），**不读取客户端给的路径**。只列一层普通文件中的小写 `.ulg`，按 mtime 降序、上限 500。
+目录由服务端自动识别（`RGCS_QGC_LOG_DIR` 环境变量优先；否则 Windows `%USERPROFILE%\Documents\QGroundControl\Logs`、Unix `$HOME/Documents/QGroundControl/Logs`），**不读取客户端给的路径**。只列一层普通文件中的小写 `.ulg`（PX4 ULog）与 `.bin`（ArduPilot DataFlash），按 mtime 降序、上限 500；`.px4` 固件、`.tlog`、目录等不列。`entries` 形状不变（`{name,size,mtime}`，**不带 kind**），前端按扩展名显示徽标；真实格式以打开后 `log.opened` 的 `kind`/`autopilot`（按内容魔数解析）为准。
 应答：
 ```json
 { "type": "log.qgc.list", "available": true, "directory": "C:\\Users\\asus1\\Documents\\QGroundControl\\Logs",
-  "entries": [ { "name": "log_40_2026-12-2-13-06-34.ulg", "size": 4665335, "mtime": 1796360029000 } ] }
+  "entries": [ { "name": "log_40_2026-12-2-13-06-34.ulg", "size": 4665335, "mtime": 1796360029000 },
+               { "name": "2026-05-27 18-30-14.bin", "size": 3887104, "mtime": 1796360000000 } ] }
 ```
 `available:false` 表示目录不存在/不可读（`entries:[]`，不报错）；`mtime` 是**毫秒**时间戳（与 `log.list` 的秒不同）。
 
-### `log.qgc.open` —— 只读打开一份 QGC 日志（2026-12-15 新增）
+### `log.qgc.open` —— 只读打开一份 QGC 日志（`.ulg` / `.bin`；2026-12-15 新增）
 ```json
-{ "type": "log.qgc.open", "name": "log_40_2026-12-2-13-06-34.ulg" }
+{ "type": "log.qgc.open", "name": "2026-05-27 18-30-14.bin" }
 ```
-- `name` 必须是纯文件名（不含 `/`、`\`、`..`）且为小写 `.ulg`；只接受 QGC Logs 目录内的普通文件。**只读**：不复制、不移动、不删除、不修改原文件；`log.delete`/`log.clean` 不会触及它。
-- 成功：解析并设为 `current`，回与 `log.open` 相同的 `log.opened` 帧（多一个 `"source":"qgc"`；`path` 为文件名）。原 `log.series`/`log.analysis`/`log.track`/`log.analyze` 等照常可用。
-- 失败：`log.error`：`bad_request`（缺/非法 name、非 `.ulg`、非普通文件）、`forbidden`（目录穿越/路径越界）、`not_found`（目录不可用/文件不存在）、`bad_format`（解析失败，用现有友好文案）、`busy`（解析线程异常）。失败不会清掉上一条 `current`。
+- `name` 必须是纯文件名（不含 `/`、`\`、`..`）且为小写 `.ulg` 或 `.bin`；只接受 QGC Logs 目录内的普通文件。**只读**：不复制、不移动、不删除、不修改原文件；`log.delete`/`log.clean` 不会触及它。
+- 成功：解析并设为 `current`，回与 `log.open` 相同的 `log.opened` 帧（多一个 `"source":"qgc"`；`path` 为文件名）。解析与 `log.open` 相同，走 `parse_any_file` **按内容魔数自动识别**：`.ulg` → `kind:"ulog"`、`autopilot:"PX4"`；`.bin` → `kind:"dataflash"`、`autopilot:"ArduPilot"`（若扩展名与内容不符，以解析结果为准）。原 `log.series`/`log.analysis`/`log.track`/`log.analyze` 等照常可用。
+- 失败：`log.error`：`bad_request`（缺/非法 name、非 `.ulg`/`.bin`）、`forbidden`（目录穿越/路径越界）、`not_found`（目录不可用/文件不存在/条目不是普通文件）、`bad_format`（解析失败，用现有友好文案）、`busy`（解析线程异常）。失败不会清掉上一条 `current`。
 
 ### `log.series` —— 取几条曲线（**按视口**）
 ```json

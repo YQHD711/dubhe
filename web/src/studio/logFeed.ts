@@ -94,7 +94,11 @@ export interface LogDownloadState {
   message: string;
 }
 
-/** QGC Logs 只读目录里的一条 .ulg（mtime 为毫秒时间戳，与 log.files 的秒不同）。 */
+/**
+ * QGC Logs 只读目录里的一条日志：小写 `.ulg`（PX4 ULog）或 `.bin`（ArduPilot DataFlash）。
+ * mtime 为毫秒时间戳（与 log.files 的秒不同）；条目不带 kind，视图按扩展名显示徽标，
+ * 真实格式与飞控族以打开后 `log.opened` 的 `kind`/`autopilot`（服务端按内容魔数解析）为准。
+ */
 export interface QgcLogEntry {
   name: string;
   size: number;
@@ -105,7 +109,8 @@ export interface QgcLogEntry {
  * QGC Logs 只读接入状态（log.qgc.list / log.qgc.open）。
  *
  * - loading：列表请求或只读打开在途；loaded：至少成功收到过一次列表响应；
- * - available：服务端能否读到 QGC Logs 目录；entries 按 mtime 降序（服务端排好）；
+ * - available：服务端能否读到 QGC Logs 目录；entries 同时含 `.ulg` 与 `.bin`，
+ *   按 mtime 降序（服务端排好，上限 500）；
  * - error：QGC 请求失败原因（code：message）或无连接提示；成功列表/打开会清掉。
  */
 export interface QgcLogState {
@@ -203,6 +208,8 @@ export const logState = {
   download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' } as LogDownloadState,
   /**
    * QGC Logs 只读选择器状态（本机 QGroundControl/Logs；不复制、不修改原文件）。
+   * entries 含 `.ulg`（PX4）与 `.bin`（ArduPilot DataFlash）；打开后以
+   * `log.opened` 的 `kind`/`autopilot` 为准（按魔数，不看扩展名）。
    * 初始值齐全，视图可直接读取；列表请求见 requestQgcList()。
    */
   qgc: {
@@ -382,7 +389,8 @@ export function onLogLinkReady(): void {
  * 刷新 QGC Logs 只读列表（log.qgc.list）。
  *
  * 目录由服务端自动识别（RGCS_QGC_LOG_DIR 优先，否则用户 Documents 下的
- * QGroundControl/Logs），这里不传任何路径。返回是否已发出；无 transport /
+ * QGroundControl/Logs），这里不传任何路径；服务端同时列出 `.ulg` 与 `.bin`
+ * 普通文件（`.px4` 固件、`.tlog` 等不列）。返回是否已发出；无 transport /
  * 发送失败时写 qgc.error 并返回 false，不抛异常。
  * 链路尚未就绪时与 requestList 同模式：记下待发，连上后补一次。
  */
@@ -411,6 +419,9 @@ export function requestQgcList(): boolean {
 
 /**
  * 只读打开一份 QGC 日志（log.qgc.open）。name 必须是 log.qgc.list 返回的纯文件名。
+ * 接受 `.ulg`（PX4 ULog）与 `.bin`（ArduPilot DataFlash）；其它扩展名/路径由服务端拒绝。
+ * 真实格式以服务端按魔数解析出的 `log.opened.kind` 为准（`ulog`/`dataflash`），
+ * `autopilot` 随之是 `PX4`/`ArduPilot`（扩展名只用于列表徽标，不参与判定）。
  *
  * 同步发帧并返回是否已发出（不是 Promise）：结果由后续 log.opened / log.error
  * 帧落地。无 transport / 发送失败时写 qgc.error 并返回 false，不抛异常。

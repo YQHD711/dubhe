@@ -82,7 +82,7 @@ test('requestQgcList：无 transport 不抛异常、写 error 返回 false；连
   assert.equal(logState.qgc.error, '', '补发时清掉无连接提示');
 });
 
-test('log.qgc.list：填充 available/directory/entries，清 loading/error，返回 true', () => {
+test('log.qgc.list：.ulg 与 .bin 一并填充 available/directory/entries，清 loading/error，返回 true', () => {
   wire(true);
   logState.qgc.error = '旧错误';
   assert.equal(requestQgcList(), true);
@@ -90,7 +90,11 @@ test('log.qgc.list：填充 available/directory/entries，清 loading/error，�
   assert.equal(logState.qgc.error, '');
   const f = listFrame({
     directory: 'G:\\QGC\\Logs',
-    entries: [entry('new.ulg', 2048, 1700000002000), entry('old.ulg', 1024, 1700000001000)]
+    entries: [
+      entry('2026-05-27 18-30-14.bin', 3887104, 1700000003000),
+      entry('new.ulg', 2048, 1700000002000),
+      entry('old.ulg', 1024, 1700000001000)
+    ]
   });
   assert.equal(f.type, 'log.qgc.list');
   assert.equal(ingestLogFrame(f), true);
@@ -99,9 +103,11 @@ test('log.qgc.list：填充 available/directory/entries，清 loading/error，�
   assert.equal(logState.qgc.available, true);
   assert.equal(logState.qgc.directory, 'G:\\QGC\\Logs');
   assert.deepEqual(logState.qgc.entries, [
+    { name: '2026-05-27 18-30-14.bin', size: 3887104, mtime: 1700000003000 },
     { name: 'new.ulg', size: 2048, mtime: 1700000002000 },
     { name: 'old.ulg', size: 1024, mtime: 1700000001000 }
   ]);
+  assert.equal(logState.qgc.entries[0].kind, undefined, 'entries 不带 kind；格式由 log.opened 判定');
   assert.equal(logState.qgc.error, '');
   assert.equal(logState.error, '');
 });
@@ -126,6 +132,7 @@ test('log.qgc.list：坏 entries 逐项跳过，缺字段给安全默认值', ()
     directory: 123,
     entries: [
       entry('ok.ulg', 10, 20),
+      entry('ap.bin', 30, 40),
       null,
       { name: '', size: 1, mtime: 1 },
       { name: 'noSize.ulg', size: 'bad', mtime: null },
@@ -137,6 +144,7 @@ test('log.qgc.list：坏 entries 逐项跳过，缺字段给安全默认值', ()
   assert.equal(logState.qgc.directory, '', '非字符串 directory 回落空串');
   assert.deepEqual(logState.qgc.entries, [
     { name: 'ok.ulg', size: 10, mtime: 20 },
+    { name: 'ap.bin', size: 30, mtime: 40 },
     { name: 'noSize.ulg', size: 0, mtime: 0 },
     { name: 'extra.ulg', size: 5, mtime: 6 }
   ]);
@@ -187,6 +195,51 @@ test('openQgcLog：同步发帧，log.opened 更新 path/kind 且保留 qgc 列�
   assert.equal(logState.qgc.entries[0].name, 'flight.ulg');
   assert.equal(logState.qgc.loaded, true);
   assert.equal(logState.qgc.available, true);
+});
+
+test('openQgcLog .bin：log.opened 按魔数给 kind=dataflash/autopilot=ArduPilot，仍保留 .bin/.ulg 列表', () => {
+  const sent = wire(true);
+  const apName = '2026-05-27 18-30-14.bin';
+  requestQgcList();
+  ingestLogFrame(listFrame({ entries: [entry(apName, 3887104, 1700000003000), entry('flight.ulg')] }));
+  assert.equal(logState.qgc.entries.length, 2);
+
+  assert.equal(openQgcLog(apName), true);
+  assert.deepEqual(sent.at(-1), { type: 'log.qgc.open', name: apName });
+  assert.equal(logState.qgc.loading, true);
+  assert.equal(logState.loading, true);
+
+  assert.equal(
+    ingestLogFrame(
+      frame({
+        type: 'log.opened',
+        path: apName,
+        kind: 'dataflash',
+        autopilot: 'ArduPilot',
+        records: 200312,
+        formats: 80,
+        kinds: 40,
+        params: 1200,
+        duration_s: 300.5,
+        parse_ms: 25,
+        messages: [],
+        truncated_tail: false,
+        source: 'qgc'
+      })
+    ),
+    true
+  );
+  assert.equal(logState.path, apName);
+  assert.equal(logState.kind, 'dataflash', '真实格式以服务端按魔数解析的 kind 为准');
+  assert.equal(logState.autopilot, 'ArduPilot');
+  assert.equal(logState.loading, false);
+  assert.equal(logState.qgc.loading, false);
+  assert.equal(logState.qgc.error, '');
+  assert.deepEqual(
+    logState.qgc.entries.map((e) => e.name),
+    [apName, 'flight.ulg'],
+    '打开 .bin 后 .bin/.ulg 条目都保留'
+  );
 });
 
 test('log.qgc.list 失败：log.error 写进 qgc.error、停 loading，保留旧 entries 与 loaded', () => {
