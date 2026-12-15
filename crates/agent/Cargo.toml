@@ -12,6 +12,7 @@ workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 logparse = { workspace = true }
+logtools = { workspace = true }
 tuning = { workspace = true }
 telemetry = { workspace = true }
 ureq = { workspace = true }

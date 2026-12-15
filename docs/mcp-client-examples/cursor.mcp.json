@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "rgcs": {
+      "type": "stdio",
+      "command": "G:/RGCS/nextgcs/target/release/agentd.exe",
+      "args": [
+        "--stdio",
+        "--log",
+        "G:/RGCS/nextgcs/data/logs",
+        "--params-from",
+        "G:/RGCS/nextgcs/data/logs/apm-copter.bin"
+      ]
+    }
+  }
+}

@@ -24,7 +24,7 @@
 | # | 新增 | 规模 | 风险 |
 |---|---|---|---|
 | 1 | 读侧快照：`Hub::snapshot_json()` + `GET /api/v1/snapshot` | ~60 行 | 低（纯读，复用已有 `Aggregator`） |
-| 2 | `crates/agent`：MCP server + 24 个工具封装（**已落地 15 个**，见 §12.1） | ~1200 行 | 中（工具语义设计错了比代码写错更贵） |
+| 2 | `crates/agent`：MCP server + 工具封装（**已落地 29 个**：15 基础 + 14 分析，见 §12.1） | ~1200 行 | 中（工具语义设计错了比代码写错更贵） |
 
 **不建议做的一件事**：把 LLM 放进 `gcsd`。gcsd 是 4.56 MB 安装包里的 sidecar，
 不该拖一个 HTTP/TLS/推理栈；更不该让「飞控链路」和「模型超时」共享进程生命周期。
@@ -48,7 +48,7 @@
 | 固件刷写 | firmware service + REST | firmware_api.rs | 无 |
 | 切链路/重连 | `Hub::switch_link` / `disconnect_link` | hub.rs:248/253 | 无 |
 
-**结论：24 个工具（设计上限）里 22 个是「已有能力的 JSON 化」，只有 2 个（快照、任务读回）需要新代码。当前已实现 15 个，差额见 §12.1。**
+**结论：原设计上限 24 个，2026-12-15 接入 14 个原生分析工具后已上调到 38，当前实现 29 个（15 基础 + 14 分析），差额见 §12.1。** 分析工具按用户要求逐个独立暴露（不合并成一个 `log.analyze`），代价是工具数逼近 38；换来的是 agent 能按名字直接选工具、每个工具带具体操作提示。契约见 `proto/agent.md`。
 
 ---
 
@@ -128,10 +128,15 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 
 ## 5. 工具表面（设计上限 24 个，分级命名）
 
-> **已落地 15 个**：`state.snapshot` / `link.status` / `vehicle.info` / `param.search` /
+> **已落地 29 个**：基础 15 个 —— `state.snapshot` / `link.status` / `vehicle.info` / `param.search` /
 > `param.get` / `param.set` / `link.connect` / `link.disconnect` / `log.list` / `log.brief` /
-> `log.series` / `tuning.analyze` / `guided.goto` / `actuator.test` / `command.send`。
-> 权威清单是 `crates/agent/src/tools.rs::dispatch`，不是本文的表格。未落地项见 §12.1。
+> `log.series` / `tuning.analyze` / `guided.goto` / `actuator.test` / `command.send`；
+> 分析 14 个 —— `analysis.magfit` / `analysis.filter_review` / `analysis.pid_review` /
+> `analysis.filter_tool` / `analysis.hardware_report` / `analysis.log_finder` /
+> `analysis.stream_stats` / `analysis.rotation_check` / `analysis.scurve_tool` /
+> `analysis.kinematic_tool` / `analysis.airspeed_fit` / `analysis.geofence_generator` /
+> `analysis.thrust_expo` / `analysis.analytic_tune`。
+> 权威清单是 `crates/agent/src/lib.rs::tool_defs` + `tools.rs::dispatch`，不是本文的表格。未落地项见 §12.1。
 >
 > 实现方式也变了：**没有引入 rmcp**，`crates/agent/src/mcp.rs` 是零依赖手写 JSON-RPC，
 > 只实现 `initialize` / `tools/list` / `tools/call` 三个方法（协议版本 `2024-11-05`）。
@@ -140,7 +145,7 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 命名规范 `<名词>.<动词>`，与既有 WS 类型（`params.set`、`command.send`）一致，
 让模型和人只学一套词汇。
 
-### 5.1 read（15 个，无副作用）
+### 5.1 read（29 个，无副作用：15 基础 + 14 分析）
 
 | 工具 | 映射 | 说明 |
 |---|---|---|
@@ -154,6 +159,7 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 | `log.open` | log_ws open | 返回通道表 |
 | `log.series` | log_ws series | 抽通道成数组 |
 | `log.analyze` | `logparse::analysis` | **结构化发现**（见 §7.1），不是自由文本 |
+| `analysis.*`（14 个） | `logtools::{run,run_log_finder}` | **已落地**：14 个原生分析工具逐个独立暴露，参数/错误码见 `proto/agent.md` §2 |
 | `firmware.status` | firmware_api status | 版本/进度/端口 |
 | `firmware.manifest` | firmware_api manifest | 官方索引 |
 | `rtk.status` | rtk status | NTRIP 连接/固定解 |
@@ -323,20 +329,21 @@ agent: actuator.test {..., confirm_token: "<nonce>"}
 
 ## 12. 验收（沿用项目三层文化）
 
-### 12.1 落地状态（2026-12-14 实测）
+### 12.1 落地状态（2026-12-15 实测）
 
-下面这张「设计判据」表是目标，不是现状。**当前实现只到第 1、4 项**，其余三项缺 Backend。
+下面这张「设计判据」表是目标，不是现状。**当前实现到第 1、4、6 项**，其余三项缺 Backend。
 
 | # | 设计判据 | 现状 | 差距原因 |
 |---|---|---|---|
-| 1 | `initialize` 返回协议版本，`tools/list` 恰好 24 个 | ✅ 协议 `2024-11-05`；工具 **15 个** | 24 是上限，9 个未实现（`mission.get`/`mission.upload`/`log.open`/`log.analyze`/`firmware.status`/`firmware.manifest`/`rtk.status`/`tiles.stats`/`metrics`/`replay.control`/`firmware.flash`） |
+| 1 | `initialize` 返回协议版本，`tools/list` 恰好 24 个 | ✅ 协议 `2024-11-05`；工具 **29 个**（15 基础 + 14 分析，已超原 24 上限，新上限 38 见 `proto/agent.md` §1） | 基础 15 个里 9 个仍未实现（`mission.get`/`mission.upload`/`log.open`/`log.analyze`/`firmware.status`/`firmware.manifest`/`rtk.status`/`tiles.stats`/`metrics`/`replay.control`/`firmware.flash`）；14 个分析工具已补上 |
 | 2 | 快照含 `t`、`link.phase`、≥40 个有效字段、每字段带 `unit` | ❌ 只返回 `{note, link:{phase:"offline"}}` | `agentd` 是独立进程，用 `FileBackend`（从日志读参数），没有 Hub 就没有遥测。要满足这条必须先让 gcsd 内嵌 Backend |
 | 3 | `command.send{command:9999}` → `forbidden` | ⚠️ 返回 `本后端不支持…` | `FileBackend::submit_command` 直接拒绝，白名单校验在 Hub 里，到不了 |
 | 4 | 无 `confirm_token` 的 `actuator.test` → `confirm_required`；过期 → `expired` | ✅ 单元测试覆盖 | `policy.rs` 的 6 个测试 |
 | 5 | `--source mcap:` 下 write 工具 → `not_supported` | ❌ 未实现 | 没有 mcap 源，也没有回放态注入点 |
+| 6 | 14 个 `analysis.*` 工具可调用、返回结构化 data/stages、错误码同源 | ✅ 2026-12-15 落地 | `crates/agent/src/analysis.rs` 复用 `logtools::{run,run_log_finder}`；stdio 端到端实测 magfit/hardware_report/pid_review 成功、越界时间窗回 `bad_params`；契约 `proto/agent.md` |
 
 **结论**：第 2、3、5 项不是文档写错了，是实现还没走到那一步。在 gcsd 内嵌 `Backend` 之前，
-不要对外宣称 agent 能读实时状态或控制真机 —— 它现在只能读日志。
+不要对外宣称 agent 能读实时状态或控制真机 —— 它现在只能读日志与分析日志。
 
 ### 12.2 现在能跑的验收
 
@@ -361,13 +368,19 @@ cargo run -p agent --bin agentd -- --http 127.0.0.1:8090 \
 node scripts/mcp-probe.mjs http://127.0.0.1:8090
 ```
 
-它把 15 个工具逐个调一遍，打印 HTTP / `isError` / 耗时 / 结果摘要，末尾汇总
-「N/M 没有报错」。**2026-12-14 实测：11/15 无错**，4 个报错的是
-`param.set` / `link.connect` / `link.disconnect` / `command.send` —— 全部是
-「本后端不支持」，属于 `FileBackend` 的预期行为，不是缺陷。
+它把 29 个工具逐个调一遍，打印 HTTP / `isError` / 耗时 / 结果摘要，末尾汇总
+「N/M 没有报错」。**2026-12-15 实测：20/29 无错**，报错分两类，都不是缺陷：
 
-> 判定要看**报错内容而不是报错个数**：接上真链路后这 4 个应当变成成功，
-> 若仍报 `not_supported`，说明 Backend 没换上。
+1. 基础工具 4 个（`param.set` / `link.connect` / `link.disconnect` / `command.send`）：
+   `FileBackend` 不接飞控，回「本后端不支持」。接上真链路后应变成成功。
+2. 分析工具 5 个：样本 `apm-copter.bin` 不满足工具前提——
+   `filter_review` 无 GYR/ISBH 原始陀螺、`airspeed_fit` 无 ARSP、`analytic_tune` 无 SIDD 激励，
+   `geofence_generator` / `thrust_expo` 需要用户给几何/推力表。工具回结构化 `code` + 中文原因
+   （`internal` / `bad_params`），正是判据在生效。
+
+> 判定要看**报错内容而不是报错个数**：基础工具若仍报 `not_supported`，说明 Backend 没换上；
+> 分析工具换一份满足前提的日志（含 GYR/ARSP/SIDD）或补上参数就应成功。
+> 分析工具的端到端成功路径另由 §12.1 第 6 项的 stdio 实测覆盖（magfit/hardware_report/pid_review）。
 
 **尚未并入 `probe-check.mjs`**：`FileBackend` 需要一份真实日志与 `--params-from`，
 与 `probe-check` 里「后端 + 链路」的夹具形态不同，暂时单列。

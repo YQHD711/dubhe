@@ -14,6 +14,13 @@ pub fn level_of(name: &str) -> Level {
     match name {
         "state.snapshot" | "link.status" | "vehicle.info" | "log.list" | "log.brief"
         | "log.series" | "tuning.analyze" | "param.search" | "param.get" => Level::Read,
+        // 原生分析工具：14 个全部只读，不写飞控（判据在 logtools，这里只是分类）。
+        n if crate::analysis::TOOL_IDS
+            .iter()
+            .any(|id| crate::analysis::mcp_name(id) == n) =>
+        {
+            Level::Read
+        }
         "param.set" | "link.connect" | "link.disconnect" => Level::Write,
         // 会动执行器 / 让飞机移动 / 触发飞控动作
         "command.send" | "guided.goto" | "actuator.test" => Level::Dangerous,
@@ -41,6 +48,10 @@ pub fn dispatch(ctx: &Ctx, name: &str, args: &Value) -> ToolResult {
         "guided.goto" => guided_goto(ctx, args),
         "actuator.test" => actuator_test(ctx, args),
         "command.send" => command_send(ctx, args),
+        // 14 个原生分析工具：统一交给 analysis::run，判据只在 logtools 一处。
+        n if n.starts_with("analysis.") && crate::analysis::TOOL_IDS.contains(&&n[9..]) => {
+            crate::analysis::run(ctx, &n[9..], args)
+        }
         other => ToolResult::err(format!("未知工具 {other}")),
     }
 }

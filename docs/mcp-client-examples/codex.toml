@@ -1,0 +1,14 @@
+# Codex CLI / IDE 扩展：复制到 ~/.codex/config.toml（全局）或 .codex/config.toml（项目，仅受信任项目）。
+# stdio 为默认形态；HTTP 备选见 docs/MCP-CLIENT-SETUP.md §3.2。路径按本机实际位置改。
+
+[mcp_servers.rgcs]
+command = "G:/RGCS/nextgcs/target/release/agentd.exe"
+args = [
+  "--stdio",
+  "--log", "G:/RGCS/nextgcs/data/logs",
+  "--params-from", "G:/RGCS/nextgcs/data/logs/apm-copter.bin"
+]
+# 若上面全用绝对路径，可不设 cwd；改用相对路径时必须给 cwd：
+# cwd = "G:/RGCS/nextgcs"
+startup_timeout_sec = 10
+tool_timeout_sec = 60

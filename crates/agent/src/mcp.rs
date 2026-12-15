@@ -172,7 +172,34 @@ mod tests {
         )
         .unwrap();
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 15, "工具数量变了就要同步文档与测试");
+        // 15 个原有工具 + 14 个原生分析工具；数量变了就要同步文档与测试。
+        assert_eq!(tools.len(), 29, "工具数量变了就要同步文档与测试");
+        let names: std::collections::HashSet<&str> =
+            tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        for id in crate::analysis::TOOL_IDS {
+            assert!(
+                names.contains(crate::analysis::mcp_name(id).as_str()),
+                "分析工具 {} 没进 tools/list",
+                id
+            );
+        }
+        // 每个分析工具都要有 schema、且描述非空——模型靠它们选工具。
+        for t in tools.iter().filter(|t| {
+            t["name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("analysis."))
+        }) {
+            assert!(
+                t["description"].as_str().is_some_and(|d| !d.is_empty()),
+                "{} 缺描述",
+                t["name"]
+            );
+            assert!(
+                t["inputSchema"]["type"].as_str() == Some("object"),
+                "{} 缺 inputSchema",
+                t["name"]
+            );
+        }
     }
 
     #[test]

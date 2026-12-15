@@ -15,7 +15,14 @@ const codeDirs = ['crates/gcsd/src', 'crates/server/src'];
 const ignore = new Set([
   // 这些是上游/输入帧，不是我们的输出；'video' 是视频文档里布局 JSON 的面板 type，
   // 不是 WS 帧类型（视频控制帧是 video.configure/video.get/video.state）。
-  'params.list', 'params.search', 'params.set', 'raw.subscribed', 'video'
+  'params.list', 'params.search', 'params.set', 'raw.subscribed', 'video',
+  // proto/analysis.md / proto/agent.md 的工具 id 表（不是 WS 帧）：logtools 的 14 个 tool id
+  'magfit', 'filter_review', 'pid_review', 'filter_tool', 'hardware_report', 'log_finder',
+  'stream_stats', 'rotation_check', 'scurve_tool', 'kinematic_tool', 'airspeed_fit',
+  'geofence_generator', 'thrust_expo', 'analytic_tune',
+  // 错误码表（`| `code` | 含义 |`）也不是帧类型；错误码在脚本第 4 步单独核对
+  'unsupported', 'no_log', 'not_bin', 'bad_params', 'parse_error', 'cancelled', 'internal',
+  'disconnected', 'bad_request'
 ]);
 
 // ---- 1) 从文档抽 type ----
@@ -28,6 +35,8 @@ for (const f of readdirSync(protoDir).filter((x) => x.endsWith('.md'))) {
     //   表格/正文里的 `` `link.switching` ``（反引号包裹的帧名）
     const push = (t) => {
       if (ignore.has(t)) return;
+      // MCP 工具名 analysis.<id>（proto/agent.md）不是 WS 帧类型
+      if (/^analysis\./.test(t)) return;
       if (!docTypes.has(t)) docTypes.set(t, []);
       docTypes.get(t).push(f + ':' + (i + 1));
     };
