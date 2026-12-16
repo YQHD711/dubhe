@@ -1514,3 +1514,98 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 弹层初始范围 = 该图数据域（若主图有 xMin/xMax 则收窄到该区间；PX4=主分析窗口）；复位回此范围；弹层不做上一张/下一张；不改主界面分析窗口；不新增面板/预设/工具（仍 50 面板/22 预设/18 工具）。
 - 触屏手势在 Edge headless 的 Pointer Events 合成下验证；未在真实 Android 设备触摸复测；高分辨率真实失败路径（后端 error/空数据）由 mock harness 覆盖；真实 E2E 未人为制造后端故障。
 - 版本：本轮作为本地预览 **v0.4.2** 重打 Windows Extended 安装包并覆盖安装（git tag/GitHub Release 未发）；Android 未重打。
+
+---
+
+## 46. 日志按固件分类 + 列表移除/磁盘删除 + 导入自动识别打开 + 消息关闭分析 + 高缩放下拉修复（2026-12-16，用户追加）
+
+> 本节取代 §42–§45 中「QGC/PX4 只读来源」与「RGCS 日志 | PX4 日志（只读）」来源切换的旧行为：用户要求**不要按地面站/来源区分日志**，日志应以固件类型区分成两个列表；列表可移除，也可选择同时删除磁盘文件。
+
+### 46.1 用户确认
+
+- 点击消息的字段 → **自动关闭分析页，回到原有消息视图**（左侧消息列表 + 右侧曲线 + 字段 chip；不新增纯文本原始消息表）。
+- 全部日志按**文件内容魔数**自动识别（`dataflash`→ArduPilot、`ulog`→PX4、`tlog`/`mcap`/`unknown`→其它），不靠扩展名/来源；列表显示类型徽标；「导入」成功后自动打开并自动显示匹配分析。
+- 文件页改为 **`ArduPilot 日志` / `PX4 日志`** 两个固件列表，**合并**本机日志目录（`--log-dir`）+ `QGroundControl/Logs`；不出现「RGCS 日志」「QGC 日志」「PX4 日志（只读）」文案；tlog/mcap/未识别折叠在下方「其它文件」。
+- 删除：勾选后两选项——**仅从列表移除**（本机隐藏，磁盘文件保留，localStorage `rgcs.logHidden.v1`，文件 size/mtime 变了会重新出现；底部「恢复显示」；隐藏当前打开日志会关闭它）或 **同时删除磁盘文件**（不可恢复；app 目录或 QGC 原文件都按此规则；当前打开被服务端拒绝，先关闭再删；部分失败显示原因）。
+- 「导入」= 把外部文件复制进本机日志目录；成功后自动刷新、切到对应固件页签、自动打开并显示匹配的 PX4 回顾 / AP 概要。
+- 附带修复：**UI 缩放 >100% 时预设下拉被截断**（125%/150%/175%/200% 下弹层超出视口底部、看不到最下面「PX4 日志回顾/日志分析」）。
+
+### 46.2 实现
+
+- **服务端**（`crates/server/src/log_ws.rs`、`lib.rs`）：`sniff_kind(path)`（只读头 16 字节；DataFlash `0xA3 0x95` / ULog 魔数 / tlog 第 9 字节 FD|FE / MCAP 魔数 / unknown）；`log.list` entries 增 `kind`（mtime 秒）；`log.qgc.list` entries 增 `kind`（候选 `.ulg/.bin`，mtime 毫秒，伪装扩展名按内容）；`import_file` 成功响应增 `kind`；新增 `delete_qgc_files`（只 QGC 目录内小写 `.ulg/.bin` 普通文件、路径/越权/当前打开保护），`log.delete` 增可选 `source:"qgc"`（响应 `log.deleted` + `source:"qgc"`；app 响应不变）；`log.clean` 仍只清 app 目录。
+- **logFeed/decode**：`LogFileInfo.kind`、`QgcLogEntry.kind`、`LogDeletedFrame.source`；`requestQgcDelete(names)` 发 `{type:'log.delete',names,source:'qgc'}`；`log.deleted` 的 source=qgc 额外 `requestQgcList()`；修复 `log.files`/`log.qgc.list` 回包清掉 `log.deleted` 失败摘要的竞态（显式请求才清 error）；`importFile` 行为保持。
+- **共享纯逻辑** `web/src/studio/logCatalog.ts`（+ `test-log-catalog.mjs` 4 项）：`buildCatalog(appFiles,qgcEntries)`（kind 决定 `firmware`；app 秒/QGC 毫秒→秒；key=source:name；hiddenKey=source|name|size|ms）、`visibleEntries`、`entriesForFirmware`、`firmwareLabel`/`kindLabel`、`loadHiddenKeys/saveHiddenKeys`。
+- **LogPanel**：两个固件页签（`.fwtab[data-fw=ap|px4]`，含数量；默认 px4，`config.firmware` 优先/legacy `fileSource==='qgc'`→px4/`rgcs.logFirmware`；打开日志按实际 kind 自动切）；合并目录 + 隐藏过滤 + 徽标 + 时/大/名排序 + 按日分组 + 当前高亮；`<details class="otherfiles">` 折叠其它文件；`.hiddenbar` 恢复；移除弹层（`.confirm.removebox`）两选项；旧 doDelete/confirmDel 替换；清理只清本机日志目录并在文案说明 QGroundControl/Logs 不受影响；导入自动打开（`pendingAutoAnalysis` + `openFile`）；消息/字段/＋/叠一组/gname/gx/机载/参数均 `showAnalysis=false`；点消息页签自动选首条；轮询不重开分析。
+- **Px4ReviewView**：下拉聚合 `buildCatalog` 中 ulog（app + qgc、过滤 hidden），按 source `openFile`/`openQgcLog`；计数「共 N 个 PX4 日志（本机日志目录 + QGroundControl/Logs）」；AP .bin 提示去文件页→ArduPilot 日志；自动运行/取消/高分辨率 aux/导出未变。
+- **预设**：`px4-log` config `{firmware:'px4', analysisTool:'px4_review'}`（summary 改为 PX4 日志列表）；`log` config 增 `{firmware:'ap'}`、summary「ArduPilot 日志列表 + 航迹地图 + 大曲线」；test-presets 断言同步。
+- **`fancySelect.ts`**：`placePop` 中 `window.innerWidth/innerHeight` 与 `getBoundingClientRect` 同为视觉 px（已乘 CSS zoom），而 `style.left/top/maxHeight`、`scrollHeight` 是布局 px；原代码未除 `uiScale()`，高缩放下允许高度偏大，弹层渲染再乘 zoom 伸出视口底部且无内部滚动条。改为 `vw=innerWidth/s`、`vh=innerHeight/s` 后弹层始终在视口内并可滚动。
+- **analysisCatalog**：PX4 工具提示去掉「只读选择…」改为「选择本机日志目录或 QGroundControl/Logs 里的 .ulg」。
+
+### 46.3 验证（本轮，2026-12-16）
+
+| 项 | 结果 |
+|---|---|
+| 前端 `pnpm test` | **339 passed / 0 failed**（327 基线 + `test-log-catalog` 4 + `test-qgc-feed` 12→20（+8）= 339） |
+| `test-presets` / `test-edition` | 114/114；12/12（预设 22 套；px4-log→firmware px4、log→firmware ap） |
+| `pnpm check` / lint / format / build | 0 errors / 7 既有 warning（3 文件既有）；eslint 0；prettier OK；build OK |
+| 服务端单测 | `cargo test -p server`：**191 passed + 3 perf**（184→191：sniff/list kind/伪装扩展名/import kind/delete_qgc 正常、越权、当前打开拒绝等）；clippy/fmt 通过 |
+| **固件列表 E2E** `.tmp/firmware-lists-e2e.mjs`（真实 gcsd+dist+临时 QGC 拷贝，**67 PASS/0 FAIL**） | 无 RGCS/QGC/只读文案；两页签/聚合/徽标/伪装扩展名按内容分类（ULog 内容 `.bin`→PX4；DataFlash 内容 `.ulg`→AP）；其它折叠；排序/分组；仅列表移除（磁盘仍在、localStorage、重载仍隐藏、恢复、隐藏当前→关闭）；同时删磁盘（app 单删/QGC 单删/混选 app+qgc；当前打开被拒显示原因→关闭后再删成功）；导入失败 `.txt` 保留错误；导入 ULog `.bin`→自动切 PX4 + 打开 + PX4 回顾；导入 DataFlash `.ulg`→自动切 AP + 概览；消息关闭分析（PX4 与 AP：自动首条、另一消息、字段 chip、＋、叠一组、gname、gx、参数/机载关闭、工具→分析恢复）；Px4ReviewView 下拉聚合/隐藏过滤/选 app 与 QGC 日志均自动跑；预设默认页签；chart zoom 高分辨率回归；侧栏 1440×950/1280×800/896×414 不裁剪；测后导入文件清理 |
+| **高缩放下拉 E2E** `.tmp/zoom-dropdown-e2e.mjs`（真实 gcsd+dist；**17 PASS/0 FAIL**） | UI zoom 1.25/1.5/1.75/2.0：预设下拉打开后 `rect.bottom ≤ innerHeight`、当前选中项可见、可滚到最底且最后一项完整可点、点选项切换成功关闭；无 console error |
+| 真实数据安全 | E2E 的删除只作用于 `.tmp` 的 QGC 拷贝与临时 app 日志测试文件；用户真实 `data/logs` 与 `QGroundControl/Logs` 未被测试写入；QGC 原文件仅在用户显式选择「同时删除磁盘文件」时才会删（真实 open 解析仍不改原文件） |
+
+### 46.4 限制/说明
+
+- 「仅从列表移除」是**本机浏览器 localStorage** 隐藏（不是跨设备/服务端同步）；导入到本机日志目录的文件仍占磁盘，可在恢复显示后手动删除，或再次导入同名覆盖。
+- 删除 QGC 原文件不可恢复；无回收站。当前打开的文件拒绝删除（先关闭）。混选 app+qgc 且仅一侧失败时两个 `log.deleted` 回包可能后到覆盖先到的错误摘要（单来源失败正常显示；已记录已知项）。
+- 非固件日志（tlog/mcap/未识别）折叠在「其它文件」；tlog 暂无固件归属。QGC 目录里 `.px4` 固件/`.tlog` 不列。
+- 旧 `.tmp/px4-panel-*.mjs`、`px4-chart-zoom-e2e.mjs` 引用了已删除的来源切换/旧确认，未逐条更新；关键回归由新 `firmware-lists-e2e` 覆盖（下载/参数表/空 QGC 目录等次要流程未重复）。
+- 版本：本轮与 MCP P0 改动合并为本地预览 **v0.4.3**（未打 tag/GitHub Release；见 §47）。
+
+---
+
+## 47. MCP P0：参数状态透明 / 危险动作强制确认 / compat.check（2026-12-16，用户优先级 1、2、5）
+
+用户从实测提出 P0/P1/P2 清单，并明确「如果只做三个，我选 1（参数状态透明）、2（危险命令确认）、5（限值兼容检查）」。本轮**只做这三项**并验证；其余（param 快照/diff/回滚、autonomy.status/ROS2 状态、执行器 ACK/电流、analysis 固件过滤）未做、留后续。
+
+### 47.1 P0.1 参数状态透明
+
+- **问题**：首次 `param.get` 返回 found+元数据但无 value，看似成功；实际参数尚未从飞控拉回（received=0, stage=retrying）。
+- **实现**：`ParamsHandle` 增 `last_value_at_ms`（publish 每条 PARAM_VALUE 更新；clear_values 归零；reset_for_new_link 保留旧值→可判 stale）+ `last_values_at_ms()`；`Backend` 增 `param_state()` / `request_params()`（默认 + `HubBackend` 实际状态：available/source/stage/received/total/values_count/meta_count/last_updated/last_updated_age_s/complete/fetching/requires_all/fetch_seq/link）。
+- `param.get`：顶层 `source(live|meta-only|stale)`、`ready`、`stage`、`received`、`total`、`last_updated`（epoch ms）、`last_updated_age_s`、`complete`、`state`（完整）；每条 `value`（float 或 **null**）+ `value_state(live|stale|meta-only)`。**全 meta-only → isError=true 的 JSON + hint**（先 `param.sync`）；全 missing → isError；stale 有值 → 正常返回但 `ready:false` + warning；混合 → ready:false + warning。**不再静默省略 value**。
+- `param.search`：追加状态与每条 `value_state`（有元数据无值也 `value:null`）；非 live 加 warning；原 `source:meta/value-only` 语义移到 `origin`/`meta_source`。
+- 新工具 `param.progress`（不阻塞）、`param.sync`（`timeout_s` 默认 15、0.5..=60、`wait` 默认 true；只发参数读取请求，不写飞控）：触发 `request_all()` 后轮询；**成功必须 source=live、received>0、total>0、received>=total、stage=done 且 last_updated 相对触发前进**（拒绝旧完成态秒回）；超时 isError JSON + 当前 state + hint；1.5s 后链路明确 disconnected/offline/idle 提前 `link_not_connected`；`wait:false` 返回 started。
+
+### 47.2 P0.2 危险动作强制确认 + 安全动作 + 审计
+
+- **`guided.goto` / `actuator.test` / `command.send` 在任何自主级别（含 `full`）都必须 `confirm_token`**：删除所有 `dangerous_allowed()` 绕过；`command.send` **所有命令**都要令牌（不再只限 NEEDS_CONFIRM 子集）。`full` 仅保留兼容，不再扩大危险权限；SettingsDock/`settings.rs`/policy 注释同步（full 提示改为不跳过危险确认）。
+- **armed 强制检查**：`actuator.test` 与 `command.send` 的 209/241/42424/246 在发令牌前与消费令牌后/发送前**两次**检查 armed=0（TOCTOU：确认窗口内解锁 → 拒绝且令牌已消费、不发送）；`guided.goto` 不要求 disarmed；其它命令（400/176/511 等）不要求 disarmed 但仍要令牌。
+- **`actuator.stop_all`**（Read/安全动作；无令牌、不要求 disarmed）：`Hub::submit_actuator` 跟踪最近执行器测试的非 NaN 功能号（去重、上限 64；NaN 停止帧移除）；调用时对活动功能发 `ActuatorTest{function, value:NaN, timeout_s:0}` 停止帧并清空；可选 `functions` 额外指定；返回 `{status:"stop_sent"|"no_active_tests",functions,sent,note}`；无通道 isError；**sent≠物理停转，仍在转请立即断电**。
+- **`cancel_command`**（Read/安全动作；无令牌、不要求 disarmed）：`Hub::cancel_epoch/request_cancel_command`；`CommandSender::poll_cancel` + gcsd 100ms 取消 tick：取 pending 广播 `command.error code=cancelled`、迟到 ACK 忽略、清空 `command_rx` 排队命令（逐条 cancelled）、清 `guided_hold`/排队目标并广播 `guided.cancelled reason=cancelled`；agent 等 ~150ms 返回 `{status:"cancel_requested",cancel_epoch,note}`。**已发到飞控的 COMMAND_LONG 无法撤回**（只是不再等 ACK/不重发）；不自动切模式/悬停；执行器急停用 `actuator.stop_all`。
+- **审计** `data/agent-audit.jsonl`（gcsd data dir；stdio 模式 `data/agent-audit.jsonl`）：每行 `ts/ts_ms/who/tool/args/ok/ms/bytes/level/armed_before/executed`；危险动作额外顶层扁平字段：`actuator.test→function,value,timeout_s`、`command.send→command,params[7]`、`guided.goto→lat,lon,alt_m`、`actuator.stop_all→functions`；第一次 confirm_required 记 `executed:false`，带令牌执行记 `executed:true`；`who=mcp`（设置面板 `web-settings`）。写失败不影响工具。
+
+### 47.3 P1.5 `compat.check`
+
+- 新模块 `crates/agent/src/compat.rs`（纯逻辑 + 26 单测），工具 `compat.check`（Read；不写飞控）：输入 EGO `max_vel`/`max_acc`（顶层 / `ego{}` / `yaml` 文本 / `path` 平铺 YAML；显式数字 > ego > YAML；至少给一个；可选 `max_vel_z`/`max_vel_up`/`max_vel_dn`/`max_acc_z`）。
+- 读取 PX4 参数：`MPC_XY_VEL_MAX`↔max_vel；`MPC_ACC_HOR` + `MPC_TILTMAX_AIR`↔max_acc：`g=9.80665`，`tilt_accel = g·tan(tilt)`，`effective = min(MPC_ACC_HOR, tilt_accel)`，`binding_param` 指出被谁限住；可选 `MPC_Z_VEL_MAX_UP/DN`↔垂直速度、`MPC_ACC_UP_MAX/DOWN_MAX`↔max_acc_z。
+- 输出：`ok/verdict(ok|exceeded|insufficient_data|unsupported_firmware)/ego/fc{firmware,g,tilt_deg,tilt_accel_mps2,params,param_state}/checks[{id,label,ego_value,unit,fc_limit,fc_effective,binding_param,exceeded,over_by,over_pct,binding,severity,recommendation,suggested{lower_ego_to,raise_fc_to,raise_fc_params,required_tilt_deg?,mpc_acc_hor_min?},margin_pct}]/recommendations/warnings/missing_params/unassessed/notes`。
+- 实测示例（Mock/真实数据格式）：EGO 0.5/1.5 vs PX4 0.4/1.0/15° → max_vel 超 0.1 m/s（25%，binding MPC_XY_VEL_MAX；建议降 EGO 到 0.4 或提 MPC_XY_VEL_MAX 到 0.5）；max_acc 超 0.5 m/s²（50%，binding MPC_ACC_HOR=1.0 ≤ tilt 2.6277；建议降 EGO 到 1.0 或把 MPC_ACC_HOR 提 1.5，倾角 15° 已够 1.5 → required_tilt 8.7°）。仅倾角限制例（EGO 3.0、MPC_ACC_HOR 3.5、tilt 15°）→ binding MPC_TILTMAX_AIR、effective 2.6277、over 0.3723（14.17%）、`required_tilt_deg=17.01°`（g=9.80665 的 atan(3/g)=17.00965°，向上取整 0.01；17.01° 时 g·tan=3.0002≥3.0；规格≈17.02 是 g≈9.8 的约数）。
+- `fc.param_state` 带诚实状态：非 live → warnings 提示先 `param.sync` 仍按已有值计算并标明；所需参数缺失 → `insufficient_data` + `missing_params` + hint；非 PX4 → `unsupported_firmware`、checks=[]、不编造。
+
+### 47.4 验证（2026-12-16）
+
+| 项 | 结果 |
+|---|---|
+| Rust workspace 全量 | **1046 passed / 0 failed / 2 ignored**（比 972 增 74：agent 22→78（+56：P0 52 + compat 26 等）、params 46、server 194+3 integration、gcsd 141…）；`cargo clippy -p agent -p params -p server -p gcsd -p logtools --all-targets -- -D warnings` 0；`cargo fmt --all -- --check` 通过 |
+| agent / compat | `cargo test -p agent` **78 passed**（tools 52 + compat 26 + …）；`cargo test -p agent compat` 26/26；`cargo test -p params` 46 passed（2 ignored）；`cargo test -p server` 194+3；`cargo test -p gcsd` 141 |
+| 前端 | `pnpm test` **339 passed / 0 failed**；`test-presets` 114/114；`test-edition` 12/12；`pnpm check` 0 errors / 7 既有 warning；eslint/prettier/build OK |
+| 工具计数 | **35 个**（20 基础 + 15 分析）：新增 `param.sync`、`param.progress`、`actuator.stop_all`、`cancel_command`、`compat.check`；`mcp.rs::tools_list_is_stable` 35 断言通过；`proto/agent.md` §1/§1.1–1.4、`docs/AGENT-MCP.md` §5.4、`scripts/mcp-probe.mjs` 同步 |
+| E2E | 固件列表 `.tmp/firmware-lists-e2e.mjs` 67 PASS；高缩放下拉 `.tmp/zoom-dropdown-e2e.mjs` 17 PASS（见 §46） |
+
+### 47.5 限制/未做
+
+- 未在真实 SITL/飞控链路复测 `param.sync` 与 `stop_all`/`cancel_command` 的端到端时序（本机无活动飞控链路）；逻辑由 params/handle、agent Mock、server/gcsd 单测覆盖；实机仍需人工确认。`cancel_command` 基于 100ms tick/epoch：极端竞态下 COMMAND_LONG 可能已发出（随后诚实广播 cancelled；已发命令无法撤回）；`actuator.stop_all` 只停「通过 RGCS 执行器测试提交过且未被停止帧移除」的功能号，`sent` 只代表停止帧入队，不等于物理停转。
+- `full` 不再跳过任何危险确认（与 `write` 对危险动作等价）；保留字段只为旧设置兼容。
+- `param.search` 顶层 `source` 语义改变（状态源；原 `meta`/`value-only` 移到 `origin`/`meta_source`）。
+- compat.check 当前仅 PX4 `MPC_*`；ArduPilot 映射未做；YAML 只支持平铺 `key: value`（不支持复杂嵌套）；`required_tilt_deg` 用 g=9.80665 得 17.01°（非 17.02°）。
+- 未做：P1.3 参数快照/diff/回滚、P1.4 autonomy.status/ROS2 监控、P2.6 执行器 ACK/电流、P2.7 analysis 固件过滤。
+- 版本：与 §46 一起作为本地预览 **v0.4.3** 重打 Windows Extended 安装包并覆盖安装（GitHub Release/tag 未发；Android 未重打）。

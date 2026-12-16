@@ -1598,3 +1598,26 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 3. **xLog 图表**：AP 频谱/波特图的缩放/平移/框选在 log10 域做算术（`toDomainX/fromDomainX`），读数与范围仍显示 Hz；别把 Hz 本身线性缩放（10–1000 Hz 会全挤在左端）。
 4. **侧栏 5 页签裁剪根因**：`.side` 240px 扣掉 16px 滚动条只剩 224px；`.tab { flex:1 1 auto }` 按内容宽起算合计 240px → 最后一个「工具」被挤出且无横向滚动。改 `flex:1 1 0; min-width:0; padding:1px 2px`（`.tabs gap:1px`）后 5 个各 43px 完整；`.srctab { flex:1 0 auto }` + `.srctabs flex-wrap:wrap` 让来源按钮窄时换行不截字。
 5. **`series` prop 变化自动关弹层**：主分析重跑/切日志/时间窗变化后旧弹层数据不再对应，关闭并 `onmodalclose` 取消在途 aux；不要静默显示旧图。
+
+---
+
+### F31. 固件分类列表 / 列表移除 vs 磁盘删除 / 高缩放下拉（2026-12-16）
+
+1. **QGC mtime 是毫秒、app 日志目录是秒**：`buildCatalog` 统一成秒；隐藏键用 `source|name|size|round(mtime*1000)`，文件名相同但来源不同/文件变了不能互相影响。
+2. **隐藏 ≠ 删除**：仅从列表移除只写 localStorage `rgcs.logHidden.v1`（磁盘文件保留；size/mtime 变化会重新出现；底部恢复显示）；同时删除磁盘才发 `log.delete`（app）或带 `source:'qgc'` 的 `log.delete`（QGC 原文件，只允许 `.ulg/.bin`，先关掉当前打开的文件）。
+3. **`log.files` / `log.qgc.list` 回包以前会无条件清 `logState.error`**：删失败（当前打开被拒）的错误摘要会被随后的刷新回包立刻抹掉。现在是显式请求（requestList/requestQgcList/requestDelete/requestQgcDelete/openFile/importFile）发起时清 error，列表回包不清；`log.deleted` 的 `failed` 摘要先写 error 再触发刷新也能保留。
+4. **高缩放下拉被截断根因**：CSS zoom 下 `window.innerWidth/innerHeight` 与 `getBoundingClientRect` 都是**视觉 px（已乘 zoom）**，而 `style.left/top/maxHeight`、`scrollHeight` 是布局 px。`fancySelect.placePop` 必须 `vw=innerWidth/s; vh=innerHeight/s`（s=computed zoom）；否则 125%+ 时允许高度按视觉 px 算、再乘 zoom 渲染，弹层伸出视口底部且不出现内部滚动条，最下面几项永远点不到。
+5. **导入测试要选对 input**：App 顶栏「导入布局」也有 `input[type=file]`（在 DOM 更前）；日志面板导入 input 应选 `.lp input[type=file]`，否则 CDP `DOM.setFileInputFiles` 触发的是 JSON 布局导入，看起来像「日志导入静默失败」。
+6. **按内容不按扩展名**：`.bin` 里是 ULog→PX4 列表；`.ulg` 里是 DataFlash→ArduPilot 列表（`sniff_kind` 看魔数）；QGC 列表候选仍只收 `.ulg/.bin`，`.px4` 固件不列。
+
+---
+
+### F32. MCP 诚实参数状态 / 危险确认 / compat.check（2026-12-16）
+
+1. **`param.get` 的 value 不能静默缺省**：没值时要 `value:null` + `value_state`；全 meta-only 时 `isError=true` 的 JSON（含 hint 先 `param.sync`），否则模型会把元数据当成功。source 判定：`live` = values>0 且 received>0 && total>0 && received>=total && stage=done；有值但未完成/旧链路 = `stale`；无值 = `meta-only`。
+2. **`param.sync` 不能拿旧 Done 秒回**：调用 `request_all()` 后旧 state 可能仍是 done；必须等 `last_updated` 前进（新 PARAM_VALUE 到达）且本轮 complete 才成功；超时/链路断开要明确 isError + 当前 state。`last_updated` 来自 `ParamsHandle::last_values_at_ms()`（publish 更新；reset_for_new_link 保留→stale；clear_values 归零）。
+3. **full 不再绕过危险确认**：`guided.goto`/`actuator.test`/`command.send` 任何级别都要 confirm_token；`command.send` 连非 NEEDS_CONFIRM 命令也要。armed 要在发令牌前与消费令牌后、真正发送前各查一次（TOCTOU：确认窗口内解锁则拒绝、令牌已消费、不发送）。
+4. **安全动作不要令牌/不要求 disarmed**：`actuator.stop_all`（Hub 记录活动执行器测试功能号，发 NaN/0 停止帧；sent≠物理停转）与 `cancel_command`（cancel_epoch + 100ms tick/poll_cancel；已发 COMMAND_LONG 无法撤回，不自动切模式）。`full` 字段保留仅兼容。
+5. **审计要能当证据**：`data/agent-audit.jsonl` 每行含 ts/ts_ms/who/tool/level/armed_before/executed；危险动作扁平 function/value/timeout_s、command/params、lat/lon/alt_m、functions；confirm_required 的 `executed:false` 与真正执行的 `executed:true` 都保留（失败/拒绝也记录）。
+6. **compat.check 倾角公式 g=9.80665**：`tilt_accel=g·tan(MPC_TILTMAX_AIR)`；`effective=min(MPC_ACC_HOR,tilt_accel)`；`required_tilt=atan(ego_acc/g)`：3.0 m/s² → 17.00965° → 向上取整 17.01°（17.02 是 g≈9.8 的约数，测试按 17.01 且校验 17.01° 时 g·tan≥3.0）。超限建议要同时给 lower_ego_to 与 raise_fc_to/raise_fc_params；非 PX4/缺参数明确 verdict，不编造。
+7. **lead 踩坑**：`tools.read` 默认最多 2000 行；对 80KB+ 的 Rust 文件（如 `crates/agent/src/tools.rs` 1949 行/82KB）不能用 read→write 回写（会截断尾部、报 unclosed delimiter）；小改一律 `tools.edit`/`apply_patch` 或先确认行数/大小。本轮 tools.rs 曾被截断，已由 mcp-p0-dev 从上下文恢复（备份 `.tmp/tools.rs.mcp-p0-recovered.bak`），测试 78 通过。

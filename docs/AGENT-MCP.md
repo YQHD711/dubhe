@@ -24,7 +24,7 @@
 | # | 新增 | 规模 | 风险 |
 |---|---|---|---|
 | 1 | 读侧快照：`Hub::snapshot_json()` + `GET /api/v1/snapshot` | ~60 行 | 低（纯读，复用已有 `Aggregator`） |
-| 2 | `crates/agent`：MCP server + 工具封装（**已落地 30 个**：15 基础 + 15 分析，见 §12.1） | ~1200 行 | 中（工具语义设计错了比代码写错更贵） |
+| 2 | `crates/agent`：MCP server + 工具封装（**已落地 35 个**：20 基础 + 15 分析，见 §12.1 / §5.4） | ~1200 行 | 中（工具语义设计错了比代码写错更贵） |
 
 **不建议做的一件事**：把 LLM 放进 `gcsd`。gcsd 是 4.56 MB 安装包里的 sidecar，
 不该拖一个 HTTP/TLS/推理栈；更不该让「飞控链路」和「模型超时」共享进程生命周期。
@@ -48,7 +48,7 @@
 | 固件刷写 | firmware service + REST | firmware_api.rs | 无 |
 | 切链路/重连 | `Hub::switch_link` / `disconnect_link` | hub.rs:248/253 | 无 |
 
-**结论：原设计上限 24 个，2026-12-15 接入 14 个原生分析工具后已上调到 38，当前实现 30 个（15 基础 + 15 分析；v0.4.0 后又加入 PX4 飞行回顾），差额见 §12.1。** 分析工具按用户要求逐个独立暴露（不合并成一个 `log.analyze`），代价是工具数逼近 38；换来的是 agent 能按名字直接选工具、每个工具带具体操作提示。契约见 `proto/agent.md`。
+**结论：原设计上限 24 个，2026-12-15 接入 14 个原生分析工具后已上调到 38，当前实现 35 个（20 基础 + 15 分析；v0.4.0 后又加入 PX4 飞行回顾；2026-12-16 又加 param.sync/param.progress/actuator.stop_all/cancel_command/compat.check），差额见 §12.1。** 分析工具按用户要求逐个独立暴露（不合并成一个 `log.analyze`），代价是工具数逼近 38；换来的是 agent 能按名字直接选工具、每个工具带具体操作提示。契约见 `proto/agent.md`。
 
 ---
 
@@ -128,9 +128,9 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 
 ## 5. 工具表面（设计上限 24 个，分级命名）
 
-> **已落地 30 个**：基础 15 个 —— `state.snapshot` / `link.status` / `vehicle.info` / `param.search` /
-> `param.get` / `param.set` / `link.connect` / `link.disconnect` / `log.list` / `log.brief` /
-> `log.series` / `tuning.analyze` / `guided.goto` / `actuator.test` / `command.send`；
+> **已落地 35 个**：基础 20 个 —— `state.snapshot` / `link.status` / `vehicle.info` / `param.search` /
+> `param.get` / `param.set` / `param.sync` / `param.progress` / `link.connect` / `link.disconnect` / `log.list` / `log.brief` /
+> `log.series` / `tuning.analyze` / `guided.goto` / `actuator.test` / `actuator.stop_all` / `cancel_command` / `command.send` / `compat.check`；
 > 分析 15 个 —— `analysis.magfit` / `analysis.filter_review` / `analysis.pid_review` /
 > `analysis.filter_tool` / `analysis.hardware_report` / `analysis.log_finder` /
 > `analysis.stream_stats` / `analysis.rotation_check` / `analysis.scurve_tool` /
@@ -145,7 +145,7 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 命名规范 `<名词>.<动词>`，与既有 WS 类型（`params.set`、`command.send`）一致，
 让模型和人只学一套词汇。
 
-### 5.1 read（30 个，无副作用：15 基础 + 15 分析）
+### 5.1 read（33 个，无副作用：18 基础 + 15 分析；另 `actuator.stop_all`/`cancel_command` 是安全动作也属 Read）
 
 | 工具 | 映射 | 说明 |
 |---|---|---|
@@ -153,7 +153,12 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 | `link.status` | `link_status_json()` | 阶段/端点/心跳年龄/sysid/丢帧 |
 | `vehicle.info` | 已缓存的 vehicle_info JSON | 机型、固件版本、能力位 |
 | `param.search` | `params.search` | 按名字/描述模糊查，带 pdef 元数据 |
-| `param.get` | `params.values` | 当前值 + 上次写入结果 |
+| `param.get` | `params.values` + `param_state` | **诚实状态**：source/ready/stage/received/total/last_updated；value 可 null + value_state；全无值 isError |
+| `param.progress` | `ParamsHandle::progress` | 不阻塞读参数拉取状态 |
+| `param.sync` | `request_params` + 等待 | 主动触发 PARAM_REQUEST_LIST 并等新一轮完成（超时/链路诚实报错） |
+| `actuator.stop_all` | `Hub::stop_all_actuators` | 安全动作：对最近执行器测试活动功能发停止帧（NaN/0）；无令牌、armed 也可 |
+| `cancel_command` | `Hub::request_cancel_command` | 安全动作：取消等待 ACK 的命令/排队命令/guided 续发；已发命令无法撤回 |
+| `compat.check` | `agent::compat` | EGO max_vel/max_acc vs PX4 MPC_*；g·tan(MPC_TILTMAX_AIR) 倾角加速；超限/建议改哪边 |
 | `mission.get` | **新增**（读回当前任务含 home） | 返回 seq/命令/坐标 |
 | `log.list` | log_ws list | 本机日志目录 |
 | `log.open` | log_ws open | 返回通道表 |
@@ -177,7 +182,7 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 | `link.connect` / `link.disconnect` | `switch_link` / `disconnect_link` | 源类型白名单 |
 | `replay.control` | `replay_ctl` | 回放模式下才可用 |
 
-### 5.3 dangerous（3 个，必须带 `confirm_token`）
+### 5.3 dangerous（3 个：**任何权限级别含 full 都必须带 confirm_token**）
 
 | 工具 | 为什么危险 |
 |---|---|
@@ -187,6 +192,17 @@ MCP 现行主流传输是 **Streamable HTTP**（单端点：POST 发消息、GET
 
 **上限为什么是 24**：工具描述会全量进模型上下文。40 个工具约 4k token 固定开销，
 且选择准确率下降。宁可少而深，用 `state.snapshot` + `param.search` 的组合覆盖长尾。
+
+### 5.4 2026-12-16 更新：MCP 诚实参数状态 / 危险确认 / 兼容检查
+
+> 权威细节见 `proto/agent.md` §1.1–1.4；实现 `crates/agent/src/{tools,policy,audit,compat}.rs`、`crates/params/src/handle.rs`、`crates/gcsd/src/{agent_bridge,command_link,lib}.rs`、`crates/server/src/hub.rs`。
+
+- **P0.1 参数状态**：`param.get` 顶层 `source(live|meta-only|stale)`、`ready`、`stage`、`received/total`、`last_updated`、`last_updated_age_s`、`complete`、`state`；每条 `value` 可 null + `value_state`；全无值 → `isError=true` JSON + hint（不再看起来成功）；stale → ok + warning。`param.search` 追加状态与 `value_state`（原 `source:meta/value-only` 语义移到 `origin`/`meta_source`）。新增 `param.progress` / `param.sync`（`timeout_s` 默认 15；只发参数读取；成功必须新 `last_updated` 前进且 stage=done，拒绝旧完成态；超时/链路未连诚实报错）。`ParamsHandle` 新增 `last_values_at_ms()`。
+- **P0.2 危险工具**：`guided.goto` / `actuator.test` / `command.send` **在 full 下也不能跳过 confirm_token**（删除所有 `dangerous_allowed()` 绕过；`command.send` 所有命令都要令牌）；`command.send` 的 209/241/42424/246 与 `actuator.test` 在发令牌前与消费令牌后/发送前两次查 `armed=0`；`guided.goto` 不要求 disarmed。`full` 仅保留设置兼容（不再扩大危险权限）；SettingsDock 提示同步。
+- **新增安全动作**：`actuator.stop_all`（Hub 跟踪执行器测试非 NaN 功能号；发 `ActuatorTest{NaN, timeout 0}` 停止帧；`status=stop_sent|no_active_tests`；sent≠物理停转，仍在转请断电）与 `cancel_command`（`cancel_epoch` + `CommandSender::poll_cancel` + gcsd 清排队命令/guided_hold；广播 `command.error code=cancelled` / `guided.cancelled`；已发 COMMAND_LONG 无法撤回）；两者无令牌、不要求 disarmed、任何状态可调用。
+- **审计**：`data/agent-audit.jsonl` 每行 `ts/ts_ms/who/tool/args/ok/ms/bytes/level/armed_before/executed`；危险动作额外扁平 `function/value/timeout_s`（actuator.test）、`command/params`（command.send）、`lat/lon/alt_m`（guided.goto）、`functions`（stop_all）；`executed=false` 记录 confirm_required/拒绝，`executed=true` 记录实际发出；`who=mcp`（设置面板 `web-settings`）。
+- **P1.5 `compat.check`**：输入 EGO `max_vel`/`max_acc`（顶层/`ego{}`/`yaml`/`path`；至少一个），读 PX4 `MPC_XY_VEL_MAX`、`MPC_ACC_HOR`、`MPC_TILTMAX_AIR`（及可选 Z/ACC Z 参数）；`tilt_accel = 9.80665·tan(tilt)`，`effective_acc=min(MPC_ACC_HOR, tilt_accel)`；返回 `verdict/checks{exceeded,over_by,over_pct,binding_param,recommendation,suggested}`、`required_tilt_deg`（3.0 m/s² with g=9.80665 → ≈17.01°）；非 PX4 → unsupported_firmware；缺参 → insufficient_data + hint；`fc.param_state` 带诚实状态。
+- 本轮未做：param.snapshot/diff/restore、autonomy.status/ROS2、执行器 ACK/电流反馈、analysis.* 固件过滤（用户明确本轮只做 1/2/5）。
 
 ---
 
@@ -335,7 +351,7 @@ agent: actuator.test {..., confirm_token: "<nonce>"}
 
 | # | 设计判据 | 现状 | 差距原因 |
 |---|---|---|---|
-| 1 | `initialize` 返回协议版本，`tools/list` 恰好 24 个 | ✅ 协议 `2024-11-05`；工具 **30 个**（15 基础 + 15 分析，已超原 24 上限，新上限 38 见 `proto/agent.md` §1） | 基础 15 个里 9 个仍未实现（`mission.get`/`mission.upload`/`log.open`/`log.analyze`/`firmware.status`/`firmware.manifest`/`rtk.status`/`tiles.stats`/`metrics`/`replay.control`/`firmware.flash`）；14 个分析工具已补上 |
+| 1 | `initialize` 返回协议版本，`tools/list` 恰好 24 个 | ✅ 协议 `2024-11-05`；工具 **35 个**（20 基础 + 15 分析，已超原 24 上限，新上限 38 见 `proto/agent.md` §1） | 基础 15 个里 9 个仍未实现（`mission.get`/`mission.upload`/`log.open`/`log.analyze`/`firmware.status`/`firmware.manifest`/`rtk.status`/`tiles.stats`/`metrics`/`replay.control`/`firmware.flash`）；14 个分析工具已补上 |
 | 2 | 快照含 `t`、`link.phase`、≥40 个有效字段、每字段带 `unit` | ❌ 只返回 `{note, link:{phase:"offline"}}` | `agentd` 是独立进程，用 `FileBackend`（从日志读参数），没有 Hub 就没有遥测。要满足这条必须先让 gcsd 内嵌 Backend |
 | 3 | `command.send{command:9999}` → `forbidden` | ⚠️ 返回 `本后端不支持…` | `FileBackend::submit_command` 直接拒绝，白名单校验在 Hub 里，到不了 |
 | 4 | 无 `confirm_token` 的 `actuator.test` → `confirm_required`；过期 → `expired` | ✅ 单元测试覆盖 | `policy.rs` 的 6 个测试 |
@@ -368,7 +384,7 @@ cargo run -p agent --bin agentd -- --http 127.0.0.1:8090 \
 node scripts/mcp-probe.mjs http://127.0.0.1:8090
 ```
 
-它把 29 个工具逐个调一遍，打印 HTTP / `isError` / 耗时 / 结果摘要，末尾汇总
+它把 35 个工具逐个调一遍，打印 HTTP / `isError` / 耗时 / 结果摘要，末尾汇总
 「N/M 没有报错」。**2026-12-15 实测：20/29 无错**，报错分两类，都不是缺陷：
 
 1. 基础工具 4 个（`param.set` / `link.connect` / `link.disconnect` / `command.send`）：

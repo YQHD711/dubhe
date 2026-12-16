@@ -21,7 +21,7 @@
 | Rust crate | 13 个（含协议层 `media`） |
 | 前后端契约 | 19 份 `proto/*.md` |
 | 面板 | **50 个**（含 14 个 DSL 独立面板） |
-| 预设布局 | 22 套（含 **PX4 日志回顾**：日志面板默认 PX4 日志来源 + 自动匹配回顾 + plot） |
+| 预设布局 | 22 套（含 **PX4 日志回顾**：日志面板默认落在 PX4 固件列表 + 自动匹配回顾 + plot） |
 | DSL 定义 | 19 份 / 355 个参数项 |
 | 三档累计面板 | 核心版 12 / 标准版 41 / 拓展版 50 |
 | 参数元数据 | ArduPilot Copter 4691 项 / PX4 parameters.xml 3092 项 |
@@ -50,7 +50,7 @@
 | 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、QGC `.plan`（SimpleItem）与 Mission Planner `.waypoints`（QGC WPL 110）互导、ROI、围栏、Rally |
 | 动作与调校 | 命令白名单 + ACK、GUIDED 保持、手动控制、执行器测试、PID / 带宽分析、频谱、流率、虚拟摇杆 |
 | 日志 | DataFlash `.bin`、`.tlog`、ULog、MCAP 导入解析与回放；字段统计 / 曲线；机载日志下载；`.tlog` / MCAP 录制 |
-| 原生分析 | 日志分析→工具 18 项（已上线 15 + 规划中 3）：14 个 ArduPilot WebTools 对标工具 + **PX4 飞行回顾**（`.ulg`：总览/12 项自动检查/10 组曲线，文件页 PX4 日志只读来源（`.ulg`+`.bin`：按类型自动匹配 PX4 回顾 / AP 概要，工具页自动筛选并选中）；图表可单独放大（全应用弹层 + Plot 同级手势 + PX4 按视口高分辨率重算，AP 本地缩放））；OSD 屏幕；Rust USB DFU；MCP 15 个 `analysis.*` |
+| 原生分析 | 日志分析→工具 18 项（已上线 15 + 规划中 3）：14 个 ArduPilot WebTools 对标工具 + **PX4 飞行回顾**（`.ulg`：总览/12 项自动检查/10 组曲线，文件页按固件分 `ArduPilot 日志`/`PX4 日志` 两列表（合并本机日志目录 + QGroundControl/Logs，按内容魔数识别；`.ulg`→PX4 回顾、`.bin`→AP 概要；可仅列表移除或删磁盘；导入自动识别打开）；图表可单独放大（全应用弹层 + Plot 同级手势 + PX4 按视口高分辨率重算，AP 本地缩放））；OSD 屏幕；Rust USB DFU；MCP **35 个工具**（20 基础 + 15 分析 `analysis.*`；含 param.sync/progress、actuator.stop_all、cancel_command、compat.check；危险工具任何级别都强制 confirm_token） |
 | 固件 | ArduPilot 官方索引 / PX4 官方版本（stable / beta）/ URL / 本机文件；bootloader 擦写、CRC、重启；AP ↔ PX4 互刷 |
 | 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化、`signing` 面板实时状态/离线原始帧验签器；`signing.verify` 纯计算只验 SHA-256/48，不查 CRC/重放） |
 | 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 → RTP / AVCC → WebCodecs → Canvas；截图、全屏、重连；真实笔记本摄像头与 Edge 实测通过 |
@@ -64,11 +64,11 @@
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **972 passed / 0 failed / 2 ignored** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **1046 passed / 0 failed / 2 ignored** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **327 passed / 0 failed** |
+| 前端测试 | `cd web; pnpm test` | **339 passed / 0 failed** |
 | 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
