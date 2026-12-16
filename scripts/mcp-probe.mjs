@@ -36,6 +36,10 @@ const cases = [
   ['vehicle.info', {}],
   ['param.search', { query: 'rll', limit: 3 }],
   ['param.get', { names: ['ATC_ANG_RLL_P', 'MC_ROLL_P', 'NOT_A_PARAM'] }],
+  // P0.1：进度与主动同步。param.sync 可能耗时（最多 timeout_s 秒）；链路未连/离线时
+  // 返回 isError=true 属预期（见下方 'optional' 标记）。
+  ['param.progress', {}],
+  ['param.sync', { timeout_s: 2 }, 'optional'],
   ['param.set', { name: 'ATC_ANG_RLL_P', value: 4.5 }],
   ['log.list', {}],
   ['log.brief', { path: 'data/logs/apm-copter.bin' }],
@@ -43,9 +47,14 @@ const cases = [
   ['tuning.analyze', { log: 'data/logs/apm-copter.bin', firmware: 'ardupilot' }],
   ['link.disconnect', {}],
   ['link.connect', { source: 'tcp:127.0.0.1:5760' }],
+  // P0.2：危险工具（任何级别）第一次调用都应返回 confirm_required（isError=false）。
   ['command.send', { command: 176, param1: 0 }],
   ['guided.goto', { lat: 47.3977, lon: 8.5456, alt_m: 10 }],
   ['actuator.test', { function: 1001, value: 0.05, timeout_s: 2 }],
+  // 安全动作（无需令牌）：无链路/回放时 isError=true 属预期；有链路时返回
+  // no_active_tests / cancel_requested。
+  ['actuator.stop_all', {}, 'optional'],
+  ['cancel_command', {}, 'optional'],
   // 15 个原生分析工具：空 params 取工具默认值；需要日志的传样本（.bin / PX4 .ulg）。
   ['analysis.magfit', { path: 'data/logs/apm-copter.bin', params: {} }],
   ['analysis.filter_review', { path: 'data/logs/apm-copter.bin', params: {} }],
@@ -77,14 +86,23 @@ console.log('tools   ' + tools.length + ' 个：' + tools.map((t) => t.name).joi
 const pad = (s, n) => (s + ' '.repeat(n)).slice(0, n);
 console.log(pad('tool', 18) + pad('http', 6) + pad('err', 5) + pad('ms', 7) + '结果摘要');
 let bad = 0;
+let optional = 0;
 
-for (const [name, args] of cases) {
+// 第三项为 'optional' 的案例：结果随环境而变（例如无链路时安全动作报错属预期），
+// 不计入 bad，只在摘要里标注。
+for (const [name, args, mode] of cases) {
   const r = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } });
   const c = r.json?.result?.content?.[0]?.text ?? r.text;
   const isErr = r.json?.result?.isError === true;
-  if (isErr || r.status !== 200) bad++;
+  const errNow = isErr || r.status !== 200;
+  if (mode === 'optional') {
+    if (errNow) optional++;
+  } else if (errNow) bad++;
   let brief = String(c).replace(/\s+/g, ' ').slice(0, 110);
-  console.log(pad(name, 18) + pad(String(r.status), 6) + pad(isErr ? 'Y' : '.', 5) + pad(String(r.ms), 7) + brief);
+  console.log(pad(name, 18) + pad(String(r.status), 6) + pad(isErr ? 'Y' : '.', 5) + pad(String(r.ms), 7) + (mode === 'optional' && errNow ? '[按环境可接受] ' : '') + brief);
 }
 
-console.log('\n' + (cases.length - bad) + '/' + cases.length + ' 没有报错（isError 或非 200）');
+console.log(
+  '\n' + (cases.length - bad - optional) + '/' + cases.length + ' 严格案例未报错；' +
+  optional + ' 个可接受的环境相关错误（optional）；' + bad + ' 个意外错误'
+);

@@ -169,6 +169,12 @@ struct Inner {
     fetch_req: AtomicBool,
     /// 累计请求次数（仅用于日志/统计）
     fetch_seq: AtomicU32,
+    /// 最近一次收到 `PARAM_VALUE` 的 wall-clock 时刻（epoch ms；0 = 从未收到过）。
+    ///
+    /// 为什么单独存：`received/total/stage` 只能说明「进度」，说不清「值是什么时候的」。
+    /// 链路重连后旧值仍保留在表里（reset_for_new_link 不清表），要判断这些值是不是
+    /// 上一次链路留下的 stale 值，只能靠这个时间戳。`clear_values()` 清表时归零。
+    last_value_at_ms: AtomicU64,
 }
 
 fn stage_to_u8(s: ParamStage) -> u8 {
@@ -243,6 +249,7 @@ impl ParamsHandle {
                 stage: AtomicU8::new(0),
                 fetch_req: AtomicBool::new(false),
                 fetch_seq: AtomicU32::new(0),
+                last_value_at_ms: AtomicU64::new(0),
             }),
         }
     }
@@ -406,6 +413,14 @@ impl ParamsHandle {
         self.inner.fetch_seq.load(Ordering::Relaxed)
     }
 
+    /// 最近一次收到 `PARAM_VALUE` 的 epoch 毫秒；0 = 从未收到过值。
+    ///
+    /// 注意：`reset_for_new_link()` **不会**清零它 —— 新链路还没收到新值时，
+    /// 旧值仍在表里，这个旧时间戳正是判定 `stale` 的依据。
+    pub fn last_values_at_ms(&self) -> u64 {
+        self.inner.last_value_at_ms.load(Ordering::Relaxed)
+    }
+
     /// 链路任务侧：收到一条 `PARAM_VALUE` 后调用。
     pub fn publish(&self, p: IncomingParam) {
         let mut guard = match self.inner.values.lock() {
@@ -435,6 +450,13 @@ impl ParamsHandle {
                 .total
                 .fetch_max(u64::from(max_count), Ordering::Relaxed);
         }
+        // 最近一次「真的收到值」的墙钟时刻（0 保留给「从未收到」）。
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+            .max(1);
+        self.inner.last_value_at_ms.store(now_ms, Ordering::Relaxed);
     }
 
     /// 新链路建立时调用：把进度状态复位成 `Idle`。
@@ -456,6 +478,8 @@ impl ParamsHandle {
         // 就跳过 —— 结果偏偏是没有重新拉。
         // 诊断日志实测：第二次建链时 ticks=0 stage=Listing cached=Listing。
         self.inner.fetch_req.store(false, Ordering::Release);
+        // 刻意**不清** last_value_at_ms：旧值仍在表里，链路重建后到新值到达前
+        // 它们就是 stale；清掉时间戳会让调用方误以为「从未有过值」。
     }
 
     /// 链路切到**另一台飞控**时清空参数值表。
@@ -482,6 +506,7 @@ impl ParamsHandle {
         guard.clear();
         self.inner.received.store(0, Ordering::Relaxed);
         self.inner.total.store(0, Ordering::Relaxed);
+        self.inner.last_value_at_ms.store(0, Ordering::Relaxed);
     }
 
     /// 链路任务侧：同步状态机的进度与阶段。
@@ -727,5 +752,69 @@ mod coverage_tests {
                 .map(|i| format!("NEW_PARAM_{i:02}"))
                 .collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod value_time_tests {
+    use super::*;
+    use crate::pdef::parse_pdef_str;
+
+    const PDEF: &str = r#"<?xml version="1.0"?>
+<paramfile>
+  <vehicles>
+    <parameters name="ArduCopter">
+      <param humanName="Old XY P" name="ArduCopter:PSC_POSXY_P" documentation="d" user="Standard"><field name="Range">0 5</field></param>
+    </parameters>
+  </vehicles>
+</paramfile>"#;
+
+    fn handle() -> ParamsHandle {
+        let idx = parse_pdef_str(PDEF).expect("合成 pdef 解析失败");
+        ParamsHandle::new(Arc::new(idx))
+    }
+
+    fn push(h: &ParamsHandle, name: &str, v: f32) {
+        h.publish(IncomingParam {
+            name: name.to_string(),
+            value: v,
+            param_type: ParamType::Real32,
+            index: 0,
+            count: 1,
+        });
+    }
+
+    #[test]
+    fn publish_sets_last_value_time() {
+        let h = handle();
+        assert_eq!(h.last_values_at_ms(), 0, "从未收到值时必须是 0");
+        push(&h, "PSC_POSXY_P", 1.0);
+        let t = h.last_values_at_ms();
+        assert!(t > 0, "publish 后必须记录墙钟毫秒时间戳");
+        // 合理范围：2020 年之后、不晚于现在太多（只防单位写错成秒/微秒）
+        assert!(t > 1_577_836_800_000, "时间戳应为 epoch 毫秒，实际 {t}");
+    }
+
+    #[test]
+    fn clear_values_resets_last_value_time() {
+        let h = handle();
+        push(&h, "PSC_POSXY_P", 1.0);
+        assert!(h.last_values_at_ms() > 0);
+        h.clear_values();
+        assert_eq!(h.last_values_at_ms(), 0, "清空参数值表时时间戳必须一起归零");
+    }
+
+    #[test]
+    fn reset_for_new_link_keeps_last_value_time() {
+        let h = handle();
+        push(&h, "PSC_POSXY_P", 1.0);
+        let before = h.last_values_at_ms();
+        h.reset_for_new_link();
+        assert_eq!(
+            h.last_values_at_ms(),
+            before,
+            "重连只复位进度，旧值仍在表里 —— 时间戳必须保留才能判 stale"
+        );
+        assert_eq!(h.snapshot_values().len(), 1, "reset_for_new_link 不清值");
     }
 }

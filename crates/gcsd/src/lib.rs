@@ -1600,7 +1600,9 @@ async fn pump(
     // ---- 执行器测试（MAV_CMD_ACTUATOR_TEST 310）----
     // 与手动控制同一类：高频、无回执、不排队。滑块按住时 10 Hz 重发，
     // 松手（或看门狗）发 NaN + 超时 0 停止。
-    let (atx, arx) = tokio::sync::mpsc::channel::<server::actuator_cmd::ActuatorTest>(4);
+    // 容量 128：actuator.stop_all 一次性最多要发 64 个活动功能号的停止帧（不能因为
+    // 普通滑块流的 4 深浅队列把急停帧丢掉）；平常高频流仍按 try_send 丢帧处理。
+    let (atx, arx) = tokio::sync::mpsc::channel::<server::actuator_cmd::ActuatorTest>(128);
     hub.set_actuator(atx);
     let mut actuator_rx: Option<tokio::sync::mpsc::Receiver<server::actuator_cmd::ActuatorTest>> =
         Some(arx);
@@ -1718,6 +1720,15 @@ async fn pump(
     let mut log_tick = tokio::time::interval(Duration::from_millis(100));
     log_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     log_tick.tick().await;
+
+    // ---- 取消命令（cancel_command，P0.2）----
+    // 每 100 ms 观察 Hub 的 cancel_epoch；变化时取消 pending/排队命令并停止 guided 续发。
+    // 单独用 tick 而不是挂在 param_tick 上：--no-params 时 param_tick 分支整块不跑，
+    // 取消不能依赖参数通道是否存在。
+    let mut cancel_tick = tokio::time::interval(Duration::from_millis(100));
+    cancel_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    cancel_tick.tick().await;
+    let mut last_cancel_epoch = hub.cancel_epoch();
 
     let exit = loop {
         tokio::select! {
@@ -2060,6 +2071,14 @@ async fn pump(
             // 不走 command_tx：不需要 ACK，不是一次性的"命令"。
             target = async { guided_rx.as_mut().expect("checked").recv().await }, if guided_rx.is_some() => {
                 let Some(target) = target else { continue };
+                // 取消请求先到（cancel_tick 还没来得及跑）：这条排队目标不再发送。
+                if hub.cancel_epoch() != last_cancel_epoch {
+                    hub.broadcast_control(
+                        serde_json::json!({"type": "guided.cancelled", "reason": "cancelled"})
+                            .to_string(),
+                    );
+                    continue;
+                }
                 info!(
                     lat = target.lat_deg,
                     lon = target.lon_deg,
@@ -2077,7 +2096,61 @@ async fn pump(
             // ---- 通用命令（proto/command.md）----
             cmd = async { command_rx.as_mut().expect("checked").recv().await }, if command_rx.is_some() => {
                 let Some(cmd) = cmd else { continue };
+                // 取消请求先到（cancel_tick 还没来得及跑）：排队中的这条命令不再发送，
+                // 直接广播 cancelled；随后 cancel_tick 会统一清理 pending/其余排队/guided。
+                if hub.cancel_epoch() != last_cancel_epoch {
+                    hub.broadcast_control(
+                        serde_json::json!({
+                            "type": "command.error",
+                            "id": cmd.id,
+                            "command": cmd.command,
+                            "code": "cancelled",
+                            "message": "已由 cancel_command 取消（排队中，尚未发出）"
+                        })
+                        .to_string(),
+                    );
+                    continue;
+                }
                 commander.submit(cmd.id, cmd.command, cmd.params).await;
+            }
+            // ---- 取消等待 ACK/排队的命令与 guided 续发（cancel_command，P0.2）----
+            // 安全动作：只停「等待/续发」，不撤回已经发到飞控的 COMMAND_LONG。
+            // 执行器测试流不在这里清（另有 actuator.stop_all / NaN 停止帧）。
+            _ = cancel_tick.tick() => {
+                let epoch = hub.cancel_epoch();
+                if epoch != last_cancel_epoch {
+                    last_cancel_epoch = epoch;
+                    // 1) 正在等 ACK 的通用命令：CommandSender 取出 pending 并广播 cancelled
+                    commander.poll_cancel().await;
+                    // 2) command_rx 里还没 submit 的排队命令：丢弃并逐条广播 cancelled
+                    if let Some(rx) = command_rx.as_mut() {
+                        while let Ok(queued) = rx.try_recv() {
+                            hub.broadcast_control(
+                                serde_json::json!({
+                                    "type": "command.error",
+                                    "id": queued.id,
+                                    "command": queued.command,
+                                    "code": "cancelled",
+                                    "message": "已由 cancel_command 取消（排队中，尚未发出）"
+                                })
+                                .to_string(),
+                            );
+                        }
+                    }
+                    // 3) guided 目标续发：清 hold，丢弃排队中的旧目标，并广播 guided.cancelled
+                    let mut guided_cancelled = guided_hold.take().is_some();
+                    if let Some(rx) = guided_rx.as_mut() {
+                        while rx.try_recv().is_ok() {
+                            guided_cancelled = true;
+                        }
+                    }
+                    if guided_cancelled {
+                        hub.broadcast_control(
+                            serde_json::json!({"type": "guided.cancelled", "reason": "cancelled"})
+                                .to_string(),
+                        );
+                    }
+                }
             }
             // ---- OSD 屏幕读写命令（osd.read / osd.write）----
             cmd = osd_rx.recv() => {

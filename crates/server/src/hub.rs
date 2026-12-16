@@ -220,7 +220,22 @@ pub struct Hub {
     /// 用户刚推油门解锁，模型恰好发出 `actuator.test`，电机就带着桨转起来。
     /// `update()` 是唯一的摄入点，在那里顺手写一次，读侧完全不需要锁。
     armed_now: std::sync::atomic::AtomicBool,
+    /// 最近通过执行器测试发过「非停止值」的功能号（最多 64 个，旧→新）。
+    ///
+    /// 为什么需要：`actuator.test` 是 10 Hz 的流式滑块，飞控/电调只认「有超时」的测试帧。
+    /// 用户松手/掉线/误操作后要能一键停掉「我们发过测试值的那些功能」—— 只能在这里
+    /// 跟踪（QGC 的 ActuatorTesting 也是同样的做法）。发 NaN 停止帧即移除。
+    active_actuators: std::sync::Mutex<Vec<u32>>,
+    /// `cancel_command` 的请求序号：每次请求 +1。gcsd 的链路任务在自己的 tick 里
+    /// 比较这个值，发现变化就取消 pending/排队命令与 guided 续发。
+    ///
+    /// 为什么用 epoch 而不是 mpsc：取消必须能被**每条链路的循环**看到，且不能因为
+    /// 命令通道满（排队中）而丢；一个原子计数器最省事、无锁、可幂等观察。
+    cancel_epoch: AtomicU64,
 }
+
+/// Hub 跟踪的活动执行器功能号上限（防止长时间乱点把内存撑大）。
+const MAX_ACTIVE_ACTUATORS: usize = 64;
 
 impl Hub {
     pub fn new(capacity: usize) -> Arc<Self> {
@@ -269,6 +284,8 @@ impl Hub {
             rtcm_dropped: AtomicU64::new(0),
             last_pos: std::sync::Mutex::new(None),
             armed_now: std::sync::atomic::AtomicBool::new(false),
+            active_actuators: std::sync::Mutex::new(Vec::new()),
+            cancel_epoch: AtomicU64::new(0),
         })
     }
 
@@ -678,13 +695,117 @@ impl Hub {
     }
 
     /// 提交一帧执行器测试。**不排队**：滑块按住时 10 Hz 重发，丢一帧无所谓。
+    ///
+    /// 同时跟踪「最近发过非停止值的 function」，供 `actuator.stop_all` 紧急停止：
+    /// 非 NaN 值 → 加入（去重、移到最新，最近最多 64 个）；NaN（QGC 停止帧）→ 移除。
     pub fn submit_actuator(&self, test: crate::actuator_cmd::ActuatorTest) -> Result<(), String> {
         let tx = self.channels().actuator.clone();
         let Some(tx) = tx else {
             return Err("not_supported".into());
         };
+        {
+            let mut g = self
+                .active_actuators
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let f = test.function.round() as u32;
+            g.retain(|x| *x != f);
+            if !test.value.is_nan() {
+                g.push(f);
+                if g.len() > MAX_ACTIVE_ACTUATORS {
+                    let drop_n = g.len() - MAX_ACTIVE_ACTUATORS;
+                    g.drain(0..drop_n);
+                }
+            }
+        }
         let _ = tx.try_send(test);
         Ok(())
+    }
+
+    /// 当前被跟踪为「有活动执行器测试」的功能号（旧→新）。
+    pub fn active_actuator_functions(&self) -> Vec<u32> {
+        self.active_actuators
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 紧急停止：对当前跟踪到的每个活动功能号发一帧停止帧（value=NaN, timeout_s=0，QGC 约定），
+    /// 并清空活动集合。返回 `{functions, sent}`（无活动时附 note）。
+    ///
+    /// **无执行器通道 → Err("not_supported…")**：回放/未连接时不能假装已发送。
+    /// 注意：`sent` 只表示停止帧成功进入出站队列，不代表物理上已停转 —— 飞控/电调行为需人工确认。
+    pub fn stop_all_actuators(&self) -> Result<serde_json::Value, String> {
+        let tx = self.channels().actuator.clone();
+        let Some(tx) = tx else {
+            return Err("not_supported：当前没有执行器测试通道（回放模式或链路未连接）".into());
+        };
+        let active: Vec<u32> = {
+            let mut g = self
+                .active_actuators
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *g)
+        };
+        let mut sent_functions: Vec<u32> = Vec::new();
+        let mut failed: Vec<u32> = Vec::new();
+        for f in &active {
+            let frame = crate::actuator_cmd::ActuatorTest {
+                function: *f as f32,
+                value: f32::NAN,
+                timeout_s: 0.0,
+            };
+            match tx.try_send(frame) {
+                Ok(()) => sent_functions.push(*f),
+                Err(_) => failed.push(*f),
+            }
+        }
+        if !failed.is_empty() {
+            // 没入队的留在活动集合里，下次 stop_all 还能重试（放回最前，保持旧→新）。
+            let mut g = self
+                .active_actuators
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut merged = failed.clone();
+            merged.append(&mut g);
+            merged.truncate(MAX_ACTIVE_ACTUATORS);
+            *g = merged;
+        }
+        if active.is_empty() {
+            return Ok(serde_json::json!({
+                "functions": [],
+                "sent": 0,
+                "note": "没有通过 RGCS 记录到的活动执行器测试；若电机仍在转请立即断电",
+            }));
+        }
+        let mut out = serde_json::json!({
+            "functions": sent_functions,
+            "sent": sent_functions.len(),
+        });
+        if !failed.is_empty() {
+            out["failed_functions"] = serde_json::json!(failed);
+            out["note"] = serde_json::json!(
+                "部分停止帧未能入队（通道满/已关闭）：若电机仍在转请立即断电，稍后可再次调用 actuator.stop_all 重试"
+            );
+        }
+        Ok(out)
+    }
+
+    /// 当前取消请求序号（每次 `request_cancel_command` +1；初始 0）。
+    pub fn cancel_epoch(&self) -> u64 {
+        self.cancel_epoch.load(Ordering::SeqCst)
+    }
+
+    /// 请求取消：epoch + 1 并返回新值。gcsd 的链路任务在 tick 里观察 epoch 变化并执行取消。
+    pub fn request_cancel_command(&self) -> u64 {
+        self.cancel_epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// 当前是否有可取消的目标（命令通道或 guided 通道存在 = 有活动链路）。
+    /// 回放/未连接时通道已被 `clear_link_channels` 清空 → false。
+    pub fn cancel_supported(&self) -> bool {
+        let ch = self.channels();
+        ch.command.is_some() || ch.guided.is_some()
     }
 
     /// 提交一帧手动控制。**不排队**：满了就丢当前帧（下一帧 50 ms 后就来）。
@@ -1380,5 +1501,95 @@ mod tests {
         // 快照是缓存值加 age_ms，不把 age_ms 写回缓存
         let snap2 = hub.gnss_integrity_json();
         assert_eq!(snap2["jamming_state"], 3);
+    }
+
+    /// 执行器急停：只跟踪非停止值；发 NaN 停止帧即移除；stop_all 清空活动集合并真正发停止帧。
+    #[tokio::test]
+    async fn actuator_stop_all_tracks_and_stops_active_functions() {
+        let hub = Hub::new(8);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<crate::actuator_cmd::ActuatorTest>(128);
+        hub.set_actuator(tx);
+        assert!(hub.active_actuator_functions().is_empty());
+
+        let frame = |f: f32, v: f32, t: f32| crate::actuator_cmd::ActuatorTest {
+            function: f,
+            value: v,
+            timeout_s: t,
+        };
+        hub.submit_actuator(frame(1033.0, 0.1, 2.0)).unwrap();
+        hub.submit_actuator(frame(1034.0, 0.2, 2.0)).unwrap();
+        hub.submit_actuator(frame(1035.0, 0.3, 2.0)).unwrap();
+        assert_eq!(hub.active_actuator_functions(), vec![1033, 1034, 1035]);
+        // 直接发 NaN 停止帧（前端松手）：该功能不再算活动
+        hub.submit_actuator(frame(1034.0, f32::NAN, 0.0)).unwrap();
+        assert_eq!(hub.active_actuator_functions(), vec![1033, 1035]);
+        // 清掉前面这些测试帧，只看 stop_all 发出来的
+        while rx.try_recv().is_ok() {}
+
+        let out = hub.stop_all_actuators().expect("有通道应成功");
+        assert_eq!(out["functions"], serde_json::json!([1033, 1035]));
+        assert_eq!(out["sent"], 2);
+        assert!(
+            hub.active_actuator_functions().is_empty(),
+            "stop_all 后活动集合必须清空"
+        );
+        for f in [1033.0f32, 1035.0] {
+            let got = rx.try_recv().expect("每个活动功能号都应收到停止帧");
+            assert_eq!(got.function, f);
+            assert!(got.value.is_nan(), "停止帧 value 必须是 NaN");
+            assert_eq!(got.timeout_s, 0.0, "停止帧 timeout_s 必须是 0");
+        }
+        // 再次 stop_all：没有活动 → functions:[], sent:0 + note（不报错）
+        let out2 = hub.stop_all_actuators().unwrap();
+        assert_eq!(out2["functions"], serde_json::json!([]));
+        assert_eq!(out2["sent"], 0);
+        assert!(out2["note"].as_str().unwrap().contains("断电"));
+    }
+
+    #[tokio::test]
+    async fn stop_all_without_channel_is_error_and_cap_is_64() {
+        let hub = Hub::new(8);
+        assert!(hub.stop_all_actuators().is_err(), "无通道必须诚实报错");
+        // 修掉通道后：跟踪上限 64（保留最近）
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<crate::actuator_cmd::ActuatorTest>(128);
+        hub.set_actuator(tx);
+        for i in 0..70u32 {
+            hub.submit_actuator(crate::actuator_cmd::ActuatorTest {
+                function: (1000 + i) as f32,
+                value: 0.1,
+                timeout_s: 2.0,
+            })
+            .unwrap();
+        }
+        while rx.try_recv().is_ok() {}
+        let active = hub.active_actuator_functions();
+        assert_eq!(active.len(), 64, "活动功能号最多跟踪 64 个");
+        assert_eq!(active.first().copied(), Some(1006), "保留最近 64 个");
+        let out = hub.stop_all_actuators().unwrap();
+        assert_eq!(out["sent"], 64);
+        assert_eq!(out["functions"].as_array().unwrap().len(), 64);
+
+        hub.clear_link_channels();
+        assert!(hub.stop_all_actuators().is_err(), "链路清空后无通道应报错");
+    }
+
+    #[tokio::test]
+    async fn cancel_epoch_is_monotonic_and_link_scoped() {
+        let hub = Hub::new(8);
+        assert_eq!(hub.cancel_epoch(), 0);
+        assert!(!hub.cancel_supported(), "没有通道时不能取消");
+        let (ctx, _crx) = tokio::sync::mpsc::channel::<crate::command_cmd::CommandCmd>(4);
+        hub.set_command(ctx);
+        assert!(hub.cancel_supported());
+        assert_eq!(hub.request_cancel_command(), 1);
+        assert_eq!(hub.request_cancel_command(), 2);
+        assert_eq!(hub.cancel_epoch(), 2, "每次请求 epoch 单调 +1");
+        hub.clear_link_channels();
+        assert!(!hub.cancel_supported(), "链路清空后取消不受支持");
+        assert_eq!(
+            hub.cancel_epoch(),
+            2,
+            "清链路不清 epoch（gcsd 靠单调变化感知）"
+        );
     }
 }

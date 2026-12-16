@@ -19,7 +19,7 @@ pub struct AppSettings {
     pub mcp_enabled: bool,
     /// 自主级别：read-only | write | full
     ///
-    /// full 会跳过危险动作的确认令牌 —— 只应在无人值守的自动化场景打开，
+    /// 2026-12-16 起：full **不再跳过危险动作确认**（P0.2）；本字段仅保留兼容旧设置。
     /// 而且前端要常驻红标提醒。
     pub autonomy: String,
     /// 模型名（空 = 用环境变量或默认）
@@ -85,8 +85,8 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// read-only：危险动作必须令牌。full：跳过令牌。
-    /// write 这一档目前等价于 read-only —— 「允许写但危险要确认」就是默认行为。
+    /// 历史语义：full 曾跳过危险动作令牌；2026-12-16 起无关危险工具（始终两步确认）。
+    /// 保留方法只为兼容旧调用；write 与 read-only 等价：允许写但危险动作仍要确认。
     pub fn dangerous_allowed(&self) -> bool {
         self.autonomy == "full"
     }

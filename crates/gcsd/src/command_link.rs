@@ -27,15 +27,20 @@ pub struct CommandSender {
     out: tokio::sync::mpsc::Sender<MavMessage>,
     hub: Arc<Hub>,
     sysid: std::sync::atomic::AtomicU8,
+    /// 已观察到的 Hub 取消序号。建链时初始化为当前值：建链之前发生的取消
+    /// （上一条链路的）不该影响本链路新提交的命令。
+    cancel_seen: std::sync::atomic::AtomicU64,
 }
 
 impl CommandSender {
     pub fn new(out: tokio::sync::mpsc::Sender<MavMessage>, hub: Arc<Hub>) -> Arc<Self> {
+        let cancel_seen = hub.cancel_epoch();
         Arc::new(Self {
             inner: Mutex::new(None),
             out,
             hub,
             sysid: std::sync::atomic::AtomicU8::new(1),
+            cancel_seen: std::sync::atomic::AtomicU64::new(cancel_seen),
         })
     }
 
@@ -109,7 +114,47 @@ impl CommandSender {
         }
     }
 
+    /// 感知 Hub 的取消请求：若取消序号相比上次观察发生变化，取出正在等待 ACK 的
+    /// pending 命令并广播 `command.error`（code=cancelled）。
+    ///
+    /// 返回 true 表示本次观察到了新的取消请求（gcsd 循环据此清空排队命令与 guided 续发）。
+    /// 已发出的 `COMMAND_LONG` 无法撤回 —— 只是不再等它的 ACK；随后到达的 ACK 因
+    /// pending 已空会被 `on_ack` 忽略（不会广播虚假的 command.ack）。
+    pub async fn poll_cancel(&self) -> bool {
+        let cur = self.hub.cancel_epoch();
+        let prev = self
+            .cancel_seen
+            .swap(cur, std::sync::atomic::Ordering::SeqCst);
+        if cur == prev {
+            return false;
+        }
+        let done = {
+            let mut g = self.inner.lock().await;
+            g.take()
+        };
+        if let Some(p) = done {
+            info!(
+                id = p.id,
+                command = p.command,
+                "命令等待被 cancel_command 取消（已发出的 COMMAND_LONG 无法撤回）"
+            );
+            self.hub.broadcast_control(
+                serde_json::json!({
+                    "type": "command.error",
+                    "id": p.id,
+                    "command": p.command,
+                    "code": "cancelled",
+                    "message": "已由 cancel_command 取消等待（已发出的 COMMAND_LONG 无法撤回）"
+                })
+                .to_string(),
+            );
+        }
+        true
+    }
+
     pub async fn tick(&self) {
+        // 取消优先于超时：被取消的 pending 不应再报 timeout。
+        self.poll_cancel().await;
         let expired = {
             let mut g = self.inner.lock().await;
             match g.as_ref() {
@@ -237,5 +282,68 @@ mod tests {
             mav_cmd_of(200).is_none(),
             "200 是 DO_CONTROL_VIDEO，白名单里没有它，也不该被映射"
         );
+    }
+
+    #[tokio::test]
+    async fn cancel_command_drops_pending_and_ignores_late_ack() {
+        use super::CommandSender;
+        let hub = server::hub::Hub::new(8);
+        let (otx, mut orx) = tokio::sync::mpsc::channel(16);
+        let commander = CommandSender::new(otx, hub.clone());
+        let mut rx = hub.subscribe_control();
+
+        commander.submit(7, 176, [0.0; 7]).await;
+        assert!(orx.try_recv().is_ok(), "提交后应立即发一帧 COMMAND_LONG");
+        assert_eq!(hub.cancel_epoch(), 0);
+        hub.request_cancel_command();
+        commander.tick().await;
+        let got = rx.try_recv().expect("取消应广播 command.error");
+        let v: serde_json::Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(v["type"], "command.error");
+        assert_eq!(v["code"], "cancelled");
+        assert_eq!(v["id"], 7);
+        assert_eq!(v["command"], 176);
+        assert!(v["message"].as_str().unwrap().contains("无法撤回"));
+
+        // 迟到的 ACK 不应再产生 command.ack（pending 已清）
+        commander.on_ack(176, 0).await;
+        assert!(rx.try_recv().is_err(), "被取消命令的迟到 ACK 必须被忽略");
+
+        // pending 已释放：取消之后的新命令可以正常提交
+        commander.submit(8, 179, [0.0; 7]).await;
+        assert!(orx.try_recv().is_ok());
+        commander.on_ack(179, 0).await;
+        let ack = rx.try_recv().expect("新命令的 ACK 正常广播");
+        let v: serde_json::Value = serde_json::from_str(&ack).unwrap();
+        assert_eq!(v["type"], "command.ack");
+        assert_eq!(v["id"], 8);
+    }
+
+    #[tokio::test]
+    async fn cancel_before_link_is_not_replayed_and_no_pending_is_silent() {
+        use super::CommandSender;
+        let hub = server::hub::Hub::new(8);
+        // 上一条链路遗留的取消请求：新建 CommandSender 时已消费当前 epoch，不该误伤新命令
+        hub.request_cancel_command();
+        let (otx, _orx) = tokio::sync::mpsc::channel(16);
+        let commander = CommandSender::new(otx, hub.clone());
+        let mut rx = hub.subscribe_control();
+        commander.tick().await;
+        assert!(
+            rx.try_recv().is_err(),
+            "没有 pending 时取消不该广播 command.error"
+        );
+
+        commander.submit(9, 179, [0.0; 7]).await;
+        commander.tick().await;
+        commander.on_ack(179, 0).await;
+        let ack = rx.try_recv().expect("新命令应正常收到 ACK");
+        let v: serde_json::Value = serde_json::from_str(&ack).unwrap();
+        assert_eq!(v["id"], 9);
+
+        // tick 之后再次请求取消、但已经没有 pending：只消费 epoch，不广播
+        hub.request_cancel_command();
+        commander.tick().await;
+        assert!(rx.try_recv().is_err());
     }
 }

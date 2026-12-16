@@ -3,7 +3,7 @@
    * 设置抽屉：MCP 开关、agent 自主级别、AI 端点与模型、推流频率。
    *
    * 界面里刻意写了不少**说明文字**：这几项改错的后果不对称 ——
-   * 自主级别调到 full 会跳过起飞确认，AI 密钥写进配置文件会跟着 data/ 被同步出去。
+   * 2026-12-16 起：full 不再跳过危险动作确认（起飞/降落/转电机/command.send 任何级别都要 confirm_token）；AI 密钥写进配置文件会跟着 data/ 被同步出去。
    * 说明放在控件旁边，而不是写进 README，因为改设置的人不会去翻文档。
    *
    * 只提交**改动过的字段**（后端 POST /settings 是局部补丁语义）：
@@ -59,13 +59,13 @@
     },
     write: {
       label: 'write',
-      hint: '与 read-only 相同：参数写入、切链路放行，危险动作仍要人工确认。留这一档是为了让「允许写」和「允许动飞机」分开表达。',
+      hint: '与 read-only 相同：参数写入、切链路放行；危险动作仍要人工确认（所有级别都不能跳过）。',
       tone: 'ok'
     },
     full: {
       label: 'full',
-      hint: '跳过确认令牌，agent 可以直接起飞、降落、转电机。只在模拟器或拆桨的台架上用；真机上一旦模型判断错，没有任何一步会拦住它。',
-      tone: 'bad'
+      hint: '不再跳过危险确认：2026-12-16 起 guided.goto / actuator.test / command.send 在 full 下也必须有一次性 confirm_token；仅保留这一档兼容旧设置。急停可用 actuator.stop_all / cancel_command。',
+      tone: 'ok'
     }
   };
 

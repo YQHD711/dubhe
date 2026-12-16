@@ -5,6 +5,14 @@
 //!
 //! 令牌绑定 (tool, args_hash)，60 秒过期。绑定参数是为了防
 //! 「批准了 param1=0 的降落、实际发出 param1=1」这种偷换。
+//!
+//! ## 2026-12-16 起：full 不再绕过危险确认
+//!
+//! `guided.goto` / `actuator.test` / `command.send` **在任何自主级别（包括 full）
+//! 都必须两步确认**。`dangerous_allowed` 只保留作兼容 API，不再作为危险工具的
+//! 免确认开关（`tools.rs` 里已没有任何绕过分支）；`full` 最多只影响 `param.set`
+//! 这类可恢复写操作。`NEEDS_CONFIRM` 仍保留：它用于提示/文档，
+//! 但 `command.send` 现在**所有**调用都要令牌，不再只限这张表。
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,6 +23,8 @@ use std::time::{Duration, Instant};
 ///
 /// 与 command_cmd::ALLOWED 不重复：那张表是「允许发什么」，
 /// 这张是「允许发的里面哪些还要再确认一次」。
+/// 现在 `command.send` 的**所有**调用都强制 confirm_token；这张表保留用于
+/// 文档/提示（例如告诉调用方该命令是否属于高危子集）。
 pub const NEEDS_CONFIRM: &[u16] = &[
     21,    // NAV_LAND
     22,    // NAV_TAKEOFF
@@ -35,10 +45,14 @@ struct Pending {
 }
 
 pub struct Policy {
-    /// 是否允许无人值守执行危险动作。默认 false。
+    /// 历史兼容字段：设置面板的自主级别是否为 `full`。默认 false。
     ///
     /// 用 AtomicBool 而不是 bool：设置面板要能在线切换（read-only / full），
     /// 而 Ctx 是 Arc 共享的、构造后不再重建。
+    ///
+    /// **不再用于绕过危险确认**（见模块头注释）。保留 getter/setter 只为
+    /// 设置面板接线与旧测试兼容；`tools.rs` 里不应再出现 `dangerous_allowed()`
+    /// 的条件分支。
     allow_dangerous: std::sync::atomic::AtomicBool,
     pending: Mutex<HashMap<String, Pending>>,
 }
@@ -70,13 +84,14 @@ fn hash_args(v: &Value) -> u64 {
 }
 
 impl Policy {
-    /// 当前是否允许无人值守执行危险动作。
+    /// 兼容 API：当前自主级别是否为 `full`。**不表示危险工具可以跳过确认**。
     pub fn dangerous_allowed(&self) -> bool {
         self.allow_dangerous
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 设置面板切换自主级别时用。
+    /// 只记录级别，不会解除 `guided.goto`/`actuator.test`/`command.send` 的令牌要求。
     pub fn set_dangerous_allowed(&self, v: bool) {
         self.allow_dangerous
             .store(v, std::sync::atomic::Ordering::Relaxed);

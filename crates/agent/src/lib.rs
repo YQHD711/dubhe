@@ -18,6 +18,7 @@
 
 pub mod analysis;
 pub mod audit;
+pub mod compat;
 pub mod llm;
 pub mod mcp;
 pub mod policy;
@@ -86,6 +87,57 @@ pub trait Backend: Send + Sync {
     /// 执行器测试（会真的让电机转）。
     fn actuator(&self, _function: f32, _value: f32, _timeout_s: f32) -> Result<(), String> {
         Err("本后端不支持执行器测试".into())
+    }
+
+    /// 参数状态快照（P0.1）：来源可信度 + 拉取进度 + 最近一次收到值的时刻。
+    ///
+    /// 默认实现只基于 `params()` / `param_meta()` / `link_status()` 拼一个诚实的最小状态：
+    /// 有值即视为离线快照的 `live`，无值即 `meta-only`；没有实时拉取一说，
+    /// 所以 `fetching=false`、`last_updated=null`。有实时链路的实现（HubBackend）
+    /// 必须覆盖它，给出真实的 stage/received/total/last_updated/link。
+    fn param_state(&self) -> Value {
+        let values = self.params();
+        let values_count = values.len();
+        let meta_count = values
+            .iter()
+            .filter(|(n, _)| self.param_meta(n).is_some())
+            .count();
+        let complete = values_count > 0;
+        let source = if complete { "live" } else { "meta-only" };
+        serde_json::json!({
+            "available": values_count > 0 || meta_count > 0,
+            "source": source,
+            "stage": if complete { "done" } else { "idle" },
+            "received": values_count,
+            "total": values_count,
+            "values_count": values_count,
+            "meta_count": meta_count,
+            "last_updated": Value::Null,
+            "last_updated_age_s": Value::Null,
+            "complete": complete,
+            "fetching": false,
+            "requires_all": !complete,
+            "fetch_seq": 0,
+            "link": self.link_status(),
+        })
+    }
+
+    /// 主动触发一次全量参数拉取（只发 `PARAM_REQUEST_LIST` 读取请求，不写飞控）。
+    /// 默认后端不支持（离线文件没有可重拉的链路）。
+    fn request_params(&self) -> Result<(), String> {
+        Err("本后端不支持重新拉取参数（离线文件模式没有可触发的飞控链路）".into())
+    }
+
+    /// 紧急停止通过 RGCS 记录到的活动执行器测试：对每个功能号发停止帧（NaN + 超时 0）。
+    /// *不*要求确认令牌、不要求未解锁 —— 这是安全动作。默认后端不支持。
+    fn actuator_stop_all(&self) -> Result<Value, String> {
+        Err("本后端不支持停止执行器测试".into())
+    }
+
+    /// 取消等待 ACK 的通用命令 / 排队命令 / guided 目标续发；已发到飞控的命令无法撤回。
+    /// 默认后端不支持。
+    fn cancel_command(&self) -> Result<Value, String> {
+        Err("本后端不支持取消命令".into())
     }
 }
 
@@ -203,7 +255,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "param.search",
-            "description": "按关键字搜参数：名字或说明里含这个词的前 N 个，带当前值与单位/范围/说明。用于「有哪些振动相关参数」这类问题。",
+            "description": "按关键字搜参数：名字或说明里含这个词的前 N 个，带当前值/单位/范围/说明。用于「有哪些振动相关参数」这类问题。顶层 source 为 live|meta-only|stale，每个条目带 value_state（live|stale|meta-only；无当前值时 value=null）。source 非 live 时带 warning，仍可用来查元数据/参数名。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -216,13 +268,30 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "param.get",
-            "description": "读一个或多个参数的当前值与元数据（单位、范围、说明、位掩码含义）。",
+            "description": "读一个或多个参数的当前值与元数据（单位、范围、说明、位掩码含义）。返回 source(live|meta-only|stale)、ready、stage、received/total、last_updated、state，以及每个条目的 value（可能为 null）与 value_state(live|stale|meta-only)。没有当前值时 value=null 且 isError=true（不会看起来成功）；stale 值照常返回但 ready=false 并带 warning。缺值时先调用 param.sync 等 stage=done 再读。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "names": { "type": "array", "items": { "type": "string" }, "description": "参数名列表" }
                 },
                 "required": ["names"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "param.progress",
+            "description": "读取参数拉取进度与可信度（不阻塞、纯读）：available、source(live|meta-only|stale)、stage(idle|fetching|retrying|done)、received、total、values_count、meta_count、last_updated、last_updated_age_s、complete、fetching、requires_all、fetch_seq、link 与 ready。ready=true 仅当 source=live 且 complete；未就绪时带 hint（通常下一步调 param.sync）。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "param.sync",
+            "description": "主动触发一次全量参数拉取（只发 MAVLink 参数读取请求 PARAM_REQUEST_LIST，不写飞控），并等待新值到达（默认最多 15 秒）。默认 wait=true：成功返回 ok/synced/elapsed_ms 与完整状态；超时或链路断开返回 isError=true 且 synced=false（不会把旧完成态当成功）。wait=false 只触发并立即返回 started:true。timeout_s 范围 0.5..=60。缺值时先调它，再 param.get / param.progress。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeout_s": { "type": "number", "description": "等待超时秒数，默认 15，范围 0.5..=60" },
+                    "wait": { "type": "boolean", "description": "默认 true；false 时触发后立即返回 started:true 与当前状态" }
+                },
                 "additionalProperties": false
             }
         },
@@ -256,7 +325,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "guided.goto",
-            "description": "引导飞行到指定坐标（SET_POSITION_TARGET_GLOBAL_INT）。**必须先处在接受位置目标的模式**（GUIDED / PX4 的 OFFBOARD 类），否则飞控会静默忽略。需要 confirm_token。",
+            "description": "引导飞行到指定坐标（SET_POSITION_TARGET_GLOBAL_INT）。**必须先处在接受位置目标的模式**（GUIDED / PX4 的 OFFBOARD 类），否则飞控会静默忽略。**任何自主级别（包括 full）都必须两步确认**：先不带 confirm_token 调用拿到 confirm_required + confirm_token，再原样带回参数与令牌执行；令牌 60 秒有效、一次性、绑定参数与工具。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -271,7 +340,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "actuator.test",
-            "description": "执行器测试：**会真的转电机**。function 是 1000 + 输出功能号（不是通道号）。必须先拆桨，且飞控必须处于未解锁。需要 confirm_token。",
+            "description": "执行器测试：**会真的转电机**。function 是 1000 + 输出功能号（不是通道号）。必须先拆桨，且飞控必须处于未解锁（解锁状态在发令牌前与消费令牌后、真正发送前各检查一次）。**任何自主级别（包括 full）都必须两步确认**：先不带 confirm_token 调用拿 confirm_required + confirm_token，再原样带回执行；令牌一次性、60 秒、绑定参数。紧急停止请用 actuator.stop_all。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -281,6 +350,17 @@ pub fn tool_defs() -> Value {
                     "confirm_token": { "type": "string" }
                 },
                 "required": ["function", "value", "timeout_s"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "actuator.stop_all",
+            "description": "紧急停止执行器测试（安全动作：不需要 confirm_token，不要求未解锁，任何状态可调用）。对 RGCS 记录到的最近活动功能号发送停止帧（value=NaN，timeout_s=0，QGC 约定），可选用 functions 数组额外指定功能号。返回 status(stop_sent|no_active_tests)、functions、sent 与说明。注意：sent 只表示停止帧已入队/发出，**不等于物理上已停转**；飞控/电调行为需人工确认，若电机仍在转请立即断电。不影响通用命令队列（取消用 cancel_command）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "functions": { "type": "array", "items": { "type": "number" }, "description": "可选：额外要发停止帧的功能号（1000 + 输出功能号）；默认只停 RGCS 记录到的活动测试" }
+                },
                 "additionalProperties": false
             }
         },
@@ -481,7 +561,7 @@ pub fn tool_defs() -> Value {
         },
         {
             "name": "command.send",
-            "description": "发送一条 MAV_CMD。只接受服务端白名单内的命令，白名单外一律 forbidden。危险命令（解锁/起飞/降落/重启）需要先申请确认令牌。",
+            "description": "发送一条 MAV_CMD。只接受服务端白名单内的命令，白名单外一律 forbidden。**所有 command.send 调用（任何自主级别，包括 full）都必须两步确认**：先不带 confirm_token 调用拿 confirm_required + confirm_token，再原样带回完全相同的 command/param1..7 执行。会驱动电机/校准/重启的命令（209/241/42424/246）还必须在未解锁状态（发令牌前与消费令牌后各检查一次）。参数被改过、令牌过期/复用/用于别的工具都会拒绝。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -499,13 +579,41 @@ pub fn tool_defs() -> Value {
                 "additionalProperties": false
             }
         }
+        ,{
+            "name": "cancel_command",
+            "description": "取消等待 ACK 的通用命令、清空排队中的命令、停止 guided 目标续发（安全动作：不需要 confirm_token，不要求未解锁）。返回 status=cancel_requested 与说明。诚实边界：**已经发到飞控的 COMMAND_LONG 无法撤回**（只是不再等它的 ACK / 不再重发）；不会自动切模式或悬停，飞控按自身位置保持/超时行为处理；执行器测试不在取消范围内，请用 actuator.stop_all。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }
+        ,{
+            "name": "compat.check",
+            "description": "EGO 限值 vs PX4 限值兼容性检查（只读）：输入 EGO 的 max_vel / max_acc（顶层数字、ego 对象、yaml 文本或 path 文件），读取飞控 PX4 的 MPC_XY_VEL_MAX / MPC_ACC_HOR / MPC_TILTMAX_AIR（及可选 MPC_Z_VEL_MAX_UP/DN、MPC_ACC_UP_MAX/DOWN_MAX），计算倾角加速度 g·tan(MPC_TILTMAX_AIR) 与有效限值，返回哪些超了、超多少、binding、改 EGO 还是改飞控的建议。不写飞控。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "max_vel": { "type": "number", "description": "EGO 水平速度上限 m/s（可选；max_vel/max_acc 至少给一个）" },
+                    "max_acc": { "type": "number", "description": "EGO 水平加速度上限 m/s²" },
+                    "max_vel_z": { "type": "number", "description": "可选：EGO 垂直速度上限（对比 MPC_Z_VEL_MAX_UP/DN）" },
+                    "max_vel_up": { "type": "number", "description": "可选：EGO 上升速度上限，优先于 max_vel_z" },
+                    "max_vel_dn": { "type": "number", "description": "可选：EGO 下降速度上限，优先于 max_vel_z" },
+                    "max_acc_z": { "type": "number", "description": "可选：EGO 垂直加速度上限（对比 MPC_ACC_UP_MAX/DOWN_MAX，缺则提示未评估）" },
+                    "ego": { "type": "object", "description": "可选：EGO 限值对象，字段同顶层（优先级低于顶层数字、高于 YAML）" },
+                    "yaml": { "type": "string", "description": "可选：平铺 YAML 文本（key: value）" },
+                    "path": { "type": "string", "description": "可选：平铺 YAML 文件路径（按当前工作目录解析）" }
+                },
+                "additionalProperties": false
+            }
+        }
     ])
 }
 
 /// 按名字分发。**唯一的执行入口**。
 pub fn call(ctx: &Ctx, name: &str, args: &Value) -> ToolResult {
     let started = std::time::Instant::now();
+    // 审计要记录「执行前」的解锁状态：必须在 dispatch 之前取快照。
+    // 放到工具内部取就晚了 —— 发送成功后 armed 可能已经变化。
+    let armed_before = ctx.backend.armed();
     let out = tools::dispatch(ctx, name, args);
-    ctx.audit.record(name, args, &out, started.elapsed());
+    ctx.audit
+        .record_call(name, args, &out, started.elapsed(), armed_before);
     out
 }
