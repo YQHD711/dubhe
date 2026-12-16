@@ -1609,3 +1609,15 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - compat.check 当前仅 PX4 `MPC_*`；ArduPilot 映射未做；YAML 只支持平铺 `key: value`（不支持复杂嵌套）；`required_tilt_deg` 用 g=9.80665 得 17.01°（非 17.02°）。
 - 未做：P1.3 参数快照/diff/回滚、P1.4 autonomy.status/ROS2 监控、P2.6 执行器 ACK/电流、P2.7 analysis 固件过滤。
 - 版本：已随 **v0.4.3** 发布：Windows Core/Standard/Extended 安装包、Android Extended APK、三档 `gcsd` 归档与 `web-dist` 由 release 流水线/本机构建产出并上传 GitHub Release（见 §48）。
+
+---
+
+## 48. v0.4.3 发布记录（2026-12-16）
+
+- **GitHub Release**：<https://github.com/YQHD711/rgcs/releases/tag/v0.4.3>（已发布，非 draft/prerelease；标题「RGCS v0.4.3」；发布说明为 `.tmp/release-notes-v0.4.3.md` 的内容：亮点/验证/安装包说明/未做列表）。
+- **Tag / commit**：`v0.4.3`（annotated，指向 `299cca9 docs: v0.4.3 发布说明`）；此前功能提交 `9361d43`（固件列表/移除/消息/下拉）、`b3fc1f6`（MCP P0+compat）、`08801e9`（§46/§47）、`a5d1023`+`4053ea4`（0.4.3 版本/锁文件）；已推送 `origin/main`。
+- **Release 流水线**：run `49700445609`（push tag `v0.4.3`）**completed/success**：gate rust（ubuntu + windows；含 edition core/standard 检查）、gate web + contracts、web-dist ×3、gcsd ×9（core/standard/extended × windows-x64/linux-x64/linux-arm64）全部通过；release job 创建 Release 并上传 12 个流水线产物。main CI run `49700441009`（`299cca9`）**success**；`4053ea4` CI `49700038721` success。
+- **本地构建并补传（4 个）**：`RGCS-Core_0.4.3_x64-setup.exe`（8,054,106 B，SHA256 `C845CA1ADDA4A333…`）、`RGCS-Standard_0.4.3_x64-setup.exe`（12,089,823 B，`A4223C00984D0983…`）、`RGCS-Extended_0.4.3_x64-setup.exe`（13,005,370 B，`581DBA975DA61301…`）、`RGCS-Extended_0.4.3_arm64-v8a.apk`（100,329,974 B，`9E91EEE4FC9E6B9A…`；debug keystore 签名，仅自测）。脚本：`scripts/build-desktop.ps1 -Edition <core|standard|extended>`、`scripts/build-android.ps1 -Edition extended -Release`。Release 附件核对与本地文件大小逐项一致。
+- **Release 附件共 16 个**：三档 `RGCS-<Core|Standard|Extended>_0.4.3_{windows-x64.zip,linux-x64.tar.gz,linux-arm64.tar.gz,x64-setup.exe}`（4×3）、`RGCS-Extended_0.4.3_arm64-v8a.apk`、`web-dist-{core,standard,extended}.tar.gz`。
+- **本机**：`G:\RGCS\.tmp\installed` 已覆盖安装 v0.4.3（RGCS.exe/gcsd.exe 均为新构建，`FileVersion 0.4.3`，gcsd hash = `target/release/gcsd.exe`；安装版 gcsd 启动参数指向 `%APPDATA%\com.rgcs.gcs\data` 与安装目录 `web`）；用户此前运行的 0.4.2 已停止。
+- **未做**：Android 仅出 Extended 档（与上一版一致）；未更新 `latest.json`/自动更新源（本项目未配置）；未发 v0.4.4 — 下一次发版从 main 继续；MCP P1.3/P1.4/P2.6/P2.7 仍未做（见 §47.5）。
