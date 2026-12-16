@@ -773,6 +773,8 @@ export interface LogFileInfo {
   name: string;
   size: number;
   mtime: number;
+  /** 服务端按文件头魔数嗅探的类型：dataflash / ulog / tlog / mcap / unknown（旧的 app 帧无此字段时为空串）。 */
+  kind?: string;
 }
 
 export interface LogMessageInfo {
@@ -947,6 +949,8 @@ export interface LogDeletedFrame {
   type: 'log.deleted';
   removed: string[];
   failed: { name: string; reason: string }[];
+  /** 删除目标来源：'qgc' = QGroundControl/Logs 原文件；缺省/'app' = app 日志目录（旧帧无此字段）。 */
+  source?: 'qgc' | 'app';
 }
 
 /** 按保留天数清理的结果。`dry_run` 时只列候选，不删。 */
@@ -1843,7 +1847,13 @@ export function parseControlFrame(text: string): ControlFrame | null {
         const r = it as Record<string, unknown>;
         failed.push({ name: str(r, 'name', ''), reason: str(r, 'reason', '') });
       }
-      return { type: 'log.deleted', removed: rm, failed };
+      const sourceRaw = str(o, 'source', '');
+      return {
+        type: 'log.deleted',
+        removed: rm,
+        failed,
+        ...(sourceRaw === 'qgc' ? { source: 'qgc' as const } : sourceRaw === 'app' ? { source: 'app' as const } : {})
+      };
     }
     case 'log.cleaned': {
       const rawC = Array.isArray(o.candidates) ? o.candidates : [];
@@ -1885,7 +1895,7 @@ export function parseControlFrame(text: string): ControlFrame | null {
         const r = it as Record<string, unknown>;
         const name = str(r, 'name', '');
         if (name === '') continue;
-        files.push({ name, size: num(r, 'size', 0), mtime: num(r, 'mtime', 0) });
+        files.push({ name, size: num(r, 'size', 0), mtime: num(r, 'mtime', 0), kind: str(r, 'kind', '') });
       }
       return { type: 'log.files', files };
     }

@@ -455,17 +455,17 @@ export const RAW_PRESETS: readonly Preset[] = [
     name: 'PX4 日志回顾',
     group: '规划与数据',
     summary:
-      '左：PX4 日志（只读）列表 + 自动匹配的飞行回顾（PX4 飞行回顾 / AP 飞行概要）；右：大曲线细看原始消息——打开一条日志即可复盘',
+      '左：PX4 日志列表（本机日志目录 + QGroundControl/Logs，按内容自动识别）+ 自动匹配的飞行回顾；右：大曲线细看原始消息——打开一条日志即可复盘',
     build: () => ({
       version: 1,
       name: 'PX4 日志回顾',
-      // 日志面板默认落在「PX4 日志（只读）」来源（QGroundControl/Logs；.ulg → PX4 飞行回顾、.bin → AP 飞行概要）；
+      // 日志面板默认落在「PX4 日志」固件列表（合并本机日志目录 + QGroundControl/Logs 的 PX4 日志；按内容魔数识别，不看扩展名/来源）；
       // 两栏：log 占一半看总览/检查/曲线，plot 在右侧随时叠加原始消息曲线。
       // 不摆地图：QGC 目录里 2026 的 PX4 日志大多没有 GPS topic，空地图只会占地方；
       // 需要看航迹时切回「日志分析」预设（log + map + plot）。
       root: row(
         [0.6, 0.4],
-        [panel('log', { fileSource: 'qgc', analysisTool: 'px4_review' }), panel('plot', plotSeries(120))]
+        [panel('log', { firmware: 'px4', analysisTool: 'px4_review' }), panel('plot', plotSeries(120))]
       )
     })
   },
@@ -473,7 +473,7 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'log',
     name: '日志分析',
     group: '规划与数据',
-    summary: '日志面板 + 航迹地图 + 大曲线：落地复盘',
+    summary: 'ArduPilot 日志列表 + 航迹地图 + 大曲线：落地复盘',
     build: () => ({
       version: 1,
       name: '日志分析',
@@ -482,7 +482,10 @@ export const RAW_PRESETS: readonly Preset[] = [
       // 地图原来只有 0.15 宽（≈290 px），航迹全挤成一团，现在给 0.3。
       root: col(
         [0.6, 0.4],
-        [row([0.7, 0.3], [panel('log'), panel('map', { provider: 'esri-hybrid' })]), panel('plot', plotSeries(120))]
+        [
+          row([0.7, 0.3], [panel('log', { firmware: 'ap' }), panel('map', { provider: 'esri-hybrid' })]),
+          panel('plot', plotSeries(120))
+        ]
       )
     })
   }

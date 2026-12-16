@@ -160,8 +160,14 @@ check('PX4 日志回顾预设：日志面板默认 PX4 日志来源 + PX4 飞行
   const log = flat.find((x) => x.type === 'log');
   const plot = flat.find((x) => x.type === 'plot');
   assert.ok(log && plot, '应有 log 与 plot');
-  assert.equal(log.config.fileSource, 'qgc');
+  assert.equal(log.config.firmware, 'px4');
   assert.equal(log.config.analysisTool, 'px4_review');
+  // 「日志分析」预设默认 ArduPilot 日志列表；PX4 回顾默认 PX4 列表
+  const ap = presetById('log');
+  assert.ok(ap);
+  const apLog = flatten(ap.build().root, VIEW_W, VIEW_H).find((x) => x.type === 'log');
+  assert.ok(apLog);
+  assert.equal(apLog.config.firmware, 'ap');
 });
 
 check('每个注册面板都至少有一个预设收留', () => {

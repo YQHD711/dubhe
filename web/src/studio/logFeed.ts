@@ -95,22 +95,24 @@ export interface LogDownloadState {
 }
 
 /**
- * QGC Logs 只读目录里的一条日志：小写 `.ulg`（PX4 ULog）或 `.bin`（ArduPilot DataFlash）。
- * mtime 为毫秒时间戳（与 log.files 的秒不同）；条目不带 kind，视图按扩展名显示徽标，
- * 真实格式与飞控族以打开后 `log.opened` 的 `kind`/`autopilot`（服务端按内容魔数解析）为准。
+ * QGroundControl/Logs 目录里的一条日志（候选扩展名仍为小写 `.ulg` / `.bin`）。
+ * mtime 为毫秒时间戳（与 log.files 的秒不同）；`kind` 由服务端按**文件内容魔数**嗅探
+ * （`dataflash` / `ulog` / `tlog` / `mcap` / `unknown`；缺省空串），扩展名只作候选、
+ * 不决定固件分类/徽标；打开后的 `log.opened.kind`/`autopilot` 同样是魔数解析结果。
  */
 export interface QgcLogEntry {
   name: string;
   size: number;
   mtime: number;
+  kind: string;
 }
 
 /**
  * QGC Logs 只读接入状态（log.qgc.list / log.qgc.open）。
  *
  * - loading：列表请求或只读打开在途；loaded：至少成功收到过一次列表响应；
- * - available：服务端能否读到 QGC Logs 目录；entries 同时含 `.ulg` 与 `.bin`，
- *   按 mtime 降序（服务端排好，上限 500）；
+ * - available：服务端能否读到 QGroundControl/Logs；entries 同时含 `.ulg` 与 `.bin`，
+ *   每条带 `kind`（按内容魔数嗅探），按 mtime 降序（服务端排好，上限 500）；
  * - error：QGC 请求失败原因（code：message）或无连接提示；成功列表/打开会清掉。
  */
 export interface QgcLogState {
@@ -208,8 +210,9 @@ export const logState = {
   download: { id: -1, received: 0, total: 0, state: '', name: '', message: '' } as LogDownloadState,
   /**
    * QGC Logs 只读选择器状态（本机 QGroundControl/Logs；不复制、不修改原文件）。
-   * entries 含 `.ulg`（PX4）与 `.bin`（ArduPilot DataFlash）；打开后以
-   * `log.opened` 的 `kind`/`autopilot` 为准（按魔数，不看扩展名）。
+   * entries 含 `.ulg` 与 `.bin` 候选，每条 `kind` 为服务端按内容魔数嗅探的结果
+   * （`dataflash`/`ulog`/`tlog`/`mcap`/`unknown`）；打开后以 `log.opened` 的
+   * `kind`/`autopilot` 为准（按魔数，不看扩展名）。显式删除见 requestQgcDelete()。
    * 初始值齐全，视图可直接读取；列表请求见 requestQgcList()。
    */
   qgc: {
@@ -390,8 +393,8 @@ export function onLogLinkReady(): void {
  *
  * 目录由服务端自动识别（RGCS_QGC_LOG_DIR 优先，否则用户 Documents 下的
  * QGroundControl/Logs），这里不传任何路径；服务端同时列出 `.ulg` 与 `.bin`
- * 普通文件（`.px4` 固件、`.tlog` 等不列）。返回是否已发出；无 transport /
- * 发送失败时写 qgc.error 并返回 false，不抛异常。
+ * 普通文件（`.px4` 固件、`.tlog` 等不列），每条 entry 带按内容魔数嗅探的 `kind`。
+ * 返回是否已发出；无 transport / 发送失败时写 qgc.error 并返回 false，不抛异常。
  * 链路尚未就绪时与 requestList 同模式：记下待发，连上后补一次。
  */
 export function requestQgcList(): boolean {
@@ -599,14 +602,14 @@ export async function importFile(file: File): Promise<boolean> {
     logState.error = '导入失败：HTTP ' + res.status + (detail === '' ? '' : '：' + detail.slice(0, 300));
     return false;
   }
-  // 成功响应是 {ok, name, size}，前端不需要它——文件名由服务端清洗过，
+  // 成功响应是 {ok, name, size, kind}（kind 按写后内容魔数嗅探），前端不需要它——文件名由服务端清洗过，
   // 以 log.list 回来的为准（§3 规则 1：name 只取文件名部分）。
   requestList();
   return true;
 }
 
 /**
- * 删除一批日志文件。
+ * 删除 app 日志目录里的一批日志文件（`log.delete` 不带 source）。
  *
  * **多一步确认在调用方做**（这里只管发）。删除是不可逆的，
  * 但也没有垃圾桶——所以 UI 上必须让用户看清要删什么、多大。
@@ -615,6 +618,20 @@ export function requestDelete(names: string[]): void {
   if (names.length === 0) return;
   logState.error = '';
   send(JSON.stringify({ type: 'log.delete', names }));
+}
+
+/**
+ * 删除 QGroundControl/Logs 里显式选中的日志原文件（`log.delete` + `source:"qgc"`）。
+ *
+ * **调用方必须二次确认**：删除不可恢复，QGC 原文件会真的从磁盘消失。
+ * 服务端只允许删 QGC 目录内小写 `.ulg`/`.bin` 普通文件（越权/其它扩展名逐条失败），
+ * 当前打开的日志会被拒绝（先 closeLog 再删）。应答 `log.deleted` 带 `source:"qgc"`，
+ * 随后额外刷新 QGC 列表（`logState.qgc.entries`）；app 目录不受影响。
+ */
+export function requestQgcDelete(names: string[]): void {
+  if (names.length === 0) return;
+  logState.error = '';
+  send(JSON.stringify({ type: 'log.delete', names, source: 'qgc' }));
 }
 
 /**
@@ -1052,7 +1069,9 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
         if (name === '') continue;
         const size = typeof r.size === 'number' && Number.isFinite(r.size) ? r.size : 0;
         const mtime = typeof r.mtime === 'number' && Number.isFinite(r.mtime) ? r.mtime : 0;
-        entries.push({ name, size, mtime });
+        // kind 由服务端按内容魔数嗅探；缺省/非字符串给空串（logCatalog.buildCatalog 会归为 unknown）。
+        const kind = typeof r.kind === 'string' ? r.kind : '';
+        entries.push({ name, size, mtime, kind });
       }
     }
     logState.qgc = {
@@ -1064,33 +1083,40 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
       error: ''
     };
     qgcPending = null;
-    logState.error = '';
+    // 注意：这里不清 logState.error。删除失败（log.deleted）会紧接着触发 log.qgc.list 刷新；
+    // 若列表回包在此清空，UI 永远看不到「文件正在被解析，先关掉它再删」这类失败摘要。
+    // 显式请求（requestQgcList/requestDelete/requestQgcDelete/openFile 等）会在发起时清 error。
     return true;
   }
   switch (frame.type) {
     case 'log.files':
       logState.files = frame.files;
-      logState.error = '';
+      // 不清 logState.error：log.deleted（失败）与 importFile 失败后都可能紧接着/随后收到
+      // log.files（刷新回包），在这里清会把用户唯一要看的失败原因（先关闭再删 / 导入失败：HTTP 400）
+      // 立刻抹掉。显式 requestList()/openFile()/requestDelete 等发起时已清旧提示，不会常驻。
       return true;
     case 'log.deleted': {
       const f = frame as LogDeletedFrame;
       // 部分失败要说出来：删 100 个成功 99 个时，那 1 个的原因才是用户要看的
-      if (f.failed.length > 0) {
-        logState.error =
-          '有 ' +
-          f.failed.length +
-          ' 个没删掉：' +
-          f.failed
-            .slice(0, 3)
-            .map((x: { name: string; reason: string }) => x.name + '（' + x.reason + '）')
-            .join('；') +
-          (f.failed.length > 3 ? ' 等' : '');
-      } else {
-        logState.error = '';
-      }
+      const failText =
+        f.failed.length > 0
+          ? '有 ' +
+            f.failed.length +
+            ' 个没删掉：' +
+            f.failed
+              .slice(0, 3)
+              .map((x: { name: string; reason: string }) => x.name + '（' + x.reason + '）')
+              .join('；') +
+            (f.failed.length > 3 ? ' 等' : '')
+          : '';
       logState.lastDeleted = f.removed.length;
       // 删完重新列一次，别让界面留着已经不存在的文件
       requestList();
+      // QGC 目录的显式删除（source:"qgc"）额外刷新 QGC 列表；app 删除仍只刷 log.list。
+      if (f.source === 'qgc') requestQgcList();
+      // requestList()/requestQgcList() 开头会清 logState.error；失败摘要必须在发起刷新之后
+      // 再写回，否则部分失败原因（用户唯一需要看到的）立刻被刷新请求抹掉。
+      logState.error = failText;
       return true;
     }
     case 'log.cleaned': {

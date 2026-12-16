@@ -32,6 +32,15 @@
   import AnalysisToolView from './analysis/AnalysisToolView.svelte';
   import Px4ReviewView from './analysis/Px4ReviewView.svelte';
   import { setAnalysisFullRange, setAnalysisWindow, syncAnalysisWindowLog } from '../analysisWindow.svelte.ts';
+  import {
+    buildCatalog,
+    entriesForFirmware,
+    kindLabel as catalogKindLabel,
+    loadHiddenKeys,
+    saveHiddenKeys,
+    visibleEntries,
+    type CatalogEntry
+  } from '../logCatalog';
   import type { LogSeries } from '../logFeed';
   import {
     addSeriesGroup,
@@ -49,6 +58,7 @@
     requestClean,
     requestDelete,
     requestList,
+    requestQgcDelete,
     requestQgcList,
     requestRemoteDownload,
     requestRemoteErase,
@@ -81,11 +91,41 @@
   /** 上次使用的 AP 工具（非 px4_review）：ulog→dataflash 切回时回退到它；默认 magfit。 */
   let lastApTool = untrack(() => (analysisTool !== 'px4_review' ? analysisTool : 'magfit'));
   /**
-   * 文件页来源：RGCS 日志目录（可写/可删）或 PX4 日志 / QGC Logs 只读目录（不复制/不修改/不删除）。
-   * 初值读 panel config.fileSource：预设「PX4 日志回顾」（px4-log）传 'qgc'，未配置时默认 'rgcs'。
+   * 文件页按固件分为两个列表：ArduPilot 日志 / PX4 日志。分类只按服务端按文件内容魔数
+   * 嗅探出的 kind（不看扩展名/来源）；合并本机日志目录与 QGroundControl/Logs。
+   *
+   * 初始页签：preset config.firmware 优先；兼容旧预设 config.fileSource==='qgc' → px4；
+   * 否则 localStorage rgcs.logFirmware（ap/px4），默认 px4。
    */
-  let fileSource = $state<'rgcs' | 'qgc'>(untrack(() => (config.fileSource === 'qgc' ? 'qgc' : 'rgcs')));
-  /** 文件页（RGCS 列表或 QGC 列表）点击打开后，等 log.opened 到达时自动显示匹配分析。 */
+  type FirmwareTab = 'ap' | 'px4';
+  function initialFirmware(): FirmwareTab {
+    if (config.firmware === 'px4') return 'px4';
+    if (config.firmware === 'ap') return 'ap';
+    if (config.fileSource === 'qgc') return 'px4';
+    try {
+      const v = localStorage.getItem('rgcs.logFirmware');
+      if (v === 'ap' || v === 'px4') return v;
+    } catch {
+      /* 隐私模式 / 存储不可用 */
+    }
+    return 'px4';
+  }
+  let firmware = $state<FirmwareTab>(initialFirmware());
+  function persistFirmware(fw: FirmwareTab): void {
+    try {
+      localStorage.setItem('rgcs.logFirmware', fw);
+    } catch {
+      /* 隐私模式 / 存储不可用 */
+    }
+  }
+  function setFirmware(fw: FirmwareTab): void {
+    if (firmware === fw) return;
+    firmware = fw;
+    picked.clear();
+    removeOpen = false;
+    persistFirmware(fw);
+  }
+  /** 文件页（或 Px4ReviewView 下拉）点击打开后，等 log.opened 到达时自动显示匹配分析。 */
   let pendingAutoAnalysis = false;
   /** logState.qgc 的本地镜像（logState 是普通对象，refresh 每 200 ms 同步一次）。 */
   interface QgcSnapshot {
@@ -93,7 +133,7 @@
     loaded: boolean;
     available: boolean;
     directory: string;
-    entries: { name: string; size: number; mtime: number }[];
+    entries: { name: string; size: number; mtime: number; kind: string }[];
     error: string;
   }
   let qgc = $state<QgcSnapshot>({
@@ -132,16 +172,29 @@
   let sortBy = $state<'mtime' | 'size' | 'name'>('mtime');
 
   /**
-   * 勾选的文件名集合。**删除是不可逆的**（没有垃圾桶），
-   * 所以要有选择 + 二次确认，不能让用户在一个按钮上误触。
+   * 勾选的目录条目 key 集合（source:name）。**必须用 SvelteSet**（$state(new Set()) 不触发更新）。
+   * 仅从列表移除靠 hiddenKeys 持久化；同时删除磁盘文件是不可逆的，所以先选再弹层二选一。
    */
-  //
-  // **必须用 SvelteSet 而不是 $state(new Set())**：
-  // 后者只有整体替换才触发更新，picked.add() 改的是同一个对象，界面不会动。
-  // SvelteSet 本身已经是响应式的，**不要**再套 $state（lint 会报 no-unnecessary-state-wrap）
   const picked = new SvelteSet<string>();
-  /** 确认弹层是否展开 */
-  let confirmDel = $state(false);
+  /** 「仅从列表移除」的 hiddenKey 集合（localStorage rgcs.logHidden.v1 持久化）。 */
+  const hiddenKeys = new SvelteSet<string>(loadHiddenKeys());
+  /** 「移除…」弹层是否展开（仅从列表移除 / 同时删除磁盘文件）。 */
+  let removeOpen = $state(false);
+  /** 列表操作后的短暂提示（已从列表移除 N 条 / 已恢复显示 / 已请求删除…）。 */
+  let listNote = $state('');
+  let listNoteTimer = 0;
+  function flashListNote(text: string): void {
+    listNote = text;
+    window.clearTimeout(listNoteTimer);
+    listNoteTimer = window.setTimeout(() => {
+      if (listNote === text) listNote = '';
+    }, 8000);
+  }
+  function togglePick(key: string): void {
+    if (picked.has(key)) picked.delete(key);
+    else picked.add(key);
+  }
+
   /** 按保留天数清理的弹层。输入框保留原始字符串，避免空值被 Number('') 当成 0 */
   let cleanOpen = $state(false);
   let cleanDays = $state('30');
@@ -151,18 +204,6 @@
   let importing = $state(false);
   /** 隐藏的 file input */
   let fileEl: HTMLInputElement | undefined = $state();
-
-  function togglePick(name: string): void {
-    if (picked.has(name)) picked.delete(name);
-    else picked.add(name);
-  }
-
-  function doDelete(): void {
-    const names = [...picked];
-    requestDelete(names);
-    picked.clear();
-    confirmDel = false;
-  }
 
   /** 保留天数输入：只接受 1–3650 的整数（纯数字校验，空白/小数/越界返回 null） */
   function parseCleanDays(raw: string): number | null {
@@ -206,41 +247,22 @@
     const f = inp.files?.[0];
     if (f === undefined) return;
     importing = true;
-    await importFile(f);
+    listNote = '';
+    const ok = await importFile(f);
     importing = false;
     // 清掉 value：否则再选同一个文件不会触发 change（用户会以为"点了没反应"）
     inp.value = '';
+    if (ok) {
+      // 导入成功 = 文件已复制进本机日志目录；刷新列表、自动打开并按内容识别固件/匹配分析。
+      requestList();
+      requestQgcList();
+      pendingAutoAnalysis = true;
+      const opened = openFile(f.name);
+      if (!opened) pendingAutoAnalysis = false;
+    }
+    // 失败：logState.error 保留显示（顶部 note err）；成功路径由 refresh 检测到新 path 后自动消费 flag。
     refresh();
   }
-
-  /**
-   * 按日期分组（YYYY-MM-DD）。
-   *
-   * 为什么按日期而不是按时间逐条排：日志目录跑久了会有几十上百个文件，
-   * 用户脑子里的索引是「昨天那次飞行」，不是「mtime 降序第 7 个」。
-   */
-  const byDay = $derived.by(() => {
-    // 用数组 + 线性查找而不是 Map：
-    // 文件数量级是几十上百，线性查找比 Map 的开销差别可以忽略；
-    // 而在 $derived 里用 new Map 会被 lint 判为「应该用 SvelteMap」。
-    const groups: [string, { name: string; size: number; mtime: number }[]][] = [];
-    const find = (k: string) => groups.find((g) => g[0] === k);
-    for (const f of sortedFiles) {
-      const d = new Date(f.mtime * 1000);
-      const key =
-        sortBy === 'mtime'
-          ? d.getFullYear() +
-            '-' +
-            String(d.getMonth() + 1).padStart(2, '0') +
-            '-' +
-            String(d.getDate()).padStart(2, '0')
-          : '';
-      const hit = find(key);
-      if (hit === undefined) groups.push([key, [f]]);
-      else hit[1].push(f);
-    }
-    return groups;
-  });
 
   /** mtime 是 Unix 秒；显示成 MM-DD HH:MM 就够了（日志不会跨年） */
   function fmtDate(t: number): string {
@@ -325,7 +347,132 @@
     }
   });
 
-  const totalBytes = $derived(snap.files.reduce((s, f) => s + f.size, 0));
+  // ---- 文件目录：合并本机日志目录 + QGroundControl/Logs，按内容 kind 分两个固件列表 ----
+  const catalogAll = $derived(buildCatalog(snap.files, qgc.entries));
+  const catalogVisible = $derived(visibleEntries(catalogAll, hiddenKeys));
+  const apEntries = $derived(entriesForFirmware(catalogVisible, 'ap'));
+  const px4Entries = $derived(entriesForFirmware(catalogVisible, 'px4'));
+  const otherEntries = $derived(entriesForFirmware(catalogVisible, 'other'));
+  /** 当前 catalog 里被「仅从列表移除」隐藏的条数（文件 size/mtime 变了 hiddenKey 不再命中 → 自动重新出现） */
+  const hiddenCount = $derived(catalogAll.filter((e) => hiddenKeys.has(e.hiddenKey)).length);
+  const fwEntries = $derived(firmware === 'ap' ? apEntries : px4Entries);
+  const fwBytes = $derived(fwEntries.reduce((s, e) => s + e.size, 0));
+  const pickedEntries = $derived(catalogAll.filter((e) => picked.has(e.key)));
+  const pickedBytes = $derived(pickedEntries.reduce((s, e) => s + e.size, 0));
+  const pickedAppNames = $derived(pickedEntries.filter((e) => e.source === 'app').map((e) => e.name));
+  const pickedQgcNames = $derived(pickedEntries.filter((e) => e.source === 'qgc').map((e) => e.name));
+  const pickedHasCurrent = $derived(pickedEntries.some((e) => e.name === snap.path));
+
+  function sortCatalog(list: readonly CatalogEntry[]): CatalogEntry[] {
+    const arr = [...list];
+    if (sortBy === 'mtime') arr.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name));
+    else if (sortBy === 'size') arr.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+    else arr.sort((a, b) => a.name.localeCompare(b.name));
+    return arr;
+  }
+  const sortedFwEntries = $derived(sortCatalog(fwEntries));
+  const sortedOtherEntries = $derived(sortCatalog(otherEntries));
+  const fwGroups = $derived.by(() => {
+    const groups: [string, CatalogEntry[]][] = [];
+    for (const e of sortedFwEntries) {
+      const d = new Date(e.mtime * 1000);
+      const key =
+        sortBy === 'mtime'
+          ? d.getFullYear() +
+            '-' +
+            String(d.getMonth() + 1).padStart(2, '0') +
+            '-' +
+            String(d.getDate()).padStart(2, '0')
+          : '';
+      const hit = groups.find((g) => g[0] === key);
+      if (hit === undefined) groups.push([key, [e]]);
+      else hit[1].push(e);
+    }
+    return groups;
+  });
+
+  /** 仅从列表移除：写 hiddenKeys（磁盘文件保留）；若藏的是当前打开日志则 closeLog。 */
+  function hideSelectedOnly(): void {
+    if (picked.size === 0) return;
+    const chosen = pickedEntries;
+    const n = chosen.length;
+    const closesCurrent = pickedHasCurrent;
+    for (const e of chosen) hiddenKeys.add(e.hiddenKey);
+    saveHiddenKeys(hiddenKeys);
+    picked.clear();
+    removeOpen = false;
+    if (closesCurrent) {
+      closeLog();
+      showAnalysis = false;
+    }
+    flashListNote(
+      '已从列表移除 ' +
+        n +
+        ' 条（磁盘文件保留）；可在列表底部「恢复显示」。' +
+        (closesCurrent ? ' 当前打开的日志已关闭。' : '')
+    );
+    refresh();
+  }
+
+  /** 同时删除磁盘文件：app → log.delete；qgc → log.delete + source:qgc。失败项保留、原因由 logState.error 显示。 */
+  function deleteSelectedFromDisk(): void {
+    if (picked.size === 0) return;
+    const app = pickedAppNames;
+    const qgcNames = pickedQgcNames;
+    const n = pickedEntries.length;
+    picked.clear();
+    removeOpen = false;
+    listNote = '';
+    if (app.length > 0) requestDelete(app);
+    if (qgcNames.length > 0) requestQgcDelete(qgcNames);
+    flashListNote('已请求删除 ' + n + ' 个磁盘文件…');
+    refresh();
+  }
+
+  /** 恢复显示：清空隐藏集合（连同旧文件残留的 hiddenKey 一并清掉）。 */
+  function restoreHidden(): void {
+    hiddenKeys.clear();
+    saveHiddenKeys([]);
+    picked.clear();
+    flashListNote('已恢复显示全部已移除的日志。');
+    refresh();
+  }
+
+  /** 从固件列表/其它文件打开条目：按来源调 openFile/openQgcLog；新 path 到达后自动显示匹配分析。 */
+  function openCatalogEntry(e: CatalogEntry): void {
+    pendingAutoAnalysis = true;
+    const ok = e.source === 'qgc' ? openQgcLog(e.name) : openFile(e.name);
+    if (!ok) {
+      pendingAutoAnalysis = false;
+    } else if (snap.path === e.name) {
+      // 已是当前日志：path 不会变化，直接消费 flag 并显示匹配分析
+      pendingAutoAnalysis = false;
+      showAnalysis = true;
+      tab = 'files';
+      if (snap.kind !== 'ulog') requestAnalysis();
+    }
+    refresh();
+  }
+
+  function openRemoteTab(): void {
+    showAnalysis = false;
+    tab = 'remote';
+  }
+  /** 消息页签：关闭分析回到原始消息视图；还没选消息且有消息时自动选首条（曲线+字段立刻出现）。 */
+  function openMsgsTab(): void {
+    showAnalysis = false;
+    tab = 'msgs';
+    const msgs = snap.messages.length > 0 ? snap.messages : logState.messages;
+    if (snap.msg === '' && msgs.length > 0) {
+      pickMsg(msgs[0].name);
+    } else {
+      refresh();
+    }
+  }
+  function openParamsTab(): void {
+    showAnalysis = false;
+    tab = 'params';
+  }
 
   // ---- 按日志类型自动匹配分析工具（ulog→仅 PX4 飞行回顾；dataflash→17 个 AP 工具；其它/未打开→全部 18） ----
   const matchedTools = $derived(toolsForLogKind(ANALYSIS_TOOLS, snap.kind));
@@ -355,9 +502,6 @@
     );
   });
 
-  const qgcUlgs = $derived(qgc.entries.filter((e) => qgcExt(e.name) === 'ulg'));
-  const qgcBins = $derived(qgc.entries.filter((e) => qgcExt(e.name) === 'bin'));
-
   /** 日志类型自动选择工具：kind 变化或初始 config 与当前日志不匹配时归一化，并写回 config。 */
   $effect(() => {
     const kind = snap.kind;
@@ -375,50 +519,9 @@
     }
   });
 
-  /** QGC 条目扩展名（只读列表按扩展名给类型徽标；最终 kind 以打开后服务端解析为准）。 */
-  function qgcExt(name: string): 'ulg' | 'bin' | '' {
-    const low = name.toLowerCase();
-    if (low.endsWith('.ulg')) return 'ulg';
-    if (low.endsWith('.bin')) return 'bin';
-    return '';
-  }
-  function qgcKindLabel(name: string): string {
-    const e = qgcExt(name);
-    return e === 'ulg' ? 'PX4 ULog' : e === 'bin' ? 'ArduPilot DataFlash' : '未知';
-  }
   function ensureQgcList(): void {
     if (!logState.qgc.loaded && !logState.qgc.loading) requestQgcList();
   }
-  function switchFileSource(src: 'rgcs' | 'qgc'): void {
-    fileSource = src;
-    if (src === 'qgc') ensureQgcList();
-    refresh();
-  }
-  function refreshQgc(): void {
-    requestQgcList();
-    refresh();
-  }
-  /**
-   * 从文件页列表打开（RGCS 文件列表 / PX4 只读日志列表共用）：
-   * 成功后由 refresh 检测到新 path 时自动显示匹配分析（.ulg→PX4 回顾；.bin→AP 飞行概要），且留在文件页。
-   */
-  function openListedLog(name: string, fromQgc: boolean): void {
-    pendingAutoAnalysis = true;
-    const ok = fromQgc ? openQgcLog(name) : openFile(name);
-    if (!ok) {
-      pendingAutoAnalysis = false;
-    } else if (snap.path === name) {
-      // 已是当前日志：path 不会变化，直接消费 flag 并显示匹配分析
-      pendingAutoAnalysis = false;
-      showAnalysis = true;
-      tab = 'files';
-      if (snap.kind !== 'ulog') requestAnalysis();
-    }
-    refresh();
-  }
-
-  /** 勾选的文件总大小——确认时要让用户看到「即将删掉 12.4 MB」 */
-  const pickedBytes = $derived(snap.files.filter((f) => picked.has(f.name)).reduce((s, f) => s + f.size, 0));
 
   /** 保留天数输入是否合法；以及输入值是否仍等于已预览的天数 */
   const cleanInputDays = $derived(parseCleanDays(cleanDays));
@@ -444,14 +547,6 @@
       .map((f) => f.name)
       .join('、') + (cleanList.length > 3 ? ' 等' : '')
   );
-
-  const sortedFiles = $derived.by(() => {
-    const arr = [...snap.files];
-    if (sortBy === 'mtime') arr.sort((a, b) => b.mtime - a.mtime);
-    else if (sortBy === 'size') arr.sort((a, b) => b.size - a.size);
-    else arr.sort((a, b) => a.name.localeCompare(b.name));
-    return arr;
-  });
 
   /** 下载中（有进度可显示） */
   const downloading = $derived(snap.download.state === 'starting' || snap.download.state === 'running');
@@ -488,7 +583,12 @@
       loaded: q.loaded,
       available: q.available,
       directory: q.directory,
-      entries: q.entries.map((e) => ({ name: e.name, size: e.size, mtime: e.mtime })),
+      entries: q.entries.map((e) => ({
+        name: e.name,
+        size: e.size,
+        mtime: e.mtime,
+        kind: (e as { kind?: string }).kind ?? ''
+      })),
       error: q.error
     };
     snap = {
@@ -555,8 +655,22 @@
       // 不能把用户刚放大到的视图重置回全览
       plot.setSeries(logState.series, seriesKeepView);
     }
+    if (logState.path === '') {
+      // 关闭日志后清掉「上次自动切页签」的路径记忆：否则再打开同名日志时 path 变化检测不到。
+      lastAutoTabPath = '';
+    }
     if (logState.path !== '' && logState.path !== lastAutoTabPath) {
       lastAutoTabPath = logState.path;
+      // 按实际日志内容 kind 自动切到对应固件页签（其它/未知保持当前页签）。
+      if (logState.kind === 'ulog' || logState.kind === 'dataflash') {
+        const fw: FirmwareTab = logState.kind === 'ulog' ? 'px4' : 'ap';
+        if (firmware !== fw) {
+          firmware = fw;
+          picked.clear();
+          removeOpen = false;
+        }
+        persistFirmware(fw);
+      }
       const autoShow = pendingAutoAnalysis;
       // 主区正在文件页显示分析（自动匹配结果）时，再换日志也保持分析视图；
       // 工具页 PX4 日志下拉（tab==='analysis'）保持工具页；恢复日志等其它路径仍按原行为切到「消息」。
@@ -628,7 +742,7 @@
     // 先尝试恢复上次打开的日志与字段（刷新页面后不该从零开始）
     restoreView();
     requestList();
-    // PX4 只读日志列表（QGC Logs）：挂载时若尚未请求过就先取一次（文件页「PX4 日志（只读）」/ PX4 回顾下拉共用）
+    // QGroundControl/Logs 列表：挂载时若尚未请求过就先取一次（文件页固件列表 / PX4 回顾下拉共用）
     ensureQgcList();
     refresh();
 
@@ -641,6 +755,9 @@
   });
 
   function pickMsg(name: string): void {
+    // 点消息项 = 回到原始消息视图：分析页会盖住曲线，必须先关掉分析再请求字段曲线。
+    showAnalysis = false;
+    tab = 'msgs';
     const fields = defaultFields(name);
     requestSeries(name, fields);
     refresh();
@@ -648,6 +765,8 @@
 
   function toggleField(f: string): void {
     if (snap.msg === '') return;
+    showAnalysis = false;
+    tab = 'msgs';
     const next = snap.fields.includes(f) ? snap.fields.filter((x) => x !== f) : [...snap.fields, f];
     if (next.length === 0) return;
     // 只改「当前组」：其它组的曲线不重新请求（否则点一下 chip 全部重算一遍）
@@ -655,6 +774,32 @@
     refresh();
   }
 
+  /** 消息项 ＋ / 「＋ 叠一组」加曲线：一律回到消息视图（分析页不能盖住新加的曲线）。 */
+  function addMsgGroup(name: string): void {
+    showAnalysis = false;
+    tab = 'msgs';
+    addSeriesGroup(name, defaultFields(name));
+    refresh();
+  }
+  function addCurrentGroup(): void {
+    if (snap.msg === '') return;
+    showAnalysis = false;
+    tab = 'msgs';
+    addSeriesGroup(snap.msg, snap.fields);
+    refresh();
+  }
+  function selectGroup(i: number): void {
+    showAnalysis = false;
+    tab = 'msgs';
+    setActiveGroup(i);
+    refresh();
+  }
+  function removeGroupAt(i: number): void {
+    showAnalysis = false;
+    tab = 'msgs';
+    removeGroup(i);
+    refresh();
+  }
   /** 格式徽标：用户一眼要知道"这是哪个固件的日志" */
   function kindLabel(kind: string, autopilot: string): string {
     if (kind === 'dataflash') return 'ArduPilot DataFlash';
@@ -675,12 +820,18 @@
       class="tb"
       onclick={() => {
         requestList();
+        requestQgcList();
         refresh();
       }}
     >
       刷新
     </button>
-    <button class="tb" onclick={() => fileEl?.click()} disabled={importing} title="把 .bin/.ulg/.tlog 传进日志目录">
+    <button
+      class="tb"
+      onclick={() => fileEl?.click()}
+      disabled={importing}
+      title="把本地日志复制到本机日志库；自动识别 ArduPilot/PX4 并打开"
+    >
       {importing ? '导入中…' : '导入'}
     </button>
     <input bind:this={fileEl} type="file" accept=".bin,.ulg,.tlog,.mcap" onchange={onPickFile} style="display:none" />
@@ -745,10 +896,10 @@
   <div class="body">
     <div class="side">
       <div class="tabs">
-        <button class="tab" class:on={tab === 'remote'} onclick={() => (tab = 'remote')}>机载</button>
+        <button class="tab" class:on={tab === 'remote'} onclick={openRemoteTab}>机载</button>
         <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>文件</button>
-        <button class="tab" class:on={tab === 'msgs'} onclick={() => (tab = 'msgs')}>消息</button>
-        <button class="tab" class:on={tab === 'params'} onclick={() => (tab = 'params')}>参数</button>
+        <button class="tab" class:on={tab === 'msgs'} onclick={openMsgsTab}>消息</button>
+        <button class="tab" class:on={tab === 'params'} onclick={openParamsTab}>参数</button>
         <button
           class="tab"
           class:on={tab === 'analysis'}
@@ -758,6 +909,45 @@
           工具
         </button>
       </div>
+
+      {#snippet catalogRow(e: CatalogEntry)}
+        <div class="frow catrow">
+          <input
+            type="checkbox"
+            class="pickbox"
+            checked={picked.has(e.key)}
+            aria-label={'选择 ' + e.name}
+            title="选中后可移除 / 删除"
+            onchange={() => togglePick(e.key)}
+          />
+          <button
+            type="button"
+            class="item qitem catitem"
+            class:on={snap.path === e.name}
+            title={e.name +
+              ' · ' +
+              catalogKindLabel(e.kind) +
+              ' · ' +
+              fmtDate(e.mtime) +
+              ' · ' +
+              formatBytes(e.size) +
+              ' · ' +
+              (e.source === 'qgc' ? 'QGroundControl/Logs' : '本机日志目录')}
+            onclick={() => openCatalogEntry(e)}
+          >
+            <span class="qtop">
+              <span class="nm">{e.name}</span>
+              <span class="qbadge {e.firmware === 'px4' ? 'ulg' : e.kind === 'dataflash' ? 'bin' : 'other'}">
+                {catalogKindLabel(e.kind)}
+              </span>
+            </span>
+            <span class="qmeta">
+              <span class="meta">{fmtDate(e.mtime)}</span>
+              <span class="sub">{formatBytes(e.size)}</span>
+            </span>
+          </button>
+        </div>
+      {/snippet}
 
       {#if tab === 'remote'}
         <div class="rlhead">
@@ -860,230 +1050,185 @@
           </div>
         {/each}
       {:else if tab === 'files'}
-        <div class="srctabs" role="group" aria-label="日志来源">
+        <div class="fwtabs" role="tablist" aria-label="按固件分类的日志列表">
           <button
             type="button"
-            class="srctab"
-            class:on={fileSource === 'rgcs'}
-            aria-pressed={fileSource === 'rgcs'}
-            title="RGCS 日志目录（可导入 / 删除 / 清理；--log-dir）"
-            onclick={() => switchFileSource('rgcs')}
+            role="tab"
+            class="fwtab"
+            class:on={firmware === 'ap'}
+            data-fw="ap"
+            aria-selected={firmware === 'ap'}
+            onclick={() => setFirmware('ap')}
           >
-            RGCS 日志
+            ArduPilot 日志 <span class="fwcount">{apEntries.length}</span>
           </button>
           <button
             type="button"
-            class="srctab"
-            class:on={fileSource === 'qgc'}
-            aria-pressed={fileSource === 'qgc'}
-            title="只读列出 QGroundControl/Logs 的 .ulg / .bin（界面简称 PX4 日志）；不复制 / 不修改 / 不删除原文件"
-            onclick={() => switchFileSource('qgc')}
+            role="tab"
+            class="fwtab"
+            class:on={firmware === 'px4'}
+            data-fw="px4"
+            aria-selected={firmware === 'px4'}
+            onclick={() => setFirmware('px4')}
           >
-            PX4 日志（只读）
+            PX4 日志 <span class="fwcount">{px4Entries.length}</span>
           </button>
         </div>
-        {#if fileSource === 'rgcs'}
-          {#if snap.files.length === 0}
-            <div class="empty">日志目录里没有可解析的文件（可以点上面的「导入」把外部文件放进来）</div>
-          {/if}
-          <div class="sortbar">
-            <span class="dim">共 {snap.files.length} 个 · {formatBytes(totalBytes)}</span>
+        <div class="sortbar">
+          <span class="dim">共 {fwEntries.length} 条 · {formatBytes(fwBytes)}</span>
+          <span class="grow"></span>
+          <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
+            时
+          </button>
+          <button class="tb" class:on={sortBy === 'size'} title="按文件大小" onclick={() => (sortBy = 'size')}>
+            大
+          </button>
+          <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>
+            名
+          </button>
+          <button
+            class="tb"
+            title="按保留天数清理本机日志目录中的旧日志（先预览再确认；QGroundControl/Logs 不受影响）"
+            onclick={openClean}
+          >
+            清
+          </button>
+        </div>
+        {#if listNote !== ''}
+          <div class="note ok listnote">{listNote}</div>
+        {/if}
+        {#if picked.size > 0}
+          <div class="delbar">
+            <span>已选 {picked.size} 条 · {formatBytes(pickedBytes)}</span>
             <span class="grow"></span>
-            <!-- 单字标签：三列按钮在 240px 里放不下「按时间/按大小/按名字」 -->
-            <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
-              时
+            <button class="tb" onclick={() => picked.clear()}>清空选择</button>
+            <button
+              class="tb danger"
+              onclick={() => {
+                cleanOpen = false;
+                removeOpen = true;
+              }}
+            >
+              移除…
             </button>
-            <button class="tb" class:on={sortBy === 'size'} title="按文件大小" onclick={() => (sortBy = 'size')}>
-              大
-            </button>
-            <button class="tb" class:on={sortBy === 'name'} title="按文件名" onclick={() => (sortBy = 'name')}>
-              名
-            </button>
-            <button class="tb" title="按保留天数清理旧日志（先预览再确认）" onclick={openClean}>清</button>
           </div>
-          {#if !snap.clean.loading && snap.clean.error !== ''}
-            <div class="note err">{snap.clean.error}</div>
-          {:else if !snap.clean.loading && !snap.clean.dryRun && snap.clean.removed > 0}
-            <div class="note ok">
-              已清理 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
-            </div>
-          {/if}
-          {#if picked.size > 0}
-            <div class="delbar">
-              <span>已选 {picked.size} 个 · {formatBytes(pickedBytes)}</span>
-              <span class="grow"></span>
-              <button class="tb" onclick={() => picked.clear()}>清空选择</button>
-              <button class="tb danger" onclick={() => (confirmDel = true)}>删除</button>
-            </div>
-          {/if}
-          {#each byDay as [day, list] (day)}
-            {#if day !== ''}<div class="day">{day}（{list.length}）</div>{/if}
-            {#each list as f (f.name)}
-              <div class="frow" class:on={snap.path === f.name}>
+        {/if}
+        {#if cleanOpen}
+          <div class="confirm">
+            <b>清理旧日志</b>
+            <span class="dim">
+              **没有垃圾桶，删了就没了。** 仅清理本机日志目录（QGroundControl/Logs 不受影响）；只清 .bin / .ulg / .tlog
+              / .mcap；正在解析的文件不动。
+            </span>
+            <div class="cbtn">
+              <label class="days">
+                保留
                 <input
-                  type="checkbox"
-                  checked={picked.has(f.name)}
-                  title="选中以批量删除"
-                  onchange={() => togglePick(f.name)}
+                  type="number"
+                  min="1"
+                  max="3650"
+                  value={cleanDays}
+                  disabled={snap.clean.loading}
+                  oninput={(e) => onCleanDaysInput(e.currentTarget.value)}
+                  title="只删除修改时间早于「今天 - N 天」的日志"
                 />
-                <button
-                  class="item"
-                  onclick={() => {
-                    openListedLog(f.name, false);
-                  }}
-                >
-                  <span class="nm">{f.name}</span>
-                  <span class="meta">{fmtDate(f.mtime)}</span>
-                  <span class="sub">{formatBytes(f.size)}</span>
-                </button>
-              </div>
-            {/each}
-          {/each}
-
-          {#if confirmDel}
-            <div class="confirm">
-              <b>删除 {picked.size} 个文件，共 {formatBytes(pickedBytes)}？</b>
-              <span class="dim">**没有垃圾桶，删了就没了。** 只允许删 .bin / .ulg / .tlog / .mcap。</span>
-              <div class="cbtn">
-                <button class="tb danger" onclick={doDelete}>确认删除</button>
-                <button class="tb" onclick={() => (confirmDel = false)}>取消</button>
-              </div>
+                天
+              </label>
+              <button class="tb" disabled={snap.clean.loading || cleanInputDays === null} onclick={previewClean}>
+                预览
+              </button>
+              <button class="tb danger" disabled={!cleanReady} onclick={doClean}>
+                清理 {cleanList.length} 个
+              </button>
+              <button class="tb" onclick={() => (cleanOpen = false)}>
+                {snap.clean.dryRun ? '取消' : '关闭'}
+              </button>
             </div>
-          {/if}
-
-          {#if cleanOpen}
-            <div class="confirm">
-              <b>清理旧日志</b>
-              <span class="dim">
-                **没有垃圾桶，删了就没了。** 只清 .bin / .ulg / .tlog / .mcap；正在解析的文件不动。
-              </span>
-              <div class="cbtn">
-                <label class="days">
-                  保留
-                  <input
-                    type="number"
-                    min="1"
-                    max="3650"
-                    value={cleanDays}
-                    disabled={snap.clean.loading}
-                    oninput={(e) => onCleanDaysInput(e.currentTarget.value)}
-                    title="只删除修改时间早于「今天 - N 天」的日志"
-                  />
-                  天
-                </label>
-                <button class="tb" disabled={snap.clean.loading || cleanInputDays === null} onclick={previewClean}>
-                  预览
-                </button>
-                <button class="tb danger" disabled={!cleanReady} onclick={doClean}>
-                  清理 {cleanList.length} 个
-                </button>
-                <button class="tb" onclick={() => (cleanOpen = false)}>
-                  {snap.clean.dryRun ? '取消' : '关闭'}
-                </button>
-              </div>
-              {#if snap.clean.loading}
-                <span class="dim">{snap.clean.dryRun ? '正在检查…' : '正在清理…'}</span>
-              {:else}
-                {#if cleanInputError !== ''}
-                  <span class="err">{cleanInputError}</span>
-                {:else if snap.clean.dryRun && !cleanDaysMatch}
-                  <span class="err">保留天数已修改，需重新预览后才能清理。</span>
-                {/if}
-                {#if snap.clean.error !== ''}
-                  <span class="err">{snap.clean.error}</span>
-                {/if}
-                {#if snap.clean.dryRun && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0}
-                  <span class="dim">
-                    {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
+            {#if snap.clean.loading}
+              <span class="dim">{snap.clean.dryRun ? '正在检查…' : '正在清理…'}</span>
+            {:else}
+              {#if cleanInputError !== ''}
+                <span class="err">{cleanInputError}</span>
+              {:else if snap.clean.dryRun && !cleanDaysMatch}
+                <span class="err">保留天数已修改，需重新预览后才能清理。</span>
+              {/if}
+              {#if snap.clean.error !== ''}
+                <span class="err">{snap.clean.error}</span>
+              {/if}
+              {#if snap.clean.dryRun && snap.clean.error === '' && cleanDaysMatch && cleanList.length > 0}
+                <span class="dim">
+                  {cleanNames} · 共 {formatBytes(cleanBytes)}（早于 {snap.clean.days} 天）
+                </span>
+              {:else if snap.clean.dryRun && snap.clean.error === '' && cleanInputError === '' && cleanList.length === 0}
+                <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
+              {/if}
+              {#if !snap.clean.dryRun}
+                {#if snap.clean.failed.length > 0}
+                  <!-- 部分失败：clean.error 已给出「删了 N 个，失败 M 个：原因」摘要，这里再逐条列出失败文件 -->
+                  <div class="faillist">
+                    {#each snap.clean.failed as f, i (i)}
+                      <div>· {f.name}：{f.reason || '原因未知'}</div>
+                    {/each}
+                  </div>
+                {:else if snap.clean.error === '' && snap.clean.removed > 0}
+                  <span class="ok">
+                    已删除 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
                   </span>
-                {:else if snap.clean.dryRun && snap.clean.error === '' && cleanInputError === '' && cleanList.length === 0}
-                  <span class="dim">没有超过 {snap.clean.days} 天的日志。</span>
-                {/if}
-                {#if !snap.clean.dryRun}
-                  {#if snap.clean.failed.length > 0}
-                    <!-- 部分失败：clean.error 已给出「删了 N 个，失败 M 个：原因」摘要，这里再逐条列出失败文件 -->
-                    <div class="faillist">
-                      {#each snap.clean.failed as f, i (i)}
-                        <div>· {f.name}：{f.reason || '原因未知'}</div>
-                      {/each}
-                    </div>
-                  {:else if snap.clean.error === '' && snap.clean.removed > 0}
-                    <span class="ok">
-                      已删除 {snap.clean.removed} 个旧日志，释放 {formatBytes(snap.clean.freed)}
-                    </span>
-                  {:else if snap.clean.error === ''}
-                    <span class="dim">清理完成：没有可删除的旧日志。</span>
-                  {/if}
+                {:else if snap.clean.error === ''}
+                  <span class="dim">清理完成：没有可删除的旧日志。</span>
                 {/if}
               {/if}
-            </div>
-          {/if}
-        {:else}
-          <div class="qgchead">
-            <span class="qread">只读：不复制 / 不修改 / 不删除原文件（QGroundControl/Logs）</span>
-            <button class="tb" type="button" onclick={refreshQgc} disabled={qgc.loading}>
-              {qgc.loading ? '刷新中…' : '刷新'}
-            </button>
+            {/if}
           </div>
-          {#if qgc.directory !== ''}
-            <div class="qgcdir" title={qgc.directory}>目录：{qgc.directory}</div>
-          {/if}
-          {#if qgc.error !== ''}
-            <div class="note err">PX4 日志：{qgc.error}（只读列表；不影响 RGCS 日志）</div>
-          {/if}
-          {#if qgc.entries.length > 0}
-            <div class="sortbar">
-              <span class="dim">
-                共 {qgc.entries.length} 个 · {qgcUlgs.length} 个 .ulg · {qgcBins.length} 个 .bin
-              </span>
-              <span class="grow"></span>
-              {#if qgc.loading}<span class="dim">刷新中…</span>{/if}
+        {/if}
+        {#if sortedFwEntries.length === 0}
+          <div class="empty">该固件类型下没有日志（已扫描本机日志目录与 QGroundControl/Logs）；可点「导入」添加。</div>
+        {:else}
+          {#each fwGroups as [day, list] (day)}
+            {#if day !== ''}<div class="day">{day}（{list.length}）</div>{/if}
+            {#each list as e (e.key)}
+              {@render catalogRow(e)}
+            {/each}
+          {/each}
+        {/if}
+        {#if hiddenCount > 0}
+          <div class="hiddenbar">
+            <span>已从列表移除 {hiddenCount} 条（磁盘文件保留）</span>
+            <button class="tb" type="button" onclick={restoreHidden}>恢复显示</button>
+          </div>
+        {/if}
+        {#if otherEntries.length > 0}
+          <details class="otherfiles">
+            <summary>其它文件（{otherEntries.length}）· tlog / mcap / 未识别</summary>
+            {#each sortedOtherEntries as e (e.key)}
+              {@render catalogRow(e)}
+            {/each}
+          </details>
+        {/if}
+        {#if removeOpen}
+          <div class="confirm removebox" role="dialog" aria-label="移除所选日志">
+            <b>已选 {picked.size} 条 · {formatBytes(pickedBytes)}</b>
+            <div class="dim">请选择如何处理所选日志：</div>
+            <button type="button" class="tb removeopt" onclick={hideSelectedOnly}>
+              仅从列表移除（保留磁盘文件）
+            </button>
+            <div class="dim small">
+              只在本软件列表隐藏；磁盘文件保留。文件大小/修改时间变化后会重新出现；列表底部可「恢复显示」。{pickedHasCurrent
+                ? ' 所选包含当前打开的日志：将从列表移除并关闭当前日志。'
+                : ''}
             </div>
-            <div class="qgclist" aria-label="PX4 只读日志列表">
-              {#each qgc.entries as e (e.name)}
-                <div class="frow qgcrow">
-                  <button
-                    type="button"
-                    class="item qitem"
-                    class:on={snap.path === e.name}
-                    title={e.name +
-                      ' · ' +
-                      qgcKindLabel(e.name) +
-                      ' · ' +
-                      fmtDate(e.mtime / 1000) +
-                      ' · ' +
-                      formatBytes(e.size)}
-                    onclick={() => openListedLog(e.name, true)}
-                  >
-                    <span class="qtop">
-                      <span class="nm">{e.name}</span>
-                      <span class="qbadge {qgcExt(e.name)}">{qgcKindLabel(e.name)}</span>
-                    </span>
-                    <span class="qmeta">
-                      <span class="meta">{fmtDate(e.mtime / 1000)}</span>
-                      <span class="sub">{formatBytes(e.size)}</span>
-                    </span>
-                  </button>
-                </div>
-              {/each}
+            <button type="button" class="tb danger removeopt" onclick={deleteSelectedFromDisk}>
+              同时删除磁盘文件（不可恢复）
+            </button>
+            <div class="dim small">
+              真正删除磁盘上的原文件（本机日志目录或
+              QGroundControl/Logs），不可恢复；当前打开的日志会被拒绝，请先关闭再删。{pickedQgcNames.length > 0
+                ? ' 已选中有 ' + pickedQgcNames.length + ' 条位于 QGroundControl/Logs。'
+                : ''}
             </div>
-          {:else if qgc.loading}
-            <div class="empty">正在读取 PX4 日志目录…</div>
-          {:else if qgc.loaded && !qgc.available}
-            <div class="empty">
-              未检测到 PX4 日志目录（{qgc.directory || 'QGroundControl/Logs'}）；只读接入不会创建目录。可切回「RGCS
-              日志」，或在「文件」页导入 .ulg / .bin。
+            <div class="cbtn">
+              <button type="button" class="tb" onclick={() => (removeOpen = false)}>取消</button>
             </div>
-          {:else if qgc.error === '' && qgc.loaded}
-            <div class="empty">
-              PX4 日志目录（{qgc.directory || 'QGroundControl/Logs'}）里没有 .ulg / .bin 文件。
-            </div>
-          {:else if qgc.error === ''}
-            <div class="empty">尚未读取 PX4 日志目录；点「刷新」重试。</div>
-          {/if}
-          <div class="qgcfoot">
-            PX4 只读日志列表不显示勾选 / 删除 / 清理；点条目即只读打开并自动显示匹配分析（.ulg → PX4 飞行回顾；.bin →
-            ArduPilot 飞行概要）。打开后仍以服务端解析到的实际日志类型为准；目录实际为 QGroundControl/Logs。
           </div>
         {/if}
       {:else if tab === 'params'}
@@ -1140,10 +1285,7 @@
             <button
               class="addbtn"
               title="把这组字段叠到图上（和当前曲线一起对齐看）"
-              onclick={() => {
-                addSeriesGroup(m.name, defaultFields(m.name));
-                refresh();
-              }}
+              onclick={() => addMsgGroup(m.name)}
             >
               ＋
             </button>
@@ -1209,7 +1351,7 @@
         />
       {:else if showAnalysis}
         {#if snap.kind === 'ulog'}
-          <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带只读 PX4 日志 .ulg 选择器 / QGC Logs） -->
+          <!-- .ulg 自动匹配 PX4 飞行回顾（组件内部自动运行 / 取消 / 导出；自带聚合 PX4 日志选择器：本机日志目录 + QGroundControl/Logs） -->
           <Px4ReviewView logPath={snap.path} logKind={snap.kind} />
         {:else}
           <div class="an">
@@ -1317,34 +1459,15 @@
                 <button
                   class="gname"
                   title="点这里切到这一组，下面的字段 chip 就是改它的"
-                  onclick={() => {
-                    setActiveGroup(i);
-                    refresh();
-                  }}
+                  onclick={() => selectGroup(i)}
                 >
                   {g.msg}
                 </button>
                 <span class="gf">{g.fields.join('·')}</span>
-                <button
-                  class="gx"
-                  title="从图上移除这一组"
-                  onclick={() => {
-                    removeGroup(i);
-                    refresh();
-                  }}
-                >
-                  ×
-                </button>
+                <button class="gx" title="从图上移除这一组" onclick={() => removeGroupAt(i)}> × </button>
               </span>
             {/each}
-            <button
-              class="tb"
-              title="把当前消息的当前字段再叠一组（可跨消息比较）"
-              onclick={() => {
-                addSeriesGroup(snap.msg, snap.fields);
-                refresh();
-              }}
-            >
+            <button class="tb" title="把当前消息的当前字段再叠一组（可跨消息比较）" onclick={addCurrentGroup}>
               ＋ 叠一组
             </button>
           </div>
@@ -2159,20 +2282,21 @@
     border-color: #5c451b;
   }
 
-  /* ---------- 文件页来源切换（RGCS / PX4 只读日志）与 PX4 只读日志列表（QGC Logs） ---------- */
-  .srctabs {
+  /* ---------- 文件页：ArduPilot 日志 / PX4 日志 两个固件页签（合并本机日志目录 + QGroundControl/Logs） ---------- */
+  .fwtabs {
     display: flex;
-    flex-wrap: wrap;
     gap: 3px;
-    row-gap: 2px;
     padding: 4px 6px 2px;
     flex: 0 0 auto;
     min-width: 0;
   }
-  .srctab {
-    /* 可长可满但不收缩：两个来源按钮都完整；极窄时换行而不是截字 */
-    flex: 1 0 auto;
+  .fwtab {
+    flex: 1 1 0;
     min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
     font: inherit;
     font-size: 10.5px;
     color: #8ea4b5;
@@ -2184,47 +2308,33 @@
     white-space: nowrap;
     text-align: center;
   }
-  .srctab:hover {
+  .fwtab:hover {
     color: #dbe2ee;
     border-color: #2f6fa8;
   }
-  .srctab.on {
+  .fwtab.on {
     color: #cfe3f5;
     background: #10283c;
     border-color: #2f557f;
     font-weight: 600;
   }
-  .qgchead {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 4px;
-    padding: 3px 6px 1px;
+  .fwcount {
+    flex: 0 0 auto;
+    font-size: 9px;
+    line-height: 1.5;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: #0a1620;
+    border: 1px solid #1b2a36;
+    color: #8ea4b5;
+    font-weight: 400;
   }
-  .qread {
-    flex: 1 1 auto;
-    min-width: 0;
-    color: #e3c98e;
-    background: #1a1307;
-    border: 1px solid #38290f;
-    border-radius: 3px;
-    padding: 0 4px;
-    font-size: 9.5px;
-    line-height: 1.55;
+  .fwtab.on .fwcount {
+    color: #9fd0ff;
+    border-color: #2f557f;
   }
-  .qgcdir {
-    padding: 1px 6px 2px;
-    color: #5d7486;
-    font-size: 9.5px;
-    font-family: ui-monospace, Consolas, monospace;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .qgclist {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
+  .listnote {
+    margin: 3px 6px 0;
   }
   .qitem {
     flex-direction: column;
@@ -2274,11 +2384,77 @@
     background: #1a1307;
     border-color: #5c451b;
   }
-  .qgcfoot {
-    padding: 5px 6px 8px;
-    color: #5d7486;
-    font-size: 9.5px;
-    line-height: 1.6;
+  .qbadge.other {
+    color: #8ea4b5;
+    background: #0a1219;
+    border-color: #1b2a36;
+  }
+  .catrow {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .catrow .pickbox {
+    flex: 0 0 auto;
+    margin: 0 2px 0 0;
+  }
+  .hiddenbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 4px 6px;
+    padding: 4px 6px;
+    font-size: 10px;
+    color: #8ea4b5;
+    background: #0a1620;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+  }
+  .otherfiles {
+    margin: 4px 6px 8px;
+    border: 1px solid #1b2a36;
+    border-radius: 3px;
+    background: #0a1219;
+  }
+  .otherfiles > summary {
+    cursor: pointer;
+    padding: 4px 6px;
+    font-size: 10.5px;
+    color: #8ea4b5;
+    user-select: none;
+  }
+  .otherfiles[open] > summary {
+    border-bottom: 1px solid #101a24;
+    color: #c9d5e1;
+  }
+  .otherfiles .catrow {
+    padding: 0 2px;
+  }
+  .otherfiles .qitem {
+    padding: 3px 4px;
+  }
+  .removebox {
+    background: #141c25;
+    border-top-color: #2a3d50;
+  }
+  .removebox b {
+    color: #c9d5e1;
+  }
+  .removebox .dim {
+    color: #8ea4b5;
+  }
+  .removebox .dim.small {
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .removebox .removeopt {
+    width: 100%;
+    text-align: left;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .removebox .cbtn {
+    justify-content: flex-end;
   }
   .analysis-status {
     flex-wrap: wrap;

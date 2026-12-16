@@ -20,7 +20,8 @@
     runAuxAnalysis,
     cancelAuxAnalysis
   } from '../../analysisFeed.svelte.ts';
-  import { logState, requestQgcList, openQgcLog } from '../../logFeed';
+  import { logState, requestList, requestQgcList, openQgcLog, openFile } from '../../logFeed';
+  import { buildCatalog, loadHiddenKeys, visibleEntries } from '../../logCatalog';
   import AnalysisChart from './AnalysisChart.svelte';
   import type { AnalysisChartSeries } from './chartTypes';
   import { copyText, downloadText } from './analysisExport';
@@ -267,8 +268,10 @@
     warnings: string[];
   }
 
-  // ---- PX4 日志只读选择器（QGC Logs）：logState 是普通对象，200 ms 轮询镜像（同 LogPanel 的做法） ----
-  interface QgcEntry {
+  // ---- PX4 日志聚合选择器（本机日志目录 + QGroundControl/Logs，按内容 kind==='ulog'）：200 ms 轮询镜像 ----
+  interface Px4PickEntry {
+    key: string;
+    source: 'app' | 'qgc';
     name: string;
     size: number;
     mtime: number;
@@ -278,7 +281,7 @@
     loaded: boolean;
     available: boolean;
     directory: string;
-    entries: QgcEntry[];
+    entries: { name: string; size: number; mtime: number; kind: string }[];
     error: string;
   }
   let qgc = $state<QgcSnapshot>({
@@ -289,8 +292,13 @@
     entries: [],
     error: ''
   });
-  let qgcOpening = $state('');
-  let logErr = '';
+  let px4Picks = $state<Px4PickEntry[]>([]);
+  let pickOpening = $state('');
+  /** 上一次通过下拉选择的来源：同名文件同时存在于两处时用于高亮正确条目。 */
+  let lastPickSource = $state<'app' | 'qgc' | ''>('');
+  let logErr = $state('');
+  let logLoading = $state(false);
+  let pickError = $state('');
 
   function syncQgc(): void {
     const q = logState.qgc;
@@ -301,60 +309,72 @@
       available: q.available === true,
       directory: q.directory ?? '',
       error: q.error ?? '',
-      entries: Array.isArray(q.entries) ? q.entries.map((e) => ({ name: e.name, size: e.size, mtime: e.mtime })) : []
+      entries: Array.isArray(q.entries)
+        ? q.entries.map((e) => ({
+            name: e.name,
+            size: e.size,
+            mtime: e.mtime,
+            kind: (e as { kind?: string }).kind ?? ''
+          }))
+        : []
     };
     qgc = next;
+    // 聚合：本机日志目录文件 + QGroundControl/Logs，按内容 kind==='ulog' 筛 PX4 日志；过滤「仅从列表移除」的隐藏项。
+    const hidden = new Set(loadHiddenKeys());
+    const cat = visibleEntries(buildCatalog(logState.files, next.entries), hidden).filter((e) => e.firmware === 'px4');
+    px4Picks = cat
+      .map((e) => ({ key: e.key, source: e.source, name: e.name, size: e.size, mtime: e.mtime }))
+      .sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name));
     logErr = logState.error ?? '';
-    if (qgcOpening !== '' && !next.loading && (next.error !== '' || logErr !== '')) {
-      qgcOpening = '';
+    logLoading = logState.loading === true;
+    if (pickOpening !== '' && !logLoading && logErr !== '') {
+      pickError = logErr;
+      pickOpening = '';
     }
   }
 
-  /** 本视图只列/只开 .ulg；PX4 日志目录（QGroundControl/Logs）里的 AP .bin 在「文件」页 →「PX4 日志（只读）」打开。 */
-  const ulgEntries = $derived(qgc.entries.filter((e) => e.name.toLowerCase().endsWith('.ulg')));
-  const qgcBinCount = $derived(qgc.entries.length - ulgEntries.length);
-  const qgcNote = $derived.by(() => {
-    if (qgcOpening !== '' && qgc.loading) return '正在只读打开 ' + qgcOpening + ' …';
-    if (qgc.error !== '') return 'PX4 日志：' + qgc.error + '（不影响在「文件」页手工打开/导入 .ulg）';
-    if (qgc.loading && !qgc.loaded) return '正在读取 PX4 日志目录…';
-    if (qgc.loaded && !qgc.available) {
-      return (
-        '未检测到 PX4 日志目录' +
-        (qgc.directory ? '（' + qgc.directory + '）' : '（QGroundControl/Logs）') +
-        '；可在「文件」页手工打开/导入 .ulg，不影响手工路径。'
-      );
+  /** 下拉只列 PX4 日志（ulog）；AP .bin 请在「文件」页 →「ArduPilot 日志」打开。 */
+  const px4PickCount = $derived(px4Picks.length);
+  const px4Note = $derived.by(() => {
+    if (pickOpening !== '' && logLoading) return '正在打开 ' + pickOpening + ' …';
+    if (pickError !== '') return '打开失败：' + pickError;
+    if (qgc.error !== '' && px4Picks.length === 0)
+      return 'PX4 日志：' + qgc.error + '（不影响在「文件」页手工打开/导入 .ulg）';
+    if (qgc.error !== '' && pickOpening === '' && logErr !== '') return 'PX4 日志：' + qgc.error;
+    if (px4Picks.length === 0) {
+      if (logLoading || (qgc.loading && !qgc.loaded)) return '正在读取 PX4 日志…';
+      return '没有 PX4 日志（已扫描本机日志目录与 QGroundControl/Logs）；AP .bin 日志请在「文件」页 →「ArduPilot 日志」打开，或在「文件」页导入 .ulg。';
     }
-    if (qgc.loaded && qgc.available && qgc.entries.length === 0) {
-      return 'PX4 日志目录（' + (qgc.directory || 'QGroundControl/Logs') + '）中没有 .ulg / .bin 文件。';
-    }
-    if (qgc.loaded && qgc.available && ulgEntries.length === 0 && qgcBinCount > 0) {
-      return (
-        'PX4 日志目录（' +
-        (qgc.directory || 'QGroundControl/Logs') +
-        '）中没有 .ulg 文件（只有 ' +
-        qgcBinCount +
-        ' 个 .bin）；AP .bin 日志请在「文件」页 →「PX4 日志（只读）」打开。'
-      );
-    }
-    if (!qgc.loaded && !qgc.loading) return '尚未读取 PX4 日志目录；点「刷新」读取。';
     return '';
   });
-  const qgcSelectValue = $derived.by(() => {
-    if (qgcOpening !== '' && ulgEntries.some((e) => e.name === qgcOpening)) return qgcOpening;
+  const px4SelectValue = $derived.by(() => {
+    if (pickOpening !== '' && px4Picks.some((e) => e.key === pickOpening)) return pickOpening;
     const b = baseName(logPath);
-    return ulgEntries.some((e) => e.name === b) ? b : '';
+    if (b === '') return '';
+    const hit =
+      (lastPickSource !== '' && px4Picks.find((e) => e.source === lastPickSource && e.name === b)) ||
+      px4Picks.find((e) => e.name === b);
+    return hit ? hit.key : '';
   });
 
-  function refreshQgc(): void {
+  function refreshPx4List(): void {
     requestQgcList();
+    requestList();
     syncQgc();
   }
-  function pickQgc(e: Event): void {
-    const name = (e.currentTarget as HTMLSelectElement).value;
-    if (name === '' || qgcOpening !== '') return;
-    qgcOpening = name;
-    const sent = openQgcLog(name);
-    if (!sent) qgcOpening = '';
+  function pickPx4(e: Event): void {
+    const key = (e.currentTarget as HTMLSelectElement).value;
+    if (key === '' || pickOpening !== '') return;
+    const entry = px4Picks.find((x) => x.key === key);
+    if (!entry) return;
+    pickError = '';
+    pickOpening = key;
+    lastPickSource = entry.source;
+    const sent = entry.source === 'qgc' ? openQgcLog(entry.name) : openFile(entry.name);
+    if (!sent) {
+      pickOpening = '';
+      pickError = '无法打开（日志通道未连接）';
+    }
     syncQgc();
   }
 
@@ -392,6 +412,7 @@
   onMount(() => {
     syncQgc();
     requestQgcList();
+    requestList();
     const timer = setInterval(syncQgc, 200);
     return () => clearInterval(timer);
   });
@@ -405,7 +426,8 @@
   $effect(() => {
     if (seenPath !== logPath) {
       seenPath = logPath;
-      qgcOpening = '';
+      pickOpening = '';
+      pickError = '';
       expNote = '';
       showAllEvents = false;
     }
@@ -1193,46 +1215,49 @@
       {:else}
         <span class="dim">（未打开日志）</span>
       {/if}
-      <span class="ro">只读打开，不修改/不复制原文件（QGroundControl/Logs）</span>
+      <span class="ro">仅读取分析，不修改/不复制原文件（本机日志目录 / QGroundControl/Logs）</span>
     </div>
     <div class="trow qgcrow">
       <label class="qsel">
         PX4 日志
         <select
           aria-label="PX4 日志"
-          value={qgcSelectValue}
-          onchange={pickQgc}
-          disabled={qgc.loading || !qgc.available || ulgEntries.length === 0}
-          title="只读列出本机 QGroundControl/Logs 下的 .ulg（AP .bin 请在「文件」页 →「PX4 日志（只读）」打开）；选择后只读打开，不复制/不修改原文件"
+          value={px4SelectValue}
+          onchange={pickPx4}
+          disabled={px4Picks.length === 0 || pickOpening !== ''}
+          title="PX4 日志：本机日志目录 + QGroundControl/Logs 中按内容识别的 ULog；选择后打开并自动运行回顾（不会修改/复制原文件）"
         >
-          {#if (qgc.loading || (!qgc.loaded && qgc.error === '')) && qgc.entries.length === 0}
-            <option value="">读取中…</option>
-          {:else if !qgc.available && qgc.loaded}
-            <option value="">PX4 日志目录不可用</option>
-          {:else if qgc.entries.length === 0}
-            <option value="">没有 .ulg 文件</option>
-          {:else if ulgEntries.length === 0}
-            <option value="">没有 .ulg 文件（仅 .bin）</option>
+          {#if px4Picks.length === 0}
+            <option value="">{logLoading || qgc.loading ? '读取中…' : '没有 PX4 日志'}</option>
           {:else}
-            <option value="">选择 .ulg 日志（{ulgEntries.length}）…</option>
-            {#each ulgEntries as e (e.name)}
-              <option value={e.name} title={e.name + ' · ' + fmtSize(e.size)}>{e.name} · {fmtSize(e.size)}</option>
+            <option value="">选择 PX4 日志（{px4PickCount}）…</option>
+            {#each px4Picks as e (e.key)}
+              <option
+                value={e.key}
+                title={e.name +
+                  ' · ' +
+                  fmtSize(e.size) +
+                  ' · ' +
+                  (e.source === 'qgc' ? 'QGroundControl/Logs' : '本机日志目录')}
+              >
+                {e.name} · {fmtSize(e.size)} · {e.source === 'qgc' ? 'QGroundControl/Logs' : '本机日志目录'}
+              </option>
             {/each}
           {/if}
         </select>
       </label>
-      <button class="btn" type="button" onclick={refreshQgc} disabled={qgc.loading}>
+      <button class="btn" type="button" onclick={refreshPx4List} disabled={qgc.loading}>
         {qgc.loading ? '刷新中…' : '刷新'}
       </button>
-      {#if qgc.loaded && qgc.available && qgc.entries.length > 0}
+      {#if px4Picks.length > 0}
         <span class="dim small qgcdir" title={qgc.directory}>
-          {ulgEntries.length} 个 .ulg{#if qgcBinCount > 0}（另有 {qgcBinCount} 个 .bin）{/if} · {qgc.directory}
+          共 {px4PickCount} 个 PX4 日志（本机日志目录 + QGroundControl/Logs）
         </span>
       {/if}
-      <span class="qgctip">完整日志列表（含 AP .bin）见「文件」页 → PX4 日志</span>
+      <span class="qgctip">AP .bin 请在「文件」页 →「ArduPilot 日志」打开</span>
     </div>
-    {#if qgcNote !== ''}
-      <div class="qgcnote" class:err={qgc.error !== ''}>{qgcNote}</div>
+    {#if px4Note !== ''}
+      <div class="qgcnote" class:err={pickError !== '' || (qgc.error !== '' && px4Picks.length === 0)}>{px4Note}</div>
     {/if}
   </div>
 
@@ -1240,15 +1265,15 @@
     <div class="hint">
       <div>
         {#if logPath === ''}
-          <b>需要 PX4 ULog（.ulg）日志。</b>可在上方「PX4 日志」选择器只读选取 .ulg 日志，或在左侧「文件」页打开/导入
+          <b>需要 PX4 ULog（.ulg）日志。</b>可在上方「PX4 日志」选择器选取，或在左侧「文件」页 →「PX4 日志」打开/导入
           .ulg 文件。
         {:else}
           <b>当前日志不是 PX4 ULog（.ulg）</b>，当前格式：<code>{logKind || '未知'}</code>。PX4 飞行回顾仅支持
-          .ulg；可在上方「PX4 日志」选择器只读选取，或在「文件」页打开/导入 .ulg 文件。
+          .ulg；可在上方「PX4 日志」选择器选取，或在「文件」页 →「PX4 日志」打开/导入 .ulg 文件。
         {/if}
       </div>
       <div class="dim small">
-        PX4 飞行回顾是本机原生只读分析：解析 ULog
+        PX4 飞行回顾是本机原生分析（仅读取 ULog，不修改原文件）：解析 ULog
         后给出总览、启发式自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU
         曲线；不上传日志，不写飞控。旧固件（仅有 estimator_status、缺少 battery/GPS
         等）也能运行，缺失的数据会明确显示「该日志没有 X 数据」。
@@ -1917,8 +1942,8 @@
       <div class="limits">
         <b>口径与免责声明</b>
         <div>
-          · 只读分析：本工具只读取当前已打开的 ULog 与 PX4
-          日志目录（QGroundControl/Logs；只读打开，不修改、不复制、不上传原文件），不向飞控下发任何参数或指令。
+          · 仅本地分析：本工具仅读取当前已打开的 ULog 与 PX4
+          日志目录（QGroundControl/Logs；不修改、不复制、不上传原文件），不向飞控下发任何参数或指令。
         </div>
         <div>
           · 自动检查是 RGCS 的启发式规则，用于快速定位可疑迹象，<b>不替代试飞、厂家检查单或正式事故调查</b>；电池阈值按

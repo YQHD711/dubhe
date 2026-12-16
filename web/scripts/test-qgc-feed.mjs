@@ -1,5 +1,6 @@
 /**
- * logFeed QGC Logs 只读接入（log.qgc.list / log.qgc.open）前端状态机单测。
+ * logFeed QGroundControl/Logs 接入（log.qgc.list / log.qgc.open / log.delete source:"qgc"）
+ * 与 kind 嗅探字段（log.files entries kind）前端状态机单测。
  *
  * logFeed 是模块级单例，所以本文件内的用例按注册顺序串行执行；每个用例
  * 都显式装好/拆掉 transport，不依赖上一个用例留下的传输状态。
@@ -10,10 +11,14 @@ import assert from 'node:assert/strict';
 
 import { parseControlFrame } from '../src/lib/decode.ts';
 import {
+  importFile,
   ingestLogFrame,
   logState,
   openQgcLog,
+  requestDelete,
   requestParams,
+  requestList,
+  requestQgcDelete,
   requestQgcList,
   setLogTransport
 } from '../src/studio/logFeed.ts';
@@ -35,7 +40,13 @@ function frame(obj) {
   return f;
 }
 
-const entry = (name, size = 100, mtime = 1700000000000) => ({ name, size, mtime });
+/** 默认按扩展名给一个 kind（真实值由服务端嗅探；这里只用于断言状态机原样保留）。 */
+const entry = (name, size = 100, mtime = 1700000000000, kind = name.endsWith('.bin') ? 'dataflash' : 'ulog') => ({
+  name,
+  size,
+  mtime,
+  kind
+});
 
 function listFrame(obj = {}) {
   return frame({
@@ -103,11 +114,11 @@ test('log.qgc.list：.ulg 与 .bin 一并填充 available/directory/entries，�
   assert.equal(logState.qgc.available, true);
   assert.equal(logState.qgc.directory, 'G:\\QGC\\Logs');
   assert.deepEqual(logState.qgc.entries, [
-    { name: '2026-05-27 18-30-14.bin', size: 3887104, mtime: 1700000003000 },
-    { name: 'new.ulg', size: 2048, mtime: 1700000002000 },
-    { name: 'old.ulg', size: 1024, mtime: 1700000001000 }
+    { name: '2026-05-27 18-30-14.bin', size: 3887104, mtime: 1700000003000, kind: 'dataflash' },
+    { name: 'new.ulg', size: 2048, mtime: 1700000002000, kind: 'ulog' },
+    { name: 'old.ulg', size: 1024, mtime: 1700000001000, kind: 'ulog' }
   ]);
-  assert.equal(logState.qgc.entries[0].kind, undefined, 'entries 不带 kind；格式由 log.opened 判定');
+  assert.equal(logState.qgc.entries[0].kind, 'dataflash', 'entries.kind 由服务端按内容魔数嗅探并原样保留');
   assert.equal(logState.qgc.error, '');
   assert.equal(logState.error, '');
 });
@@ -136,17 +147,19 @@ test('log.qgc.list：坏 entries 逐项跳过，缺字段给安全默认值', ()
       null,
       { name: '', size: 1, mtime: 1 },
       { name: 'noSize.ulg', size: 'bad', mtime: null },
-      { name: 'extra.ulg', size: 5, mtime: 6, extra: true }
+      { name: 'badKind.bin', size: 1, mtime: 2, kind: 123 },
+      { name: 'extra.ulg', size: 5, mtime: 6, kind: 'tlog', extra: true }
     ]
   });
   assert.equal(ingestLogFrame(f), true);
   assert.equal(logState.qgc.available, false, 'available 只认严格 true');
   assert.equal(logState.qgc.directory, '', '非字符串 directory 回落空串');
   assert.deepEqual(logState.qgc.entries, [
-    { name: 'ok.ulg', size: 10, mtime: 20 },
-    { name: 'ap.bin', size: 30, mtime: 40 },
-    { name: 'noSize.ulg', size: 0, mtime: 0 },
-    { name: 'extra.ulg', size: 5, mtime: 6 }
+    { name: 'ok.ulg', size: 10, mtime: 20, kind: 'ulog' },
+    { name: 'ap.bin', size: 30, mtime: 40, kind: 'dataflash' },
+    { name: 'noSize.ulg', size: 0, mtime: 0, kind: '' },
+    { name: 'badKind.bin', size: 1, mtime: 2, kind: '' },
+    { name: 'extra.ulg', size: 5, mtime: 6, kind: 'tlog' }
   ]);
 });
 
@@ -321,4 +334,200 @@ test('断线 setLogTransport(null)：停掉 qgc.loading 并写可读原因，保
     logState.qgc.entries.map((e) => e.name),
     ['fresh.ulg']
   );
+});
+
+test('decode log.files：entries 的 kind 原样保留（缺省空串），logState.files 可用', () => {
+  const f = frame({
+    type: 'log.files',
+    files: [
+      { name: 'ap.bin', size: 11, mtime: 100, kind: 'dataflash' },
+      { name: 'px4.ulg', size: 22, mtime: 200, kind: 'ulog' },
+      { name: 'legacy.tlog', size: 33, mtime: 300 }
+    ]
+  });
+  assert.equal(f.type, 'log.files');
+  assert.equal(f.files[0].kind, 'dataflash');
+  assert.equal(f.files[1].kind, 'ulog');
+  assert.equal(f.files[2].kind, '', '旧帧缺 kind → 空串（logCatalog 会归为 unknown）');
+  ingestLogFrame(f);
+  assert.deepEqual(
+    logState.files.map((x) => [x.name, x.kind]),
+    [
+      ['ap.bin', 'dataflash'],
+      ['px4.ulg', 'ulog'],
+      ['legacy.tlog', '']
+    ]
+  );
+});
+
+test('log.qgc.list：kind 原样保留服务端嗅探结果（伪装扩展名/未知/缺省）', () => {
+  wire(true);
+  requestQgcList();
+  ingestLogFrame(
+    listFrame({
+      entries: [
+        entry('ulog-in-bin.bin', 100, 3000, 'ulog'),
+        entry('df-in-ulg.ulg', 200, 2000, 'dataflash'),
+        entry('unknown.ulg', 300, 1000, 'unknown'),
+        { name: 'legacy.ulg', size: 400, mtime: 500 }
+      ]
+    })
+  );
+  assert.deepEqual(
+    logState.qgc.entries.map((e) => [e.name, e.kind]),
+    [
+      ['ulog-in-bin.bin', 'ulog'],
+      ['df-in-ulg.ulg', 'dataflash'],
+      ['unknown.ulg', 'unknown'],
+      ['legacy.ulg', '']
+    ]
+  );
+  assert.equal(logState.qgc.loading, false);
+  assert.equal(logState.qgc.error, '');
+});
+
+test('requestQgcDelete：发 log.delete+source:qgc；log.deleted source qgc 额外刷新 log.qgc.list', () => {
+  const sent = wire(true);
+  requestQgcDelete(['2026-05-27 18-30-14.bin', 'flight.ulg']);
+  assert.deepEqual(sent.at(-1), {
+    type: 'log.delete',
+    names: ['2026-05-27 18-30-14.bin', 'flight.ulg'],
+    source: 'qgc'
+  });
+  // decode 必须保留 source（否则 logFeed 无法区分该刷哪个列表）
+  const f = frame({
+    type: 'log.deleted',
+    source: 'qgc',
+    removed: ['2026-05-27 18-30-14.bin', 'flight.ulg'],
+    failed: []
+  });
+  assert.equal(f.source, 'qgc');
+  logState.error = '旧错误';
+  const before = sent.length;
+  assert.equal(ingestLogFrame(f), true);
+  const after = sent.slice(before).map((x) => x.type);
+  assert.deepEqual(after, ['log.list', 'log.qgc.list'], 'QGC 删除后刷新两个列表（已有 log.list 逻辑 + 额外 qgc 列表）');
+  assert.equal(logState.error, '');
+  assert.equal(logState.lastDeleted, 2);
+  assert.equal(logState.qgc.loading, true, 'requestQgcList 已发，等 log.qgc.list 回来');
+
+  // 收到新的 qgc 列表后 loading 结束，删除的条目不再出现
+  ingestLogFrame(listFrame({ entries: [entry('keep.ulg')] }));
+  assert.equal(logState.qgc.loading, false);
+  assert.deepEqual(
+    logState.qgc.entries.map((e) => e.name),
+    ['keep.ulg']
+  );
+});
+
+test('requestDelete（app）不带 source；log.deleted 无/非 qgc source 只刷新 log.list，不刷 qgc 列表', () => {
+  const sent = wire(true);
+  requestDelete(['old.bin']);
+  assert.deepEqual(sent.at(-1), { type: 'log.delete', names: ['old.bin'] });
+  assert.equal('source' in sent.at(-1), false, 'app 删除帧不带 source，服务端走原 delete_files');
+  let before = sent.length;
+  const appFrame = frame({ type: 'log.deleted', removed: ['old.bin'], failed: [] });
+  assert.equal(appFrame.source, undefined);
+  ingestLogFrame(appFrame);
+  let after = sent.slice(before).map((x) => x.type);
+  assert.deepEqual(after, ['log.list'], 'app 删除仍只发 log.list');
+  assert.equal(logState.lastDeleted, 1);
+
+  // 显式 source:'app' 同样不刷 qgc 列表
+  before = sent.length;
+  const explicitApp = frame({ type: 'log.deleted', source: 'app', removed: [], failed: [] });
+  assert.equal(explicitApp.source, 'app');
+  ingestLogFrame(explicitApp);
+  after = sent.slice(before).map((x) => x.type);
+  assert.deepEqual(after, ['log.list']);
+  assert.equal(logState.lastDeleted, 0);
+});
+
+test('QGC 删除部分失败：保留失败原因到 logState.error，仍刷新 qgc 列表', () => {
+  const sent = wire(true);
+  requestQgcDelete(['ok.bin', 'flight.ulg']);
+  const before = sent.length;
+  ingestLogFrame(
+    frame({
+      type: 'log.deleted',
+      source: 'qgc',
+      removed: ['ok.bin'],
+      failed: [{ name: 'flight.ulg', reason: '文件正在被解析，先关掉它再删' }]
+    })
+  );
+  const after = sent.slice(before).map((x) => x.type);
+  assert.deepEqual(after, ['log.list', 'log.qgc.list']);
+  assert.equal(logState.lastDeleted, 1);
+  assert.match(logState.error, /有 1 个没删掉/);
+  assert.match(logState.error, /flight\.ulg/);
+  assert.match(logState.error, /文件正在被解析/);
+  // 清掉 QGC 列表 loading（本次请求的 log.qgc.list 应答）
+  ingestLogFrame(listFrame({ entries: [entry('ok.bin')] }));
+  assert.equal(logState.qgc.loading, false);
+  // 关键回归：log.deleted 之后紧跟着的 log.files / log.qgc.list 回包不能把失败摘要清掉
+  // （否则 UI 顶部 .note.err 在 200ms 快照里始终为空，用户看不到「先关闭再删」）。
+  assert.match(logState.error, /文件正在被解析/, 'log.qgc.list 回包不能清掉删除失败摘要');
+  ingestLogFrame(frame({ type: 'log.files', files: [] }));
+  assert.match(logState.error, /文件正在被解析/, 'log.files 回包不能清掉删除失败摘要');
+  assert.match(logState.error, /有 1 个没删掉/);
+  // 用户下一次显式刷新（点刷新 / 发起新请求）才清掉旧提示
+  assert.equal(requestQgcList(), true);
+  assert.equal(logState.error, '');
+  ingestLogFrame(listFrame({ entries: [entry('ok.bin')] }));
+  assert.equal(logState.qgc.loading, false);
+});
+
+test('app 删除失败摘要跨 log.files 回包保留；下一次显式 requestList 才清除', () => {
+  const sent = wire(true);
+  const before = sent.length;
+  ingestLogFrame(
+    frame({
+      type: 'log.deleted',
+      removed: [],
+      failed: [{ name: 'open.ulg', reason: '文件正在被解析，先关掉它再删' }]
+    })
+  );
+  assert.deepEqual(
+    sent.slice(before).map((x) => x.type),
+    ['log.list']
+  );
+  const failText = logState.error;
+  assert.match(failText, /有 1 个没删掉/);
+  assert.match(failText, /open\.ulg/);
+  assert.match(failText, /文件正在被解析/);
+  // 刷新回包到达：摘要保留
+  ingestLogFrame(frame({ type: 'log.files', files: [{ name: 'open.ulg', size: 1, mtime: 1, kind: 'ulog' }] }));
+  assert.equal(logState.error, failText, 'log.files 回包不能抹掉删除失败摘要');
+  // 下一次显式刷新才清
+  requestList();
+  assert.equal(logState.error, '');
+});
+
+test('importFile 失败（HTTP 400）：logState.error 保留原因，后续 log.files 回包不清', async () => {
+  wire(true);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 400,
+    text: async () => '{"ok":false,"error":"不支持的扩展名 .txt（只收 .bin / .ulg / .tlog / .mcap）"}'
+  });
+  try {
+    const ok = await importFile(new File(['not allowed'], 'bad.txt', { type: 'text/plain' }));
+    assert.equal(ok, false);
+    assert.match(logState.error, /^导入失败：HTTP 400/);
+    assert.match(logState.error, /不支持的扩展名 \.txt/);
+    // 之后若收到列表回包（例如别处触发的刷新），也不能清掉导入失败提示
+    ingestLogFrame(frame({ type: 'log.files', files: [] }));
+    assert.match(logState.error, /^导入失败：HTTP 400/);
+    assert.match(logState.error, /不支持的扩展名 \.txt/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('requestQgcDelete：空名单不发帧、不抛异常', () => {
+  const sent = wire(true);
+  const before = sent.length;
+  assert.doesNotThrow(() => requestQgcDelete([]));
+  assert.equal(sent.length, before);
 });

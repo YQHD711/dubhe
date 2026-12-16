@@ -11,6 +11,7 @@
 //!    `.bin`（ArduPilot DataFlash）；不复制、不移动、不删除原文件；打开只接受
 //!    纯文件名，路径越界一律拒绝。真实格式由 `parse_any_file` 按魔数判定。
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -132,6 +133,48 @@ fn resolve(dir: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
+/// 从文件头（最多 16 字节）嗅探日志类型：不解析全文、不靠扩展名。
+///
+/// 规则与 `logparse::parse_any_bytes` 保持一致（列表徽标/固件分类用）：
+/// * DataFlash：`0xA3 0x95` → `"dataflash"`；
+/// * ULog：`ULog\x01\x12\x35`（`logparse::ulog::MAGIC`）→ `"ulog"`；
+/// * tlog：第 9 字节（下标 8）为 `0xFD`/`0xFE` → `"tlog"`（与 parse_any_bytes 的 `len > 9` 一致）；
+/// * MCAP：`\x89MCAP0\r\n` → `"mcap"`（录制回放文件，不是飞控日志）；
+/// * 其它 / 读失败 → `"unknown"`。
+pub fn sniff_kind(path: &Path) -> &'static str {
+    let mut buf = [0u8; 16];
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return "unknown";
+    };
+    let mut n = 0usize;
+    while n < buf.len() {
+        match f.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return "unknown",
+        }
+    }
+    sniff_kind_bytes(&buf[..n])
+}
+
+/// `sniff_kind` 的纯字节版本（单测直接喂魔数表）。
+fn sniff_kind_bytes(buf: &[u8]) -> &'static str {
+    if buf.len() >= 2 && buf[0] == logparse::HEAD_BYTE1 && buf[1] == logparse::HEAD_BYTE2 {
+        return "dataflash";
+    }
+    if buf.starts_with(logparse::ulog::MAGIC) {
+        return "ulog";
+    }
+    if buf.len() > 9 && matches!(buf[8], 0xFD | 0xFE) {
+        return "tlog";
+    }
+    if buf.starts_with(b"\x89MCAP0\r\n") {
+        return "mcap";
+    }
+    "unknown"
+}
+
 /// 列出目录下的日志文件（不递归，只要一层）。
 pub fn list_files(state: &LogState) -> Value {
     let mut out = Vec::new();
@@ -153,7 +196,8 @@ pub fn list_files(state: &LogState) -> Value {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs());
-        out.push(json!({"name":name,"size":md.len(),"mtime":mtime}));
+        // kind 只读文件头 16 字节按魔数嗅探（不解析全文）；扩展名只作候选，徽标/固件分类以它为准。
+        out.push(json!({"name":name,"size":md.len(),"mtime":mtime,"kind":sniff_kind(&p)}));
     }
     out.sort_by(|a, b| {
         b["mtime"]
@@ -234,6 +278,101 @@ pub fn delete_files(state: &LogState, names: &[String]) -> Value {
     }
 
     json!({"type":"log.deleted","removed":removed,"failed":failed})
+}
+
+/// 删除 QGC Logs 目录里的一批日志原文件（`log.delete` 带 `source:"qgc"` 时调用）。
+///
+/// **这是唯一会改动 QGC 目录的入口，且只做删除**：打开/解析/列表本身从不修改原文件。
+/// 限制写死、不做成可配置：
+///   1. 只允许 **纯文件名**（不含 `/`、`\`、`..`、盘符/冒号、NUL）且为小写 `.ulg`/`.bin`；
+///   2. canonicalize 后必须仍在 QGC Logs 目录内（越界/符号链接外指拒绝），且条目本身
+///      必须是普通文件（符号链接、目录都拒绝，不能借链接删到别处）；
+///   3. 当前打开的日志不允许删除（按规范化文件名比较；QGC 打开时 current.name 即文件名）
+///      ——先关掉再删；
+///   4. 与 `delete_files` 一样**部分失败不整体失败**，返回 `log.deleted` 同形状并带
+///      `"source":"qgc"`；app 日志目录完全不受影响。
+pub fn delete_qgc_files(state: &LogState, names: &[String]) -> Value {
+    let mut removed: Vec<String> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+
+    // 正在打开的那个文件不能删（与 delete_files 同一条保护）。
+    let open_name = {
+        let cur = state.current.lock().expect("current lock");
+        cur.as_ref().map(|l| l.name.clone())
+    };
+
+    for name in names {
+        if name.is_empty() || name.trim() != name {
+            failed.push(json!({"name":name,"reason":"文件名不合法"}));
+            continue;
+        }
+        // 纯文件名白名单：任何分隔符、..、盘符/冒号、NUL 都视为越权尝试。
+        if name == "."
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains("..")
+            || name.contains(':')
+            || name.contains('\0')
+        {
+            failed.push(json!({"name":name,"reason":"只允许 QGroundControl/Logs 目录下的纯文件名（不能包含路径、.. 或盘符）"}));
+            continue;
+        }
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("");
+        if !QGC_LOG_EXTS.contains(&ext) {
+            failed.push(json!({"name":name,"reason":format!("不允许删除 .{ext} 文件（QGroundControl/Logs 只允许删 .ulg/.bin）")}));
+            continue;
+        }
+        let dir = state.qgc_dir();
+        // 先看目录项本身：符号链接 / 目录 / 不存在都在这里拒绝（不跟随链接）。
+        match std::fs::symlink_metadata(dir.join(name)) {
+            Ok(md) if md.file_type().is_file() => {}
+            Ok(_) => {
+                failed.push(json!({"name":name,"reason":"不是普通文件"}));
+                continue;
+            }
+            Err(_) => {
+                failed.push(
+                    json!({"name":name,"reason":"文件不存在（或 QGroundControl/Logs 目录不可用）"}),
+                );
+                continue;
+            }
+        }
+        // 与 log.open 同一条路径校验：canonicalize 后必须仍在 QGC 基目录之内。
+        let path = match resolve(dir, name) {
+            Ok(p) => p,
+            Err(code) if code == "denied" => {
+                failed.push(
+                    json!({"name":name,"reason":"路径越出 QGroundControl/Logs 目录，已拒绝"}),
+                );
+                continue;
+            }
+            Err(_) => {
+                failed.push(
+                    json!({"name":name,"reason":"文件不存在（或 QGroundControl/Logs 目录不可用）"}),
+                );
+                continue;
+            }
+        };
+        if open_name
+            .as_deref()
+            .is_some_and(|open| same_open_file(open, name))
+        {
+            failed.push(json!({"name":name,"reason":"文件正在被解析，先关掉它再删"}));
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                tracing::info!(name, source = "qgc", "已删除 QGroundControl/Logs 日志文件");
+                removed.push(name.clone());
+            }
+            Err(e) => failed.push(json!({"name":name,"reason":format!("删除失败：{e}")})),
+        }
+    }
+
+    json!({"type":"log.deleted","source":"qgc","removed":removed,"failed":failed})
 }
 
 /// 按修改时间清理日志。`days` = 保留最近多少天；0 不是「删全部」，而是**非法**。
@@ -355,15 +494,16 @@ fn clean_before(state: &LogState, cutoff: SystemTime, dry_run: bool, days: u32) 
 
 /// QGC Logs 只读列表（`log.qgc.list`）。**在 spawn_blocking 里调用**（列目录 I/O）。
 ///
-/// 只列一层 `.ulg`（PX4 ULog）与 `.bin`（ArduPilot DataFlash）普通文件（不递归、
-/// 不跟随符号链接），按 mtime（毫秒）降序、同 mtime 按文件名升序，最多 500 条。
-/// 条目只有 `{name,size,mtime}`，不带 kind——真实格式由打开后 `log.opened` 的
-/// `kind`/`autopilot` 按魔数判定。目录缺失/不可读只是 `available:false` 与空列表
+/// 候选仍是一层的 `.ulg` / `.bin` 普通文件（不递归、不跟随符号链接），但每条 entry
+/// 带 `kind`：按文件内容魔数嗅探（`sniff_kind`，只读头 16 字节），扩展名不决定类型
+/// ——`.bin` 里是 ULog 会得 `"ulog"`，`.ulg` 里是 DataFlash 会得 `"dataflash"`，
+/// 认不出得 `"unknown"`。按 mtime（毫秒）降序、同 mtime 按文件名升序，最多 500 条。
+/// 条目形状 `{name,size,mtime,kind}`。目录缺失/不可读只是 `available:false` 与空列表
 /// ——不是错误，也绝不创建目录。
 pub fn list_qgc(state: &LogState) -> Value {
     let dir = state.qgc_dir();
     let directory = dir.display().to_string();
-    let mut rows: Vec<(u64, String, u64)> = Vec::new();
+    let mut rows: Vec<(u64, String, u64, &'static str)> = Vec::new();
     let mut available = false;
     if let Ok(rd) = std::fs::read_dir(dir) {
         available = true;
@@ -388,14 +528,17 @@ pub fn list_qgc(state: &LogState) -> Value {
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_millis().min(u128::from(u64::MAX)) as u64);
-            rows.push((mtime, name, md.len()));
+            let kind = sniff_kind(&e.path());
+            rows.push((mtime, name, md.len(), kind));
         }
     }
     rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     rows.truncate(QGC_LIST_LIMIT);
     let entries: Vec<Value> = rows
         .into_iter()
-        .map(|(mtime, name, size)| json!({"name": name, "size": size, "mtime": mtime}))
+        .map(|(mtime, name, size, kind)| {
+            json!({"name": name, "size": size, "mtime": mtime, "kind": kind})
+        })
         .collect();
     json!({
         "type": "log.qgc.list",
@@ -641,8 +784,10 @@ pub fn import_file(state: &LogState, name: &str, body: &[u8]) -> Result<Value, (
         let _ = std::fs::remove_file(&part);
         (500, format!("改名失败：{e}"))
     })?;
-    tracing::info!(name = %base, bytes = body.len(), "已导入日志文件");
-    Ok(json!({"ok": true, "name": base, "size": body.len()}))
+    // 写完后按内容魔数嗅探类型（扩展名只作落盘候选，不决定固件分类/徽标）。
+    let kind = sniff_kind(&target);
+    tracing::info!(name = %base, bytes = body.len(), kind, "已导入日志文件");
+    Ok(json!({"ok": true, "name": base, "size": body.len(), "kind": kind}))
 }
 
 /// 取曲线。**按视口取数**：给定时间窗口就只返回这一段，窗口内点数不超过
@@ -915,8 +1060,9 @@ pub fn close(state: &LogState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        Loaded, LogState, clean_before, clean_older_than, delete_files, downsample, list_qgc,
-        open_qgc, qgc_dir_from, resolve_qgc_dir, same_open_file, slice_window,
+        Loaded, LogState, clean_before, clean_older_than, close, delete_files, delete_qgc_files,
+        downsample, import_file, list_files, list_qgc, open_qgc, qgc_dir_from, resolve_qgc_dir,
+        same_open_file, slice_window, sniff_kind,
     };
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1249,12 +1395,23 @@ mod tests {
         assert_eq!(entries[2]["size"], dataflash.len() as u64);
         assert_eq!(entries[3]["mtime"], 1_700_000_003_000u64);
         assert_eq!(entries[4]["mtime"], 1_700_000_003_000u64);
-        // 条目形状只有 name/size/mtime：不加 kind，真实格式由打开后的 log.opened 按魔数判定。
+        // 条目形状为 name/size/mtime/kind；kind 由内容魔数嗅探（这几条扩展名与内容一致）。
+        let kinds: Vec<&str> = entries
+            .iter()
+            .map(|e| e["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["dataflash", "ulog", "dataflash", "ulog", "ulog"]
+        );
         for e in entries {
             let obj = e.as_object().unwrap();
-            assert_eq!(obj.len(), 3, "entries 只含 name/size/mtime：{e}");
+            assert_eq!(obj.len(), 4, "entries 应含 name/size/mtime/kind：{e}");
             assert!(
-                obj.contains_key("name") && obj.contains_key("size") && obj.contains_key("mtime")
+                obj.contains_key("name")
+                    && obj.contains_key("size")
+                    && obj.contains_key("mtime")
+                    && obj.contains_key("kind")
             );
         }
         assert!(
@@ -1567,6 +1724,436 @@ mod tests {
         assert_eq!(qgc_dir_from(&env, false), std::path::PathBuf::new());
     }
 
+    // -----------------------------------------------------------------------
+    // kind 嗅探 / 导入 kind / QGC 显式删除（2026-12-16）
+    // -----------------------------------------------------------------------
+
+    /// tlog 的最小可嗅探头部：前 8 字节任意 + 第 9 字节 0xFD（与 parse_any_bytes 同条件）。
+    fn tlog_bytes() -> Vec<u8> {
+        let mut v = vec![0u8; 8];
+        v.push(0xFD);
+        v.extend_from_slice(&[0u8; 8]);
+        v
+    }
+
+    fn mcap_bytes() -> Vec<u8> {
+        let mut v = b"\x89MCAP0\r\n".to_vec();
+        v.extend_from_slice(&[0u8; 8]);
+        v
+    }
+
+    #[test]
+    fn sniff_kind_uses_magic_bytes_not_extension() {
+        let dir = temp_dir("sniff-kinds");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ulog = minimal_ulog();
+        let df = minimal_dataflash();
+        let tlog = tlog_bytes();
+        let mcap = mcap_bytes();
+        let mut late_magic = vec![0u8; 16];
+        late_magic.extend_from_slice(&ulog);
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            ("real.bin", df.clone(), "dataflash"),
+            ("real.ulg", ulog.clone(), "ulog"),
+            ("link.tlog", tlog.clone(), "tlog"),
+            ("rec.mcap", mcap.clone(), "mcap"),
+            // 扩展名撒谎：按内容魔数才算数
+            ("ulog-content.bin", ulog.clone(), "ulog"),
+            ("dataflash-content.ulg", df.clone(), "dataflash"),
+            ("tlog-content.ulg", tlog.clone(), "tlog"),
+            ("mcap-content.bin", mcap.clone(), "mcap"),
+            (
+                "garbage.ulg",
+                b"not any supported log format".to_vec(),
+                "unknown",
+            ),
+            ("empty.ulg", Vec::new(), "unknown"),
+            ("short-ulog.ulg", b"ULog".to_vec(), "unknown"),
+            ("short-df.ulg", vec![0xA3], "unknown"),
+            // 只读头 16 字节：魔数出现在第 17 字节及以后不算
+            ("late-magic.ulg", late_magic, "unknown"),
+        ];
+        for (name, bytes, want) in &cases {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            assert_eq!(sniff_kind(&p), *want, "{name} 应嗅探为 {want}");
+        }
+        // 不存在/目录/读失败都不 panic，按 unknown。
+        assert_eq!(sniff_kind(&dir.join("missing.ulg")), "unknown");
+        assert_eq!(sniff_kind(&dir), "unknown");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn list_files_reports_sniffed_kind_and_keeps_seconds_mtime() {
+        let dir = temp_dir("list-kind");
+        let qgc_unused = temp_dir("list-kind-qgc-unused");
+        std::fs::create_dir_all(&dir).unwrap();
+        let base_ms = 1_700_000_005_000u64;
+        write_mtime(&dir.join("ap.bin"), &minimal_dataflash(), base_ms);
+        write_mtime(&dir.join("px4.ulg"), &minimal_ulog(), base_ms + 1000);
+        write_mtime(&dir.join("link.tlog"), &tlog_bytes(), base_ms + 2000);
+        write_mtime(&dir.join("rec.mcap"), &mcap_bytes(), base_ms + 3000);
+        write_mtime(&dir.join("disguised.bin"), &minimal_ulog(), base_ms + 4000);
+        write_mtime(
+            &dir.join("disguised.ulg"),
+            &minimal_dataflash(),
+            base_ms + 5000,
+        );
+        write_mtime(&dir.join("junk.ulg"), b"junk", base_ms + 6000);
+        write_mtime(&dir.join("notes.txt"), b"not a log", base_ms + 7000);
+        write_mtime(&dir.join("firmware.px4"), b"not a log", base_ms + 8000);
+
+        let state = LogState::with_qgc_dir(dir.clone(), qgc_unused);
+        let out = list_files(&state);
+        assert_eq!(out["type"], "log.files");
+        let files = out["files"].as_array().unwrap();
+        let by_name = |n: &str| {
+            files
+                .iter()
+                .find(|f| f["name"] == n)
+                .unwrap_or_else(|| panic!("缺条目 {n}"))
+        };
+        for (name, want_kind) in [
+            ("ap.bin", "dataflash"),
+            ("px4.ulg", "ulog"),
+            ("link.tlog", "tlog"),
+            ("rec.mcap", "mcap"),
+            ("disguised.bin", "ulog"),
+            ("disguised.ulg", "dataflash"),
+            ("junk.ulg", "unknown"),
+        ] {
+            assert_eq!(by_name(name)["kind"], want_kind, "{name}");
+        }
+        assert!(
+            files
+                .iter()
+                .all(|f| f["name"] != "notes.txt" && f["name"] != "firmware.px4"),
+            "非白名单扩展名不列"
+        );
+        // app 目录 mtime 仍是秒（不是毫秒）
+        assert_eq!(by_name("ap.bin")["mtime"], base_ms / 1000);
+        assert_eq!(by_name("disguised.ulg")["mtime"], (base_ms + 5000) / 1000);
+        for f in files {
+            assert_eq!(
+                f.as_object().unwrap().len(),
+                4,
+                "应为 name/size/mtime/kind：{f}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn import_file_returns_sniffed_kind() {
+        let dir = temp_dir("import-kind");
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = LogState::new(dir.clone());
+
+        let ulog = minimal_ulog();
+        let ok = import_file(&state, "hidden-ulog.bin", &ulog).unwrap();
+        assert_eq!(ok["ok"], true);
+        assert_eq!(ok["name"], "hidden-ulog.bin");
+        assert_eq!(ok["size"], ulog.len());
+        assert_eq!(ok["kind"], "ulog", "扩展名 .bin 但内容是 ULog → ulog");
+        assert!(dir.join("hidden-ulog.bin").exists());
+
+        let ok = import_file(&state, "hidden-df.ulg", &minimal_dataflash()).unwrap();
+        assert_eq!(
+            ok["kind"], "dataflash",
+            "扩展名 .ulg 但内容是 DataFlash → dataflash"
+        );
+        let ok = import_file(&state, "junk.tlog", b"garbage").unwrap();
+        assert_eq!(ok["kind"], "unknown");
+        let ok = import_file(&state, "rec.mcap", &mcap_bytes()).unwrap();
+        assert_eq!(ok["kind"], "mcap");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn qgc_list_and_open_classify_disguised_extensions_by_content_magic() {
+        let log_dir = temp_dir("qgc-disguise-app");
+        let qgc = temp_dir("qgc-disguise-qgc");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let ulog = minimal_ulog();
+        let df = minimal_dataflash();
+        let tlog = tlog_bytes();
+        write_mtime(&qgc.join("ulog-in-bin.bin"), &ulog, 1_700_000_003_000);
+        write_mtime(&qgc.join("df-in-ulg.ulg"), &df, 1_700_000_002_000);
+        write_mtime(&qgc.join("tlog-in-ulg.ulg"), &tlog, 1_700_000_001_000);
+        write_mtime(&qgc.join("garbage.ulg"), b"not a log", 1_700_000_000_000);
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+
+        let out = list_qgc(&state);
+        let entries = out["entries"].as_array().unwrap();
+        let kind_of = |n: &str| {
+            entries
+                .iter()
+                .find(|e| e["name"] == n)
+                .unwrap_or_else(|| panic!("缺条目 {n}"))["kind"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(kind_of("ulog-in-bin.bin"), "ulog");
+        assert_eq!(kind_of("df-in-ulg.ulg"), "dataflash");
+        assert_eq!(kind_of("tlog-in-ulg.ulg"), "tlog");
+        assert_eq!(kind_of("garbage.ulg"), "unknown");
+
+        // 打开伪装扩展名：kind/autopilot 仍以内容魔数的解析结果为准（不是看后缀）
+        let ulog_in_bin = open_qgc(&state, "ulog-in-bin.bin");
+        assert_eq!(ulog_in_bin["type"], "log.opened", "{ulog_in_bin}");
+        assert_eq!(ulog_in_bin["kind"], "ulog");
+        assert_eq!(ulog_in_bin["autopilot"], "PX4");
+        let df_in_ulg = open_qgc(&state, "df-in-ulg.ulg");
+        assert_eq!(df_in_ulg["type"], "log.opened", "{df_in_ulg}");
+        assert_eq!(df_in_ulg["kind"], "dataflash");
+        assert_eq!(df_in_ulg["autopilot"], "ArduPilot");
+
+        // 嗅探/打开全程只读：四个原文件字节不变
+        assert_eq!(std::fs::read(qgc.join("ulog-in-bin.bin")).unwrap(), ulog);
+        assert_eq!(std::fs::read(qgc.join("df-in-ulg.ulg")).unwrap(), df);
+        assert_eq!(std::fs::read(qgc.join("tlog-in-ulg.ulg")).unwrap(), tlog);
+        assert_eq!(
+            std::fs::read(qgc.join("garbage.ulg")).unwrap(),
+            b"not a log"
+        );
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
+    #[test]
+    fn delete_qgc_files_removes_only_selected_qgc_dir_files() {
+        let log_dir = temp_dir("del-qgc-app");
+        let root = temp_dir("del-qgc-root");
+        let qgc = root.join("Logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::create_dir_all(&qgc).unwrap();
+        // app 目录同名文件不应被 QGC 删除波及
+        std::fs::write(log_dir.join("qgc.ulg"), b"app copy").unwrap();
+        std::fs::write(log_dir.join("app.bin"), b"app only").unwrap();
+        std::fs::write(qgc.join("qgc.ulg"), minimal_ulog()).unwrap();
+        std::fs::write(qgc.join("qgc.bin"), minimal_dataflash()).unwrap();
+        std::fs::write(qgc.join("keep.ulg"), minimal_ulog()).unwrap();
+        std::fs::write(qgc.join("keep.bin"), minimal_dataflash()).unwrap();
+        std::fs::write(qgc.join("notes.txt"), b"x").unwrap();
+
+        let state = LogState::with_qgc_dir(log_dir.clone(), qgc.clone());
+        let out = delete_qgc_files(&state, &["qgc.ulg".to_string(), "qgc.bin".to_string()]);
+        assert_eq!(out["type"], "log.deleted");
+        assert_eq!(out["source"], "qgc");
+        let removed: Vec<&str> = out["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        assert_eq!(removed, vec!["qgc.ulg", "qgc.bin"]);
+        assert!(out["failed"].as_array().unwrap().is_empty(), "{out}");
+        assert!(!qgc.join("qgc.ulg").exists());
+        assert!(!qgc.join("qgc.bin").exists());
+        // 未选中的 QGC 文件与整个 app 日志目录都原样保留
+        assert!(qgc.join("keep.ulg").exists());
+        assert!(qgc.join("keep.bin").exists());
+        assert!(qgc.join("notes.txt").exists());
+        assert!(
+            log_dir.join("qgc.ulg").exists(),
+            "不能误删 app 目录同名文件"
+        );
+        assert!(log_dir.join("app.bin").exists());
+
+        // 删除后列表随之更新
+        let list = list_qgc(&state);
+        let names: Vec<&str> = list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains(&"keep.ulg") && names.contains(&"keep.bin"));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&log_dir).ok();
+    }
+
+    #[test]
+    fn delete_qgc_files_rejects_traversal_foreign_ext_and_non_regular() {
+        let log_dir = temp_dir("del-qgc-deny-app");
+        let root = temp_dir("del-qgc-deny-root");
+        let qgc = root.join("Logs");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let ulog = minimal_ulog();
+        std::fs::write(qgc.join("keep.ulg"), &ulog).unwrap();
+        std::fs::write(qgc.join("keep.bin"), minimal_dataflash()).unwrap();
+        std::fs::write(qgc.join("notes.txt"), b"x").unwrap();
+        std::fs::write(qgc.join("link.tlog"), tlog_bytes()).unwrap();
+        std::fs::write(qgc.join("firmware.px4"), b"x").unwrap();
+        std::fs::write(qgc.join("UPPER.ULG"), &ulog).unwrap();
+        std::fs::create_dir_all(qgc.join("folder.ulg")).unwrap();
+        std::fs::write(root.join("secret.ulg"), &ulog).unwrap();
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+
+        let bad_names: Vec<String> = [
+            "../secret.ulg",
+            "..\\secret.ulg",
+            "sub/keep.ulg",
+            "sub\\keep.ulg",
+            "C:\\keep.ulg",
+            "/etc/passwd.ulg",
+            "a..b.ulg",
+            ".",
+            "..",
+            "",
+            " keep.ulg",
+            "notes.txt",
+            "link.tlog",
+            "firmware.px4",
+            "UPPER.ULG",
+            "keep.ulg.bak",
+            ".ulg",
+            "missing.ulg",
+            "folder.ulg",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let out = delete_qgc_files(&state, &bad_names);
+        assert_eq!(out["type"], "log.deleted");
+        assert_eq!(out["source"], "qgc");
+        assert!(
+            out["removed"].as_array().unwrap().is_empty(),
+            "被拒条目一个都不能删：{out}"
+        );
+        assert_eq!(
+            out["failed"].as_array().unwrap().len(),
+            bad_names.len(),
+            "每个被拒条目都要给中文原因"
+        );
+        let reason_of = |n: &str| -> String {
+            out["failed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == n)
+                .map(|f| f["reason"].as_str().unwrap_or("").to_string())
+                .unwrap_or_default()
+        };
+        for n in [
+            "../secret.ulg",
+            "..\\secret.ulg",
+            "sub/keep.ulg",
+            "sub\\keep.ulg",
+            "C:\\keep.ulg",
+            "/etc/passwd.ulg",
+            "a..b.ulg",
+            ".",
+            "..",
+            "",
+            " keep.ulg",
+        ] {
+            let r = reason_of(n);
+            assert!(
+                r.contains("纯文件名") || r.contains("文件名不合法") || r.contains("路径"),
+                "{n}: {r}"
+            );
+        }
+        for n in [
+            "notes.txt",
+            "link.tlog",
+            "firmware.px4",
+            "UPPER.ULG",
+            "keep.ulg.bak",
+            ".ulg",
+        ] {
+            let r = reason_of(n);
+            assert!(r.contains("不允许删除"), "{n}: {r}");
+        }
+        for n in ["missing.ulg", "folder.ulg"] {
+            let r = reason_of(n);
+            assert!(
+                r.contains("不存在") || r.contains("不是普通文件"),
+                "{n}: {r}"
+            );
+        }
+
+        // 原文件一个不少；越界目标还在
+        for n in [
+            "keep.ulg",
+            "keep.bin",
+            "notes.txt",
+            "link.tlog",
+            "firmware.px4",
+            "UPPER.ULG",
+        ] {
+            assert!(qgc.join(n).exists(), "{n} 不能被删");
+        }
+        assert!(qgc.join("folder.ulg").is_dir());
+        assert!(root.join("secret.ulg").exists());
+        assert_eq!(std::fs::read(qgc.join("keep.ulg")).unwrap(), ulog);
+
+        // QGC 目录本身不存在：不 panic、不创建，逐条给失败原因。
+        let absent = temp_dir("del-qgc-absent");
+        let state2 = LogState::with_qgc_dir(temp_dir("del-qgc-absent-app"), absent.clone());
+        let out = delete_qgc_files(&state2, &["keep.ulg".to_string()]);
+        assert_eq!(out["source"], "qgc");
+        assert!(out["removed"].as_array().unwrap().is_empty());
+        assert_eq!(out["failed"].as_array().unwrap().len(), 1);
+        assert!(!absent.exists(), "缺目录不能被创建");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn delete_qgc_files_refuses_currently_open_file_until_closed() {
+        let log_dir = temp_dir("del-qgc-open-app");
+        let qgc = temp_dir("del-qgc-open-qgc");
+        std::fs::create_dir_all(&qgc).unwrap();
+        let ulog = minimal_ulog();
+        std::fs::write(qgc.join("flight.ulg"), &ulog).unwrap();
+        std::fs::write(qgc.join("other.bin"), minimal_dataflash()).unwrap();
+        let state = LogState::with_qgc_dir(log_dir, qgc.clone());
+
+        let opened = open_qgc(&state, "flight.ulg");
+        assert_eq!(opened["type"], "log.opened", "{opened}");
+        // 只读打开不改原文件（删除前先确认字节不变）
+        assert_eq!(std::fs::read(qgc.join("flight.ulg")).unwrap(), ulog);
+
+        let out = delete_qgc_files(&state, &["flight.ulg".to_string(), "other.bin".to_string()]);
+        assert_eq!(out["type"], "log.deleted");
+        assert_eq!(out["source"], "qgc");
+        let removed: Vec<&str> = out["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        assert_eq!(removed, vec!["other.bin"], "未打开的另一个文件照常删");
+        let failed = out["failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0]["name"], "flight.ulg");
+        assert_eq!(failed[0]["reason"], "文件正在被解析，先关掉它再删");
+        assert_eq!(
+            std::fs::read(qgc.join("flight.ulg")).unwrap(),
+            ulog,
+            "当前打开的文件必须保留且内容不变"
+        );
+        assert!(state.snapshot().is_some(), "拒绝删除不能关闭 current");
+
+        // 关闭后即可删除
+        let closed = close(&state);
+        assert_eq!(closed["type"], "log.closed");
+        let out = delete_qgc_files(&state, &["flight.ulg".to_string()]);
+        assert_eq!(out["source"], "qgc");
+        let removed: Vec<&str> = out["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        assert_eq!(removed, vec!["flight.ulg"]);
+        assert!(out["failed"].as_array().unwrap().is_empty(), "{out}");
+        assert!(!qgc.join("flight.ulg").exists());
+        std::fs::remove_dir_all(&qgc).ok();
+    }
+
     /// 真机自检：本机若存在 QGC Logs（或设置了 RGCS_QGC_LOG_DIR），只读列出并打开最新一条；
     /// 若目录里有 `.bin`（ArduPilot DataFlash），再只读打开最新一条 `.bin` 验证自动识别。
     /// 目录不存在时直接跳过（CI / 干净环境不失败）。只读，不复制/不修改任何文件。
@@ -1593,6 +2180,11 @@ mod tests {
                 e["mtime"].as_u64().unwrap() > 0,
                 "mtime 应为毫秒时间戳：{name}"
             );
+            let kind = e["kind"].as_str().unwrap_or("");
+            assert!(
+                matches!(kind, "ulog" | "dataflash" | "tlog" | "mcap" | "unknown"),
+                "kind 必须是嗅探结果之一：{name} → {kind:?}"
+            );
         }
         // 列表条数应与目录里实际的小写 .ulg/.bin 普通文件数一致（≤500）。
         // 本机 QGC Logs 目前为 49 .ulg + 2 .bin = 51，另有的 .px4 固件不列。
@@ -1617,6 +2209,14 @@ mod tests {
             let opened = open_qgc(&state, &name);
             assert_eq!(opened["type"], "log.opened", "{name}: {opened}");
             assert_eq!(opened["source"], "qgc");
+            if let Some(k) = first["kind"].as_str()
+                && k != "unknown"
+            {
+                assert_eq!(
+                    opened["kind"], k,
+                    "log.opened.kind 必须与列表嗅探一致：{name}"
+                );
+            }
             // 扩展名只决定 UI 徽标；真实类型与飞控族以解析结果为准。
             if name.ends_with(".bin") {
                 assert_eq!(opened["kind"], "dataflash", "{name}");
@@ -1645,6 +2245,10 @@ mod tests {
             assert_eq!(opened["source"], "qgc");
             assert_eq!(opened["kind"], "dataflash", "{name}");
             assert_eq!(opened["autopilot"], "ArduPilot", "{name}");
+            assert_eq!(
+                bin["kind"], "dataflash",
+                "列表嗅探 .bin 为 DataFlash：{name}"
+            );
             assert!(opened["records"].as_u64().unwrap() > 0, "{name}");
             assert_eq!(state.snapshot().unwrap().1, name);
             assert_eq!(

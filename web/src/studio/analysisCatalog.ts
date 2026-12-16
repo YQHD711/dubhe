@@ -61,7 +61,7 @@ export const ANALYSIS_TOOLS: readonly AnalysisToolDef[] = [
     category: '日志复盘',
     phase: 2,
     summary: 'PX4 ULog (.ulg) 原生飞行回顾：总览、自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS 曲线。',
-    hint: '仅支持 PX4 ULog（.ulg）：可直接用上方「PX4 日志」只读选择本机 QGroundControl/Logs 里的 .ulg，或在文件页打开/导入。先看总览与自动检查，再按警告定位姿态/电池/振动/执行器等曲线；检查阈值是 RGCS 启发式，不替代试飞。缺 topic 会明确说没有数据；时间区间只分析框选段；结果只读，可复制/下载 JSON。'
+    hint: '仅支持 PX4 ULog（.ulg）：可直接用上方「PX4 日志」选择本机日志目录或 QGroundControl/Logs 里的 .ulg，或在文件页打开/导入（自动按内容识别）。先看总览与自动检查，再按警告定位姿态/电池/振动/执行器等曲线；检查阈值是 RGCS 启发式，不替代试飞。缺 topic 会明确说没有数据；时间区间只分析框选段；结果只读，可复制/下载 JSON。'
   },
   {
     id: 'stream_stats',

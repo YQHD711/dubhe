@@ -28,32 +28,36 @@
 ```json
 { "type": "log.list" }
 ```
+应答是下文的 `log.files`：每条 entry 为 `{name,size,mtime,kind}`。`kind` 由服务端只读文件头
+16 字节按魔数嗅探（`dataflash` / `ulog` / `tlog` / `mcap` / `unknown`，不解析全文），
+扩展名白名单仍为 `.bin/.ulg/.tlog/.mcap`；`mtime` 为秒。
 
 ### `log.open` —— 解析并缓存一个日志
 ```json
 { "type": "log.open", "path": "sample.bin" }
 ```
 `path` 是**相对路径**，只允许在服务端配置的日志目录（默认 `data/logs`）内。
-**绝对路径与 `..` 一律拒绝** —— 这是唯一可能的目录穿越点。
+**绝对路径与 `..` 一律拒绝**；`log.qgc.open` / `log.delete`（`source:"qgc"`）另只接受纯文件名（见下）。
 
-### `log.qgc.list` —— 只读列出 QGroundControl/Logs 目录里的 `.ulg` / `.bin`（界面统一称「PX4 日志」；2026-12-15 新增，同日扩展 `.bin`）
+### `log.qgc.list` —— 列出 QGroundControl/Logs 目录里的 `.ulg` / `.bin`（按内容 kind 分固件；2026-12-15 新增，同日扩展 `.bin`，2026-12-16 增 kind）
 ```json
 { "type": "log.qgc.list" }
 ```
-目录由服务端自动识别（`RGCS_QGC_LOG_DIR` 环境变量优先；否则 Windows `%USERPROFILE%\Documents\QGroundControl\Logs`、Unix `$HOME/Documents/QGroundControl/Logs`），**不读取客户端给的路径**。只列一层普通文件中的小写 `.ulg`（PX4 ULog）与 `.bin`（ArduPilot DataFlash），按 mtime 降序、上限 500；`.px4` 固件、`.tlog`、目录等不列。`entries` 形状不变（`{name,size,mtime}`，**不带 kind**），前端按扩展名显示徽标；真实格式以打开后 `log.opened` 的 `kind`/`autopilot`（按内容魔数解析）为准。
+目录由服务端自动识别（`RGCS_QGC_LOG_DIR` 环境变量优先；否则 Windows `%USERPROFILE%\Documents\QGroundControl\Logs`、Unix `$HOME/Documents/QGroundControl/Logs`），**不读取客户端给的路径**。只列一层普通文件中的小写 `.ulg` / `.bin` **候选**（`.px4` 固件、`.tlog`、目录等不列），按 mtime 降序、上限 500。
+每条 entry 为 `{name,size,mtime,kind}`：`kind` 由 `sniff_kind` **按文件内容魔数**嗅探（只读头 16 字节，不解析全文）——DataFlash `0xA3 0x95` → `dataflash`；ULog `ULog\x01\x12\x35` → `ulog`；第 9 字节 `0xFD`/`0xFE` → `tlog`；MCAP `\x89MCAP0\r\n` → `mcap`；否则 `unknown`。**扩展名只作候选、不决定固件分类/徽标**：`.bin` 里是 ULog 会得 `ulog`，`.ulg` 里是 DataFlash 会得 `dataflash`；打开后 `log.opened` 的 `kind`/`autopilot` 同样是魔数解析结果。UI 按 `kind` 归入 ArduPilot / PX4 列表，`tlog`/`mcap`/`unknown` 归「其它文件」。
 应答：
 ```json
 { "type": "log.qgc.list", "available": true, "directory": "C:\\Users\\asus1\\Documents\\QGroundControl\\Logs",
-  "entries": [ { "name": "log_40_2026-12-2-13-06-34.ulg", "size": 4665335, "mtime": 1796360029000 },
-               { "name": "2026-05-27 18-30-14.bin", "size": 3887104, "mtime": 1796360000000 } ] }
+  "entries": [ { "name": "log_40_2026-12-2-13-06-34.ulg", "size": 4665335, "mtime": 1796360029000, "kind": "ulog" },
+               { "name": "2026-05-27 18-30-14.bin", "size": 3887104, "mtime": 1796360000000, "kind": "dataflash" } ] }
 ```
 `available:false` 表示目录不存在/不可读（`entries:[]`，不报错）；`mtime` 是**毫秒**时间戳（与 `log.list` 的秒不同）。
 
-### `log.qgc.open` —— 只读打开一份 PX4 日志（`.ulg` / `.bin`；`QGroundControl/Logs`，2026-12-15 新增）
+### `log.qgc.open` —— 打开一份 QGC 目录日志（`.ulg` / `.bin`；`QGroundControl/Logs`，2026-12-15 新增）
 ```json
 { "type": "log.qgc.open", "name": "2026-05-27 18-30-14.bin" }
 ```
-- `name` 必须是纯文件名（不含 `/`、`\`、`..`）且为小写 `.ulg` 或 `.bin`；只接受 QGC Logs 目录内的普通文件。**只读**：不复制、不移动、不删除、不修改原文件；`log.delete`/`log.clean` 不会触及它。
+- `name` 必须是纯文件名（不含 `/`、`\`、`..`）且为小写 `.ulg` 或 `.bin`；只接受 QGroundControl/Logs 目录内的普通文件。**打开/解析本身只读**：不复制、不移动、不修改原文件；只有显式 `log.delete` + `source:"qgc"` 才会删除 QGC 原文件（不可恢复，见 `log.delete`）；`log.clean` 不会触及它。
 - 成功：解析并设为 `current`，回与 `log.open` 相同的 `log.opened` 帧（多一个 `"source":"qgc"`；`path` 为文件名）。解析与 `log.open` 相同，走 `parse_any_file` **按内容魔数自动识别**：`.ulg` → `kind:"ulog"`、`autopilot:"PX4"`；`.bin` → `kind:"dataflash"`、`autopilot:"ArduPilot"`（若扩展名与内容不符，以解析结果为准）。原 `log.series`/`log.analysis`/`log.track`/`log.analyze` 等照常可用。
 - 失败：`log.error`：`bad_request`（缺/非法 name、非 `.ulg`/`.bin`）、`forbidden`（目录穿越/路径越界）、`not_found`（目录不可用/文件不存在/条目不是普通文件）、`bad_format`（解析失败，用现有友好文案）、`busy`（解析线程异常）。失败不会清掉上一条 `current`。
 
@@ -126,10 +130,14 @@
 - `changed = true` 表示飞行中改过（`points` 多于一条）
 - ULog 的 `note` 会说明「只有初始快照」；日志完全没有参数记录时 `params` 为空且 `note` 给原因
 
-### `log.delete` —— 批量删除本机日志
+### `log.delete` —— 批量删除日志文件（app 日志目录 / 显式 QGC 原文件）
 ```json
 { "type": "log.delete", "names": ["old.bin"] }
+{ "type": "log.delete", "names": ["2026-05-27 18-30-14.bin"], "source": "qgc" }
 ```
+- 缺省（或 `source:"app"`）：只删 app 日志目录（`--log-dir`，导入/下载副本所在目录）内的 `.bin/.ulg/.tlog/.mcap` 普通文件；`log.deleted` 形状不变（无 `source`）。
+- `source:"qgc"`：**显式**删除 `QGroundControl/Logs` 里选中的原文件，**不可恢复，前端必须二次确认**。只允许 QGC 目录内、小写 `.ulg`/`.bin` 的普通文件；`/`、`\`、`..`、盘符/绝对路径、越界、符号链接/目录、其它扩展名逐条拒绝并给中文原因。与 app 删除相同：**当前打开的日志不删**（先关闭再删）、**部分失败不整体失败**（`removed`/`failed` 同形状），响应额外带 `source:"qgc"`；app 目录完全不受影响。
+- 安全边界：名字必须是纯文件名（不含路径分隔符/`..`/盘符），canonicalize 后仍在目标目录内；只删普通文件（不跟随符号链接删到别处）；缺目录/缺文件逐条失败不 panic。
 
 ### `log.clean` —— 按保留天数清理旧日志
 ```json
@@ -138,7 +146,7 @@
 `days` 必须是 **1–3650** 的整数（0 不是「删全部」，而是非法参数）。
 `dry_run = true` 只列候选，不删任何文件；确认弹层先用它预览。
 
-安全边界与 `log.delete` 相同：只扫日志目录一层、只认 `.bin/.ulg/.tlog/.mcap`、
+安全边界与 app 目录的 `log.delete` 相同：只扫日志目录一层、只认 `.bin/.ulg/.tlog/.mcap`、
 拒绝绝对路径与 `..`、正在解析的文件不删、mtime 读不到的文件不删。
 自动清理由设置里的 `log_retention_days` 控制（0 = 关闭，默认）：
 启动时清一次，之后每 24h 检查；本帧用于日志面板的「手动立即清理」。
@@ -186,8 +194,10 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 
 ### `log.files`
 ```json
-{ "type": "log.files", "files": [ { "name": "sample.bin", "size": 3887104, "mtime": 1796000000 } ] }
+{ "type": "log.files", "files": [ { "name": "sample.bin", "size": 3887104, "mtime": 1796000000, "kind": "dataflash" },
+                                  { "name": "disguised.ulg", "size": 123456, "mtime": 1796000100, "kind": "ulog" } ] }
 ```
+每条 entry 增 `kind`：`sniff_kind` 只读文件头 16 字节按魔数嗅探（`dataflash` / `ulog` / `tlog` / `mcap` / `unknown`），不解析全文；扩展名仍只作列表白名单（`.bin/.ulg/.tlog/.mcap`），**固件分类/徽标以 `kind` 为准**（伪装扩展名按内容归类）。`mtime` 仍为秒。
 
 ### `log.opened` —— 解析摘要
 ```json
@@ -279,6 +289,12 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 ```json
 { "type": "log.deleted", "removed": ["old.bin"], "failed": [ { "name": "x.bin", "reason": "文件正在被解析" } ] }
 ```
+`source:"qgc"` 的删除响应额外带 `source:"qgc"`（app 目录删除的响应形状不变，无该字段）：
+```json
+{ "type": "log.deleted", "source": "qgc", "removed": ["2026-05-27 18-30-14.bin"],
+  "failed": [ { "name": "log_40_2026-12-2-13-06-34.ulg", "reason": "文件正在被解析，先关掉它再删" } ] }
+```
+部分失败不整体失败：成功的进 `removed`，失败的逐条进 `failed`（中文原因）；前端收到 `source:"qgc"` 时额外刷新 `log.qgc.list`（app 删除仍只刷 `log.list`）。
 
 ### `log.cleaned`
 ```json
@@ -305,15 +321,16 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 `POST /logs/import?name=<文件名>`，请求体是**原始字节**（不是 multipart），成功回 JSON：
 
 ```json
-{ "ok": true, "name": "2026-01-02 flight.ulg", "size": 4321987 }
+{ "ok": true, "name": "2026-01-02 flight.ulg", "size": 4321987, "kind": "ulog" }
 ```
+成功响应增 `kind`：写完后按内容魔数嗅探（同 `log.files`；扩展名只作落盘白名单，不决定固件分类）。
 
 规则：
 
 1. `name` 只取**文件名部分**（`/`、`\\`、`..` 一律剥掉），扩展名白名单 `.bin` / `.ulg` / `.tlog` / `.mcap`；
 2. 上限 512 MB（超过回 413）；
 3. 同名覆盖（用户重新导入同一份文件时不该报错）；
-4. 只写不读：写完后前端自己发 `log.list`。
+4. 只写不读：写完后前端自己发 `log.list`；响应带 `kind`（按写后内容嗅探）。
 
 **为什么需要**：桌面壳/浏览器拿到的文件在用户的随便哪个目录里。没有这个端点，用户得先手动
 把日志拷进 `data/logs`——而这恰恰是最容易被忘掉、然后以为"日志功能坏了"的一步。
@@ -330,7 +347,7 @@ ULog 魔数 → `.ulg`，DataFlash 记录头 → `.bin`，否则 `.bin` 并记�
 5. 回放模式（`--source mcap:`）也能用日志通道：两者互不干扰（回放是遥测源，日志是文件分析）。
 6. **下载产物直接进日志目录**，所以下载完不用拷来拷去；但下载**不做**解压/转换 ——
    落盘的就是飞控发出来的字节，与 MP/QGC 下载到的东西逐字节一致。
-7. **本机写操作只有三个**：`log.delete`、`log.clean`、`/logs/import`，都只作用于日志目录。
+7. **本机写操作只有三个**：`log.delete`、`log.clean`、`/logs/import`。其中 `log.delete` 缺省只删 app 日志目录；带 `source:"qgc"` 时才显式删除 `QGroundControl/Logs` 内的 `.ulg`/`.bin` 原文件（不可恢复，需二次确认）；`log.clean` 与 `/logs/import` 只作用于 app 日志目录；打开/解析/列表（`log.qgc.open`/`log.qgc.list`）不修改 QGC 原文件。
    唯一会改飞控存储的是 `log.remote.erase`（用户二次确认后发 MAVFTP RemoveFile，只删日志文件）。
    自动清理默认关闭（`log_retention_days = 0`）；开启后启动清一次、之后每 24h 一次。
 

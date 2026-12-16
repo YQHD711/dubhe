@@ -533,7 +533,8 @@ async fn settings_post(
     #[cfg(feature = "domain-ai")]
     if let Some(a) = &state.agent {
         a.policy.set_dangerous_allowed(snapshot.dangerous_allowed());
-        a.audit.record(
+        a.audit.record_as(
+            "web-settings",
             "settings.change",
             // 审计记录也不能带原始密钥：只写 settings.json。
             &crate::settings::redact_signing_patch(&patch),
@@ -1625,8 +1626,11 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
                             // 删除日志文件。**这是唯一会真的删用户文件的帧**，
-                            // 所以参数校验与扩展名白名单都在 log_ws::delete_files 里写死。
-                            // 删除本身是 i/o，放阻塞线程（和 open 一样，别卡住遥测推送）。
+                            // 所以参数校验与扩展名白名单都在 log_ws 里写死：
+                            // 默认删 app 日志目录（log_ws::delete_files，白名单 .bin/.ulg/.tlog/.mcap，
+                            // 响应形状不变）；可选 "source":"qgc" 删 QGroundControl/Logs 里显式选中的
+                            // .ulg/.bin 原文件（log_ws::delete_qgc_files，响应带 source:"qgc"）。
+                            // 两种都不允许删当前打开的日志；删除本身是 i/o，放阻塞线程。
                             #[cfg(feature = "domain-logtools")]
                             "log.delete" => {
                                 if !authed { continue }
@@ -1639,9 +1643,18 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                             .collect()
                                     })
                                     .unwrap_or_default();
+                                let source = v
+                                    .get("source")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
                                 let log = st.log.clone();
                                 let out = tokio::task::spawn_blocking(move || {
-                                    crate::log_ws::delete_files(&log, &names)
+                                    if source == "qgc" {
+                                        crate::log_ws::delete_qgc_files(&log, &names)
+                                    } else {
+                                        crate::log_ws::delete_files(&log, &names)
+                                    }
                                 })
                                 .await
                                 .unwrap_or_else(|_| {

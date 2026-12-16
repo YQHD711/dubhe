@@ -154,8 +154,13 @@ function placePop(entry: Entry, pop: HTMLDivElement): void {
   const s = uiScale();
   const r = entry.btn.getBoundingClientRect();
   const margin = 8;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  // **window.innerWidth/innerHeight 在高缩放下也是视觉 px（已乘 zoom）**，
+  // 与 getBoundingClientRect 同一把尺子；而 pop 的 style.left/top/maxHeight 和
+  // scrollHeight 都是布局 px。所以视口也要除以 s —— 否则允许高度会按视觉 px 算，
+  // 实际渲染再乘一次 zoom，列表就伸出窗口底部、没有内部滚动条、最下面几项点不到
+  // （2026-12-16 用户 125% 缩放下拉列表被截断的根因）。
+  const vw = window.innerWidth / s;
+  const vh = window.innerHeight / s;
   const width = Math.min(340, vw - margin * 2);
   pop.style.width = width + 'px';
   // 按钮位置换算到布局 px（与 style / innerWidth 同一把尺子）
