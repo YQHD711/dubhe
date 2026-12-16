@@ -12,7 +12,7 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **933 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **1046 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
@@ -30,14 +30,21 @@
 
 ## 当前状态
 
-**最新发布：[v0.4.0](https://github.com/YQHD711/rgcs/releases/tag/v0.4.0)**。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
+**最新发布：[v0.4.3](https://github.com/YQHD711/rgcs/releases/tag/v0.4.3)**（2026-12-16）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
+
+**v0.4.3 新内容（相对 v0.4.0）**：
+
+- **原生日志分析**：新增原生 **PX4 飞行回顾**（`px4_review`，仅 `.ulg`）：PX4 Flight Review 风格的总览、12 项自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU 曲线；**按固件自动分类的日志列表**：文件页合并本机日志目录 + `QGroundControl/Logs`，按**文件内容魔数**自动识别为 **`ArduPilot 日志` / `PX4 日志`** 两个列表（不再按地面站/来源分；`.ulg`→PX4 回顾、`.bin`→AP 概要 + 17 个 AP 工具，工具页自动筛选并选中）；tlog/mcap/未识别折叠「其它文件」；列表支持勾选后「仅从列表移除」（保留磁盘、localStorage、可恢复）或「同时删除磁盘文件」（含 QGroundControl 原文件，显式确认不可恢复；当前打开先关闭）；「导入」= 复制进本机日志库并自动识别/打开/匹配分析；点击消息/字段/`＋` 自动关闭分析回到原始消息视图（自动选首条消息）；QGC 目录 49 `.ulg`+2 `.bin` 与本机日志目录均按内容分类；工具页 18 项（已上线 15 / 规划中 3）、面板 50 不变；**新增第 22 套预设「PX4 日志回顾」**（日志面板默认落在 PX4 固件列表；打开日志自动显示匹配的 PX4 回顾 / AP 概要，右侧大曲线；原「日志分析」预设默认 ArduPilot 日志列表）；MCP 增 `analysis.px4_review`；**图表可单独放大**：所有分析图表（PX4 回顾 18 张 + AP 14 个工具共 61 处）右上角 ⤢ → 全应用遮罩弹层，手势与「日志分析」大曲线 Plot 同级（左键框选放大 / 右键或 Shift 平移 / 滚轮缩放 / 双击或按钮复位 / 触屏双指缩放单指平移 / 悬浮读数 / Y 自适应）；PX4 回顾按当前可见时间区间向后端重算高分辨率（`px4_review` 的 `time_start_s/time_end_s/max_points=2000`，只更新弹层，主界面总览/检查/窗口不变；AP 工具弹层本地缩放）；同时修掉左侧栏 5 个页签被滚动条截掉的裁剪问题；详见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md) §3.2.1/§7.6/§7.8/§7.9/§7.10 与 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) §44–§46；
+- **MCP（P0 + P1.5，35 个工具 = 20 基础 + 15 分析）**：`param.get` 诚实状态（`source: live|meta-only|stale`、`ready`、`stage`、`received/total`、`last_updated`、`value` 可 null + `value_state`；全无值 `isError` 不再看起来成功）+ 新增 `param.sync` / `param.progress`；危险工具 `guided.goto` / `actuator.test` / `command.send` **任何权限级别（含 `full`）都强制 `confirm_token`**（`full` 不再绕过危险确认），armed 前后双查；新增安全动作 `actuator.stop_all` / `cancel_command`；审计记录 `who/level/armed_before/executed` 与 function/value/command 等扁平字段（`data/agent-audit.jsonl`）；新增 `compat.check`（EGO `max_vel`/`max_acc` 或 YAML vs PX4 `MPC_*`，`g·tan(MPC_TILTMAX_AIR)` 倾角加速度，返回超限幅度、binding 与改 EGO/改飞控建议）；见 [proto/agent.md](proto/agent.md) §1.1–1.4、[docs/AGENT-MCP.md](docs/AGENT-MCP.md) §5.4 与 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) §47；
+- **高缩放下拉修复**：UI 缩放 125%/150%/175%/200% 时预设下拉不再被截断、可滚到最底并点选最后一项（`fancySelect.ts` 视口单位按布局 px 换算）；
+- **修复**：删除当前打开日志被拒后的错误摘要不再被 `log.files`/`log.qgc.list` 刷新回包立即清掉；PX4 工具提示去掉「只读选择」旧措辞；`analysisCatalog` / 预设文案同步固件列表。
 
 **v0.4.0 新内容（相对 v0.3.0）**：
 
 - **原生日志分析工具套件**（标准版/拓展版）：一期 6 个（MAGFit、FilterReview、PIDReview、FilterTool、HardwareReport、LogFinder）+ 二期 8 个（StreamStats、RotationCheck、SCurveTool、KinematicTool、AirspeedFit、GeofenceGenerator、ThrustExpo、AnalyticTune）共 14 个原生工具（Rust 算法 + 真实黄金对标 + 原生视图）；工具页支持时间区间框选与逐工具提示；OSD 屏幕与原生 USB DFU；见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)；
-- **MCP**：**35 个工具**（20 基础 + 15 分析 `analysis.<id>`，含 PX4 飞行回顾）；2026-12-16 增强：`param.get` 诚实状态（source/ready/value_state，无值报错）+ `param.sync` / `param.progress`；危险工具（`guided.goto` / `actuator.test` / `command.send`）**任何权限含 full 都强制 confirm_token**；新增安全动作 `actuator.stop_all` / `cancel_command`；审计记录 who/function/value/executed；新增 `compat.check`（EGO vs PX4 限值，含 g·tan(tilt) 倾角加速度）；见 [proto/agent.md](proto/agent.md) §1.1–1.4 与 [docs/AGENT-MCP.md](docs/AGENT-MCP.md)；
+- **MCP**：14 个分析工具接入为独立只读 MCP 工具 `analysis.<id>`，总工具数 15→29；新增 `proto/agent.md` 契约、`docs/MCP-CLIENT-SETUP.md` 与 Claude Code / Codex / Cursor 三端配置模板（stdio 默认、HTTP 备选）；
 - **蓝牙修复**：识别 Microchip BM70/RN4870 透传服务、按属性选 write type、正确唤醒与整帧写入；修复 T10 连上但参数拉不到（真机 1062/1062 参数）；
 - **任务格式互导**：QGC `.plan` / Mission Planner `.waypoints` 导入导出；
 - MAVLink v2 消息签名与设置界面（协议层 + 状态广播 + 防重放水位落盘）；
@@ -45,12 +52,8 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 - SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等），新增全量数值表；
 - 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与 DShot 直通（ArduPilot `AP_BLHeli` BLHeli 4way：接口查询、ESC 扫描、通用请求）；
 - 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、专用视图、Raw 树与数值曲线；
-- 预设优化：新增串口与直通、ROS 2 数据专用布局（21 套预设）；
+- 预设优化：新增串口与直通、ROS 2 数据专用布局（v0.4.0 时 21 套，v0.4.3 增至 22 套）；
 - 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键；安装包/APK 归档统一 `RGCS-*`）。
-
-**`main` 分支在 v0.4.0 之后（尚未发版）**：
-
-- 新增原生 **PX4 飞行回顾**（`px4_review`，仅 `.ulg`）：PX4 Flight Review 风格的总览、12 项自动检查与姿态/高度/速度/电池/执行器/振动/EKF/GPS/RC/CPU 曲线；**按固件自动分类的日志列表**：文件页合并本机日志目录 + `QGroundControl/Logs`，按**文件内容魔数**自动识别为 **`ArduPilot 日志` / `PX4 日志`** 两个列表（不再按地面站/来源分；`.ulg`→PX4 回顾、`.bin`→AP 概要 + 17 个 AP 工具，工具页自动筛选并选中）；tlog/mcap/未识别折叠「其它文件」；列表支持勾选后「仅从列表移除」（保留磁盘）或「同时删除磁盘文件」（含 QGC 原文件，显式确认不可恢复）；「导入」= 复制进本机日志库并自动识别/打开/匹配分析；QGC 目录 49 `.ulg`+2 `.bin` 与本机日志目录均按内容分类；工具页 18 项（已上线 15 / 规划中 3）、面板 50 不变；**新增第 22 套预设「PX4 日志回顾」**（日志面板默认打开「PX4 日志（只读）」列表；打开日志自动显示匹配的 PX4 回顾 / AP 概要，右侧大曲线；原「日志分析」预设保留）；MCP 增 `analysis.px4_review`（分析 15 / 总计 30）；**图表可单独放大**：所有分析图表（PX4 回顾 18 张 + AP 14 个工具共 61 处）右上角 ⤢ → 全应用遮罩弹层，手势与「日志分析」大曲线 Plot 同级（左键框选放大 / 右键或 Shift 平移 / 滚轮缩放 / 双击或按钮复位 / 触屏双指缩放单指平移 / 悬浮读数 / Y 自适应）；PX4 回顾按当前可见时间区间向后端重算高分辨率（`px4_review` 的 `time_start_s/time_end_s/max_points=2000`，只更新弹层，主界面总览/检查/窗口不变；AP 工具弹层本地缩放）；同时修掉左侧栏 5 个页签被滚动条截掉的裁剪问题；详见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md) §3.2.1/§7.6/§7.8/§7.9；
 
 功能盘点与对标缺口见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)（🟢 20 / 🟡 3 / 🔴 9，其中 4 项为明确不做）。
 

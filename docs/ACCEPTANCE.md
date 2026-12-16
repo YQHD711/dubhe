@@ -1559,7 +1559,7 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 删除 QGC 原文件不可恢复；无回收站。当前打开的文件拒绝删除（先关闭）。混选 app+qgc 且仅一侧失败时两个 `log.deleted` 回包可能后到覆盖先到的错误摘要（单来源失败正常显示；已记录已知项）。
 - 非固件日志（tlog/mcap/未识别）折叠在「其它文件」；tlog 暂无固件归属。QGC 目录里 `.px4` 固件/`.tlog` 不列。
 - 旧 `.tmp/px4-panel-*.mjs`、`px4-chart-zoom-e2e.mjs` 引用了已删除的来源切换/旧确认，未逐条更新；关键回归由新 `firmware-lists-e2e` 覆盖（下载/参数表/空 QGC 目录等次要流程未重复）。
-- 版本：本轮与 MCP P0 改动合并为本地预览 **v0.4.3**（未打 tag/GitHub Release；见 §47）。
+- 版本：已随 **v0.4.3** 发布（tag `v0.4.3` / GitHub Release 三档安装包 + Android Extended APK + gcsd/web 归档；见 §47、§48）。
 
 ---
 
@@ -1608,4 +1608,4 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - `param.search` 顶层 `source` 语义改变（状态源；原 `meta`/`value-only` 移到 `origin`/`meta_source`）。
 - compat.check 当前仅 PX4 `MPC_*`；ArduPilot 映射未做；YAML 只支持平铺 `key: value`（不支持复杂嵌套）；`required_tilt_deg` 用 g=9.80665 得 17.01°（非 17.02°）。
 - 未做：P1.3 参数快照/diff/回滚、P1.4 autonomy.status/ROS2 监控、P2.6 执行器 ACK/电流、P2.7 analysis 固件过滤。
-- 版本：与 §46 一起作为本地预览 **v0.4.3** 重打 Windows Extended 安装包并覆盖安装（GitHub Release/tag 未发；Android 未重打）。
+- 版本：已随 **v0.4.3** 发布：Windows Core/Standard/Extended 安装包、Android Extended APK、三档 `gcsd` 归档与 `web-dist` 由 release 流水线/本机构建产出并上传 GitHub Release（见 §48）。
