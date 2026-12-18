@@ -1621,3 +1621,14 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **Release 附件共 16 个**：三档 `RGCS-<Core|Standard|Extended>_0.4.3_{windows-x64.zip,linux-x64.tar.gz,linux-arm64.tar.gz,x64-setup.exe}`（4×3）、`RGCS-Extended_0.4.3_arm64-v8a.apk`、`web-dist-{core,standard,extended}.tar.gz`。
 - **本机**：`G:\RGCS\.tmp\installed` 已覆盖安装 v0.4.3（RGCS.exe/gcsd.exe 均为新构建，`FileVersion 0.4.3`，gcsd hash = `target/release/gcsd.exe`；安装版 gcsd 启动参数指向 `%APPDATA%\com.rgcs.gcs\data` 与安装目录 `web`）；用户此前运行的 0.4.2 已停止。
 - **未做**：Android 仅出 Extended 档（与上一版一致）；未更新 `latest.json`/自动更新源（本项目未配置）；未发 v0.4.4 — 下一次发版从 main 继续；MCP P1.3/P1.4/P2.6/P2.7 仍未做（见 §47.5）。
+
+---
+
+## 49. v0.4.4 本地构建与安装记录（2026-12-18）
+
+- **版本号**：五处升至 `0.4.4`（`Cargo.toml` / `desktop/Cargo.toml` / `desktop/tauri.conf.json` / `web/package.json` / `desktop/package.json`，提交 `0044d45`），锁文件 `Cargo.lock` / `desktop/Cargo.lock` 随构建同步；**未打 tag、未发布 GitHub Release**（README 最新发布仍为 v0.4.3）。
+- **内容**：提交 `c03cdfc` —— 内置 AM32 / BLHeli_S 电调调参、三种 4way 传输（ArduPilot AP_BLHeli / PX4 `SERIAL_CONTROL` ESC 通道桥接 / 本机独立串口）、PX4 DShot 配置与 MAVLink 终端滚动修复，以及代码审查四项修复（PX4 shell dshot 拆桨联锁、写入失败 `needsReread`、`escserial.list` 死代码、超时错误提示同步）。
+- **安装包**：`dist/desktop/Extended/RGCS-Extended_0.4.4_x64-setup.exe`（13,159,060 B，SHA256 `EAF043D32A0BB6D8…`，Extended 档）。
+  构建说明：`scripts/build-desktop.ps1 -Edition extended` 的 [1/4] 前端步骤在脚本内 `pnpm build` 失败（只回显 rollup 堆栈，未定位原因）；单独执行 `VITE_EDITION=extended pnpm build` 成功，本次以 `-SkipFrontend` 复用刚构建的 extended `web/dist` 完成后续 gcsd / Tauri 打包。
+- **本机安装**：`G:/RGCS/.tmp/installed` 静默覆盖安装成功（installer exit=0）——注册表 `DisplayVersion=0.4.4`、`RGCS.exe` / `gcsd.exe` 的 `FileVersion` 与 `ProductVersion` 均为 `0.4.4`，`gcsd.exe` SHA256 与 `target/release/gcsd.exe` 一致（`31257C9EFC88371D…`），`gcsd --version` 输出 `gcsd 0.4.4 (edition: extended)`；安装目录 `web/` 为本次 extended 前端产物。
+- **未做**：未启动安装版做 GUI 冒烟；未在真实电调 / PX4 硬件上实测电调配置与三种 4way 传输（仍为单测 / 假通道验证）；未打包 Core / Standard 档与 Android APK。
