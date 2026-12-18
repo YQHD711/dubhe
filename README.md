@@ -12,7 +12,7 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **1046 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **1073 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
@@ -30,9 +30,18 @@
 
 ## 当前状态
 
-**最新发布：[v0.4.3](https://github.com/YQHD711/rgcs/releases/tag/v0.4.3)**（2026-12-16）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
+**最新发布：[v0.4.8](https://github.com/YQHD711/rgcs/releases/tag/v0.4.8)**（2026-12-18）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
+
+**v0.4.8 新内容（相对 v0.4.3）**：
+
+- **内置电调调参 & 三种 4way 传输**（拓展版）：电调配置 / DShot 直通面板，共用 4way 请求与内置 AM32 / BLHeli_S（含 Bluejay）调参——读取 / 修改 / 写入并逐字节回读校验、只保留改动字节，接口查询、ESC 扫描与通用原始请求；三种传输为 ArduPilot `AP_BLHeli` 链路直通、PX4 `SERIAL_CONTROL` ESC0–7 链路桥接（`blheli.px4.*`）与本机独立串口直连（`escserial.*`）；PX4 DShot 按定时器组配置协议 / 遥测 / 磁极数并经 311 下发蜂鸣 / 旋向 / 3D，`dshot` shell 命令自动识别新旧固件命令集（PX4 ≥1.18 仅 `start / telemetry / stop / status`），写入类操作强制先勾「螺旋桨已拆除」；ESC 通道按 `PWM_AUX_FUNCn` / `PWM_MAIN_FUNCn` 显示「通道 → 输出 → 电机」映射；
+- **PX4 电调直通握手超时修复与诊断**：初始化帧后等待约 2 秒启动（`settling` 期间请求排队不计超时），握手 300 ms 重发并持续累积解析迟到 / 分片回复，删除单步超时、统一等整条请求截止（前端超时 2.5–8 s，适配 BLE / 数传慢链路）；打开前检查解锁 / `PASSTHRU_EN` / 通道映射，打开后自动 `serialpassthrough status` 比对 `device_id` 并提供「检查 PX4 状态」「查看 PX4 日志」；固件未编译 `serialpassthrough`（`command not found`）直接给出原因与出路；
+- **BLE（T10）遥测断断续续修复**：新增 37 msg/s 的 `BLE_STREAM_RATES`（ATTITUDE 15 Hz，仅 BLE 端点用）；BLE 看门狗改看任一合法 MAVLink 报文新鲜度，不再因心跳偶发连丢而断链；BLE 参数改用 `request_all_paced`（单读 index 0 后限速补发，不再发 `PARAM_REQUEST_LIST`；首次全量约 38–43 s，换取同步期间姿态稳定 ~15 Hz）；USB / TCP / UDP 不变；
+- **顶栏真实 MAVLink 上下行流量 HUD**：显示 `下行 ↓ x KB/s · n 帧/s` / `上行 ↑ x KB/s · n 帧/s`（全部报文、v1/v2 真实帧长、1 秒窗口、1 Hz 刷新）；原「8 fps · seq · 丢 · 字段」实为页面快照指标，改名「页面诊断」移入悬停详情与「消息流速率」面板；server `stats` 新增 `rx_bytes_per_s / rx_frames_per_s / tx_bytes_per_s / tx_frames_per_s`；
+- **修复**：MAVLink 终端页面滚动被卡在最底的问题；代码审查四项（PX4 shell 写入类快捷命令 / 4way 写入统一受「螺旋桨已拆除」联锁、写入失败 `needsReread`、`escserial.list` 死代码、超时错误提示同步）；
+- 详见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) §49–§53 与 [docs/PITFALLS.md](docs/PITFALLS.md) F33–F34。
 
 **v0.4.3 新内容（相对 v0.4.0）**：
 
