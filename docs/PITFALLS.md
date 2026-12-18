@@ -1621,3 +1621,30 @@ WS `params.progress {stage:"done", received:1062, total:1062}`、
 5. **审计要能当证据**：`data/agent-audit.jsonl` 每行含 ts/ts_ms/who/tool/level/armed_before/executed；危险动作扁平 function/value/timeout_s、command/params、lat/lon/alt_m、functions；confirm_required 的 `executed:false` 与真正执行的 `executed:true` 都保留（失败/拒绝也记录）。
 6. **compat.check 倾角公式 g=9.80665**：`tilt_accel=g·tan(MPC_TILTMAX_AIR)`；`effective=min(MPC_ACC_HOR,tilt_accel)`；`required_tilt=atan(ego_acc/g)`：3.0 m/s² → 17.00965° → 向上取整 17.01°（17.02 是 g≈9.8 的约数，测试按 17.01 且校验 17.01° 时 g·tan≥3.0）。超限建议要同时给 lower_ego_to 与 raise_fc_to/raise_fc_params；非 PX4/缺参数明确 verdict，不编造。
 7. **lead 踩坑**：`tools.read` 默认最多 2000 行；对 80KB+ 的 Rust 文件（如 `crates/agent/src/tools.rs` 1949 行/82KB）不能用 read→write 回写（会截断尾部、报 unclosed delimiter）；小改一律 `tools.edit`/`apply_patch` 或先确认行数/大小。本轮 tools.rs 曾被截断，已由 mcp-p0-dev 从上下文恢复（备份 `.tmp/tools.rs.mcp-p0-recovered.bak`），测试 78 通过。
+---
+
+### F33. BLE（T10 / BM70）遥测「断断续续」：满速流表 + PARAM_REQUEST_LIST 洪峰打满窄带（2026-12-18，v0.4.7 真机）
+
+**现象**：Windows v0.4.7 安装版选 `btle:T10_894`，界面遥测断断续续、偶尔掉线重连；同时 USB 直连飞控也插着。
+
+**真机测量**（独立 gcsd + `--record-tlog`，120 s 一段）：BLE 有效下行只有 ~5.7 KB/s。默认 `STREAM_RATES` 90 msg/s ≈ 3.5 KB/s 已贴顶；参数同步时 PX4 对 `PARAM_REQUEST_LIST` 连喷 ~70 msg/s 的 `PARAM_VALUE`，总 ~150 msg/s / 5.8 KB/s，ATTITUDE 从 50 Hz 掉到 15~20 Hz（旧补发期更低到 2~6 Hz），心跳出现 3.179 s / 1.995 s 空窗。首轮 36 s 后 `hb_age_s=5.577` 触发 `5 秒没有心跳，判定链路失效` → 断链重连 → 又从头拉参数。`--no-params` 时 50 Hz 姿态 / 1 Hz 心跳基本稳定（72 个心跳无一 >1.5 s 间隔），说明是流表+参数洪峰叠加，不是模块坏了，也不是 USB 占着串口。
+
+**为什么只降流表不够**：37 Hz 的 `BLE_STREAM_RATES` 生效后稳态完美（15 Hz 姿态，无 gap），但 `PARAM_REQUEST_LIST` 自身就足以占满下行；真机那轮补发拉长到 29.2 s，期间 ATTITUDE 仍只有 2~6 Hz、心跳仍丢 1.9/2.5 s。
+
+**修法**（详见 ACCEPTANCE §52）：
+1. `mav-core/streams.rs` 增 `BLE_STREAM_RATES`（同一组 14 种消息，总 37 Hz，ATTITUDE 15 Hz），`SessionConfig.stream_rates`；仅 `Endpoint::Ble` 用它，server `hello.streams` 同步报 BLE 表。
+2. BLE 看门狗用 `any_age_s`（任一合法 MAVLink 报文）代替只看 HEARTBEAT；心跳年龄仍显示，不会再因 1 Hz 心跳偶发连丢而主动断掉还能用的链路。有线仍按心跳。
+3. BLE 拉参数不用 `PARAM_REQUEST_LIST`：`ParamService::request_all_paced` 先发一条 `PARAM_REQUEST_READ(index=0)` 探明 param_count，800 ms 后转已有的逐条补发并把 `max_inflight` 从 12 收到 8（200 ms 一 tick ≈ 40 条/s）。
+
+**验证**：最终真机 120 s `all-message gaps >300ms=0`、135 个 HEARTBEAT 无一 >1.5 s 间隔、2032 个 ATTITUDE 全程 ~15.3 Hz（参数同步中也 14~16 Hz）、`received=1062 total=1062`、WS 连接全程 connected 无重连。代价：BLE 首次全量参数从 10.4 s 变 43.2 s（这是用时间换稳定，别把窗口加回去）；USB/TCP/UDP 不变（`STREAM_RATES`/心跳看门狗 defaults 未改）。单测：mav-core streams 5、params paced 1、gcsd watchdog 2。
+---
+
+### F34. 别把“页面快照 fps”当链路帧率：顶栏 `8 fps · seq · 丢 · 字段` 的教训（2026-12-18）
+
+用户看不懂顶栏那串、并指出 `8 Hz` 没参考价值。它其实全是**页面内部计数器**：`stats.fps` 是前端收到二进制遥测快照的刷新率，`seq/dropFrames/seenCount` 是前端解码器的序号/页面丢帧/已见字段数；「消息流速率」面板的“整体 RX 帧率”也曾拿 `stats.fps` 冒充 MAVLink 帧率。它们与飞控链路吞吐无关。要回答“链路是不是被打满”，必须用 gcsd 会话层的真实 MAVLink 统计：
+
+- **口径**：全部 MAVLink 帧（心跳/参数/命令/遥测），`rx`=飞控→地面（下行）、`tx`=地面→飞控（上行）；1 秒窗口，1 Hz 刷新。
+- **字节**：v1 真实帧长 = 6+payload+2，v2 = 10+payload+2+签名；`payload+12` 对 v1 会多算 4 字节。RX 改用 `MAVLinkMessageRaw::V1/V2.raw_bytes().len()`；TX 先 `write_versioned_msg` 到 Vec，`write_all` 成功后才 `counters.on_tx(buf.len())`（失败/raw 直通不计）。
+- **窗口**：`Counters` 的 RX 窗口在 Mutex 内，TX 的 `on_tx` 是同步回调 → TX 用独立原子 window；`tick_second()` 用 `store/swap(0)` 冻结，gcsd sec tick 写 Hub，断链在 `set_link_phase` 清零。
+- **UI**：顶栏/画布 HUD 只显示 `下行 ↓ x KB/s · n 帧/s` / `上行 ↑ …`；旧页面指标放进 title/详情和「消息流速率」面板并改名（页面刷新/快照序号/页面丢帧/已见字段）。小流量不足 0.1 KB/s 显示 `<0.1` 不能舍成 `0.0`（GCS 心跳约 17 B/s）；1 位小数、帧/s 取整，不做阈值告警。
+- **实测**：USB COM14 的 `stats` 给出 rx ≈ 232~296 帧/s / 9.8~12.8 KB/s、tx 1~2 帧/s / 17~34 B/s；安装版刷新旧 WebView2 缓存后顶栏实际显示新 HUD。页面 `ui.rxFps` 仍留给“页面诊断”，别再拿它当链路频率。

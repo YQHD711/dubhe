@@ -51,7 +51,15 @@ export const stats = {
   /** 接收帧率（Hz），窗口平均 */
   fps: 0,
   /** 已收到过数据的字段个数 */
-  seenCount: 0
+  seenCount: 0,
+  // ---- 链路流量：来自 gcsd 的 1 Hz `stats` 帧（不是页面快照计数）----
+  // rx = 飞控→地面（下行），tx = 地面→飞控（上行）；全部 MAVLink 报文，字节是线缆字节。
+  linkRxBytesPerS: 0,
+  linkRxFramesPerS: 0,
+  linkTxBytesPerS: 0,
+  linkTxFramesPerS: 0,
+  /** 后端是否已经发来流量字段（旧版 gcsd 没有这四项 → 不显示假 0）。 */
+  linkRatesKnown: false
 };
 
 // fps 用固定窗口计数，不存时间戳数组（零分配）
@@ -210,6 +218,11 @@ export function reset(): void {
   stats.lastFrameAt = 0;
   stats.fps = 0;
   stats.seenCount = 0;
+  stats.linkRxBytesPerS = 0;
+  stats.linkRxFramesPerS = 0;
+  stats.linkTxBytesPerS = 0;
+  stats.linkTxFramesPerS = 0;
+  stats.linkRatesKnown = false;
   fpsWindowStart = 0;
   fpsWindowFrames = 0;
   lastSeenScanAt = 0;

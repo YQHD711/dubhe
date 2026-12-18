@@ -23,7 +23,8 @@ import {
   FIELD_SLOTS,
   decodeTelemetry,
   decodeTelemetryInto,
-  encodeTelemetryFrame
+  encodeTelemetryFrame,
+  parseControlFrame
 } from '../src/lib/decode.ts';
 
 function buf(entries) {
@@ -175,4 +176,31 @@ test('decodeTelemetry 是 ArrayBuffer 入口，与 Into 版本等价', () => {
   assert.ok(h !== null);
   assert.equal(h.seq, 5);
   assert.equal(t.out[6], 3);
+});
+
+test('stats 可选链路流量字段：新版有值，旧服务端缺字段不报错', () => {
+  const fresh = parseControlFrame(
+    JSON.stringify({
+      type: 'stats',
+      rx_msgs: 1,
+      rx_bytes: 2,
+      drop_frames: 3,
+      clients: 4,
+      uptime_s: 5,
+      rx_bytes_per_s: 3481,
+      rx_frames_per_s: 48,
+      tx_bytes_per_s: 102,
+      tx_frames_per_s: 1
+    })
+  );
+  assert.equal(fresh.type, 'stats');
+  assert.equal(fresh.rx_bytes_per_s, 3481);
+  assert.equal(fresh.rx_frames_per_s, 48);
+  assert.equal(fresh.tx_bytes_per_s, 102);
+  assert.equal(fresh.tx_frames_per_s, 1);
+  const legacy = parseControlFrame(
+    JSON.stringify({ type: 'stats', rx_msgs: 1, rx_bytes: 2, drop_frames: 3, clients: 4, uptime_s: 5 })
+  );
+  assert.equal(legacy.type, 'stats');
+  assert.equal(legacy.rx_bytes_per_s, undefined);
 });

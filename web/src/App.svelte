@@ -85,6 +85,7 @@
     setSnapshotRequester
   } from './studio/replay';
   import { addFrameObserver, hasSeen, stats } from './state/telemetry';
+  import { framesPerSecond, kbPerSecond, trafficTooltip } from './lib/linkTraffic';
   import { setPrecisePos } from './state/precisePos';
   import type { ControlFrame, LinkPhase, VehicleInfoFrame } from './lib/decode';
   import { F_ARMED, F_AUTOPILOT, F_BATT_REMAIN, F_CUSTOM_MODE, modeName } from './lib/vehicleMode';
@@ -298,6 +299,11 @@
     seq: -1,
     drop: 0,
     seen: 0,
+    // 链路上下行 1 秒窗口（stats 帧）；null = 还没收到可用的链路统计。
+    linkRxBytesPerS: null as number | null,
+    linkRxFramesPerS: null as number | null,
+    linkTxBytesPerS: null as number | null,
+    linkTxFramesPerS: null as number | null,
     server: '',
     proto: 0,
     /** 数据源：live / replay（从 status.endpoint 与 replay.* 帧综合判断） */
@@ -541,6 +547,28 @@
     if (ls.phase === 'connecting' || ls.phase === 'disconnected') return 'wait';
     return 'off';
   });
+
+  /** 流量数字只在真实链路 connected 且后端已发来 `stats` 新字段时显示，否则 —。 */
+  const linkTrafficLive = $derived(
+    ls.phase === 'connected' &&
+      ui.datasource !== 'replay' &&
+      ui.linkRxBytesPerS !== null &&
+      ui.linkRxFramesPerS !== null &&
+      ui.linkTxBytesPerS !== null &&
+      ui.linkTxFramesPerS !== null
+  );
+  /** 悬停详情：方向/口径 + 原来的页面内部计数（seq/页面丢帧/字段）。 */
+  const trafficTitle = $derived(
+    trafficTooltip(
+      {
+        rxBytesPerS: linkTrafficLive ? (ui.linkRxBytesPerS ?? NaN) : NaN,
+        rxFramesPerS: linkTrafficLive ? (ui.linkRxFramesPerS ?? NaN) : NaN,
+        txBytesPerS: linkTrafficLive ? (ui.linkTxBytesPerS ?? NaN) : NaN,
+        txFramesPerS: linkTrafficLive ? (ui.linkTxFramesPerS ?? NaN) : NaN
+      },
+      { fps: ui.rxFps, seq: ui.seq, drop: ui.drop, seen: ui.seen }
+    )
+  );
 
   /** 提交切换请求。失败时不关浮层，让用户能改输入再试。 */
   function switchLink(source: string): void {
@@ -889,6 +917,21 @@
           } else if (frame.type === 'link.disconnected') {
             linkNote = '已断开';
           } else if (frame.type === 'stats') {
+            // 1 秒 MAVLink 窗口 → 顶栏 HUD。旧版 gcsd 没这四项时 linkRatesKnown=false（显示 —）。
+            if (
+              frame.rx_bytes_per_s !== undefined &&
+              frame.rx_frames_per_s !== undefined &&
+              frame.tx_bytes_per_s !== undefined &&
+              frame.tx_frames_per_s !== undefined
+            ) {
+              stats.linkRxBytesPerS = frame.rx_bytes_per_s;
+              stats.linkRxFramesPerS = frame.rx_frames_per_s;
+              stats.linkTxBytesPerS = frame.tx_bytes_per_s;
+              stats.linkTxFramesPerS = frame.tx_frames_per_s;
+              stats.linkRatesKnown = true;
+            } else {
+              stats.linkRatesKnown = false;
+            }
             // 高精度位置搭在 1 Hz 的 stats 帧上（f64）。地图画轨迹用它 ——
             // 用 f32 的遥测字段会是一格一格的锯齿（经度分辨率约 0.85 m）。
             if (frame.lat !== undefined && frame.lon !== undefined) {
@@ -1005,6 +1048,10 @@
       ui.seq = stats.seq;
       ui.drop = stats.dropFrames;
       ui.seen = stats.seenCount;
+      ui.linkRxBytesPerS = stats.linkRatesKnown ? stats.linkRxBytesPerS : null;
+      ui.linkRxFramesPerS = stats.linkRatesKnown ? stats.linkRxFramesPerS : null;
+      ui.linkTxBytesPerS = stats.linkRatesKnown ? stats.linkTxBytesPerS : null;
+      ui.linkTxFramesPerS = stats.linkRatesKnown ? stats.linkTxFramesPerS : null;
       // replay 的状态是普通对象（高频外推不经过响应式），这里 5 Hz 镜像一次给 UI
       ui.datasource = replay.mode;
       ui.endpoint = replay.endpoint !== '' ? replay.endpoint : ui.endpoint;
@@ -1059,10 +1106,17 @@
     </button>
     <!-- 一个胶囊说完整条链路：页面 ↔ gcsd ↔ 飞控。hover 看端点 / 心跳秒数 / 上次错误。 -->
     <span class="pill" data-tone={pillTone} title={linkTip}>{pillText}</span>
-    <!-- 四个次要指标合并成一项：分散成四项时窄屏会多折两行，
-         而它们本来就是同一件事（数据在不在流、流得干不干净）。 -->
-    <span class="kv tele" class:warn={ui.drop > 0}>
-      {ui.rxFps} fps · seq {ui.seq < 0 ? '—' : ui.seq} · 丢 {ui.drop} · 字段 {ui.seen}
+    <!-- 最近 1 秒的真实 MAVLink 上下行：流量含帧头/CRC（KB/s=1024 字节）与发帧频率。
+         旧的页面 fps/seq/丢帧/字段已收进 title 悬停详情与「消息流速率」面板。 -->
+    <span class="kv tele flow" title={trafficTitle}>
+      <span class="flowline">
+        下行 ↓ <b>{kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)}</b> KB/s ·
+        <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b> 帧/s
+      </span>
+      <span class="flowline">
+        上行 ↑ <b>{kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)}</b> KB/s ·
+        <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b> 帧/s
+      </span>
     </span>
     {#if ui.missionAvailable || ui.missionLocal > 0 || ui.missionRemote > 0}
       <span class="kv mission" class:dirty={ui.missionTouched}>
@@ -1495,12 +1549,25 @@
         </div>
         <div class="fnote">导出/导入的是整棵面板树；分享链接把它编码进 ?layout=。</div>
 
-        <div class="lpsep">运行指标</div>
+        <div class="lpsep">链路流量 · 最近 1 秒 · MAVLink</div>
         <div class="mrows">
-          <span><b>帧率</b> {ui.rxFps} fps</span>
-          <span><b>seq</b> {ui.seq < 0 ? '—' : ui.seq}</span>
-          <span class:danger={ui.drop > 0}><b>丢帧</b> {ui.drop}</span>
-          <span><b>字段</b> {ui.seen}</span>
+          <span>
+            <b>下行 ↓</b>
+            {kbPerSecond(linkTrafficLive ? ui.linkRxBytesPerS : null)} KB/s ·
+            <b>{framesPerSecond(linkTrafficLive ? ui.linkRxFramesPerS : null)}</b> 帧/s
+          </span>
+          <span>
+            <b>上行 ↑</b>
+            {kbPerSecond(linkTrafficLive ? ui.linkTxBytesPerS : null)} KB/s ·
+            <b>{framesPerSecond(linkTrafficLive ? ui.linkTxFramesPerS : null)}</b> 帧/s
+          </span>
+        </div>
+        <div class="lpsep">页面诊断</div>
+        <div class="mrows">
+          <span><b>页面刷新</b> {ui.rxFps} 次/秒</span>
+          <span><b>快照序号</b> {ui.seq < 0 ? '—' : ui.seq}</span>
+          <span class:danger={ui.drop > 0}><b>页面丢帧</b> {ui.drop}</span>
+          <span><b>已见字段</b> {ui.seen}</span>
           <span>
             <b>任务</b> 本地 {ui.missionLocal} / 飞控 {ui.missionRemote}{ui.missionTouched ? ' · 未上传' : ''}
           </span>
@@ -1923,11 +1990,25 @@
   .kv.src.replay b {
     color: #2f6f9f;
   }
-  .kv.warn {
-    color: #ffb020;
-  }
   .kv.name {
     color: #35d07f;
+  }
+  /* 链路流量 HUD：下行/上行固定两行，方向一眼分清；数字用等宽 + 等宽数字防抖。 */
+  .kv.tele.flow {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    line-height: 1.35;
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .kv.flow .flowline {
+    white-space: nowrap;
+  }
+  .kv.flow b {
+    color: #c9d7e2;
+    font-weight: 600;
   }
 
   .pill {

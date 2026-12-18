@@ -204,6 +204,11 @@ export interface StatsFrame {
   drop_frames: number;
   clients: number;
   uptime_s: number;
+  /** 最近 1 秒 MAVLink 线缆字节：rx=飞控→地面（下行），tx=地面→飞控（上行）。旧服务端可缺。 */
+  rx_bytes_per_s?: number;
+  rx_frames_per_s?: number;
+  tx_bytes_per_s?: number;
+  tx_frames_per_s?: number;
   /**
    * 高精度位置（度，f64），服务端从 `GLOBAL_POSITION_INT` 的 int32 原值算出来。
    *
@@ -1550,6 +1555,14 @@ export function parseControlFrame(text: string): ControlFrame | null {
         f.lat = lat;
         f.lon = lon;
       }
+      const rate = (key: 'rx_bytes_per_s' | 'rx_frames_per_s' | 'tx_bytes_per_s' | 'tx_frames_per_s') => {
+        const v = num(o, key, Number.NaN);
+        if (Number.isFinite(v) && v >= 0) f[key] = v;
+      };
+      rate('rx_bytes_per_s');
+      rate('rx_frames_per_s');
+      rate('tx_bytes_per_s');
+      rate('tx_frames_per_s');
       return f;
     }
     case 'vehicle.info':

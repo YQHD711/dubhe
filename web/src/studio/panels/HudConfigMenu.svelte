@@ -48,7 +48,7 @@
       { key: 'statusGps', label: 'GPS', hint: 'fix/星数/精度' },
       { key: 'statusEkf', label: 'EKF', hint: '位置方差' },
       { key: 'statusVibe', label: '振动', hint: '三轴峰值' },
-      { key: 'statusLink', label: '链路', hint: 'seq/Hz/drop' }
+      { key: 'statusLink', label: '链路', hint: '上下行 KB/s · 帧/s' }
     ]
   ];
 

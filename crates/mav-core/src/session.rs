@@ -40,6 +40,9 @@ pub struct SessionConfig {
     pub heartbeat_period: Duration,
     /// 建链后是否自动请求数据流。
     pub request_streams: bool,
+    /// 自动请求的数据流频率表。默认 [`crate::streams::STREAM_RATES`]（有线/TCP/UDP）；
+    /// BLE 等慢链路由调用方传 [`crate::streams::BLE_STREAM_RATES`]。
+    pub stream_rates: &'static [(u32, f32)],
 }
 
 impl Default for SessionConfig {
@@ -50,6 +53,7 @@ impl Default for SessionConfig {
             outbox_capacity: 256,
             heartbeat_period: Duration::from_secs(1),
             request_streams: true,
+            stream_rates: crate::streams::STREAM_RATES,
         }
     }
 }
@@ -170,6 +174,7 @@ impl MavSession {
             let streams_tx = out_tx.clone();
             let stream_task = stream_task.clone();
             let want_streams = cfg.request_streams;
+            let stream_rates = cfg.stream_rates;
             let active_signing = active_signing.clone();
             let mut reader = mavlink::AsyncMavlinkReader::new(reader);
             tasks.push(tokio::spawn(async move {
@@ -180,6 +185,12 @@ impl MavSession {
                     match reader.read_any_raw_message::<MavMessage>().await {
                         Ok(raw) => {
                             let v = raw.version();
+                            // MAVLink 线上真实长度：v1/v2 头、CRC 与可选签名都算，
+                            // 不能用 payload+12 一刀切（v1 只有 +8）。链路流量 HUD 读这个。
+                            let wire_len = match &raw {
+                                MAVLinkMessageRaw::V1(m) => m.raw_bytes().len(),
+                                MAVLinkMessageRaw::V2(m) => m.raw_bytes().len(),
+                            };
                             // 签名开启时出站固定 v2，不让入站观察到的 v1 把发送版本降级。
                             if active_signing.is_none() {
                                 version.store(version_to_u8(v), Ordering::Relaxed);
@@ -234,7 +245,7 @@ impl MavSession {
                             };
                             match MavMessage::parse(v, raw.message_id(), raw.payload()) {
                                 Ok(msg) => {
-                                    counters.on_rx(raw.payload().len() + 12, &msg).await;
+                                    counters.on_rx(wire_len, &msg).await;
                                     // 数据流请求必须**在收到飞控心跳之后**发：此刻才知道目标 sysid，
                                     // 而且 ArduPilot 只对已识别的 GCS 开放流率设置。
                                     if want_streams
@@ -247,9 +258,11 @@ impl MavSession {
                                         let handle = tokio::spawn(async move {
                                             // 稍等一下，别和飞控刚连接时的参数同步抢带宽
                                             tokio::time::sleep(Duration::from_millis(200)).await;
-                                            for m in
-                                                crate::streams::stream_request_commands(target, 0)
-                                            {
+                                            for m in crate::streams::stream_request_commands_for(
+                                                target,
+                                                0,
+                                                stream_rates,
+                                            ) {
                                                 if tx.send(m).await.is_err() {
                                                     return;
                                                 }
@@ -341,7 +354,7 @@ impl MavSession {
                         sequence: seq,
                     };
                     seq = seq.wrapping_add(1);
-                    let result = if let Some(active) = active_signing.as_deref() {
+                    let result: Result<usize, String> = if let Some(active) = active_signing.as_deref() {
                         // 启用签名：无论观察到的链路版本如何，一律 v2 签名帧。
                         write_signed_frame(
                             &mut writer,
@@ -354,14 +367,20 @@ impl MavSession {
                         .await
                     } else {
                         let v = version_from_u8(version.load(Ordering::Relaxed));
-                        mavlink::write_versioned_msg_async(&mut writer, v, header, &msg)
-                            .await
-                            .map(|_| ())
-                            .map_err(|e| e.to_string())
+                        // 先序列化到 Vec 才知道真正写出的帧长度（含 header/CRC）：
+                        // 上行流量要的是**写成功**的字节，不是估算或尝试次数。
+                        let mut frame = Vec::new();
+                        match mavlink::write_versioned_msg(&mut frame, v, header, &msg) {
+                            Ok(_) => match writer.write_all(&frame).await {
+                                Ok(()) => Ok(frame.len()),
+                                Err(e) => Err(e.to_string()),
+                            },
+                            Err(e) => Err(e.to_string()),
+                        }
                     };
                     match result {
-                        Ok(()) => {
-                            counters.on_tx();
+                        Ok(bytes) => {
+                            counters.on_tx(bytes);
                             if active_signing.is_some() {
                                 signing_counters.tx_signed.fetch_add(1, Ordering::Relaxed);
                             }
@@ -498,7 +517,7 @@ async fn write_signed_frame<W: AsyncWrite + Unpin>(
     key: &[u8; 32],
     link_id: u8,
     watermark: &AtomicU64,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let mut frame = MAVLinkV2MessageRaw::new();
     frame.serialize_message_for_signing(header, msg);
     let ts = signing::next_timestamp(watermark);
@@ -510,8 +529,10 @@ async fn write_signed_frame<W: AsyncWrite + Unpin>(
     let mut sig = [0u8; SIGNATURE_VALUE_SIZE];
     frame.calculate_signature(key, &mut sig);
     frame.signature_value_mut().copy_from_slice(&sig);
+    let bytes = frame.raw_bytes().len();
     writer
         .write_all(frame.raw_bytes())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(bytes)
 }

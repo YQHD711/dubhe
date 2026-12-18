@@ -81,6 +81,10 @@
   let rows = $state<Row[]>([]);
   /** 整体 RX 帧率（所有消息合计） */
   let totalHz = $state(0);
+  /** 后端是否已发来真链路帧率；false 时不要拿页面快照 fps 冒充。 */
+  let ratesKnown = $state(false);
+  /** 页面内部调试计数：撤出顶栏后放这里（不是链路指标）。 */
+  let pageDiag = $state({ fps: 0, seq: -1, drop: 0, seen: 0 });
   /** 是否订阅了原始消息（没订阅就没有 per-message 统计） */
   let subscribed = $state(false);
 
@@ -94,7 +98,15 @@
       want: r.hz,
       got: byName.get(r.name) ?? null
     }));
-    totalHz = stats.fps;
+    // 真实 MAVLink 总接收帧率（最近 1 秒窗口，stats 帧）；旧版后端没有时显示 —。
+    totalHz = stats.linkRxFramesPerS;
+    ratesKnown = stats.linkRatesKnown;
+    pageDiag = {
+      fps: Math.round(stats.fps),
+      seq: stats.seq,
+      drop: stats.dropFrames,
+      seen: stats.seenCount
+    };
   }
 
   /** 请求合计 —— 「我们把链路要求到了多少」 */
@@ -122,7 +134,7 @@
     <b>消息流速率</b>
     <span class="dim">请求 vs 实际</span>
     <span class="grow"></span>
-    <span class="dim">整体 RX {totalHz.toFixed(0)} Hz</span>
+    <span class="dim">整体 RX {ratesKnown ? totalHz.toFixed(0) + ' Hz' : '—'}</span>
   </div>
 
   <div class="warn">
@@ -194,10 +206,14 @@
     {/if}
 
     <div class="sum">
-      请求合计 <b>{wantSum.toFixed(0)} Hz</b> · 实际整体 <b>{totalHz.toFixed(0)} Hz</b>
+      请求合计 <b>{wantSum.toFixed(0)} Hz</b> · 实际整体 <b>{ratesKnown ? totalHz.toFixed(0) + ' Hz' : '—'}</b>
       {#if subscribed && totalHz > 0}
         <span class="dim">（实际整体高于请求合计是正常的：飞控还会发没在请求表里的消息）</span>
       {/if}
+    </div>
+    <div class="pagediag">
+      页面快照刷新 {pageDiag.fps} 次/秒 · 快照序号 {pageDiag.seq < 0 ? '—' : pageDiag.seq} · 页面丢帧 {pageDiag.drop} · 已见字段
+      {pageDiag.seen}
     </div>
   {/if}
 </div>
@@ -220,6 +236,12 @@
   .dim {
     color: #5d7486;
     font-size: 11px;
+  }
+  .pagediag {
+    color: #4d6373;
+    font-size: 10px;
+    border-top: 1px dashed #14222d;
+    padding-top: 4px;
   }
   .grow {
     flex: 1;

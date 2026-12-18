@@ -21,6 +21,7 @@
 
 import { get, commit, markClean, hasSeen, stats } from '../state/telemetry';
 import { modeName, readAutopilot } from '../lib/vehicleMode';
+import { framesPerSecond, kbPerSecond } from '../lib/linkTraffic';
 
 /** 字段 id 用常量，禁止用显示名做逻辑判断（PITFALLS C3） */
 const F_ROLL = 1;
@@ -292,7 +293,7 @@ function render(
   drawAttitude(ctx, v, attCx, attCy, attR, yawReadable);
   if (cfg.centerBadge) drawCenterBadge(ctx, v, attCx, attCy, attR);
   // 底部状态文字左移一个速度带的宽度：否则会和速度带底部的垂直速度读数叠字
-  drawStatusLine(ctx, v, w, h, fps, leftPad + 8, cfg);
+  drawStatusLine(ctx, v, w, h, leftPad + 8, cfg);
   // 自定义警告：压在最上面（最后画），多条时只显示最严重的一条 + 计数
   drawAlarmBanner(ctx, w, h, cfg);
 
@@ -687,7 +688,6 @@ function drawStatusLine(
   v: Float32Array,
   w: number,
   h: number,
-  fps: number,
   leftPad: number,
   cfg: HudConfig
 ): void {
@@ -723,12 +723,16 @@ function drawStatusLine(
   if (cfg.statusLink) {
     ctx.textAlign = 'left';
     ctx.fillStyle = COLOR_DIM;
-    const seq = stats.seq < 0 ? '—' : stats.seq;
-    const full = `seq ${seq}  ${fps.toFixed(0)}Hz  rx ${stats.fps.toFixed(0)}Hz  drop ${stats.dropFrames}`;
-    const mid = `seq ${seq}  rx ${stats.fps.toFixed(0)}Hz`;
-    // 丢帧非 0 时它比刷新率更值得占这几十个像素
-    const mini = stats.dropFrames > 0 ? `drop ${stats.dropFrames}` : `rx ${stats.fps.toFixed(0)}Hz`;
-    let txt = w >= 380 ? full : w >= 260 ? mid : mini;
+    // 与顶栏同一口径：最近 1 秒真实 MAVLink 上下行（不是页面快照 fps）。
+    // 旧的 seq/Hz/drop 已从 HUD 撤掉，留在悬停详情和「消息流速率」面板。
+    const rxBytes = kbPerSecond(stats.linkRatesKnown ? stats.linkRxBytesPerS : null);
+    const rxFrames = framesPerSecond(stats.linkRatesKnown ? stats.linkRxFramesPerS : null);
+    const txBytes = kbPerSecond(stats.linkRatesKnown ? stats.linkTxBytesPerS : null);
+    const txFrames = framesPerSecond(stats.linkRatesKnown ? stats.linkTxFramesPerS : null);
+    const full = `↓ ${rxBytes} KB/s · ${rxFrames} 帧/s  ↑ ${txBytes} KB/s · ${txFrames} 帧/s`;
+    const mid = `↓ ${rxBytes}KB/s ${rxFrames}/s  ↑ ${txBytes}KB/s ${txFrames}/s`;
+    const mini = `↓${rxFrames}/s ↑${txFrames}/s`;
+    let txt = w >= 430 ? full : w >= 290 ? mid : mini;
     // 单行模式下模式名并进来（两行时它在上行最左）。
     // 窄面板（<300 px，地图画中画那种）不加：加上就一定和右边那串数字撞。
     if (!twoRows && w >= 300) txt = modeTxt + '  ' + txt;

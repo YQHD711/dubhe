@@ -2559,6 +2559,12 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                     "drop_frames": st.hub.drop_frames.load(Ordering::Relaxed),
                     "clients": st.hub.clients.load(Ordering::Relaxed),
                     "uptime_s": st.hub.uptime_s(),
+                    // 最近 1 秒的 MAVLink 线缆流量与发帧率（全部消息类型；断链为零）。
+                    // rx = 飞控→地面（下行），tx = 地面→飞控（上行）；字节含 header/CRC。
+                    "rx_bytes_per_s": st.hub.rx_bytes_per_s.load(Ordering::Relaxed),
+                    "rx_frames_per_s": st.hub.rx_frames_per_s.load(Ordering::Relaxed),
+                    "tx_bytes_per_s": st.hub.tx_bytes_per_s.load(Ordering::Relaxed),
+                    "tx_frames_per_s": st.hub.tx_frames_per_s.load(Ordering::Relaxed),
                 });
                 // 高精度位置搭这班车（1 Hz）：画轨迹用 f32 字段会是一格一格的锯齿，
                 // 而 1 Hz + f64 就是 Mission Planner 那种平滑线。
@@ -2649,7 +2655,14 @@ async fn send_hello(socket: &mut WebSocket, hub: &Arc<Hub>) -> bool {
     // **不能用 `SRn_*` 参数**：ArduCopter 4.6+ 已经把那些参数移除了（实测 4.7.2 里
     // `SRn_*` 一个都没有，只剩 `SRTL_*` 那是 SmartRTL 的）。我们本来就用
     // `MAV_CMD_SET_MESSAGE_INTERVAL` 逐条请求，所以真值是这张表而不是参数。
-    let streams: Vec<Value> = mav_core::streams::stream_table()
+    // BLE 用降速流表，目标频率必须报实际发出的那张表——否则前端拿它和实测比
+    // 会把「故意降到 15 Hz」误读成丢包。端点字符串由 gcsd 规范化成 btle:...。
+    let rates = if hub.link_endpoint().starts_with("btle:") {
+        mav_core::streams::BLE_STREAM_RATES
+    } else {
+        mav_core::streams::STREAM_RATES
+    };
+    let streams: Vec<Value> = mav_core::streams::stream_table_for(rates)
         .into_iter()
         .map(|(id, name, hz)| json!({"id": id, "name": name, "hz": hz}))
         .collect();

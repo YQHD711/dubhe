@@ -114,8 +114,15 @@ export function decodeTelemetry(buf: ArrayBuffer, out: Float32Array, dirty: Uint
 #### `stats`（1 Hz）
 ```json
 { "type": "stats", "rx_msgs": 1234, "rx_bytes": 45678, "drop_frames": 0,
-  "clients": 2, "uptime_s": 42.5 }
+  "clients": 2, "uptime_s": 42.5,
+  "rx_bytes_per_s": 9864, "rx_frames_per_s": 246,
+  "tx_bytes_per_s": 17, "tx_frames_per_s": 1 }
 ```
+
+`rx_*_per_s` / `tx_*_per_s`（可选，旧 gcsd 可缺）是**最近 1 秒**的 MAVLink 流量与发帧频率：
+`rx` = 飞控→地面（下行），`tx` = 地面→飞控（上行）。统计**全部 MAVLink 帧**（心跳、参数、命令、遥测），
+只算成功读/写出的帧；`bytes` 是线缆字节（v1/v2 真实帧长，含 header/CRC/签名），不是 payload，
+也不含 BLE/串口底层开销。gcsd 每 1 秒从 `Counters` 冻结同一窗口；断链时清零。
 
 #### `error` —— 连接级错误
 ```json

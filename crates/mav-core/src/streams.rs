@@ -49,6 +49,34 @@ pub const STREAM_RATES: &[(u32, f32)] = &[
     (242, 1.0), // HOME_POSITION      home 坐标（离 home 距离要它）
 ];
 
+/// BLE（低功耗蓝牙）等慢链路用的降速流表。
+///
+/// 实测 T10（Microchip BM70）透传：USB/有线用的 [`STREAM_RATES`] 合计 90 msg/s
+/// （约 3.5 KB/s）已贴近它的有效吞吐上限；此时再做参数同步，`PARAM_VALUE`
+/// 的突发会把链路打满，ATTITUDE 从 50 Hz 掉到 15~20 Hz，心跳成片丢失。
+/// 心跳超过 5 秒没到会触发看门狗断链重连，重连后又从头发参数 —— 界面就是
+/// 「断断续续」。
+///
+/// 这里**消息种类一个不少**（遥测面板都要有值），只把频率降下来：合计 37 Hz、
+/// 约 1.4 KB/s，给参数同步留出吞吐余量。ATTITUDE 15 Hz 对 20 Hz 的 UI 推送
+/// 仍够用；需要改表时先看 [`ble_stream_rates_stay_within_budget`] 的预算断言。
+pub const BLE_STREAM_RATES: &[(u32, f32)] = &[
+    (30, 15.0), // ATTITUDE
+    (74, 5.0),  // VFR_HUD
+    (24, 2.0),  // GPS_RAW_INT
+    (1, 1.0),   // SYS_STATUS
+    (33, 5.0),  // GLOBAL_POSITION_INT
+    (0, 1.0),   // HEARTBEAT
+    (193, 1.0), // EKF_STATUS_REPORT
+    (241, 1.0), // VIBRATION
+    (147, 1.0), // BATTERY_STATUS
+    (29, 1.0),  // SCALED_PRESSURE
+    (65, 1.0),  // RC_CHANNELS
+    (42, 1.0),  // MISSION_CURRENT
+    (62, 1.0),  // NAV_CONTROLLER_OUTPUT
+    (242, 1.0), // HOME_POSITION
+];
+
 ///
 /// 消息编号 → MAVLink 消息名。
 ///
@@ -82,7 +110,13 @@ pub fn msg_name(id: u32) -> &'static str {
 ///
 /// 供 frontend 显示「目标 vs 实际」（`proto/streams.md`）。
 pub fn stream_table() -> Vec<(u32, &'static str, f32)> {
-    STREAM_RATES
+    stream_table_for(STREAM_RATES)
+}
+
+/// 任意流率表 → `(msgid, 名字, 期望 Hz)`，给 `hello.streams` 用。
+/// BLE 链路的「目标」必须和实际发出的那份流表一致，不能永远显示有线表。
+pub fn stream_table_for(rates: &[(u32, f32)]) -> Vec<(u32, &'static str, f32)> {
+    rates
         .iter()
         .map(|&(id, hz)| (id, msg_name(id), hz))
         .collect()
@@ -93,7 +127,16 @@ pub fn stream_table() -> Vec<(u32, &'static str, f32)> {
 /// `target_system` 必须是飞控的 sysid（从它的 HEARTBEAT 里读到的），
 /// `target_component` 用 0 表示"所有组件"。
 pub fn stream_request_commands(target_system: u8, target_component: u8) -> Vec<MavMessage> {
-    STREAM_RATES
+    stream_request_commands_for(target_system, target_component, STREAM_RATES)
+}
+
+/// 同 [`stream_request_commands`]，但用调用方给的流率表（BLE 传 [`BLE_STREAM_RATES`]）。
+pub fn stream_request_commands_for(
+    target_system: u8,
+    target_component: u8,
+    rates: &[(u32, f32)],
+) -> Vec<MavMessage> {
+    rates
         .iter()
         .map(|&(msgid, hz)| {
             let interval_us = if hz <= 0.0 { -1.0 } else { 1_000_000.0 / hz };
@@ -139,5 +182,37 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn ble_stream_rates_cover_the_same_messages_at_a_lower_rate() {
+        assert_eq!(BLE_STREAM_RATES.len(), STREAM_RATES.len());
+        for (ble, full) in BLE_STREAM_RATES.iter().zip(STREAM_RATES) {
+            assert_eq!(ble.0, full.0, "BLE 表必须覆盖同一组消息且顺序一致");
+            assert!(ble.1 > 0.0 && ble.1 <= full.1, "BLE 频率只能降不能升");
+        }
+    }
+
+    #[test]
+    fn ble_stream_rates_stay_within_budget() {
+        // 90 msg/s 的满速表会把 T10 的 3.5 KB/s 余量吃光；参数同步期间还要再加
+        // ~70 msg/s 的 PARAM_VALUE。预算钉在 40 msg/s，并至少比满速表低一半。
+        let total: f32 = BLE_STREAM_RATES.iter().map(|&(_, hz)| hz).sum();
+        let full: f32 = STREAM_RATES.iter().map(|&(_, hz)| hz).sum();
+        assert!(total <= 40.0, "BLE 流表合计 {total} Hz 超预算");
+        assert!(total * 2.0 <= full, "BLE 流表至少要比满速表低一半");
+    }
+
+    #[test]
+    fn ble_stream_commands_use_the_ble_intervals() {
+        let cmds = stream_request_commands_for(1, 0, BLE_STREAM_RATES);
+        assert_eq!(cmds.len(), BLE_STREAM_RATES.len());
+        let first = match &cmds[0] {
+            MavMessage::COMMAND_LONG(d) => d,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(first.param1, 30.0);
+        assert!((first.param2 - 1_000_000.0 / 15.0).abs() < 1e-3);
+        assert!((stream_table_for(BLE_STREAM_RATES)[0].2 - 15.0).abs() < 1e-6);
     }
 }

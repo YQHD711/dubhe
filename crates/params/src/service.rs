@@ -418,6 +418,29 @@ impl ParamService {
         }]
     }
 
+    /// 慢链路（BLE）专用的全量拉取入口。
+    ///
+    /// 与 [`ParamService::request_all`] 的区别只有第一条请求：不发
+    /// `PARAM_REQUEST_LIST`，而是发一条 `PARAM_REQUEST_READ(index=0)`。
+    /// PX4 收到列表请求会一口气把整张表吐出来（真机 T10 上实测 ~150 msg/s、
+    /// ~5.7 KB/s），BLE 窄带会被打满，ATTITUDE 掉到个位数 Hz、心跳成片丢。
+    /// 单读 index 0 的应答里带 `param_count`，拿到总数后到 `bootstrap_wait_ms`
+    /// 就转入本来已有的逐条补发状态机，由 `FetchConfig::max_inflight` 限流。
+    ///
+    /// 只适用于能正确在一个 `PARAM_VALUE` 里填 `param_count` 的飞控（PX4/ArduPilot 都是）。
+    pub fn request_all_paced(&mut self, bootstrap_wait_ms: u64) -> Vec<ParamRequest> {
+        let mut out = self.request_all();
+        self.list_deadline_ms = self
+            .clock
+            .now_ms()
+            .saturating_add(bootstrap_wait_ms.min(self.cfg.timeout_ms));
+        out[0] = ParamRequest::RequestRead {
+            name: String::new(),
+            index: 0,
+        };
+        out
+    }
+
     /// 收到一条 PARAM_VALUE（gcsd 收到消息后调用）。
     pub fn on_param_value(&mut self, msg: IncomingParam) {
         let IncomingParam {

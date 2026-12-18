@@ -1507,6 +1507,14 @@ async fn apply_passthrough_cmd(
     }
 }
 
+/// 链路是否已经「没在说话」。有线链路按 HEARTBEAT 的新鲜度；BLE 按**任意一帧
+/// 合法 MAVLink** 的新鲜度（1 Hz 心跳在拥塞时更容易整秒连丢，但其它消息还在到，
+/// 此时断链重连只会打断原本还能用的链路）。`past_grace` 时的无限年龄也算失效。
+fn link_stale(hb_age_s: f32, any_age_s: f32, ble: bool, past_grace: bool) -> bool {
+    let age = if ble { any_age_s } else { hb_age_s };
+    (age.is_finite() || past_grace) && age > 5.0
+}
+
 #[allow(deprecated)]
 async fn pump(
     io: Box<dyn transport::Duplex>,
@@ -1521,6 +1529,9 @@ async fn pump(
     // 并把签名时间戳水位落到 <data_dir>/signing-state.json。
     data_dir: PathBuf,
 ) -> anyhow::Result<PumpExit> {
+    // 最终端点由 supervisor 在进 pump 前写进 Hub（auto 探测成功也展开成实际端点），
+    // 规范化后的 BLE 端点前缀是 btle:。
+    let ble_link = hub.link_endpoint().starts_with("btle:");
     // ---- MAVLink v2 消息签名（GAP 5.10）----
     // **读取时机**：每条链路（首次连接、掉线重连、切换数据源、保存签名设置后的自动重连）
     // 进入 pump 时都重新读一次 settings.json；因此保存后重开链路即生效，无需重启进程。
@@ -1588,10 +1599,22 @@ async fn pump(
     let raw_flag = Arc::new(AtomicBool::new(false));
     let (raw_feed_tx, mut raw_feed_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     let tapped_rd = rawgate::RawTap::new(rd, raw_feed_tx, raw_flag.clone());
+    // BLE 的有线满速流表（90 msg/s）会把 T10 的窄带吞吐打满：参数同步的
+    // PARAM_VALUE 突发期间 ATTITUDE 掉到 15~20 Hz、心跳成片丢，5 s 看门狗断链
+    // 重连又重头拉参数，界面表现为「断断续续」。慢链路改发降速表（消息种类不变）。
+    let mut session_cfg = mav_core::SessionConfig::default();
+    if ble_link {
+        session_cfg.stream_rates = mav_core::streams::BLE_STREAM_RATES;
+        let total_hz: f32 = session_cfg.stream_rates.iter().map(|&(_, hz)| hz).sum();
+        info!(
+            total_hz,
+            "BLE 慢链路：改用降速数据流表（消息种类不变，只降频率）"
+        );
+    }
     let session = mav_core::MavSession::start_with_signing_and_raw(
         tapped_rd,
         wr,
-        mav_core::SessionConfig::default(),
+        session_cfg,
         signing_options,
         raw_flag,
     );
@@ -1614,6 +1637,15 @@ async fn pump(
     let mut param_svc = params_handle
         .as_ref()
         .map(|h| params::ParamService::new(h.snapshot_meta()));
+    // BLE 慢链路：把逐条补发的在途窗口从默认 12 收到 8。补发是 200 ms 一 tick，
+    // 8 条/tick ≈ 40 条/s，给 15 Hz 姿态等降速流表和心跳留出余量（默认 12 条时
+    // 实测 ATTITUDE 被挤到 2~6 Hz）。正常有线链路仍用默认值。
+    if ble_link && let Some(svc) = param_svc.as_mut() {
+        svc.set_config(params::FetchConfig {
+            max_inflight: 8,
+            ..svc.config()
+        });
+    }
 
     // 新链路：参数进度状态必须复位。
     // 链路断开时参数服务会从 Listing 转成 Retrying，这个状态被 handle 记住；
@@ -2382,7 +2414,16 @@ async fn pump(
                     }
                 }
                 if handle.take_fetch_request() {
-                    for req in svc.request_all() {
+                    let reqs = if ble_link {
+                        // BLE 不能发 PARAM_REQUEST_LIST：PX4 会一口气喷出整张参数表
+                        //（实测 ~150 msg/s / ~5.7 KB/s），窄带下姿态和心跳全被挤掉。
+                        // 先单读 index 0 拿 param_count，再走上面已设 8 条窗口的逐条补发。
+                        info!("BLE 慢链路：单读 index 0 探明参数总数，再按窗口逐条补发");
+                        svc.request_all_paced(800)
+                    } else {
+                        svc.request_all()
+                    };
+                    for req in reqs {
                         send_param_request(&session, req).await;
                     }
                     fetch_started = Some(std::time::Instant::now());
@@ -2578,7 +2619,30 @@ async fn pump(
                 }
                 let hb_age = counters.heartbeat_age_s().await;
                 let att_age = counters.attitude_age_s().await;
-                let rxps = counters.rx_last_second.load(std::sync::atomic::Ordering::Relaxed) as f32;
+                // BLE 的看门狗看「任意合法 MAVLink 帧」的新鲜度：1 Hz HEARTBEAT 在
+                // 拥塞时最容易连续整秒丢失，而 ATTITUDE 等仍在到。只按心跳判死会把
+                // 一条还能用的链路主动断掉，触发重连+重拉参数，正是「断断续续」。
+                let any_age = if ble_link {
+                    counters.any_age_s().await
+                } else {
+                    hb_age
+                };
+                let rx_frames = counters.rx_last_second.load(std::sync::atomic::Ordering::Relaxed);
+                let rxps = rx_frames as f32;
+                // 同一 1 秒窗口的 MAVLink 上下行流量/发帧率 → 1 Hz `stats` 帧给顶栏 HUD。
+                // 两个方向都只算写/读成功的 MAVLink 帧（raw 直通字节不计入）。
+                hub.set_link_traffic(
+                    counters
+                        .rx_bytes_last_second
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                    rx_frames,
+                    counters
+                        .tx_bytes_last_second
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                    counters
+                        .tx_last_second
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                );
                 hub.set_fields(|st| {
                     st.set(40, hb_age);
                     st.set(42, att_age);
@@ -2592,8 +2656,6 @@ async fn pump(
                 // 而它自己的 HEARTBEAT 要等 1 Hz tick 才发 —— hb_age 此时是 inf，
                 // 于是「刚连上就判 5 秒没心跳」，链路被自己切断，SITL 也跟着退出。
                 // 判据必须是"见过心跳"，不是"见过任何消息"。
-                // heartbeat_age_s 在"从未收到心跳"时是 f32::INFINITY
-                let hb_seen = hb_age.is_finite();
                 let past_grace = established.elapsed() > Duration::from_secs(10);
                 // 原始直通期间飞控不回 MAVLink 心跳；退出后给 10 秒宽限等心跳恢复，避免误判断链。
                 let raw_busy = session.raw_mode_flag().load(Ordering::Acquire);
@@ -2605,8 +2667,16 @@ async fn pump(
                     }
                 }
                 let raw_grace = raw_busy || raw_grace_until.is_some();
-                if !raw_grace && (hb_seen || past_grace) && hb_age > 5.0 {
-                    warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
+                if !raw_grace && link_stale(hb_age, any_age, ble_link, past_grace) {
+                    if ble_link {
+                        warn!(
+                            hb_age_s = hb_age,
+                            any_age_s = any_age,
+                            "5 秒没有收到任何 MAVLink 报文（BLE），判定链路失效"
+                        );
+                    } else {
+                        warn!(hb_age_s = hb_age, "5 秒没有心跳，判定链路失效");
+                    }
                     break PumpExit::Closed;
                 }
             }
@@ -4194,5 +4264,27 @@ mod gnss_integrity_tests {
         let mut d = base();
         d.system_errors = GpsSystemErrorFlags::from_bits_retain(0x8000_0001);
         assert_eq!(gnss_integrity_json(&d)["system_errors"], 0x8000_0001u32);
+    }
+}
+
+#[cfg(test)]
+mod watchdog_tests {
+    use super::link_stale;
+
+    #[test]
+    fn wired_link_still_uses_heartbeat_age() {
+        assert!(!link_stale(0.3, 9.0, false, true));
+        assert!(link_stale(5.1, 0.3, false, true));
+    }
+
+    #[test]
+    fn ble_link_is_alive_while_any_valid_frame_arrives() {
+        // 心跳丢了 6 秒但 ATTITUDE 还在到：BLE 不能据此断链重连。
+        assert!(!link_stale(6.0, 0.2, true, true));
+        // 连任意报文都没了 5 秒以上：该断。
+        assert!(link_stale(f32::INFINITY, 5.2, true, true));
+        // 建链宽限期内从未收到任何报文不算失效；过了宽限期才判。
+        assert!(!link_stale(f32::INFINITY, f32::INFINITY, true, false));
+        assert!(link_stale(f32::INFINITY, f32::INFINITY, true, true));
     }
 }

@@ -177,6 +177,12 @@ pub struct Hub {
     pub seq: AtomicU32,
     started: Instant,
     pub rx_frames: AtomicU64,
+    /// 最近 1 秒窗口的 MAVLink 上下行字节数与帧数（gcsd 每秒更新；断链清零）。
+    /// 流量是**线缆字节**（header/CRC/签名都含），不是 payload；口径见 proto/frames.md `stats`。
+    pub rx_bytes_per_s: AtomicU64,
+    pub rx_frames_per_s: AtomicU64,
+    pub tx_bytes_per_s: AtomicU64,
+    pub tx_frames_per_s: AtomicU64,
     /// pump 内部 100 ms 定时器累计拍数。看门狗用它区分「链路暂时没有 MAVLink 帧」（如
     /// BLHeli 原始直通期间暂停心跳）与「pump 循环真的卡死」；只在 pump 循环仍在跑时递增。
     pub pump_ticks: AtomicU64,
@@ -257,6 +263,10 @@ impl Hub {
             seq: AtomicU32::new(0),
             started: Instant::now(),
             rx_frames: AtomicU64::new(0),
+            rx_bytes_per_s: AtomicU64::new(0),
+            rx_frames_per_s: AtomicU64::new(0),
+            tx_bytes_per_s: AtomicU64::new(0),
+            tx_frames_per_s: AtomicU64::new(0),
             pump_ticks: AtomicU64::new(0),
             push_count: AtomicU64::new(0),
             drop_frames: AtomicU64::new(0),
@@ -374,6 +384,11 @@ impl Hub {
         // 重新建链时把心跳年龄清掉：否则新链路会被旧心跳「照亮」成 vehicle=true
         if changed && phase != "connected" {
             *self.last_hb.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            // 断链后上一秒的流量数字不能继续亮着（UI 以 phase=connected 才显示）。
+            self.rx_bytes_per_s.store(0, Ordering::Relaxed);
+            self.rx_frames_per_s.store(0, Ordering::Relaxed);
+            self.tx_bytes_per_s.store(0, Ordering::Relaxed);
+            self.tx_frames_per_s.store(0, Ordering::Relaxed);
         }
         if changed {
             self.broadcast_control(self.link_status_json().to_string());
@@ -553,6 +568,15 @@ impl Hub {
     /// 同上，但给需要「往对象里插一份」的调用方（`hello` 帧的 `link` 字段）。
     pub fn link_status_json(&self) -> serde_json::Value {
         serde_json::to_value(self.link_status_frame()).expect("帧序列化")
+    }
+
+    /// gcsd 每秒调用：把刚冻结的 1 秒 MAVLink 窗口写进 `stats` 的数据源。
+    /// 方向按报文流：rx = 飞控→地面（下行），tx = 地面→飞控（上行）。
+    pub fn set_link_traffic(&self, rx_bytes: u64, rx_frames: u64, tx_bytes: u64, tx_frames: u64) {
+        self.rx_bytes_per_s.store(rx_bytes, Ordering::Relaxed);
+        self.rx_frames_per_s.store(rx_frames, Ordering::Relaxed);
+        self.tx_bytes_per_s.store(tx_bytes, Ordering::Relaxed);
+        self.tx_frames_per_s.store(tx_frames, Ordering::Relaxed);
     }
 
     /// 记录一次高精度位置（由链路任务在收到 `GLOBAL_POSITION_INT` 时调用）。

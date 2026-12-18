@@ -155,3 +155,64 @@ async fn sends_heartbeat_periodically() {
     let stx = bytes.iter().filter(|&&b| b == 0xFE || b == 0xFD).count();
     assert!(stx >= 2, "期望至少 2 个心跳帧，实际起始符 {} 个", stx);
 }
+
+#[tokio::test]
+async fn rx_byte_counter_uses_actual_v1_and_v2_wire_lengths() {
+    let (session, mut feed, _sink) = make_session();
+    let counters = session.counters();
+    let mut rx = session.subscribe();
+
+    let mut v1 = Vec::new();
+    mav_core::mavlink::write_v1_msg(&mut v1, header(), &attitude()).unwrap();
+    let mut v2 = Vec::new();
+    mav_core::mavlink::write_v2_msg(&mut v2, header(), &heartbeat()).unwrap();
+    let expect = (v1.len() + v2.len()) as u64;
+    feed.write_all(&v1).await.unwrap();
+    feed.write_all(&v2).await.unwrap();
+    rx.recv().await.unwrap();
+    rx.recv().await.unwrap();
+
+    // v1 的线缆长度比 v2 短 4 字节；修复前按 payload+12 会多算 v1 的字节。
+    assert_eq!(
+        counters.rx_msgs.load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+    assert_eq!(
+        counters.rx_bytes.load(std::sync::atomic::Ordering::Relaxed),
+        expect
+    );
+}
+
+#[tokio::test]
+async fn tx_byte_counter_matches_serialized_heartbeat_frame() {
+    let (session, _feed, _sink) = make_session();
+    let counters = session.counters();
+    let mut expected = Vec::new();
+    mav_core::mavlink::write_v2_msg(
+        &mut expected,
+        mav_core::mavlink::MavHeader {
+            system_id: u32::from(mav_core::GCS_SYSID),
+            component_id: mav_core::GCS_COMPID,
+            sequence: 0,
+        },
+        &mav_core::heartbeat::heartbeat_message(0),
+    )
+    .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let n = counters.tx_msgs.load(std::sync::atomic::Ordering::Relaxed);
+        if n >= 2 {
+            assert_eq!(
+                counters.tx_bytes.load(std::sync::atomic::Ordering::Relaxed),
+                n * expected.len() as u64
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "2 秒内没发出 2 个心跳"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

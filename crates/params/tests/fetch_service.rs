@@ -254,3 +254,53 @@ fn declared_count_can_grow_and_progress_follows_it() {
     assert_eq!(svc.progress(), (2, 5));
     assert_eq!(svc.stage(), ParamStage::Listing);
 }
+
+#[test]
+fn paced_request_probes_index_zero_instead_of_flooding_the_list() {
+    let (mut svc, clock) = service();
+    svc.set_config(FetchConfig {
+        max_inflight: 2,
+        ..Default::default()
+    });
+    let out = svc.request_all_paced(500);
+    assert_eq!(
+        out,
+        vec![ParamRequest::RequestRead {
+            name: String::new(),
+            index: 0
+        }]
+    );
+    assert_eq!(svc.stage(), ParamStage::Listing);
+    // 不等满 3 秒的列表超时：500ms 后转入窗口补发。
+    assert!(svc.poll().is_empty());
+    clock.advance(499);
+    assert!(svc.poll().is_empty());
+    // index 0 的应答带回 param_count=3。
+    svc.on_param_value(value("PILOT_THR_FILT", 5.5, 0, 3));
+    clock.advance(1);
+    let out = svc.poll();
+    assert_eq!(
+        out.len(),
+        2,
+        "窗口只放 max_inflight=2 条，不能一口气把余下全发了"
+    );
+    assert!(
+        out.iter()
+            .all(|r| matches!(r, ParamRequest::RequestRead { .. }))
+    );
+    assert!(
+        out.iter()
+            .any(|r| matches!(r, ParamRequest::RequestRead { index: 1, .. }))
+    );
+    assert!(
+        out.iter()
+            .any(|r| matches!(r, ParamRequest::RequestRead { index: 2, .. }))
+    );
+    assert!(
+        !out.iter()
+            .any(|r| matches!(r, ParamRequest::RequestList { .. }))
+    );
+    svc.on_param_value(value("RTL_CONE_SLOPE", 1.0, 1, 3));
+    svc.on_param_value(value("FORMAT_VERSION", 120.0, 2, 3));
+    assert_eq!(svc.stage(), ParamStage::Done);
+}
