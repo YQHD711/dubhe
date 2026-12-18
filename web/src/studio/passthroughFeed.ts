@@ -3,6 +3,10 @@
  *
  * 服务端广播：passthrough.state / passthrough.rx / passthrough.accepted / passthrough.denied，
  * passthrough.error / blheli.state / blheli.reply / blheli.error。
+ * 电调配置有三种传输方式（回复/错误帧用 `source` 区分）：
+ *   - link（飞控链路直通）：ArduPilot AP_BLHeli 原始 4way（source 缺省）或 PX4
+ *     SERIAL_CONTROL ESC 通道桥接（source:"px4"，状态 blheli.px4.state）；
+ *   - serial（独立串口）：本机 COM/tty 直接收发 4way（source:"serial"，状态 blheli.serial.state）。
  * 这里只维护快照、接收缓冲与发送封装；扫描逻辑在 PassthroughPanel 里按请求 id 编排。
  */
 
@@ -28,6 +32,37 @@ export interface BlheliReplyFrame {
   ok?: boolean;
   code?: string;
   message?: string;
+  /** 回复来源：'link'（ArduPilot 链路）/ 'px4'（PX4 SERIAL_CONTROL 桥接）/ 'serial'（独立串口） */
+  source?: string;
+}
+
+export interface EscPendingInfo {
+  id: number;
+  cmd: number;
+  address: number;
+}
+
+export interface EscSerialState {
+  open: boolean;
+  port: string;
+  baud: number;
+  pending: EscPendingInfo | null;
+  error: string;
+  busyId: number | null;
+}
+
+export interface Px4EscState {
+  open: boolean;
+  channel: number;
+  pending: EscPendingInfo | null;
+  error: string;
+  busyId: number | null;
+}
+
+export interface EscSerialPortInfo {
+  name: string;
+  desc: string;
+  kind: string;
 }
 
 export interface PassthroughFrame {
@@ -58,7 +93,7 @@ export const passthroughState = {
   serialNotice: '',
   blheli: {
     open: false,
-    pending: null as { id: number; cmd: number; address: number } | null
+    pending: null as EscPendingInfo | null
   },
   blheliError: '',
   blheliBusyId: null as number | null,
@@ -68,7 +103,26 @@ export const passthroughState = {
     protocolVersion: null as number | null,
     interfaceName: '',
     firmware: ''
-  }
+  },
+  /** 独立串口 4way 会话（server esc_serial 模块） */
+  escSerial: {
+    open: false,
+    port: '',
+    baud: 115200,
+    pending: null as EscPendingInfo | null,
+    error: '',
+    busyId: null as number | null
+  } as EscSerialState,
+  /** 本机可选串口（escserial.list 返回） */
+  escSerialPorts: [] as EscSerialPortInfo[],
+  /** PX4 链路电调直通（SERIAL_CONTROL ESC0..7） */
+  px4Esc: {
+    open: false,
+    channel: 0,
+    pending: null as EscPendingInfo | null,
+    error: '',
+    busyId: null as number | null
+  } as Px4EscState
 };
 
 let transport: ((text: string) => boolean) | null = null;
@@ -102,6 +156,16 @@ export function resetPassthroughState(): void {
   passthroughState.blheliBusyId = null;
   passthroughState.lastReply = null;
   passthroughState.blheliInfo = { protocolVersion: null, interfaceName: '', firmware: '' };
+  passthroughState.escSerial = {
+    open: false,
+    port: '',
+    baud: 115200,
+    pending: null,
+    error: '',
+    busyId: null
+  };
+  passthroughState.escSerialPorts = [];
+  passthroughState.px4Esc = { open: false, channel: 0, pending: null, error: '', busyId: null };
 }
 
 export function onPassthroughFrame(fn: (frame: PassthroughFrame) => void): () => void {
@@ -228,7 +292,53 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
       }
       break;
     }
+    case 'blheli.serial.state': {
+      const wasOpen = passthroughState.escSerial.open;
+      const open = Boolean(frame.open);
+      passthroughState.escSerial.open = open;
+      passthroughState.escSerial.port = String(frame.port ?? passthroughState.escSerial.port);
+      const baud = Number(frame.baud ?? 0);
+      if (baud > 0) passthroughState.escSerial.baud = baud;
+      passthroughState.escSerial.pending = (frame.pending as EscPendingInfo | null | undefined) ?? null;
+      // 服务端快照的 error 是权威值：超时/开关失败会写进快照，下一条请求开始、收到回复或关闭时
+      // 服务端清空，这里全量同步（包括空字符串），避免超时提示滞留到下一次成功回复。
+      if (typeof frame.error === 'string') {
+        passthroughState.escSerial.error = frame.error;
+      }
+      if (open && !wasOpen) {
+        passthroughState.escSerial.error = '';
+        passthroughState.escSerial.busyId = null;
+      }
+      if (!open) passthroughState.escSerial.busyId = null;
+      break;
+    }
+    case 'blheli.px4.state': {
+      const wasOpen = passthroughState.px4Esc.open;
+      const open = Boolean(frame.open);
+      passthroughState.px4Esc.open = open;
+      passthroughState.px4Esc.channel = Number(frame.channel ?? passthroughState.px4Esc.channel);
+      passthroughState.px4Esc.pending = (frame.pending as EscPendingInfo | null | undefined) ?? null;
+      if (open && !wasOpen) {
+        passthroughState.px4Esc.error = '';
+        passthroughState.px4Esc.busyId = null;
+      }
+      if (!open) passthroughState.px4Esc.busyId = null;
+      break;
+    }
+    case 'escserial.ports': {
+      const list = Array.isArray(frame.ports) ? frame.ports : [];
+      passthroughState.escSerialPorts = list.map((p) => {
+        const o = (p ?? {}) as Record<string, unknown>;
+        return {
+          name: String(o.name ?? ''),
+          desc: String(o.desc ?? ''),
+          kind: String(o.kind ?? '')
+        };
+      });
+      break;
+    }
     case 'blheli.reply': {
+      const source = String(frame.source ?? 'link');
       const reply: BlheliReplyFrame = {
         type: 'blheli.reply',
         id: Number(frame.id ?? 0),
@@ -237,12 +347,22 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
         payloadHex: String(frame.payloadHex ?? ''),
         ack: Number(frame.ack ?? 0),
         ackText: String(frame.ackText ?? ''),
-        ok: Boolean(frame.ok)
+        ok: Boolean(frame.ok),
+        source
       };
       passthroughState.lastReply = reply;
-      if (reply.id === passthroughState.blheliBusyId) passthroughState.blheliBusyId = null;
+      if (source === 'serial') {
+        if (reply.id === passthroughState.escSerial.busyId) passthroughState.escSerial.busyId = null;
+      } else if (source === 'px4') {
+        if (reply.id === passthroughState.px4Esc.busyId) passthroughState.px4Esc.busyId = null;
+      } else if (reply.id === passthroughState.blheliBusyId) {
+        passthroughState.blheliBusyId = null;
+      }
+      const errText = `电调/接口返回错误：${reply.ackText || 'ACK 0x' + (reply.ack ?? 0).toString(16)}`;
       if (reply.ok) {
-        passthroughState.blheliError = '';
+        if (source === 'serial') passthroughState.escSerial.error = '';
+        else if (source === 'px4') passthroughState.px4Esc.error = '';
+        else passthroughState.blheliError = '';
         const payload = hexToBytes(reply.payloadHex ?? '') ?? new Uint8Array();
         if (reply.cmd === 0x31 && payload.length >= 1) {
           passthroughState.blheliInfo.protocolVersion = payload[0];
@@ -251,15 +371,29 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
         } else if (reply.cmd === 0x33 && payload.length >= 2) {
           passthroughState.blheliInfo.firmware = `${payload[0]}.${String(payload[1]).padStart(2, '0')}`;
         }
+      } else if (source === 'serial') {
+        passthroughState.escSerial.error = errText;
+      } else if (source === 'px4') {
+        passthroughState.px4Esc.error = errText;
       } else {
-        passthroughState.blheliError = `电调/接口返回错误：${reply.ackText || 'ACK 0x' + (reply.ack ?? 0).toString(16)}`;
+        passthroughState.blheliError = errText;
       }
       break;
     }
     case 'blheli.error': {
       const id = Number(frame.id ?? 0);
-      passthroughState.blheliError = String(frame.message ?? frame.code ?? 'BLHeli 直通错误');
-      if (id !== 0 && id === passthroughState.blheliBusyId) passthroughState.blheliBusyId = null;
+      const source = String(frame.source ?? 'link');
+      const msg = String(frame.message ?? frame.code ?? 'BLHeli 直通错误');
+      if (source === 'serial') {
+        passthroughState.escSerial.error = msg;
+        if (id !== 0 && id === passthroughState.escSerial.busyId) passthroughState.escSerial.busyId = null;
+      } else if (source === 'px4') {
+        passthroughState.px4Esc.error = msg;
+        if (id !== 0 && id === passthroughState.px4Esc.busyId) passthroughState.px4Esc.busyId = null;
+      } else {
+        passthroughState.blheliError = msg;
+        if (id !== 0 && id === passthroughState.blheliBusyId) passthroughState.blheliBusyId = null;
+      }
       break;
     }
     default:
@@ -332,4 +466,60 @@ export function requestBlheliRequest(
 ): boolean {
   passthroughState.blheliBusyId = id;
   return send({ type: 'blheli.request', id, cmd, address, payloadHex, timeoutMs });
+}
+
+// ---- 独立串口 4way（escserial.*）----
+
+export function requestEscSerialList(): boolean {
+  return send({ type: 'escserial.list' });
+}
+
+export function requestEscSerialGet(): boolean {
+  return send({ type: 'escserial.get' });
+}
+
+export function requestEscSerialOpen(port: string, baud: number, dtrReset: boolean): boolean {
+  passthroughState.escSerial.error = '';
+  return send({ type: 'escserial.open', port, baud, dtrReset });
+}
+
+export function requestEscSerialClose(): boolean {
+  return send({ type: 'escserial.close' });
+}
+
+export function requestEscSerialRequest(
+  id: number,
+  cmd: number,
+  address: number,
+  payloadHex: string,
+  timeoutMs: number
+): boolean {
+  passthroughState.escSerial.busyId = id;
+  return send({ type: 'escserial.request', id, cmd, address, payloadHex, timeoutMs });
+}
+
+// ---- PX4 链路电调直通（blheli.px4.*，SERIAL_CONTROL ESC0..7）----
+
+export function requestPx4EscGet(): boolean {
+  return send({ type: 'blheli.px4.get' });
+}
+
+export function requestPx4EscOpen(channel: number): boolean {
+  passthroughState.px4Esc.error = '';
+  return send({ type: 'blheli.px4.open', channel });
+}
+
+export function requestPx4EscClose(): boolean {
+  return send({ type: 'blheli.px4.close' });
+}
+
+export function requestPx4EscRequest(
+  id: number,
+  cmd: number,
+  address: number,
+  payloadHex: string,
+  timeoutMs: number
+): boolean {
+  passthroughState.px4Esc.busyId = id;
+  return send({ type: 'blheli.px4.request', id, cmd, address, payloadHex, timeoutMs });
 }

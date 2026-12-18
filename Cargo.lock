@@ -2592,6 +2592,7 @@ dependencies = [
  "params",
  "serde",
  "serde_json",
+ "serialport",
  "telemetry",
  "thiserror 2.0.21",
  "tokio",

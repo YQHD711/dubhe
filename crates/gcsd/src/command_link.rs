@@ -218,6 +218,8 @@ fn mav_cmd_of(v: u16) -> Option<MavCmd> {
         241 => MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
         246 => MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
         300 => MavCmd::MAV_CMD_MISSION_START,
+        // 311 = CONFIGURE_ACTUATOR：PX4 DShot 电调蜂鸣 / 旋向 / 3D 模式（QGC Set Spin Direction 同款）
+        311 => MavCmd::MAV_CMD_CONFIGURE_ACTUATOR,
         400 => MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
         511 => MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
         // 512 = REQUEST_MESSAGE：让飞控立刻发一条指定消息（不改持续流）。

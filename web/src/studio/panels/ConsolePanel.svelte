@@ -1,26 +1,67 @@
 <script lang="ts">
   /**
-   * MAVLink Console：通过 SERIAL_CONTROL 直通飞控 nsh/shell。
+   * MAVLink Console：通过 SERIAL_CONTROL 直通飞控 shell（ArduPilot nsh / PX4 nsh）。
    *
    * 服务端不做命令白名单：所有命令原样透传（只拒绝空命令与待发送队列已满）。
+   *
+   * 滚动行为：新输出到来时只有用户本来就在底部才自动跟随；
+   * 用户上滑查看历史后保持位置，并给出「有新输出 ↓」提示，不再每 250 ms 把滚动条抢回底部。
    */
   import { onMount } from 'svelte';
   import { consoleState, requestConsoleClear, requestConsoleExec } from '../consoleFeed';
+  import { isPx4Now } from '../autopilotStore.svelte';
 
-  let snap = $state({
+  interface ConsoleDenied {
+    cmd: string;
+    reason: string;
+  }
+
+  interface ConsoleSnap {
+    text: string;
+    denied: ConsoleDenied | null;
+    error: string;
+    available: boolean;
+  }
+
+  let snap = $state<ConsoleSnap>({
     text: '',
-    denied: null as { cmd: string; reason: string } | null,
+    denied: null,
     error: '',
     available: false
   });
 
   let input = $state('');
   let outEl: HTMLPreElement | undefined = $state();
+  let follow = $state(true);
+  let hasNew = $state(false);
+  let prevText = '';
+
+  const px4 = $derived(isPx4Now());
+  const QUICK = $derived(
+    px4
+      ? ['help', 'dshot status', 'dshot esc_info -m 1', 'dshot beep1 -m 1', 'param show *', 'ver']
+      : ['help', 'status', 'dmesg', 'param show ARMING_CHECK', 'mission', 'rally', 'fence']
+  );
+
+  function sameDenied(a: ConsoleDenied | null, b: ConsoleDenied | null): boolean {
+    if (a === b) return true;
+    if (a === null || b === null) return false;
+    return a.cmd === b.cmd && a.reason === b.reason;
+  }
 
   function refresh(): void {
+    // 只在内容真的变化时替换快照：否则 250 ms 一次的轮询会让滚动 effect 反复触发
+    if (
+      snap.text === consoleState.text &&
+      snap.error === consoleState.error &&
+      snap.available === consoleState.available &&
+      sameDenied(snap.denied, consoleState.denied)
+    ) {
+      return;
+    }
     snap = {
       text: consoleState.text,
-      denied: consoleState.denied,
+      denied: consoleState.denied ? { ...consoleState.denied } : null,
       error: consoleState.error,
       available: consoleState.available
     };
@@ -35,7 +76,18 @@
     }
   }
 
-  const QUICK = ['help', 'status', 'dmesg', 'param show ARMING_CHECK', 'mission', 'rally', 'fence'];
+  function onScroll(): void {
+    if (!outEl) return;
+    const gap = outEl.scrollHeight - outEl.scrollTop - outEl.clientHeight;
+    follow = gap <= 24;
+    if (follow) hasNew = false;
+  }
+
+  function scrollToBottom(): void {
+    if (outEl) outEl.scrollTop = outEl.scrollHeight;
+    follow = true;
+    hasNew = false;
+  }
 
   onMount(() => {
     const timer = window.setInterval(refresh, 250);
@@ -44,9 +96,30 @@
   });
 
   $effect(() => {
-    // 输出追加后滚到底部
-    void snap.text;
-    if (outEl) outEl.scrollTop = outEl.scrollHeight;
+    const text = snap.text;
+    if (text === prevText || outEl === undefined) return;
+    const old = prevText;
+    prevText = text;
+    if (text === '') {
+      // 清屏：回到顶部并恢复自动跟随
+      outEl.scrollTop = 0;
+      follow = true;
+      hasNew = false;
+      return;
+    }
+    const appended = old !== '' && text.length >= old.length;
+    if (appended) {
+      if (follow) {
+        outEl.scrollTop = outEl.scrollHeight;
+        hasNew = false;
+      } else {
+        hasNew = true;
+      }
+    } else if (follow) {
+      // 新会话/替换后的首段输出
+      outEl.scrollTop = outEl.scrollHeight;
+      hasNew = false;
+    }
   });
 </script>
 
@@ -56,11 +129,17 @@
     <span class="dim">SERIAL_CONTROL · nsh</span>
     {#if !snap.available}<span class="dim">回放/离线：不可用</span>{/if}
     <span class="grow"></span>
+    {#if !follow || hasNew}
+      <button class="tb follow" onclick={scrollToBottom}>{hasNew ? '有新输出 ↓' : '回到底部 ↓'}</button>
+    {:else}
+      <span class="dim">自动滚动</span>
+    {/if}
     <button
       class="tb"
       disabled={!snap.available}
       onclick={() => {
         requestConsoleClear();
+        scrollToBottom();
         refresh();
       }}
     >
@@ -70,7 +149,7 @@
 
   {#if snap.error}<div class="warn">{snap.error}</div>{/if}
 
-  <pre class="out" bind:this={outEl}>{snap.text || '（暂无输出：输入命令后回车）'}</pre>
+  <pre class="out" bind:this={outEl} onscroll={onScroll}>{snap.text || '（暂无输出：输入命令后回车）'}</pre>
 
   {#if snap.denied}
     <div class="denied">
@@ -96,7 +175,9 @@
   <div class="inrow">
     <input
       bind:value={input}
-      placeholder="输入任意 nsh 命令，如 status / param show / param set / reboot"
+      placeholder={px4
+        ? '输入任意 PX4 nsh 命令，如 dshot esc_info -m 1 / param show / param set / reboot'
+        : '输入任意 nsh 命令，如 status / param show / param set / reboot'}
       onkeydown={(e) => {
         if (e.key === 'Enter') exec();
       }}
@@ -106,8 +187,14 @@
   </div>
 
   <div class="note">
-    所有命令原样经 <code>SERIAL_CONTROL</code> 直通飞控 nsh：不做白名单、不需要二次确认，也没有撤销。
+    所有命令原样经 <code>SERIAL_CONTROL</code> 直通飞控 shell（ArduPilot nsh / PX4
+    nsh）：不做白名单、不需要二次确认，也没有撤销。
     <code>param set</code> / <code>reboot</code> / <code>format</code> 等会立即下发，请先核对命令内容。
+    {#if px4}
+      DShot 电调命令也在这里输入（<code>dshot esc_info -m 1</code> / <code>dshot beep1 -m 1</code> /
+      <code>dshot reverse -m 1</code> / <code>dshot normal -m 1</code>）；改旋向需未解锁、电机停转，再发
+      <code>dshot save -m 1</code> 写入电调。
+    {/if}
   </div>
 </div>
 
@@ -203,6 +290,11 @@
   .tb:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .tb.follow {
+    background: #1d3a52;
+    border-color: #2f5f86;
+    color: #cfe8ff;
   }
   .note {
     font-size: 11px;

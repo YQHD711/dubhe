@@ -272,7 +272,8 @@ export const RAW_PRESETS: readonly Preset[] = [
     id: 'serial',
     name: '串口与直通',
     group: '调校与诊断',
-    summary: 'MAVLink Console + 串口 / DShot 直通：nsh 终端与 TELEM/GPS/SERIAL 或 BLHeli 4way 原始字节调试',
+    summary:
+      'MAVLink Console + 串口 / DShot 直通：nsh 终端与 TELEM/GPS/SERIAL 或电调配置（飞控链路 ArduPilot 4way / PX4 SERIAL_CONTROL ESC 通道 / 独立串口，含 AM32 / BLHeli_S 电调调参与 PX4 电调命令）',
     build: () => ({
       version: 1,
       name: '串口与直通',

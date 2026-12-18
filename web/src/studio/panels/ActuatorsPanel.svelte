@@ -29,7 +29,9 @@
   import { airframeOf, px4AirframeOf, stackOf, type Airframe } from '../../lib/airframe';
   import { PX4_AIRFRAMES } from '../../lib/px4Airframes.generated';
   import {
-    PX4_MOTOR_POLARITY,
+    PX4_DSHOT_PROTO_OPTIONS,
+    PX4_DSHOT_PROTO_VALUES,
+    PX4_MOTOR_POLES,
     PX4_OUTPUT_CHANNELS,
     PX4_OUTPUT_PROTOCOL,
     PX4_PWM_REV,
@@ -140,14 +142,47 @@
       fw: 'px4' as const,
       name: x.name,
       label: x.label,
-      hint:
-        x.name === 'DSHOT_ESC_TYPE'
-          ? 'PX4 的输出协议在这里选'
-          : x.name === 'DSHOT_BIDIR_EDT'
-            ? '需要电调支持遥测回传'
-            : '油门中位为零推力，反向才产生推力'
+      hint: x.hint
     }))
   ];
+
+  /**
+   * PX4 输出定时器组的通道归属（来自 data/px4-parameters.xml 的 long_desc）：
+   *   PWM_MAIN_TIM0 = MAIN 1–2，TIM1 = MAIN 3–4，TIM2 = MAIN 5–8
+   *   PWM_AUX_TIM0  = AUX 1–4，TIM1 = AUX 5–6，TIM2 = AUX 7–8
+   * 上一版按「每 4 个通道一组」切，把 MAIN 1–4 映射到 TIM0（实际只管 1–2）、
+   * MAIN 5–8 映射到 TIM1（管 3–4），TIM2 永远选不到。
+   */
+  const PX4_TIM_GROUP_SPECS: readonly { label: string; timParam: string; channels: readonly number[] }[] = [
+    { label: 'MAIN 1–2', timParam: PX4_PWM_TIM_GROUPS.main[0], channels: [1, 2] },
+    { label: 'MAIN 3–4', timParam: PX4_PWM_TIM_GROUPS.main[1], channels: [3, 4] },
+    { label: 'MAIN 5–8', timParam: PX4_PWM_TIM_GROUPS.main[2], channels: [5, 6, 7, 8] },
+    { label: 'AUX 1–4', timParam: PX4_PWM_TIM_GROUPS.aux[0], channels: [9, 10, 11, 12] },
+    { label: 'AUX 5–6', timParam: PX4_PWM_TIM_GROUPS.aux[1], channels: [13, 14] },
+    { label: 'AUX 7–8', timParam: PX4_PWM_TIM_GROUPS.aux[2], channels: [15, 16] }
+  ];
+  const PX4_DSHOT_VALUES: readonly number[] = PX4_DSHOT_PROTO_VALUES;
+  const PX4_BOOL_PARAMS: readonly string[] = ['DSHOT_BIDIR_EDT', 'DSHOT_3D_ENABLE'];
+
+  /** 某组定时器的协议下拉：把固件元数据里的枚举与标准 DShot/BDShot/PWM 档位合并（不同板卡元数据枚举不全） */
+  function px4ProtoOptions(timParam: string, current: number | null): { value: number; text: string }[] {
+    const meta = getParamMeta(timParam)?.values ?? [];
+    const seen: number[] = [];
+    const merged: { value: number; text: string }[] = [];
+    for (const o of [...PX4_DSHOT_PROTO_OPTIONS, ...meta]) {
+      if (seen.includes(o.value)) continue;
+      seen.push(o.value);
+      merged.push(o);
+    }
+    if (current !== null && !seen.includes(current)) {
+      merged.push({ value: current, text: '当前值 ' + current });
+    }
+    return merged;
+  }
+
+  function px4ParamStep(name: string): string {
+    return name === 'DSHOT_MIN' ? '0.01' : '1';
+  }
 
   /** 当前固件要显示哪几项协议参数 */
   const protoParams = $derived(PROTO_PARAMS.filter((x) => (px4 ? x.fw === 'px4' : x.fw === 'ardu')));
@@ -166,10 +201,18 @@
    *   ArduPilot  PWM    -> SERVOn_REVERSED（反转脉宽）
    *   ArduPilot  DShot  -> SERVO_BLH_RVMASK（让电调自己反，脉宽反转对数字协议无意义）
    *   PX4        PWM    -> PWM_MAIN_REV / PWM_AUX_REV（按组的位掩码，没有按通道的参数）
-   *   PX4        DShot  -> DSHOT_MOT_POLn（按电机的极性）
+   *   PX4        DShot  -> **没有参数**：旋向写在电调 EEPROM，由电调指令设置（MAV_CMD_CONFIGURE_ACTUATOR
+   *                        / nsh `dshot reverse|normal` + `save`）。PX4 的 DSHOT_MOT_POLn 是磁极数。
    */
   function dshotActive(): boolean {
-    if (px4) return (getParamValue('DSHOT_ESC_TYPE') ?? 0) > 0;
+    if (px4) {
+      // 协议来自各定时器组的 PWM_MAIN_TIMn / PWM_AUX_TIMn（不是 DSHOT_ESC_TYPE，那是 ESC 固件类型）
+      const groups = [...PX4_PWM_TIM_GROUPS.main, ...PX4_PWM_TIM_GROUPS.aux];
+      return groups.some((n) => {
+        const v = getParamValue(n);
+        return v !== null && PX4_DSHOT_VALUES.includes(Math.round(v));
+      });
+    }
     const t = getParamValue('MOT_PWM_TYPE');
     return t !== null && t >= 4 && t <= 7;
   }
@@ -195,26 +238,11 @@
   const outGroups: OutGroup[] = $derived.by(() => {
     const out: OutGroup[] = [];
     if (px4) {
-      const cut = (list: ChRow[], prefix: 'MAIN' | 'AUX', tims: readonly string[]): void => {
-        for (let i = 0; i < list.length; i += 4) {
-          const chunk = list.slice(i, i + 4);
-          out.push({
-            label: prefix + ' ' + (i + 1) + '–' + (i + chunk.length),
-            timParam: tims[i / 4] ?? null,
-            rows: chunk
-          });
-        }
-      };
-      cut(
-        rows.filter((r) => r.ch <= 8),
-        'MAIN',
-        PX4_PWM_TIM_GROUPS.main
-      );
-      cut(
-        rows.filter((r) => r.ch > 8),
-        'AUX',
-        PX4_PWM_TIM_GROUPS.aux
-      );
+      for (const spec of PX4_TIM_GROUP_SPECS) {
+        const chunk = rows.filter((r) => spec.channels.includes(r.ch));
+        if (chunk.length === 0) continue;
+        out.push({ label: spec.label, timParam: spec.timParam, rows: chunk });
+      }
       return out;
     }
     for (let i = 0; i < rows.length; i += 4) {
@@ -263,15 +291,13 @@
    * 已修：PWM 下电机的方向框直接禁用，并把原因写在 title 与提示条里。
    */
   function motorDirWritable(): boolean {
-    return dshotActive();
+    // PX4 没有旋向参数（DSHOT_MOT_POLn 是磁极数），旋向走电调指令，不在这里用参数框表示
+    return !px4 && dshotActive();
   }
 
-  /** 该电机当前是否被设成反向（只有 DShot 才有意义） */
+  /** 该电机当前是否被设成反向（仅 ArduPilot DShot：SERVO_BLH_RVMASK） */
   function motorPolarity(motorNo: number): boolean {
-    if (!dshotActive()) return false;
-    if (px4) {
-      return (getParamValue(PX4_MOTOR_POLARITY[motorNo - 1] ?? 'DSHOT_MOT_POL1') ?? 0) > 0.5;
-    }
+    if (px4 || !dshotActive()) return false;
     const row = motorRow(motorNo);
     if (row === undefined) return false;
     const m = Math.round(getParamValue('SERVO_BLH_RVMASK') ?? 0);
@@ -314,6 +340,12 @@
 
   /** 设定电机方向：PWM 下不给写，只说明该怎么做 */
   function setMotorPolarity(motorNo: number, rev: boolean): void {
+    if (px4) {
+      lastText =
+        'PX4 的旋向写在电调 EEPROM 里：用「正转 / 反转」发 MAV_CMD_CONFIGURE_ACTUATOR(311)，或到 DShot 直通面板发 dshot normal/reverse + save。' +
+        'DSHOT_MOT_POLn 是电机磁极数，不是方向。';
+      return;
+    }
     if (!dshotActive()) {
       lastText =
         'PWM 输出没有「电机方向」参数：请交换该电机的三根线。' +
@@ -321,15 +353,23 @@
         '对电调等于把油门取反，不是改旋向。）';
       return;
     }
-    if (px4) {
-      setParam(PX4_MOTOR_POLARITY[motorNo - 1] ?? 'DSHOT_MOT_POL1', rev ? 1 : 0);
-      return;
-    }
     const row = motorRow(motorNo);
     if (row === undefined) return;
     const cur = Math.round(getParamValue('SERVO_BLH_RVMASK') ?? 0);
     const bit = 1 << (row.ch - 1);
     setParam('SERVO_BLH_RVMASK', rev ? cur | bit : cur & ~bit);
+  }
+
+  /**
+   * PX4 电调配置命令（MAV_CMD_CONFIGURE_ACTUATOR 311）：QGC 的 Set Spin Direction / Beep 走同一条。
+   * param1: 1=蜂鸣 2=3D 开 3=3D 关 4=旋向 1（正常） 5=旋向 2（反转）；param5=电机输出功能号（1..8 = Motor1..8）。
+   * PX4 DShot 驱动收到后下发对应 DShot 命令，并在旋向/3D 变更后自动发 SAVE_SETTINGS（文档里的 dshot save）。
+   */
+  function escConfigure(cfg: number, motorNo: number, label: string): void {
+    if (!propsRemoved) return;
+    if (!sendCommand(311, { param1: cfg, param5: motorNo }, label + ' · 电机 ' + motorNo)) {
+      lastText = commandState.last?.error || '命令未发送（可能上一条还没回执）';
+    }
   }
 
   /** ArduPilot 的功能编号：33..40 是 Motor1..8 */
@@ -882,7 +922,52 @@
           </div>
         {/if}
 
-        {#if dshotActive()}
+        {#if px4}
+          {#if dshotActive()}
+            <div class="polrow">
+              {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
+                <span class="pol escpol" title={'电机 ' + n + ' 电调配置（写入电调 EEPROM）'}>
+                  <b>{n}</b>
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(1, n, '蜂鸣识别')}>
+                    响
+                  </button>
+                  <button
+                    class="tb"
+                    disabled={!propsRemoved || busy}
+                    onclick={() => escConfigure(4, n, '旋向 1（正常）')}
+                  >
+                    正转
+                  </button>
+                  <button
+                    class="tb"
+                    disabled={!propsRemoved || busy}
+                    onclick={() => escConfigure(5, n, '旋向 2（反转）')}
+                  >
+                    反转
+                  </button>
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(2, n, '3D 开')}>
+                    3D开
+                  </button>
+                  <button class="tb" disabled={!propsRemoved || busy} onclick={() => escConfigure(3, n, '3D 关')}>
+                    3D关
+                  </button>
+                </span>
+              {/each}
+            </div>
+            <div class="dim small">
+              PX4 旋向写在电调 EEPROM 里（<code>DSHOT_MOT_POLn</code> 是磁极数，<b>不是</b>方向）： 上面的按钮发
+              <code>MAV_CMD_CONFIGURE_ACTUATOR(311)</code>，由 DShot 驱动下发蜂鸣 / 旋向 1、2 / 3D
+              模式并自动保存，对应文档里的
+              <code>dshot beep1 / reverse / normal / save</code>（nsh 命令也可在 DShot 直通面板或终端里发）。
+              需未解锁、电机停转；操作前拆桨。
+            </div>
+          {:else}
+            <div class="dim small">
+              PX4 旋向：先把某组输出协议设为 DShot / BDShot 并分配电机，旋向按钮才会出现。PWM
+              输出不能改旋向，请交换电机任意两根相线。
+            </div>
+          {/if}
+        {:else if dshotActive()}
           <div class="polrow">
             {#each Array.from({ length: motorCount }, (_, i) => i + 1) as n (n)}
               <label class="pol" title="由飞控下发反向（数字协议）">
@@ -923,27 +1008,18 @@
         <div class="ghead">
           <span class="glab">{g.label}</span>
           {#if g.timParam !== null}
-            {@const tops = getParamMeta(g.timParam ?? '')?.values ?? []}
-            {#if tops.length > 0}
-              <select
-                class="sel gsel"
-                value={getParamValue(g.timParam) ?? 0}
-                onchange={(e) => setGroupProtocol(g.timParam, Number(e.currentTarget.value))}
-              >
-                {#each tops as o (o.value)}
-                  <option value={o.value}>{enumText(o)}</option>
-                {/each}
-              </select>
-            {:else}
-              <input
-                class="num"
-                type="number"
-                step="1"
-                value={getParamValue(g.timParam) ?? 0}
-                onchange={(e) => setGroupProtocol(g.timParam, Number(e.currentTarget.value))}
-              />
-            {/if}
-            <span class="wh">{writeHint(g.timParam ?? '')}</span>
+            {@const curProto = getParamValue(g.timParam) ?? null}
+            {@const tops = px4ProtoOptions(g.timParam, curProto)}
+            <select
+              class="sel gsel"
+              value={curProto ?? 0}
+              onchange={(e) => setGroupProtocol(g.timParam, Number(e.currentTarget.value))}
+            >
+              {#each tops as o (o.value)}
+                <option value={o.value}>{enumText(o)}</option>
+              {/each}
+            </select>
+            <span class="wh">{writeHint(g.timParam)}</span>
             <span class="gsub">组协议（{g.timParam}）</span>
           {:else}
             <label class="pol">
@@ -999,17 +1075,27 @@
             </span>
             <span class="c5">
               {#if isMotorFn(r.fn)}
-                <!--
-                电机方向：只有 DShot/BLHeli 有参数。PWM 下禁用 ——
-                SERVOn_REVERSED / PWM_x_REV 反的是输出行程，不是旋向。
-              -->
-                <input
-                  type="checkbox"
-                  checked={motorPolarity(motorNoOf(r) ?? 0)}
-                  disabled={!motorDirWritable()}
-                  title={motorDirWritable() ? '电机方向（DShot 极性）' : 'PWM 电机方向请交换三根线'}
-                  onchange={(e) => setMotorPolarity(motorNoOf(r) ?? 0, e.currentTarget.checked)}
-                />
+                {#if px4}
+                  <!-- PX4 没有「电机方向」参数（DSHOT_MOT_POLn 是磁极数）：旋向写在电调里 -->
+                  <span
+                    class="ro"
+                    title="PX4 旋向写在电调 EEPROM：用上方 DShot 电调的 正转/反转 按钮，或 DShot 直通面板设置"
+                  >
+                    —
+                  </span>
+                {:else}
+                  <!--
+                  电机方向：只有 DShot/BLHeli 有参数。PWM 下禁用 ——
+                  SERVOn_REVERSED / PWM_x_REV 反的是输出行程，不是旋向。
+                -->
+                  <input
+                    type="checkbox"
+                    checked={motorPolarity(motorNoOf(r) ?? 0)}
+                    disabled={!motorDirWritable()}
+                    title={motorDirWritable() ? '电机方向（DShot 反向）' : 'PWM 电机方向请交换三根线'}
+                    onchange={(e) => setMotorPolarity(motorNoOf(r) ?? 0, e.currentTarget.checked)}
+                  />
+                {/if}
               {:else}
                 <!-- 舵机：ArduPilot 写 SERVOn_REVERSED，PX4 写 PWM_x_REV 的对应位 -->
                 <input
@@ -1047,19 +1133,27 @@
     {/if}
   </div>
 
-  <!-- ============ 输出协议 ============ -->
+  <!-- ============ 输出协议 / DShot 配置 ============ -->
   <div class="sec">
     <div class="sec-h">
-      <b>输出协议</b>
-      <span class="dim">{px4 ? 'PX4（DSHOT_*）' : 'ArduPilot（MOT_PWM_TYPE / SERVO_BLH_*）'}</span>
+      <b>{px4 ? '输出协议与 DShot 配置' : '输出协议'}</b>
+      <span class="dim">{px4 ? 'PX4（每组 PWM_x_TIMn + DSHOT_*）' : 'ArduPilot（MOT_PWM_TYPE / SERVO_BLH_*）'}</span>
     </div>
+    {#if px4}
+      <!-- PX4 的磁极数（DSHOT_MOT_POLn）在 DShot 参数下面单独排，避免再被误当成旋向 -->
+    {/if}
     {#each protoParams as pp (pp.name)}
       {@const meta = getParamMeta(pp.name)}
       {@const cur = getParamValue(pp.name)}
       {@const opts = meta?.values ?? []}
       <div class="prow">
         <span class="plab" title={pp.name}>{pp.label}</span>
-        {#if opts.length > 0}
+        {#if px4 && PX4_BOOL_PARAMS.includes(pp.name)}
+          <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
+            <option value={0}>关 (0)</option>
+            <option value={1}>开 (1)</option>
+          </select>
+        {:else if opts.length > 0}
           <select class="sel" value={cur ?? 0} onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}>
             {#each opts as o (o.value)}
               <option value={o.value}>{enumText(o)}</option>
@@ -1069,7 +1163,7 @@
           <input
             class="num"
             type="number"
-            step="1"
+            step={px4 ? px4ParamStep(pp.name) : '1'}
             value={cur ?? 0}
             onchange={(e) => setParam(pp.name, Number(e.currentTarget.value))}
           />
@@ -1078,6 +1172,32 @@
         <span class="dim small">{pp.hint}</span>
       </div>
     {/each}
+    {#if px4}
+      <div class="prow">
+        <span class="plab">电机磁极数</span>
+        <div class="polrow">
+          {#each Array.from({ length: Math.max(1, motorCount) }, (_, i) => i + 1) as n (n)}
+            {@const poleName = PX4_MOTOR_POLES[n - 1] ?? 'DSHOT_MOT_POL1'}
+            <label class="pol" title={poleName}>
+              电机 {n}
+              <input
+                class="num pole"
+                type="number"
+                min="2"
+                max="400"
+                step="2"
+                value={getParamValue(poleName) ?? 14}
+                onchange={(e) => setParam(poleName, Number(e.currentTarget.value))}
+              />
+              {#if writeHint(poleName) !== ''}<span class="wh">{writeHint(poleName)}</span>{/if}
+            </label>
+          {/each}
+        </div>
+      </div>
+      <div class="dim small">
+        磁极数（<code>DSHOT_MOT_POLn</code>）用于把遥测 eRPM 换算成 RPM：数电机磁铁数，常见 5 寸电机为 14。
+      </div>
+    {/if}
     <!--
       输出协议**按定时器组**配置，不是逐通道：
       STM32 一个定时器管 4 个通道，同组通道的协议/频率必须一致。
@@ -1086,7 +1206,15 @@
     -->
     {#if px4}
       <div class="dim small">
-        每组的输出协议（PWM 频率 / DShot）在下面<strong>各组标题行</strong>里改 —— 组协议受定时器限制，不能逐通道设。
+        输出协议在<strong>各组标题行</strong>按定时器组整体选择（<code>PWM_MAIN_TIM0..2</code> /
+        <code>PWM_AUX_TIM0..2</code>），不能逐通道设。 DShot 只能接 <strong>FMU 输出</strong>：带 IO 板的 Pixhawk 通常接
+        <strong>AUX</strong>，无 IO 板的机型接 <strong>MAIN</strong>（以板卡输出标签为准）。
+        按电调手册选支持的最高速率（DShot150 / 300 / 600；双向遥测选 BDShot）。
+      </div>
+      <div class="dim small">
+        <code>DSHOT_ESC_TYPE</code> 是 ESC 固件类型（如 AM32），<strong>不是</strong> PWM/DShot 协议开关。开启遥测需把
+        ESC 的 TELE 线接到串口 RX，并把 <code>DSHOT_TEL_CFG</code> 设为该串口后重启。3D 模式还需电调自身配置为 3D 且
+        <code>DSHOT_MIN=0</code>。
       </div>
     {:else}
       <div class="dim small">
@@ -1385,6 +1513,27 @@
     gap: 3px;
     font-size: 11px;
     color: #8aa4bb;
+  }
+  .escpol {
+    gap: 3px;
+    padding: 2px 4px;
+    border: 1px solid #16222d;
+    border-radius: 4px;
+    background: #0f1a24;
+  }
+  .escpol b {
+    color: #c9d7e2;
+    font-family: ui-monospace, monospace;
+    min-width: 10px;
+    text-align: center;
+  }
+  .num.pole {
+    width: 54px;
+    flex: none;
+  }
+  .sec code {
+    color: #9fc3e0;
+    font-family: ui-monospace, monospace;
   }
   .prow {
     display: flex;

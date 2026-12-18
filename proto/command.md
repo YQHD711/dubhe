@@ -41,6 +41,7 @@ ArduPilot 有几百个 `MAV_CMD`，我们只关心其中一小部分（电机测
 | 241 | `PREFLIGHT_CALIBRATION` | 校准（参数位见 §2.1） |
 | 246 | `PREFLIGHT_REBOOT_SHUTDOWN` | **仅允许 param1 = 0/1/3 且 param2..4 = 0**（3 = 重启并停在 bootloader，刷固件用） |
 | 300 | `MISSION_START` | 开始任务 |
+| 311 | `CONFIGURE_ACTUATOR` | PX4 DShot 电调蜂鸣 / 旋向 / 3D（仅未解锁；见 §2.4） |
 | 400 | `COMPONENT_ARM_DISARM` | 解锁/上锁 |
 | 511 | `SET_MESSAGE_INTERVAL` | 只允许 IMU 类消息（26/27/105），1..400 Hz |
 | 42424 | `DO_START_MAG_CAL` | 罗盘校准（ArduPilot，见 §2.2） |
@@ -100,6 +101,19 @@ ArduPilot 六面加速度计的**逐面确认**。`param1` 是面编号：
 
 飞控自己也用这条命令**反向**通知地面站「现在该摆哪一面」，
 并用 `param1 = 16777215`（SUCCESS）/ `16777216`（FAILED）收尾（见 §3.1）。
+
+### 2.4 `CONFIGURE_ACTUATOR`(311)（PX4 DShot 电调）
+
+PX4 `dshot` 驱动直接处理（QGC 的 Actuators「Set Spin Direction」/ 蜂鸣走同一条），
+对应 DShot 文档里的 `dshot beep1 / reverse / normal`（改旋向 / 3D 后驱动自动发 SAVE_SETTINGS）：
+
+| 字段 | 含义 |
+|---|---|
+| `param1` | `ACTUATOR_CONFIGURATION`：1=BEEP 蜂鸣、2=3D 开、3=3D 关、4=旋向 1（正常）、5=旋向 2（反转） |
+| `param5` | `ACTUATOR_OUTPUT_FUNCTION`：1..16（Motor1..16）或 PX4 内部 101..112（Motor1..12，执行器面板传 1..8） |
+| 其余 | 必须为 0 |
+
+服务端额外约束：已解锁时拒绝（`code=armed`）——解锁中下发蜂鸣/旋向/3D 没有意义且可能扰动电调状态。
 
 ## 3. 校准相关的服务端 → 客户端帧
 

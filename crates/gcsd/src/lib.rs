@@ -26,6 +26,7 @@ pub mod mavftp;
 pub mod mission_link;
 pub mod param_write;
 pub mod params_link;
+pub mod px4_esc;
 pub mod rally_link;
 pub mod rawgate;
 #[cfg(feature = "domain-recorder")]
@@ -1370,6 +1371,7 @@ async fn apply_passthrough_cmd(
     hub: &Arc<Hub>,
     serial: &mut console_link::SerialPassthrough,
     blheli: &mut blheli_link::BlheliRuntime,
+    px4: &px4_esc::Px4EscHandle,
     raw_grace_until: &mut Option<std::time::Instant>,
 ) {
     use server::passthrough_cmd::PassthroughCmd as C;
@@ -1379,6 +1381,13 @@ async fn apply_passthrough_cmd(
             if blheli.is_open() {
                 hub.broadcast_control(
                     serde_json::json!({"type":"passthrough.denied","code":"busy","message":"DShot 直通占用链路中，请先断开"})
+                        .to_string(),
+                );
+                return;
+            }
+            if px4.is_open() {
+                hub.broadcast_control(
+                    serde_json::json!({"type":"passthrough.denied","code":"busy","message":"PX4 链路电调直通占用中，请先关闭"})
                         .to_string(),
                 );
                 return;
@@ -1421,6 +1430,13 @@ async fn apply_passthrough_cmd(
                 );
                 return;
             }
+            if px4.is_open() {
+                hub.broadcast_control(
+                    serde_json::json!({"type":"blheli.error","code":"busy","message":"PX4 链路电调直通占用中，请先关闭"})
+                        .to_string(),
+                );
+                return;
+            }
             match blheli.open(session) {
             Ok(()) => hub.broadcast_control(blheli.state_json(None).to_string()),
             Err(msg) => hub.broadcast_control(
@@ -1439,6 +1455,52 @@ async fn apply_passthrough_cmd(
                 hub.broadcast_control(
                     serde_json::json!({"type":"blheli.error","id":id,"code":code,"message":msg})
                         .to_string(),
+                );
+            }
+        }
+        C::Px4EscGet => {
+            if !px4.submit(px4_esc::Px4EscCmd::Get) {
+                hub.broadcast_control(
+                    px4_esc::error_event(0, "link_down", "PX4 链路电调通道不可用").to_string(),
+                );
+            }
+        }
+        C::Px4EscOpen { channel } => {
+            if blheli.is_open() {
+                hub.broadcast_control(
+                    px4_esc::error_event(0, "busy", "DShot 直通占用链路中，请先关闭").to_string(),
+                );
+                return;
+            }
+            if serial.is_open() {
+                hub.broadcast_control(
+                    px4_esc::error_event(0, "busy", "串口直通会话进行中，请先关闭").to_string(),
+                );
+                return;
+            }
+            if !px4.submit(px4_esc::Px4EscCmd::Open { channel }) {
+                hub.broadcast_control(
+                    px4_esc::error_event(0, "link_down", "MAVLink 链路已断开").to_string(),
+                );
+            }
+        }
+        C::Px4EscClose => {
+            if !px4.submit(px4_esc::Px4EscCmd::Close) {
+                hub.broadcast_control(
+                    px4_esc::error_event(0, "link_down", "MAVLink 链路已断开").to_string(),
+                );
+            }
+        }
+        C::Px4EscRequest { id, cmd, address, payload, timeout_ms } => {
+            if !px4.submit(px4_esc::Px4EscCmd::Request {
+                id,
+                cmd,
+                address,
+                payload,
+                timeout_ms,
+            }) {
+                hub.broadcast_control(
+                    px4_esc::error_event(id, "link_down", "MAVLink 链路已断开").to_string(),
                 );
             }
         }
@@ -1671,6 +1733,8 @@ async fn pump(
     hub.set_passthrough(pt_tx);
     let mut serial_pt = console_link::SerialPassthrough::new();
     let mut blheli = blheli_link::BlheliRuntime::new();
+    // PX4 链路电调 4way 桥接（SERIAL_CONTROL ESC 通道 20..27）；随 pump 结束一起关闭。
+    let (px4_handle, px4_in_tx) = px4_esc::Px4EscHandle::spawn(hub.clone(), session.sender());
     let mut raw_grace_until: Option<std::time::Instant> = None;
     let mut raw_rx_open = true;
 
@@ -1802,6 +1866,9 @@ async fn pump(
                                     })
                                     .to_string(),
                                 );
+                            } else if (20..=27).contains(&(d.device as u8)) {
+                                // PX4 SERIAL_CONTROL ESC 通道回包交给 PX4 电调桥接任务
+                                let _ = px4_in_tx.send((d.device as u8, bytes.to_vec()));
                             }
                         }
                         // ---- 任务消息（阶段 3）：上传优先，因为只有上传时飞控才会 Request ----
@@ -2258,6 +2325,7 @@ async fn pump(
                     &hub,
                     &mut serial_pt,
                     &mut blheli,
+                    &px4_handle,
                     &mut raw_grace_until,
                 )
                 .await;

@@ -283,7 +283,7 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     defaultConfig: {},
     highFrequency: false,
     group: '数据与日志',
-    description: 'nsh 终端：SERIAL_CONTROL 直通飞控，支持全部命令，不做白名单'
+    description: 'MAVLink Console：SERIAL_CONTROL 直通飞控 shell（ArduPilot nsh / PX4 nsh），支持全部命令，不做白名单'
   },
   {
     type: 'passthrough',
@@ -292,7 +292,7 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '数据与日志',
     description:
-      'SERIAL_CONTROL 串口直通（TELEM/GPS/SERIAL）与 ArduPilot BLHeli 4way 直通：接口查询、ESC 扫描与原始请求'
+      'SERIAL_CONTROL 串口直通（TELEM/GPS/SERIAL）与电调配置：飞控链路（ArduPilot BLHeli 4way / PX4 SERIAL_CONTROL ESC 通道）或独立串口直连，支持接口查询、ESC 扫描、AM32 / BLHeli_S 电调调参与原始请求；PX4 另有 311 / shell 电调命令'
   },
   {
     type: 'ros',

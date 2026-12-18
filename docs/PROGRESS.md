@@ -861,7 +861,7 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 - **串口直通与 DShot（BLHeli 4way）直通**：新增拓展版 `passthrough` 面板（面板总数 47）、`SerialPassthrough` 状态机、`BlheliRuntime`/`RawTap`、`MavSession` 原始字节出站模式；直通期间修正心跳超时与 pump 看门狗误判断链。proto 新增 `passthrough.md`；本机假飞控 WS 冒烟 14 项断言通过。
 - **文档**：重写 README、SUMMARY、HANDOFF，更新 EDITIONS / STUDIO / GAP / ACCEPTANCE 等，面板计数 11 / 39 / 47。
 - **验证**：Rust 627 passed；前端 257 passed；clippy / fmt / svelte-check / eslint / prettier / build 与契约脚本全部通过。
-- **限制**：以上均未在真实飞控 / 电调 / 接收机硬件上验证；直通不含固件刷写与配置向导。
+- **限制**：以上均未在真实飞控 / 电调 / 接收机硬件上验证；直通不含固件刷写（已内置 AM32 / BLHeli_S 电调调参：读取 / 修改 / 写入并回读校验，BLHeli_32 / Bluejay / JESC 只读拒绝写入）。
 
 
 ---

@@ -39,6 +39,7 @@ pub const ALLOWED: &[u16] = &[
     512,   // REQUEST_MESSAGE        让飞控立刻发一条指定消息（按需取样，不改流）
     42429, // ACCELCAL_VEHICLE_POS 加速度计校准确认「这一面摆好了」
     42426, // DO_CANCEL_MAG_CAL   取消 ArduPilot 罗盘校准
+    311,   // CONFIGURE_ACTUATOR  PX4 DShot 电调蜂鸣 / 旋向 / 3D 模式（拆桨、未解锁）
 ];
 
 /// 浮点参数按「整数值」比较。所有校准参数位都是小整数，0.25 的容差足够。
@@ -299,6 +300,38 @@ fn check_extra(command: u16, params: &[f32; 7]) -> Result<(), String> {
             );
         }
     }
+    //
+    // `CONFIGURE_ACTUATOR`(311)：PX4 DShot 驱动直接处理,对应文档中的
+    // `dshot beep1 / reverse / normal / 3D 模式`（驱动会在改旋向/3D 后自动发 SAVE_SETTINGS）。
+    //
+    //   param1 = ACTUATOR_CONFIGURATION：1=BEEP 2=3D_ON 3=3D_OFF 4=SPIN_DIRECTION1 5=SPIN_DIRECTION2
+    //   param5 = ACTUATOR_OUTPUT_FUNCTION：1..16（Motor1..16）或 PX4 内部 101..112（Motor1..12）
+    //
+    // 其余位保留为 0；参数不合法直接拒绝，避免把 311 误当成别的动作。
+    if command == 311 {
+        let cfg = params[0];
+        if !(1.0..=5.0).contains(&cfg) || cfg.fract() != 0.0 {
+            return Err(format!(
+                "CONFIGURE_ACTUATOR 的配置类型必须是 1..5 的整数（1=蜂鸣 2=3D开 3=3D关 4=方向1 5=方向2），收到 {cfg}"
+            ));
+        }
+        let func = params[4];
+        let func_ok = func.fract() == 0.0
+            && ((1.0..=16.0).contains(&func) || (101.0..=112.0).contains(&func));
+        if !func_ok {
+            return Err(format!(
+                "CONFIGURE_ACTUATOR 的输出功能必须是 1..16（Motor1..16）或 101..112（PX4 内部 Motor1..12），收到 {func}"
+            ));
+        }
+        if params[1] != 0.0
+            || params[2] != 0.0
+            || params[3] != 0.0
+            || params[5] != 0.0
+            || params[6] != 0.0
+        {
+            return Err("CONFIGURE_ACTUATOR 只使用 param1（配置）与 param5（电机/输出功能），其余参数必须为 0".into());
+        }
+    }
     if command == 246 {
         // 0=无动作 1=重启 3=重启进 bootloader。**2/4 是关机，仍然拒绝**：
         // 关机之后地面站就再也连不上它了，这不是地面站该替人做的决定。
@@ -341,6 +374,29 @@ mod tests {
 
     fn set_mode(m: f32, sub: f32) -> Result<(), String> {
         check_extra(176, &[1.0, m, sub, 0.0, 0.0, 0.0, 0.0])
+    }
+
+    #[test]
+    fn configure_actuator_accepts_only_known_configs_and_motor_functions() {
+        // BEEP / 3D off / 3D on / spin direction 1 / spin direction 2
+        for cfg in [1.0, 2.0, 3.0, 4.0, 5.0] {
+            assert!(
+                check_extra(311, &[cfg, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_ok(),
+                "合法配置 {cfg} 应通过"
+            );
+            assert!(
+                check_extra(311, &[cfg, 0.0, 0.0, 0.0, 101.0, 0.0, 0.0]).is_ok(),
+                "PX4 内部功能号 101 也应接受"
+            );
+        }
+        assert!(check_extra(311, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[6.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[1.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[4.0, 0.0, 0.0, 0.0, 17.0, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[4.0, 0.0, 0.0, 0.0, 8.5, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[4.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).is_err());
+        assert!(check_extra(311, &[4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0]).is_err());
     }
 
     #[test]

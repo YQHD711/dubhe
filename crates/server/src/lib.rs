@@ -7,6 +7,7 @@
 pub mod actuator_cmd;
 pub mod command_cmd;
 pub mod console_cmd;
+pub mod esc_serial;
 pub mod fence_cmd;
 #[cfg(feature = "domain-firmware")]
 pub mod firmware_api;
@@ -156,6 +157,8 @@ pub(crate) struct AppState {
     settings_path: PathBuf,
     /// 视频管理器（proto/video.md）：一路 RTSP 上游 + `/video/ws` 二进制分发。
     video: crate::video::VideoManager,
+    /// 独立串口 4way 电调会话（本地 COM/tty 直连，不经过飞控链路）。
+    esc_serial: Arc<crate::esc_serial::EscSerialManager>,
 }
 
 /// POST /logs/import?name=<文件名>（proto/log.md §3）。
@@ -684,6 +687,8 @@ pub async fn serve_on(
     // 为空则保持 idle、不发起任何网络连接。supervisor 任务只持 Weak，随服务生命周期回收。
     let video =
         crate::video::VideoManager::spawn(hub.clone(), settings.clone(), settings_path.clone());
+    // 独立串口 4way 电调会话：线程随进程存活，按需开关本地串口。
+    let esc_serial = Arc::new(crate::esc_serial::EscSerialManager::new(hub.clone()));
     // 原生 USB DFU 任务管理器（proto/firmware.md §8）；不依赖串口，独立于 FirmwareService。
     #[cfg(feature = "domain-firmware")]
     let dfu = firmware::DfuManager::new();
@@ -705,6 +710,7 @@ pub async fn serve_on(
         settings,
         settings_path,
         video,
+        esc_serial,
     };
 
     // ---- 日志自动清理（proto/log.md）----
@@ -1563,6 +1569,11 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             "command.send" => {
                                 if !authed { continue }
                                 let reply = match crate::command_cmd::parse(&v) {
+                                    // DShot 电调配置（蜂鸣/旋向/3D）只能在未解锁时做：解锁中发出去
+                                    // 轻则无效，重则改变解锁电调状态；在服务端直接挡下。
+                                    Ok((311, _)) if st.hub.is_armed().await => {
+                                        json!({"type":"command.error","code":"armed","message":"已解锁：DShot 电调配置命令只能在未解锁状态发送"})
+                                    }
                                     Ok((command, params)) => match st.hub.submit_command(command, params) {
                                         Ok(id) => json!({"type":"command.queued","id":id,"command":command}),
                                         Err(code) => {
@@ -2194,9 +2205,87 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             }
                             // ---- 视频控制面（proto/video.md）：/ws JSON 帧，数据面走独立的 /video/ws ----
                             // ---- 串口直通 / DShot（BLHeli 4way）直通（proto/passthrough.md）----
+                            // ---- 独立串口 4way（本地 COM/tty 直连电调，不经飞控链路）----
+                            // proto/passthrough.md §2.7：打开本地串口后，请求/回复与 `blheli.*`
+                            // 同一套 4way 帧，事件带 source:"serial"。
+                            "escserial.list" | "escserial.open" | "escserial.close"
+                            | "escserial.get" | "escserial.request" => {
+                                let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+                                // 端口枚举与 serial.list 一样只暴露本机端口名、不含飞控数据，不要求 authed
+                                if kind == "escserial.list" {
+                                    let ports: Vec<Value> = transport::list_serial_ports()
+                                        .into_iter()
+                                        .map(|p| json!({"name": p.name, "desc": p.desc, "kind": p.kind}))
+                                        .collect();
+                                    let out = json!({"type":"escserial.ports","ports":ports});
+                                    if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                                    continue;
+                                }
+                                if !authed { continue }
+                                // list 已在上方提前应答并 continue；此处只处理 open/close/get/request
+                                let serial_err = |code: &str, id: u64, message: String| {
+                                    json!({"type":"blheli.error","source":"serial","id":id,"code":code,"message":message})
+                                };
+                                let reply = match kind {
+                                    "escserial.open" => {
+                                        let port = v.get("port").and_then(|x| x.as_str()).unwrap_or("");
+                                        let baud = v.get("baud").and_then(|x| x.as_u64()).unwrap_or(u64::from(crate::esc_serial::DEFAULT_BAUD));
+                                        let dtr_reset = v.get("dtrReset").and_then(|x| x.as_bool()).unwrap_or(false);
+                                        match u32::try_from(baud) {
+                                            Ok(b) => match st.esc_serial.open(port.to_string(), b, dtr_reset) {
+                                                Ok(()) => continue,
+                                                Err(msg) => serial_err("bad_request", 0, msg),
+                                            },
+                                            Err(_) => serial_err("bad_request", 0, "baud 超出 u32".to_string()),
+                                        }
+                                    }
+                                    "escserial.close" => match st.esc_serial.close() {
+                                        Ok(()) => continue,
+                                        Err(msg) => serial_err("link_down", 0, msg),
+                                    },
+                                    "escserial.get" => match st.esc_serial.get() {
+                                        Ok(()) => continue,
+                                        Err(msg) => serial_err("link_down", 0, msg),
+                                    },
+                                    "escserial.request" => {
+                                        let id = v.get("id").and_then(|x| x.as_u64());
+                                        let parsed = (|| -> Result<crate::esc_serial::Request, (u64, &'static str, String)> {
+                                            let id = id.ok_or((0, "bad_request", "缺少整数字段 id".to_string()))?;
+                                            let cmd = v.get("cmd").and_then(|x| x.as_u64())
+                                                .ok_or((id, "bad_request", "缺少整数字段 cmd".to_string()))?;
+                                            let cmd = u8::try_from(cmd).map_err(|_| (id, "bad_request", "cmd 超出 u8".to_string()))?;
+                                            let address = v.get("address").and_then(|x| x.as_u64()).unwrap_or(0);
+                                            let address = u16::try_from(address).map_err(|_| (id, "bad_request", "address 超出 u16".to_string()))?;
+                                            let payload = match v.get("payloadHex").and_then(|x| x.as_str()) {
+                                                Some(h) => crate::passthrough_cmd::decode_hex(h).map_err(|(c, m)| (id, c, m))?,
+                                                None => Vec::new(),
+                                            };
+                                            if payload.len() > 256 {
+                                                return Err((id, "bad_request", "payload 超过 256 字节".to_string()));
+                                            }
+                                            let timeout_ms = v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(1000);
+                                            Ok(crate::esc_serial::Request { id, cmd, address, payload, timeout_ms })
+                                        })();
+                                        match parsed {
+                                            Ok(req) => {
+                                                let rid = req.id;
+                                                match st.esc_serial.submit(req) {
+                                                    Ok(()) => continue,
+                                                    Err(msg) => serial_err("link_down", rid, msg),
+                                                }
+                                            }
+                                            Err((rid, code, msg)) => serial_err(code, rid, msg),
+                                        }
+                                    }
+                                    _ => continue,
+                                };
+                                if send_text(&mut socket, &reply.to_string()).await.is_err() { break }
+                            }
                             "passthrough.get" | "passthrough.open" | "passthrough.close"
                             | "passthrough.clear" | "passthrough.send" | "blheli.get"
-                            | "blheli.open" | "blheli.close" | "blheli.request" => {
+                            | "blheli.open" | "blheli.close" | "blheli.request"
+                            | "blheli.px4.get" | "blheli.px4.open" | "blheli.px4.close"
+                            | "blheli.px4.request" => {
                                 if !authed { continue }
                                 let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
                                 type PErr = (&'static str, String);
@@ -2245,6 +2334,35 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                             }
                                             let timeout_ms = v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(1000);
                                             Ok(C::BlheliRequest {
+                                                id,
+                                                cmd: u8::try_from(cmd).map_err(|_| ("bad_request", "cmd 超出 u8".to_string()))?,
+                                                address: u16::try_from(address).map_err(|_| ("bad_request", "address 超出 u16".to_string()))?,
+                                                payload,
+                                                timeout_ms,
+                                            })
+                                        }
+                                        "blheli.px4.get" => Ok(C::Px4EscGet),
+                                        "blheli.px4.close" => Ok(C::Px4EscClose),
+                                        "blheli.px4.open" => {
+                                            let channel = num("channel")?;
+                                            if channel > 7 {
+                                                return Err(("bad_request", "channel 必须是 0–7".to_string()));
+                                            }
+                                            Ok(C::Px4EscOpen { channel: channel as u8 })
+                                        }
+                                        "blheli.px4.request" => {
+                                            let id = num("id")?;
+                                            let cmd = num("cmd")?;
+                                            let address = v.get("address").and_then(|x| x.as_u64()).unwrap_or(0);
+                                            let payload = match v.get("payloadHex").and_then(|x| x.as_str()) {
+                                                Some(h) => crate::passthrough_cmd::decode_hex(h)?,
+                                                None => Vec::new(),
+                                            };
+                                            if payload.len() > 256 {
+                                                return Err(("bad_request", "payload 超过 256 字节".to_string()));
+                                            }
+                                            let timeout_ms = v.get("timeoutMs").and_then(|x| x.as_u64()).unwrap_or(1000);
+                                            Ok(C::Px4EscRequest {
                                                 id,
                                                 cmd: u8::try_from(cmd).map_err(|_| ("bad_request", "cmd 超出 u8".to_string()))?,
                                                 address: u16::try_from(address).map_err(|_| ("bad_request", "address 超出 u16".to_string()))?,

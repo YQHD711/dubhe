@@ -48,4 +48,4 @@
 
 * 不解析 nsh 提示符，输出是纯文本流。
 * 输出只保留可打印 ASCII 与换行（CR 与 ANSI 转义序列被剥掉）。
-* 只面向 ArduPilot（nsh）；PX4 的 shell 不保证可用。
+* ArduPilot nsh 与 PX4 nsh 走同一条 `SERIAL_CONTROL_DEV_SHELL(10)` 通道；PX4 的 DShot 电调命令（`dshot esc_info -m 1` / `beep1` / `reverse` / `normal` / `save`）也在这里输入（是否提供 `dshot` nsh 命令取决于固件；蜂鸣/旋向/3D 在「执行器」或「DShot 直通」面板走 `MAV_CMD_CONFIGURE_ACTUATOR(311)`）。

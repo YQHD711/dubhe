@@ -28,6 +28,9 @@ logparse = { workspace = true, optional = true }
 logtools = { workspace = true, optional = true }
 # 串口枚举（数据源表单要列出本机 COM 口 / tty）
 transport = { workspace = true }
+# 独立串口 4way 电调配置（本地 COM/tty 直连）：阻塞 serialport（同 firmware 刷写，
+# tokio-serial 在 Windows 上单次往返约 30 ms，会把 4way 一问一答拖慢几十倍）。
+serialport = { workspace = true }
 # 参数通道（proto/params.md）：元数据索引与 PARAM_VALUE 快照都在这个 crate 里
 params = { workspace = true }
 # 固件刷写（proto/firmware.md）：下载器 + bootloader 协议 + 任务编排

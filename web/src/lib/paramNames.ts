@@ -545,19 +545,93 @@ export const PX4_UNMAPPED_REASONS = {
 } as const;
 
 /* --------------------------------------------------------------------------
- * 执行器输出协议（PX4）
+ * 执行器输出协议与 DShot 配置（PX4）
  *
  * 与 ArduPilot 的 MOT_PWM_TYPE / SERVO_BLH_* 是两套完全不同的参数：
  * 名字全部来自 data/px4-params-1.18.txt，由 check-px4-params 校验存在性。
+ *
+ * **重要（PX4 1.18 参数语义）**：
+ *   * 输出协议（PWM / OneShot / DShot / BDShot）不是 `DSHOT_ESC_TYPE`，
+ *     而是按定时器组的 `PWM_MAIN_TIM0..2` / `PWM_AUX_TIM0..2`：
+ *       -8/-7/-6 = BDShot150/300/600；-5/-4/-3 = DShot150/300/600；-1 = OneShot；
+ *       >0 = 自定义 PWM 频率（Hz）。改后必须断电重启。
+ *   * `DSHOT_ESC_TYPE` 是 ESC 固件类型（0 未知 / 1 AM32），不是协议开关。
+ *   * `DSHOT_MOT_POLn` 是「电机 n 的磁极数」（默认 14，eRPM 换算 RPM），
+ *     不是旋向！PX4 的电机旋向写在电调 EEPROM 里，通过
+ *     MAV_CMD_CONFIGURE_ACTUATOR(311) 的 spin direction 1/2 或 nsh `dshot reverse/normal` 设置。
+ *   * PX4 遥测：ESC TELE 线接串口 RX，并把 `DSHOT_TEL_CFG` 设为对应串口，重启生效。
  * ------------------------------------------------------------------------ */
 
-export const PX4_OUTPUT_PROTOCOL: readonly PanelParam[] = [
-  { name: 'DSHOT_ESC_TYPE', label: 'DShot 电调类型', hint: '输出协议（DShot / PWM）在这里选' },
-  { name: 'DSHOT_BIDIR_EDT', label: '双向 DShot', hint: '需要电调支持遥测回传' },
-  { name: 'DSHOT_3D_ENABLE', label: '3D 模式', hint: '油门中位为零推力，反向才产生推力' }
+/** PX4 的 DShot / 双向 DShot 协议参数值（PWM_x_TIMn）。按定时器组整体设置。 */
+export const PX4_DSHOT_PROTO_VALUES: readonly number[] = [-8, -7, -6, -5, -4, -3];
+
+export const PX4_DSHOT_PROTO_OPTIONS: readonly { value: number; text: string }[] = [
+  { value: -8, text: 'BDShot150' },
+  { value: -7, text: 'BDShot300' },
+  { value: -6, text: 'BDShot600' },
+  { value: -5, text: 'DShot150' },
+  { value: -4, text: 'DShot300' },
+  { value: -3, text: 'DShot600' },
+  { value: -1, text: 'OneShot' },
+  { value: 50, text: 'PWM 50 Hz' },
+  { value: 100, text: 'PWM 100 Hz' },
+  { value: 200, text: 'PWM 200 Hz' },
+  { value: 400, text: 'PWM 400 Hz' }
 ];
 
-/** PX4 的电机极性参数（每个电机一个，0/1 表示方向） */
+export const PX4_OUTPUT_PROTOCOL: readonly PanelParam[] = [
+  {
+    name: 'DSHOT_ESC_TYPE',
+    label: 'ESC 固件类型',
+    hint: '0 = 未知、1 = AM32；用于 ESC 参数/EDT 支持，不是 PWM/DShot 协议开关（协议在输出组里选）'
+  },
+  {
+    name: 'DSHOT_BIDIR_EDT',
+    label: '扩展 DShot 遥测（EDT）',
+    hint: '在 eRPM 帧内低速率传输额外遥测；需电调支持 EDT 且装对应固件'
+  },
+  {
+    name: 'DSHOT_3D_ENABLE',
+    label: '3D 模式',
+    hint: '油门中位为零推力、反向才产生推力；电调也须设为 3D 模式且 DSHOT_MIN=0'
+  },
+  {
+    name: 'DSHOT_MIN',
+    label: 'DShot 最小输出',
+    hint: '0..1（满量程比例）；调高到保证解锁后电机持续转动，数值取决于电调'
+  },
+  {
+    name: 'DSHOT_TEL_CFG',
+    label: 'DShot 遥测串口',
+    hint: 'ESC 的 TELE 线接该串口 RX；改后重启生效。遥测可用于 dshot esc_info'
+  },
+  {
+    name: 'DSHOT_3D_DEAD_L',
+    label: '3D 死区下限',
+    hint: '混控输出 0..1999 范围（不是 DShot 数值）；区间内电机不转'
+  },
+  {
+    name: 'DSHOT_3D_DEAD_H',
+    label: '3D 死区上限',
+    hint: '混控输出 0..1999 范围（不是 DShot 数值）；与下限相等即单点死区'
+  }
+];
+
+/**
+ * PX4 每个电机的磁极数（`DSHOT_MOT_POL1..8`）。
+ * **不是旋向参数** —— 过去这里被当成 0/1 方向写，会毁掉 eRPM→RPM 换算。
+ */
+export const PX4_MOTOR_POLES: readonly string[] = [
+  'DSHOT_MOT_POL1',
+  'DSHOT_MOT_POL2',
+  'DSHOT_MOT_POL3',
+  'DSHOT_MOT_POL4',
+  'DSHOT_MOT_POL5',
+  'DSHOT_MOT_POL6',
+  'DSHOT_MOT_POL7',
+  'DSHOT_MOT_POL8'
+];
+
 /**
  * PX4 的 PWM 反向参数。**按组一个位掩码，没有按通道的参数** ——
  * 这一点和 ArduPilot 的 SERVOn_REVERSED（逐通道）完全不同。
@@ -586,14 +660,3 @@ export const PX4_AIRFRAME = {
   autoStart: 'SYS_AUTOSTART',
   autoConfig: 'SYS_AUTOCONFIG'
 } as const;
-
-export const PX4_MOTOR_POLARITY: readonly string[] = [
-  'DSHOT_MOT_POL1',
-  'DSHOT_MOT_POL2',
-  'DSHOT_MOT_POL3',
-  'DSHOT_MOT_POL4',
-  'DSHOT_MOT_POL5',
-  'DSHOT_MOT_POL6',
-  'DSHOT_MOT_POL7',
-  'DSHOT_MOT_POL8'
-];

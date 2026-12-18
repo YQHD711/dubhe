@@ -1,7 +1,8 @@
 //! 串口直通 / DShot（BLHeli 4way）直通命令通道（proto/passthrough.md）。
 //!
 //! 真正的协议实现与状态在 `gcsd`：串口直通走 MAVLink `SERIAL_CONTROL`，
-//! DShot/BLHeli 直通走 MAVLink 链路原始串口字节（ArduPilot AP_BLHeli 替代协议）。
+//! DShot/BLHeli 直通走 MAVLink 链路原始串口字节（ArduPilot AP_BLHeli 替代协议），
+//! PX4 链路电调直通走 `SERIAL_CONTROL` ESC 通道（PX4 侧为 BLHeli bootloader 帧）。
 //! 这里只定义 server → gcsd 的命令类型与发送端。
 
 use tokio::sync::mpsc;
@@ -36,6 +37,20 @@ pub enum PassthroughCmd {
         timeout_ms: u64,
     },
     BlheliGet,
+    /// PX4 链路电调直通：经 MAVLink `SERIAL_CONTROL` ESC 通道（设备 20..27，19200）
+    /// 把 4way 请求翻译为 BLHeli bootloader 帧（proto/passthrough.md §2.8）。
+    Px4EscOpen {
+        channel: u8,
+    },
+    Px4EscClose,
+    Px4EscRequest {
+        id: u64,
+        cmd: u8,
+        address: u16,
+        payload: Vec<u8>,
+        timeout_ms: u64,
+    },
+    Px4EscGet,
 }
 
 pub type PassthroughTx = mpsc::Sender<PassthroughCmd>;
