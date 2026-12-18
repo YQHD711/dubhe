@@ -326,11 +326,19 @@ test('独立串口 4way 状态流：端口列表、打开/关闭、回复与错�
   assert.equal(passthroughState.escSerial.pending, null);
 });
 
-test('PX4 链路电调状态流：通道状态、回复与错误按 source:"px4" 分流', () => {
+test('PX4 链路电调状态流：通道状态、启动等待、回复与错误按 source:"px4" 分流', () => {
   resetPassthroughState();
-  ingestPassthroughFrame({ type: 'blheli.px4.state', source: 'px4', open: true, channel: 2, pending: null });
+  ingestPassthroughFrame({
+    type: 'blheli.px4.state',
+    source: 'px4',
+    open: true,
+    channel: 2,
+    settling: true,
+    pending: null
+  });
   assert.equal(passthroughState.px4Esc.open, true);
   assert.equal(passthroughState.px4Esc.channel, 2);
+  assert.equal(passthroughState.px4Esc.settling, true, '打开后先进入约 2 s 的 PX4 启动等待');
   assert.equal(passthroughState.blheli.open, false);
   ingestPassthroughFrame({
     type: 'blheli.reply',
@@ -348,7 +356,15 @@ test('PX4 链路电调状态流：通道状态、回复与错误按 source:"px4"
   ingestPassthroughFrame({ type: 'blheli.error', source: 'px4', id: 12, code: 'timeout', message: '等待电调回复超时' });
   assert.equal(passthroughState.px4Esc.error, '等待电调回复超时');
   assert.equal(passthroughState.blheliError, '', 'PX4 错误不写入链路直通的错误提示');
-  ingestPassthroughFrame({ type: 'blheli.px4.state', source: 'px4', open: true, channel: 2, pending: null });
+  ingestPassthroughFrame({
+    type: 'blheli.px4.state',
+    source: 'px4',
+    open: true,
+    channel: 2,
+    settling: false,
+    pending: null
+  });
+  assert.equal(passthroughState.px4Esc.settling, false, '服务端在 ready_at 广播 settling:false');
   assert.equal(passthroughState.px4Esc.error, '等待电调回复超时', '普通状态刷新不清错误提示');
   ingestPassthroughFrame({
     type: 'blheli.px4.state',
@@ -359,6 +375,7 @@ test('PX4 链路电调状态流：通道状态、回复与错误按 source:"px4"
     reason: 'closed'
   });
   assert.equal(passthroughState.px4Esc.open, false);
+  assert.equal(passthroughState.px4Esc.settling, false, '关闭后不残留启动等待状态');
   // 重新打开时清空错误
   ingestPassthroughFrame({ type: 'blheli.px4.state', source: 'px4', open: true, channel: 0, pending: null });
   assert.equal(passthroughState.px4Esc.error, '');

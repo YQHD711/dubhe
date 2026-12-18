@@ -219,9 +219,28 @@ PX4 v1.18+ 的 `serialpassthrough` 驱动提供 `SERIAL_CONTROL` 设备号 20..2
 §2.6 的内置调参流程。
 
 前提条件：固件 `CONFIG_DRIVERS_SERIALPASSTHROUGH=y` + `CONFIG_SERIALPASSTHROUGH_BITBANG=y`；参数 `PASSTHRU_EN=1` 并重启
-（重启后自动复位）；飞行器未解锁；目标输出已映射到电机；同一时刻 PX4 只允许一路 ESC bit-bang 通道（切换需 ≤100 ms 等旧实例退出）；
-`SERIAL_CONTROL` 为单发送者模型，打开期间不要同时使用串口直通（§1）或 MAVLink shell。打开前 GCS 发一条零长度
-`SERIAL_CONTROL`（baudrate=19200，`RESPOND | EXCLUSIVE`）让 PX4 为所选通道启动 passthrough 实例，首个数据帧前等待 500 ms。
+（PX4 只在开机 `rcS` 里检查该参数，随即 `param set PASSTHRU_EN 0` 清回 0，所以**每次重启后都要重新设为 1 并再次重启**）；
+飞行器未解锁；目标输出已映射到电机；同一时刻 PX4 只允许一路 ESC bit-bang 通道（切换需 ≤100 ms 等旧实例退出）；
+`SERIAL_CONTROL` 为单发送者模型，打开期间不要同时使用串口直通（§1）或 MAVLink shell（诊断读取除外，见下）。
+
+PX4 的 `Mavlink::handle_message_serial_control` 对设备 20..27 只调用 `SerialPassthrough::startForDevice()`，**不返回任何 ACK**，
+实例未起来（`PASSTHRU_EN` 未生效 / 未分配电机 / 已解锁 / `bitbang_uart_init` 占用）时数据被静默丢弃，现象就是 4way 请求
+（如 InitFlash `0x37`）等到超时。因此：
+
+- 打开时 GCS 发一条零长度 `SERIAL_CONTROL`（baudrate=19200，`RESPOND | EXCLUSIVE`）让 PX4 为所选通道启动 passthrough 实例，
+  随后服务端等待 **2 秒**（PX4 文档与官方 `mavlink_serial_bridge.py` 的启动等待）才允许发送首个数据帧；
+  等待期间 `blheli.px4.state.settling = true`，请求先排队不开始计超时。
+- 不设单步超时上限：握手按 300 ms 周期重发探测帧并持续累积所有到达字节直到整条请求截止，迟到的 / 拆分的 9 字节回复
+  （`471 pinCode sigHi sigLo bootVer pages 0x30`）照常解析；后续步骤的 ACK（含 SET_ADDRESS / 读回 / 擦写）都等到整条请求截止。
+  前端对按 BLE / 数传慢链路放宽超时：Reset 2500 ms、InitFlash 6000 ms、Read 6000 ms、PageErase 5000 ms、Write 8000 ms
+  （gcsd 侧上限 10000 ms）。
+- 前端打开前检查前提（`PASSTHRU_EN` 当前读数、`MAV_SYS_STATUS_SENSOR` 解锁位、通道→电机映射）并在面板显示；打开后自动经
+  MAVLink shell 执行 `serialpassthrough status`，把输出与所选 `device_id`（20 + 通道）比对，面板另有「检查 PX4 状态」
+  （`serialpassthrough status`）与「查看 PX4 日志」（`dmesg` 过滤 `serialpassthrough` / `bitbang` / `esc_4way` / `ESC channel` /
+  `not assigned to a motor` / `PASSTHRU` 行）两个诊断按钮。`serialpassthrough status` 输出 `nsh: serialpassthrough: command not found`
+  表示**固件根本没编译该驱动**（`CONFIG_DRIVERS_SERIALPASSTHROUGH` 未开启），此固件上 ESC 通道直通不可用；PX4 v1.18 默认固件只有部分板型
+  带 ESC bit-bang（如 `px4_fmu-v6xrt` / `ark_fmu-v6xrt` 等，以 `boards/<vendor>/<board>/default.px4board` 里的
+  `CONFIG_SERIALPASSTHROUGH_BITBANG=y` 为准），其余板子需自行启用后重编固件。
 
 **通道号 ≠ 电机号**：PX4 `serialpassthrough` 把 `channel` 当作 `DIRECT_PWM_OUTPUT_CHANNELS` 的 0 起下标
 （`motor_index_of_output(esc_channel)` 校验、报错 `output %d is not assigned to a motor` 时用 `channel + 1`），
@@ -243,7 +262,7 @@ MAIN1..MAIN8）。例如执行器映射 AUX1→电机 2、AUX2→电机 3、AUX3
 
 | type | 字段 | 说明 |
 |---|---|---|
-| `blheli.px4.state` | `source:"px4"` `open` `channel` `pending`(或 null) `reason?` | 打开 / 关闭 / 在途变化时广播；关闭原因 `closed` / `disconnected` |
+| `blheli.px4.state` | `source:"px4"` `open` `channel` `pending`(或 null) `settling` `reason?` | 打开 / 关闭 / 在途变化 / 启动等待结束（约 2 秒）时广播；`settling` 为 true 时前端禁用请求；关闭原因 `closed` / `disconnected` |
 | `blheli.reply` | `source:"px4"` `id` `cmd` `address` `payloadHex` `ack` `ackText` `ok` | 桥接完成的 4way 回复 |
 | `blheli.error` | `source:"px4"` `id` `code` `message` | 超时 `timeout`、忙 `busy`、未打开 `not_open`、通道/参数错 `bad_request`、链路断 `link_down`、已关闭 `closed` |
 
@@ -267,8 +286,9 @@ bootloader 帧 = 命令 / 数据 + CRC16（多项式 0xA001，初值 0，**低�
 | `0x3F` SetMode | 仅 1 / 4 合法 |
 | `0x3D` / `0x3E` / 其他 | `ACK 0x02` 非法命令 |
 
-单步超时或协议错误（CRC / ACK 不符）统一回 `ACK 0x0F` 一般错误；整条请求超时回 `blheli.error code:"timeout"`。
-通道固定为打开时的 `channel`（PX4 单 bit-bang 通道限制），面板在 PX4 链路模式下只扫描该通道。
+协议错误（CRC / ACK 不符、bootloader 回错误 ACK）或未连接立即回 `ACK 0x0F` 一般错误；握手与各步骤都不设独立步超时，统一等到整条请求截止
+（`blheli.px4.request.timeoutMs`），超时回 `blheli.error code:"timeout"`。通道固定为打开时的 `channel`（PX4 单 bit-bang 通道限制），
+面板在 PX4 链路模式下只扫描该通道。
 
 ## 3. 边界
 
@@ -276,14 +296,15 @@ bootloader 帧 = 命令 / 数据 + CRC16（多项式 0xA001，初值 0，**低�
 - 内置调参只解析上表列出的 BLHeli_S（布局 32/33）与 AM32（布局 v0–v2）字段；其他固件 / 布局一律只读或拒绝，避免按错误布局写坏参数。
 - 三种电调配置传输（ArduPilot 原始直通 / PX4 SERIAL_CONTROL 桥接 / 独立串口）共用同一套 4way 请求与 §2.6 调参流程；面板同一时刻只打开一种，
   飞控侧 PX4 桥接与串口直通 / ArduPilot 直通互斥，独立串口不占用飞控链路。
-- PX4 链路直通只支持 `SERIAL_CONTROL` ESC0..7（`PASSTHRU_EN=1` 重启后生效），不支持在任意串口上自起 `/dev` 服务端的配置界面；
+- PX4 链路直通只支持 `SERIAL_CONTROL` ESC0..7（`PASSTHRU_EN=1` 需在**本次开机前**已设为 1，PX4 开机检查后即清回 0，每次重启都要重设并再重启），不支持在任意串口上自起 `/dev` 服务端的配置界面；
   此类场景请用 §2.7 独立串口（PX4 `esc_4way start -d <dev>` 或 `SYS_USB_AUTO=1` 的 USB 服务端）。
 - 未经真实电调/飞控硬件验证（包括 PX4 链路桥接与独立串口）；验证方式见 `scripts` 之外的本机假飞控冒烟（见交付说明）与 Rust / 前端单测。
 
 ## 4. 验证
 
-- gcsd 单测：`console_link::serial_passthrough_tests`（5）、`blheli_link::tests`（6）、`rawgate::tests`（1）、`px4_esc::tests`（7：bootloader CRC / 握手帧向量、地址 / 缓冲 / 读 / 编程 / 擦除 / 运行 / 保活帧布局、InitFlash 回复 SiLabs 与 ARM 判别、坏 ACK / 不支持 MCU 拒绝、`SERIAL_CONTROL` ESC 设备号与 70 字节上限，以及 2 条异步桥接测试——假 SERIAL_CONTROL 通道验证打开初始化帧 → 握手 → DeviceRead CRC 校验 → 关闭，通道不匹配回 `ACK 0x08` 且不发数据帧）；
+- gcsd 单测：`console_link::serial_passthrough_tests`（5）、`blheli_link::tests`（6）、`rawgate::tests`（1）、`px4_esc::tests`（9：bootloader CRC / 握手帧向量、地址 / 缓冲 / 读 / 编程 / 擦除 / 运行 / 保活帧布局、InitFlash 回复 SiLabs 与 ARM 判别、坏 ACK / 不支持 MCU 拒绝、`SERIAL_CONTROL` ESC 设备号与 70 字节上限，以及 4 条异步桥接测试——假 SERIAL_CONTROL 通道验证初始化帧后约 2000 ms 才发首帧、`settling` 状态 → 握手 → DeviceRead CRC 校验 → 关闭，通道不匹配回 `ACK 0x08` 且不发数据帧，迟到且分两片到达的握手回复仍能解析，SET_ADDRESS 的 ACK 拖 700 ms 也不被判超时）；
   server `passthrough_cmd::tests`（2）、`esc_serial::tests`（8：4way CRC 已知向量、空 payload 占位与 CRC 大端、256 字节 LEN=0 与超长拒绝、噪声/拆包回复解析、坏 CRC 重同步、状态 JSON、回复 JSON 带 source 与 ACK 文本，以及未打开时 `get` 状态快照 / `request` 回 `not_open` 与参数校验的异步测试）。
 - 内置调参前端单测：`web/scripts/test-esc-config.mjs`（20 项：InitFlash 签名解析、MCU 地址表、BLHeli_S 布局 32/33 字段与换算、AM32 v0–v2 字段裁剪与显示换算、新旧提前角编码、非法值拒绝、Bluejay / 未知引脚保护、假电调 4way 读写流程与回读校验、只保留改动字节，以及写失败 / 擦页失败 / 回读不一致的 `needsReread` 标记与写入前失败不要求重读）。
-- 前端状态流单测：`web/scripts/test-passthrough.mjs`（8 项：hex 编解码、接收显示、串口直通状态流、BLHeli 状态流、发送封装，以及独立串口端口列表 / 状态 / 回复 / 错误按 `source` 分流、PX4 链路状态 / 回复 / 错误按 `source:"px4"` 分流、独立串口与 PX4 请求封装）。
+- 前端状态流单测：`web/scripts/test-passthrough.mjs`（8 项：hex 编解码、接收显示、串口直通状态流、BLHeli 状态流、发送封装，以及独立串口端口列表 / 状态 / 回复 / 错误按 `source` 分流、PX4 链路状态 / 回复 / 错误按 `source:"px4"` 分流、PX4 `settling` 启动等待标记、独立串口与 PX4 请求封装）。
+- 前端 PX4 诊断纯函数单测：`web/scripts/test-px4-esc-channels.mjs`（6 项：参数缓存 → 通道/设备/电机映射与 `known` 标记、`parseSerialPassthroughStatus` 对 `instance` / `other` / `none` / `unknown` 与 `/dev/...` 输出、`filterPassthroughLog` 关键字过滤 / 去重 / 截断）。
 - 本机假飞控（TCP + MAVLink v2 + BLHeli 4way 应答器）+ 真实 debug gcsd + WS 端到端冒烟：覆盖打开/发送/回显/MULTI 轮询/非法设备拒绝/关闭后停发、协议版本/接口名/接口版本回复、ESC InitFlash 成功与 NACK、在途忙、原始模式持续 6.5 秒不掉线/无 MAVLink 出站、InterfaceExit 后心跳恢复与宽限期保持连接（14 项断言）。

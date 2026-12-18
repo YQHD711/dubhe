@@ -823,10 +823,10 @@ export async function readEscConfigFrom(
   if (!Number.isInteger(channel) || channel < 0 || channel > 7) {
     return { snapshot: null, error: '电调通道必须是 0–7 的整数' };
   }
-  const reset = await req(CMD_DEVICE_RESET, 0, new Uint8Array([channel]), 1500);
+  const reset = await req(CMD_DEVICE_RESET, 0, new Uint8Array([channel]), 2500);
   if (!reset.ok) return { snapshot: null, error: failed(reset, `通道 ${channel} 复位到引导程序失败`) };
 
-  const initReply = await req(CMD_DEVICE_INIT_FLASH, 0, new Uint8Array([channel]), 4000);
+  const initReply = await req(CMD_DEVICE_INIT_FLASH, 0, new Uint8Array([channel]), 6000);
   if (!initReply.ok) return { snapshot: null, error: failed(initReply, `通道 ${channel} 读取设备签名失败`) };
 
   const init = parseInitFlash(initReply.payload);
@@ -839,7 +839,7 @@ export async function readEscConfigFrom(
   const hw = resolveEscHardware(init);
   if (hw.hardware === null) return { snapshot: null, error: hw.error };
 
-  const read = await req(CMD_DEVICE_READ, hw.hardware.address, new Uint8Array([hw.hardware.layoutSize & 0xff]), 2500);
+  const read = await req(CMD_DEVICE_READ, hw.hardware.address, new Uint8Array([hw.hardware.layoutSize & 0xff]), 6000);
   if (!read.ok)
     return {
       snapshot: null,
@@ -897,7 +897,7 @@ export async function writeEscConfigTo(
   const channel = snapshot.channel;
 
   // 重新初始化一次，确保仍在引导程序且硬件没有变化
-  const initReply = await req(CMD_DEVICE_INIT_FLASH, 0, new Uint8Array([channel]), 4000);
+  const initReply = await req(CMD_DEVICE_INIT_FLASH, 0, new Uint8Array([channel]), 6000);
   if (!initReply.ok) {
     return {
       ok: false,
@@ -939,7 +939,7 @@ export async function writeEscConfigTo(
   // BLHeli_S（SiLabs）：先擦除配置所在的 512 字节页；AM32（ARM）直接写 EEPROM 区
   if (snapshot.family === 'blheli_s') {
     const page = snapshot.hardware.pageErase ?? snapshot.hardware.address / 512;
-    const erase = await req(CMD_DEVICE_PAGE_ERASE, 0, new Uint8Array([page & 0xff]), 2000);
+    const erase = await req(CMD_DEVICE_PAGE_ERASE, 0, new Uint8Array([page & 0xff]), 5000);
     if (!erase.ok) {
       return {
         ok: false,
@@ -951,7 +951,7 @@ export async function writeEscConfigTo(
     }
   }
 
-  const write = await req(CMD_DEVICE_WRITE, snapshot.hardware.address, bytes, 4000);
+  const write = await req(CMD_DEVICE_WRITE, snapshot.hardware.address, bytes, 8000);
   if (!write.ok) {
     return {
       ok: false,
@@ -966,7 +966,7 @@ export async function writeEscConfigTo(
     CMD_DEVICE_READ,
     snapshot.hardware.address,
     new Uint8Array([snapshot.hardware.layoutSize & 0xff]),
-    2500
+    6000
   );
   if (!readback.ok) {
     return {

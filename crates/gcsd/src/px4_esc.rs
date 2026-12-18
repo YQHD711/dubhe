@@ -13,15 +13,20 @@
 //!     20+channel 收发；InitFlash 的 4 字节回复按 PX4 规则生成
 //!     `[sig_lo, sig_hi, input_pin, interface_mode]`（1=SiLabs、4=ARM）。
 //!
-//! 关键约束（照 PX4 `esc_4way.cpp` / `serialpassthrough.cpp`）：
+//! 关键约束（照 PX4 `esc_4way.cpp` / `serialpassthrough.cpp` + `docs/en/uart/serial_passthrough.md`）：
 //!   - 每个 bootloader 帧必须放在**单条** `SERIAL_CONTROL`（≤70 字节）里发出：PX4 逐条把
 //!     缓冲写入 ESC 引脚，跨 MAVLink 帧的间隔超过 bootloader 的 ~260 µs 帧间隔会丢帧。
 //!     所以写入按 64 字节切片（数据 + 2 字节 CRC ≤ 70）；
 //!   - `SERIAL_CONTROL` 初始化帧（count=0，baudrate=19200）先发给 PX4 启动 passthrough
-//!     实例，稍等实例注册完成后再发真实数据；
+//!     实例；PX4 文档要求初始化后等约 **2 s** 再发真实数据（实例注册前到达的数据会被静默丢弃），
+//!     本模块在打开时记 `ready_at`，首个请求在 `ready_at` 之后才开始计时；
+//!   - 链路可能是 BLE（`btle:`）/ 数传：一次探测来回可能上百毫秒。握手探测不等单次回包，
+//!     而是持续累积所有到达字节做滑动匹配（迟到 / 分片的 `471 …` 回复都认），其余步骤的
+//!     等待上限就是整条 4way 请求的超时预算；
 //!   - 同一时刻只能有一个 ESC bit-bang 通道（PX4 限制），通道由打开时的 `channel` 固定；
 //!   - 需要飞控端 `CONFIG_DRIVERS_SERIALPASSTHROUGH=y`、`CONFIG_SERIALPASSTHROUGH_BITBANG=y`，
-//!     且 `PASSTHRU_EN=1` 并重启（PASSTHRU_EN 重启后自动复位，输出恢复正常）；
+//!     且 `PASSTHRU_EN=1` 并重启（PX4 只在开机时检查它并随即清回 0；否则 dshot/pwm_out 占着
+//!     ESC 引脚，`bitbang_uart_init` 返回 -EBUSY，直通实例起不来，且没有任何错误回包）；
 //!   - `SERIAL_CONTROL` 是单发送者模型：本会话打开期间不要同时用串口直通/控制台占用。
 
 use std::sync::Arc;
@@ -48,6 +53,11 @@ pub const PX4_ESC_MAX_CHANNEL: u8 = 7;
 const SC_DATA_LEN: usize = 70;
 /// bootloader 帧 = 数据 + 2 字节 CRC，必须 ≤ 单条 SERIAL_CONTROL 的 70 字节。
 const WRITE_CHUNK: usize = 64;
+/// PX4 文档：count=0 初始化帧发出后等待约 2 s 让 `serialpassthrough` 任务起来再发真实数据。
+const SETTLE_MS: u64 = 2000;
+/// 握手探测间隔：PX4 `esc_4way` 在两次探测间留 250 ms 空闲；这里用 300 ms，
+/// 并且不等单次回包（慢链路回包可能在下一次探测之后才到）。
+const PROBE_INTERVAL_MS: u64 = 300;
 
 const BL_RUN: u8 = 0x00;
 const BL_PROG_FLASH: u8 = 0x01;
@@ -248,8 +258,6 @@ fn reply_event(id: u64, cmd: u8, address: u16, payload: &[u8], ack: u8) -> Value
 enum StepErr {
     /// 整条 4way 请求超时
     Timeout,
-    /// 单个 bootloader 交换超时（可按协议失败处理）
-    StepTimeout,
     /// 会话被关闭
     Closed,
     /// MAVLink 链路写队列不可用
@@ -279,7 +287,8 @@ struct PendingSeen {
 struct Session {
     channel: u8,
     device: u8,
-    data_started: bool,
+    /// PX4 启动 passthrough 实例的等待截止时刻（见 [`SETTLE_MS`]）；此前不把任何请求计入超时。
+    ready_at: tokio::time::Instant,
     connected: bool,
     mode: u8,
     rx: Vec<u8>,
@@ -321,11 +330,14 @@ impl Bridge {
     }
 
     fn state_json(&self, reason: Option<&str>) -> Value {
+        let now = tokio::time::Instant::now();
         let mut v = json!({
             "type": "blheli.px4.state",
             "source": "px4",
             "open": self.session.is_some(),
             "channel": self.session.as_ref().map(|s| s.channel).unwrap_or(0),
+            // 打开后最初约 2 s 等待 PX4 建好 bit-bang 实例；期间应禁用读取/扫描等请求
+            "settling": self.session.as_ref().is_some_and(|s| now < s.ready_at),
             "pending": self.pending.as_ref().map(|p| json!({
                 "id": p.id, "cmd": p.cmd, "address": p.address
             })),
@@ -342,7 +354,24 @@ impl Bridge {
 
     async fn run(&mut self) {
         loop {
-            let Some(cmd) = self.cmd_rx.recv().await else {
+            // 启动等待结束时主动广播一次 settling=false，界面才能解除「等待 PX4 启动」并开始请求。
+            let ready_tick = self
+                .session
+                .as_ref()
+                .map(|s| s.ready_at)
+                .filter(|t| tokio::time::Instant::now() < *t)
+                .map(|t| t + Duration::from_millis(5));
+            let cmd = match ready_tick {
+                Some(at) => tokio::select! {
+                    c = self.cmd_rx.recv() => c,
+                    _ = tokio::time::sleep_until(at) => {
+                        self.broadcast_state(None);
+                        continue;
+                    }
+                },
+                None => self.cmd_rx.recv().await,
+            };
+            let Some(cmd) = cmd else {
                 self.shutdown("disconnected");
                 break;
             };
@@ -376,6 +405,21 @@ impl Bridge {
                     }
                     self.pending = Some(PendingSeen { id, cmd, address });
                     self.broadcast_state(None);
+                    // 打开后的前 2 s 是 PX4 启动 passthrough 实例的固定等待，不计入本请求超时
+                    // （期间仍响应关闭；队列里的其它请求按 busy 拒绝）。
+                    if let Err(e) = self.wait_ready().await {
+                        self.pending = None;
+                        match e {
+                            StepErr::LinkDown => {
+                                self.broadcast(error_event(id, "link_down", "链路已断开"))
+                            }
+                            _ => {
+                                self.broadcast(error_event(id, "closed", "PX4 链路电调直通已关闭"))
+                            }
+                        }
+                        self.broadcast_state(None);
+                        continue;
+                    }
                     let result = self
                         .run_request(id, cmd, address, &payload, timeout_ms)
                         .await;
@@ -418,14 +462,15 @@ impl Bridge {
         self.session = Some(Session {
             channel,
             device,
-            data_started: false,
+            ready_at: tokio::time::Instant::now() + Duration::from_millis(SETTLE_MS),
             connected: false,
             mode: 0,
             rx: Vec::new(),
         });
         self.open_flag.store(true, Ordering::Release);
         // 先发一条零长度 SERIAL_CONTROL 初始化帧（带 baudrate=19200）让 PX4 启动
-        // serialpassthrough 实例并接管 ESC 信号脚；真实数据在 ensure_started 里稍后发出。
+        // serialpassthrough 实例并接管 ESC 信号脚；真实数据在 ready_at 之后才发
+        // （见 wait_ready / send_sc）。
         let msg = sc_message(device, PX4_ESC_BAUD, &[]);
         if self.tx.try_send(msg).is_err() {
             self.session = None;
@@ -449,27 +494,44 @@ impl Bridge {
         }
     }
 
+    /// 等 PX4 的 passthrough 实例就绪（打开后 [`SETTLE_MS`]）；期间仍响应关闭 / 查询。
+    async fn wait_ready(&mut self) -> Result<(), StepErr> {
+        loop {
+            let ready_at = match &self.session {
+                Some(s) => s.ready_at,
+                None => return Err(StepErr::Closed),
+            };
+            let now = tokio::time::Instant::now();
+            if now >= ready_at {
+                return Ok(());
+            }
+            let wake = tokio::select! {
+                _ = tokio::time::sleep_until(ready_at) => Wake::Timeout,
+                r = self.in_rx.recv() => Wake::In(r),
+                r = self.cmd_rx.recv() => Wake::Cmd(r),
+            };
+            match wake {
+                Wake::Timeout => return Ok(()),
+                // 等待期间到达的字节（一般是上一个会话的陈旧回包）丢弃
+                Wake::In(None) => return Err(StepErr::LinkDown),
+                Wake::In(Some(_)) => {}
+                Wake::Cmd(None) => return Err(StepErr::LinkDown),
+                Wake::Cmd(Some(cmd)) => self.handle_cmd_during_request(cmd)?,
+            }
+        }
+    }
+
     async fn send_sc(&mut self, data: &[u8]) -> Result<(), StepErr> {
         if data.len() > SC_DATA_LEN {
             return Err(StepErr::Protocol);
         }
-        // baudrate 只在 PX4 首次为该设备创建 passthrough 实例时生效；之后的帧带着同样的
-        // 19200 也无害（已存在实例时 `startForDevice` 直接返回），且能避免初始化帧后实例
-        // 尚未注册时下一条帧因 baud=0 起不来。
-        let (device, need_wait) = match self.session.as_mut() {
+        let device = match self.session.as_ref() {
             None => return Err(StepErr::Closed),
-            Some(s) => {
-                let need_wait = !s.data_started;
-                s.data_started = true;
-                (s.device, need_wait)
-            }
+            Some(s) => s.device,
         };
-        if need_wait {
-            // PX4 文档：收到初始化帧后稍等 passthrough 任务启动再发真实数据；此处给 500 ms，
-            // 期间仍响应关闭/查询等命令。ESC 应用通常还要 ~2 s 才进入 bootloader，
-            // InitFlash 会在自己的超时内持续重试握手。
-            self.sleep_interruptible(Duration::from_millis(500)).await?;
-        }
+        // baudrate 只在 PX4 首次为该设备创建 passthrough 实例时生效；之后每帧都带着同样的
+        // 19200 无害（已存在实例时 `startForDevice` 直接返回），也能兜住初始化帧后实例尚未
+        // 注册的情况（真正发数据前的等待在 wait_ready）。
         let msg = sc_message(device, PX4_ESC_BAUD, data);
         match tokio::time::timeout(Duration::from_millis(500), self.tx.send(msg)).await {
             Ok(Ok(())) => Ok(()),
@@ -529,13 +591,9 @@ impl Bridge {
         }
     }
 
-    /// 发一帧 bootloader 数据并等待指定字节数。每次交换最多等 `cap`（同时受整条请求超时约束）。
-    async fn exchange(
-        &mut self,
-        frame: &[u8],
-        expect_len: usize,
-        cap: Duration,
-    ) -> Result<Vec<u8>, StepErr> {
+    /// 发一帧 bootloader 数据并等待指定字节数。等待上限是整条请求的截止时刻：
+    /// BLE / 数传下一次来回可能上百毫秒，不再用固定短步超时提前判死。
+    async fn exchange(&mut self, frame: &[u8], expect_len: usize) -> Result<Vec<u8>, StepErr> {
         let req_deadline = self.req_deadline.ok_or(StepErr::Timeout)?;
         // 丢弃发送前的陈旧回包，避免污染本次应答
         while self.in_rx.try_recv().is_ok() {}
@@ -544,8 +602,6 @@ impl Bridge {
             None => return Err(StepErr::Closed),
         }
         self.send_sc(frame).await?;
-        // 步超时从真正发出后开始算（首帧的 500 ms 启动等待不计入本次交换）
-        let step_deadline = (tokio::time::Instant::now() + cap).min(req_deadline);
         loop {
             if let Some(s) = &self.session {
                 if s.rx.len() >= expect_len {
@@ -555,27 +611,16 @@ impl Bridge {
                 return Err(StepErr::Closed);
             }
             let now = tokio::time::Instant::now();
-            if now >= step_deadline {
-                return Err(if now >= req_deadline {
-                    StepErr::Timeout
-                } else {
-                    StepErr::StepTimeout
-                });
+            if now >= req_deadline {
+                return Err(StepErr::Timeout);
             }
             let wake = tokio::select! {
-                _ = tokio::time::sleep(step_deadline - now) => Wake::Timeout,
+                _ = tokio::time::sleep_until(req_deadline) => Wake::Timeout,
                 r = self.in_rx.recv() => Wake::In(r),
                 r = self.cmd_rx.recv() => Wake::Cmd(r),
             };
             match wake {
-                Wake::Timeout => {
-                    let now = tokio::time::Instant::now();
-                    return Err(if now >= req_deadline {
-                        StepErr::Timeout
-                    } else {
-                        StepErr::StepTimeout
-                    });
-                }
+                Wake::Timeout => return Err(StepErr::Timeout),
                 Wake::In(None) => return Err(StepErr::LinkDown),
                 Wake::In(Some((dev, bytes))) => {
                     if let Some(s) = &mut self.session {
@@ -593,9 +638,7 @@ impl Bridge {
     }
 
     async fn bl_set_address(&mut self, addr: u16) -> Result<(), StepErr> {
-        let r = self
-            .exchange(&frame_set_address(addr), 1, Duration::from_millis(400))
-            .await?;
+        let r = self.exchange(&frame_set_address(addr), 1).await?;
         if r.first() == Some(&BL_ACK_OK) {
             Ok(())
         } else {
@@ -611,30 +654,89 @@ impl Bridge {
         self.sleep_interruptible(Duration::from_millis(5)).await
     }
 
+    /// 从 `session.rx` 里找一条完整的握手回复（可能在任意偏移、可能跨包分片），成功即消费它。
+    fn take_init_reply(&mut self) -> Option<EscInitInfo> {
+        let s = self.session.as_mut()?;
+        let mut found = None;
+        let mut i = 0;
+        while s.rx.len() >= i + 9 {
+            if &s.rx[i..i + 3] == b"471" {
+                if let Some(info) = parse_init_reply(&s.rx[i..i + 9]) {
+                    s.rx.drain(..i + 9);
+                    found = Some(info);
+                    break;
+                }
+            }
+            i += 1;
+        }
+        if found.is_none() && s.rx.len() > 8 {
+            // 只保留尾部 8 字节：跨 SERIAL_CONTROL 分片到达的半个回复还能接上
+            let cut = s.rx.len() - 8;
+            s.rx.drain(..cut);
+        }
+        found
+    }
+
+    fn mark_connected(&mut self, info: &EscInitInfo) {
+        if let Some(s) = &mut self.session {
+            s.connected = true;
+            s.mode = info.interface_mode;
+        }
+    }
+
+    /// DeviceInitFlash：每 [`PROBE_INTERVAL_MS`] 发一次握手探测，同时持续监听回包直到整条请求超时。
+    /// 不要求回包在下一次探测前到达——BLE / 数传链路上迟到或分片的回复同样有效。
     async fn bl_connect(&mut self) -> Result<EscInitInfo, StepErr> {
         let probe = frame_init_probe();
+        let deadline = self.req_deadline.ok_or(StepErr::Timeout)?;
+        // 丢弃此前的陈旧字节；此后到达的每个字节都保留到解析成功或请求超时
+        while self.in_rx.try_recv().is_ok() {}
+        let device = match self.session.as_mut() {
+            Some(s) => {
+                s.rx.clear();
+                s.device
+            }
+            None => return Err(StepErr::Closed),
+        };
+        let mut next_probe = tokio::time::Instant::now();
         loop {
-            if self.req_expired() {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                if let Some(info) = self.take_init_reply() {
+                    self.mark_connected(&info);
+                    return Ok(info);
+                }
                 return Err(StepErr::Timeout);
             }
-            match self.exchange(&probe, 9, Duration::from_millis(250)).await {
-                Ok(raw) => {
-                    if let Some(info) = parse_init_reply(&raw) {
-                        if let Some(s) = &mut self.session {
-                            s.connected = true;
-                            s.mode = info.interface_mode;
+            if now >= next_probe {
+                self.send_sc(&probe).await?;
+                next_probe = tokio::time::Instant::now() + Duration::from_millis(PROBE_INTERVAL_MS);
+            }
+            let wake_at = next_probe.min(deadline);
+            let wake = tokio::select! {
+                _ = tokio::time::sleep_until(wake_at) => Wake::Timeout,
+                r = self.in_rx.recv() => Wake::In(r),
+                r = self.cmd_rx.recv() => Wake::Cmd(r),
+            };
+            match wake {
+                Wake::Timeout => {}
+                Wake::In(None) => return Err(StepErr::LinkDown),
+                Wake::In(Some((dev, bytes))) => {
+                    if let Some(s) = &mut self.session {
+                        if dev == device {
+                            s.rx.extend_from_slice(&bytes);
                         }
+                    } else {
+                        return Err(StepErr::Closed);
+                    }
+                    if let Some(info) = self.take_init_reply() {
+                        self.mark_connected(&info);
                         return Ok(info);
                     }
                 }
-                Err(StepErr::StepTimeout) => {}
-                Err(e) => return Err(e),
+                Wake::Cmd(None) => return Err(StepErr::LinkDown),
+                Wake::Cmd(Some(cmd)) => self.handle_cmd_during_request(cmd)?,
             }
-            let wait = self.remaining().min(Duration::from_millis(250));
-            if wait.is_zero() {
-                return Err(StepErr::Timeout);
-            }
-            self.sleep_interruptible(wait).await?;
         }
     }
 
@@ -644,11 +746,7 @@ impl Bridge {
         }
         self.bl_set_address(addr).await?;
         let raw = self
-            .exchange(
-                &frame_read_flash(len as u16),
-                len + 3,
-                Duration::from_millis(800),
-            )
+            .exchange(&frame_read_flash(len as u16), len + 3)
             .await?;
         let data = raw[..len].to_vec();
         let crc = u16::from_le_bytes([raw[len], raw[len + 1]]);
@@ -670,16 +768,12 @@ impl Bridge {
             self.bl_send_no_ack(&frame_set_buffer(chunk.len() as u16))
                 .await?;
             let payload_frame = bl_frame(chunk);
-            let r = self
-                .exchange(&payload_frame, 1, Duration::from_millis(500))
-                .await?;
+            let r = self.exchange(&payload_frame, 1).await?;
             if r.first() != Some(&BL_ACK_OK) {
                 debug!(?r, "bootloader 写数据未确认");
                 return Err(StepErr::Protocol);
             }
-            let r = self
-                .exchange(&frame_prog_flash(), 1, Duration::from_millis(1500))
-                .await?;
+            let r = self.exchange(&frame_prog_flash(), 1).await?;
             if r.first() != Some(&BL_ACK_OK) {
                 debug!(?r, "bootloader 编程未确认");
                 return Err(StepErr::Protocol);
@@ -690,27 +784,12 @@ impl Bridge {
 
     async fn bl_erase(&mut self, addr: u16) -> Result<(), StepErr> {
         self.bl_set_address(addr).await?;
-        let r = self
-            .exchange(&frame_erase_flash(), 1, Duration::from_millis(1500))
-            .await?;
+        let r = self.exchange(&frame_erase_flash(), 1).await?;
         if r.first() == Some(&BL_ACK_OK) {
             Ok(())
         } else {
             debug!(?r, "bootloader 擦除未确认");
             Err(StepErr::Protocol)
-        }
-    }
-
-    fn req_expired(&self) -> bool {
-        self.req_deadline
-            .map(|d| tokio::time::Instant::now() >= d)
-            .unwrap_or(true)
-    }
-
-    fn remaining(&self) -> Duration {
-        match self.req_deadline {
-            Some(d) => d.saturating_duration_since(tokio::time::Instant::now()),
-            None => Duration::ZERO,
         }
     }
 
@@ -737,9 +816,7 @@ impl Bridge {
             ))),
             Err(StepErr::Closed) => Err(ReqErr::Closed),
             Err(StepErr::LinkDown) => Err(ReqErr::LinkDown),
-            Err(StepErr::StepTimeout) | Err(StepErr::Protocol) => {
-                Ok((Vec::new(), ACK_GENERAL_ERROR))
-            }
+            Err(StepErr::Protocol) => Ok((Vec::new(), ACK_GENERAL_ERROR)),
         }
     }
 
@@ -755,21 +832,13 @@ impl Bridge {
         };
         match cmd {
             // InterfaceTestAlive：ESC 未连接时用 keep-alive 帧探测（bootloader 回“坏命令”ACK）
-            0x30 => {
-                match self
-                    .exchange(&frame_keep_alive(), 1, Duration::from_millis(300))
-                    .await
-                {
-                    Ok(raw)
-                        if matches!(raw.first(), Some(&BL_ACK_OK) | Some(&BL_ACK_BAD_COMMAND)) =>
-                    {
-                        Ok((Vec::new(), ACK_OK))
-                    }
-                    Ok(_) => Ok((Vec::new(), ACK_GENERAL_ERROR)),
-                    Err(StepErr::StepTimeout) => Ok((Vec::new(), ACK_GENERAL_ERROR)),
-                    Err(e) => Err(e),
+            0x30 => match self.exchange(&frame_keep_alive(), 1).await {
+                Ok(raw) if matches!(raw.first(), Some(&BL_ACK_OK) | Some(&BL_ACK_BAD_COMMAND)) => {
+                    Ok((Vec::new(), ACK_OK))
                 }
-            }
+                Ok(_) => Ok((Vec::new(), ACK_GENERAL_ERROR)),
+                Err(e) => Err(e),
+            },
             // 接口信息与 PX4 esc_4way 保持一致
             0x31 => Ok((vec![108], ACK_OK)),
             0x32 => Ok((b"PX4".to_vec(), ACK_OK)),
@@ -788,16 +857,14 @@ impl Bridge {
                 self.sleep_interruptible(Duration::from_millis(3)).await?;
                 Ok((Vec::new(), ACK_OK))
             }
-            // DeviceInitFlash：重试握手直到成功或整条请求超时；回复 [sig_lo, sig_hi, input, mode]
+            // DeviceInitFlash：每 300 ms 探测一次握手直到成功或整条请求超时；回复 [sig_lo, sig_hi, input, mode]
             0x37 => {
                 if payload.first().copied() != Some(channel) {
                     return Ok((Vec::new(), ACK_INVALID_CHANNEL));
                 }
                 let info = match self.bl_connect().await {
                     Ok(info) => info,
-                    Err(StepErr::StepTimeout) | Err(StepErr::Protocol) => {
-                        return Ok((Vec::new(), ACK_GENERAL_ERROR));
-                    }
+                    Err(StepErr::Protocol) => return Ok((Vec::new(), ACK_GENERAL_ERROR)),
                     Err(e) => return Err(e),
                 };
                 let lo = info.signature as u8;
@@ -816,9 +883,7 @@ impl Bridge {
                     .unwrap_or(256);
                 let data = match self.bl_read(address, len).await {
                     Ok(d) => d,
-                    Err(StepErr::StepTimeout) | Err(StepErr::Protocol) => {
-                        return Ok((Vec::new(), ACK_GENERAL_ERROR));
-                    }
+                    Err(StepErr::Protocol) => return Ok((Vec::new(), ACK_GENERAL_ERROR)),
                     Err(e) => return Err(e),
                 };
                 Ok((data, ACK_OK))
@@ -844,9 +909,7 @@ impl Bridge {
                 }
                 match self.bl_erase(addr as u16).await {
                     Ok(()) => Ok((Vec::new(), ACK_OK)),
-                    Err(StepErr::StepTimeout) | Err(StepErr::Protocol) => {
-                        Ok((Vec::new(), ACK_GENERAL_ERROR))
-                    }
+                    Err(StepErr::Protocol) => Ok((Vec::new(), ACK_GENERAL_ERROR)),
                     Err(e) => Err(e),
                 }
             }
@@ -861,9 +924,7 @@ impl Bridge {
                 }
                 match self.bl_write(address, payload).await {
                     Ok(()) => Ok((Vec::new(), ACK_OK)),
-                    Err(StepErr::StepTimeout) | Err(StepErr::Protocol) => {
-                        Ok((Vec::new(), ACK_GENERAL_ERROR))
-                    }
+                    Err(StepErr::Protocol) => Ok((Vec::new(), ACK_GENERAL_ERROR)),
                     Err(e) => Err(e),
                 }
             }
@@ -1034,9 +1095,12 @@ mod tests {
         )
         .await;
         assert_eq!(open_state["channel"], 1);
+        assert_eq!(open_state["settling"], true, "打开后先进入 2 s 启动等待");
         assert!(handle.is_open());
 
-        // DeviceInitFlash(0x37)：首帧在 500 ms 启动等待之后发握手帧
+        // DeviceInitFlash(0x37)：按 PX4 文档，初始化帧之后要等约 2 s 才发第一条真实数据，
+        // 握手探测在 ready_at 之后才发出。
+        let opened_at = tokio::time::Instant::now();
         assert!(handle.submit(Px4EscCmd::Request {
             id: 7,
             cmd: 0x37,
@@ -1044,7 +1108,12 @@ mod tests {
             payload: vec![1],
             timeout_ms: 4000,
         }));
-        let (dev, baud, probe) = recv_sc(&mut out_rx, 2500).await;
+        let (dev, baud, probe) = recv_sc(&mut out_rx, 3000).await;
+        assert!(
+            opened_at.elapsed() >= Duration::from_millis(SETTLE_MS - 100),
+            "首个数据帧应在约 {SETTLE_MS} ms 启动等待之后才发出（实际 {:?}）",
+            opened_at.elapsed()
+        );
         assert_eq!(dev, 21);
         assert_eq!(baud, PX4_ESC_BAUD);
         assert_eq!(probe, frame_init_probe());
@@ -1123,7 +1192,7 @@ mod tests {
         let reply = wait_control(
             &mut ctl,
             |v| v["type"] == "blheli.reply" && v["id"] == 3,
-            1000,
+            4500,
         )
         .await;
         assert_eq!(reply["ack"], 0x08, "非法通道");
@@ -1131,5 +1200,109 @@ mod tests {
             out_rx.try_recv().is_err(),
             "通道不匹配不应向 PX4 发任何数据帧"
         );
+    }
+
+    fn handshake_reply() -> Vec<u8> {
+        // "471" pinCode=0x04 sigHi=0xE8 sigLo=0xB1 bootVer pages ack=0x30 → SiLabs 模式
+        let mut hs = b"471".to_vec();
+        hs.extend_from_slice(&[0x04, 0xE8, 0xB1, 0x00, 0x01, 0x30]);
+        hs
+    }
+
+    /// 慢链路（BLE / 数传）：握手回包晚于下一次探测、且分片到达，仍应识别成功。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bridge_accepts_late_and_fragmented_handshake_reply() {
+        let hub = Hub::new(32);
+        let mut ctl = hub.subscribe_control();
+        let (out_tx, mut out_rx) = mpsc::channel(32);
+        let (handle, in_tx) = Px4EscHandle::spawn(hub.clone(), out_tx);
+        assert!(handle.submit(Px4EscCmd::Open { channel: 2 }));
+        let (dev, _, init) = recv_sc(&mut out_rx, 1000).await;
+        assert_eq!(dev, 22);
+        assert!(init.is_empty());
+
+        assert!(handle.submit(Px4EscCmd::Request {
+            id: 9,
+            cmd: 0x37,
+            address: 0,
+            payload: vec![2],
+            timeout_ms: 4000,
+        }));
+        let (_, _, probe1) = recv_sc(&mut out_rx, 3000).await;
+        assert_eq!(probe1, frame_init_probe());
+        // 不立刻回包：等下一条探测发出（300 ms 间隔），模拟回包比探测周期还慢
+        let (_, _, probe2) = recv_sc(&mut out_rx, 1000).await;
+        assert_eq!(probe2, frame_init_probe());
+
+        let hs = handshake_reply();
+        in_tx.send((22, hs[..4].to_vec())).unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        in_tx.send((22, hs[4..].to_vec())).unwrap();
+        let reply = wait_control(
+            &mut ctl,
+            |v| v["type"] == "blheli.reply" && v["id"] == 9,
+            1500,
+        )
+        .await;
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["ack"], 0);
+        assert_eq!(reply["payloadHex"], "b1e80401");
+    }
+
+    /// 慢链路：单步 ACK 晚于旧版 400 ms 步超时（但在整条请求预算内）时，读取流程仍应继续完成。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bridge_tolerates_slow_ack_beyond_old_step_cap() {
+        let hub = Hub::new(32);
+        let mut ctl = hub.subscribe_control();
+        let (out_tx, mut out_rx) = mpsc::channel(32);
+        let (handle, in_tx) = Px4EscHandle::spawn(hub.clone(), out_tx);
+        assert!(handle.submit(Px4EscCmd::Open { channel: 0 }));
+        let _init = recv_sc(&mut out_rx, 1000).await;
+
+        assert!(handle.submit(Px4EscCmd::Request {
+            id: 10,
+            cmd: 0x37,
+            address: 0,
+            payload: vec![0],
+            timeout_ms: 4000,
+        }));
+        let (_, _, probe) = recv_sc(&mut out_rx, 3000).await;
+        assert_eq!(probe, frame_init_probe());
+        in_tx.send((20, handshake_reply())).unwrap();
+        let init_reply = wait_control(
+            &mut ctl,
+            |v| v["type"] == "blheli.reply" && v["id"] == 10,
+            1500,
+        )
+        .await;
+        assert_eq!(init_reply["ok"], true);
+
+        // DeviceRead：SET_ADDRESS 的 ACK 拖 700 ms 才回（旧实现 400 ms 就判死了）
+        assert!(handle.submit(Px4EscCmd::Request {
+            id: 11,
+            cmd: 0x3A,
+            address: 0x1A00,
+            payload: vec![2],
+            timeout_ms: 4000,
+        }));
+        let (_, _, set_addr) = recv_sc(&mut out_rx, 1000).await;
+        assert_eq!(set_addr, frame_set_address(0x1A00));
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        in_tx.send((20, vec![BL_ACK_OK])).unwrap();
+        let (_, _, read_cmd) = recv_sc(&mut out_rx, 1000).await;
+        assert_eq!(read_cmd, frame_read_flash(2));
+        let flash = [0x12, 0x34];
+        let mut resp = flash.to_vec();
+        resp.extend_from_slice(&bl_crc(&flash).to_le_bytes());
+        resp.push(BL_ACK_OK);
+        in_tx.send((20, resp)).unwrap();
+        let read_reply = wait_control(
+            &mut ctl,
+            |v| v["type"] == "blheli.reply" && v["id"] == 11,
+            1500,
+        )
+        .await;
+        assert_eq!(read_reply["ok"], true);
+        assert_eq!(read_reply["payloadHex"], "1234");
     }
 }

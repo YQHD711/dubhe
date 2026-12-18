@@ -50,7 +50,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 - MAVLink v2 消息签名与设置界面（协议层 + 状态广播 + 防重放水位落盘）；
 - `GNSS_INTEGRITY`（MAVLink 441）GPS 干扰 / 欺骗 / 认证 / RAIM 指示面板（核心版标配）；
 - SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等），新增全量数值表；
-- 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与电调配置 / DShot 直通（三种传输共用 4way 请求与内置 AM32 / BLHeli_S 电调调参：读取 / 修改 / 写入并逐字节回读校验，只保留改动字节，含接口查询、ESC 扫描与通用请求；传输方式为 ArduPilot `AP_BLHeli` 链路直通、PX4 `SERIAL_CONTROL` ESC0–7 链路桥接（需 `PASSTHRU_EN=1` 并重启），或本机独立串口直连 4way 接口（不经飞控链路，回放/离线亦可用）；PX4 另支持按定时器组配置 DShot/BDShot 协议与遥测、磁极数，经 `MAV_CMD_CONFIGURE_ACTUATOR(311)` 下发蜂鸣/旋向/3D，MAVLink shell 执行 `dshot` 命令并在面板内自动识别新旧固件命令集）；
+- 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与电调配置 / DShot 直通（三种传输共用 4way 请求与内置 AM32 / BLHeli_S 电调调参：读取 / 修改 / 写入并逐字节回读校验，只保留改动字节，含接口查询、ESC 扫描与通用请求；传输方式为 ArduPilot `AP_BLHeli` 链路直通、PX4 `SERIAL_CONTROL` ESC0–7 链路桥接（需 `PASSTHRU_EN=1` 并重启；PX4 开机检查后即清回 0，每次重启都要重设），或本机独立串口直连 4way 接口（不经飞控链路，回放/离线亦可用）；PX4 另支持按定时器组配置 DShot/BDShot 协议与遥测、磁极数，经 `MAV_CMD_CONFIGURE_ACTUATOR(311)` 下发蜂鸣/旋向/3D，MAVLink shell 执行 `dshot` 命令并在面板内自动识别新旧固件命令集）；
 - 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、专用视图、Raw 树与数值曲线；
 - 预设优化：新增串口与直通、ROS 2 数据专用布局（v0.4.0 时 21 套，v0.4.3 增至 22 套）；
 - 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键；安装包/APK 归档统一 `RGCS-*`）。
@@ -176,7 +176,7 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 - 视频仅支持 RTSP-over-TCP、H.264、Basic 认证与 WebCodecs（Chromium 内核）；音频、仪表叠加、H.265、RTSP over UDP、Digest / RTSPS、PLI / NACK、WebRTC / MSE 降级尚未实现；
 - MAVLink 签名认证完整性但不加密，密钥以明文存于本机设置文件；已在真实飞控 PX4 1.18.0-rc 上完成同密钥签名联调（测试后恢复为默认关闭并清除测试密钥）；测试用密钥不得用于真实飞行；
 - GPS 完整性仅展示接收机上报的 `GNSS_INTEGRITY`，不解析 UBX / NMEA、不做安全结论；依赖固件实际发送该消息；
-- 串口直通与 DShot（BLHeli 4way）直通已在假飞控上端到端验证，尚未在真实电调 / 飞控上实测；电调配置提供接口查询、ESC 识别、通用 4way 请求以及 AM32 / BLHeli_S 内置电调调参（BLHeli_32 / Bluejay / JESC 只读提示并拒绝写入，不含固件刷写）；除 ArduPilot 链路直通外，新增 PX4 `SERIAL_CONTROL` ESC 通道 4way 桥接（`blheli.px4.*`，需 PX4 v1.18+ 固件开启 `CONFIG_DRIVERS_SERIALPASSTHROUGH` / `CONFIG_SERIALPASSTHROUGH_BITBANG` 且 `PASSTHRU_EN=1` 重启）与本机独立串口 4way（`escserial.*`，直接读写 COM/tty，不依赖飞控链路），两者与原有链路直通互斥或独立、均已有 Rust / 前端单测与编译校验，尚未在真实 PX4 硬件 / 电调上实测；
+- 串口直通与 DShot（BLHeli 4way）直通已在假飞控上端到端验证，尚未在真实电调 / 飞控上实测；电调配置提供接口查询、ESC 识别、通用 4way 请求以及 AM32 / BLHeli_S 内置电调调参（BLHeli_32 / Bluejay / JESC 只读提示并拒绝写入，不含固件刷写）；除 ArduPilot 链路直通外，新增 PX4 `SERIAL_CONTROL` ESC 通道 4way 桥接（`blheli.px4.*`，需 PX4 v1.18+ 固件开启 `CONFIG_DRIVERS_SERIALPASSTHROUGH` / `CONFIG_SERIALPASSTHROUGH_BITBANG` 且 `PASSTHRU_EN=1` 重启；开机检查后即清回 0，每次重启都要重设）与本机独立串口 4way（`escserial.*`，直接读写 COM/tty，不依赖飞控链路），两者与原有链路直通互斥或独立、均已有 Rust / 前端单测与编译校验，尚未在真实 PX4 硬件 / 电调上实测；
 - ROS 2 数据源仅支持普通 `ws://` 的 Foxglove Bridge、`ros2msg` + CDR 与 JSON；不支持 `wss://`、`ros2idl`、ROS 1、向 ROS 发布或服务调用；专用视图读取完整载荷（单条上限 16 MiB），通用 Raw 对超过 4096 项的原始数组保留截断预览；图像支持 rgb8/bgr8/rgba8/bgra8/mono8/mono16/32FC1，点云绘制最多抽样 40000 点；页面广播按频道限速 ≤10 Hz；已在假 Foxglove Bridge / Node WebSocket 与真实 Edge 浏览器端到端测试，未在真实 ROS 2 环境实测；
 - 地形剖面 / 地形跟随、GeoTAG、NMEA 输出、天线跟踪、PX4 component metadata 在线下发尚未实现（见 [docs/GAP-MP-QGC.md](docs/GAP-MP-QGC.md)）；
 - 任务互导：QGC `.plan` 仅支持 `SimpleItem`（`ComplexItem` 的 Survey / CorridorScan / StructureScan 等明确拒绝），MP `.waypoints` 仅支持 `QGC WPL 110`；围栏、集结点与 planned home 不进入草稿；未在真实 QGC / Mission Planner 客户端打开文件验证（格式对照官方文档、QGC 当前序列化源码与官方示例）；

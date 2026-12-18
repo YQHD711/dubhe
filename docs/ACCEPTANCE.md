@@ -1643,3 +1643,22 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **验证**：新增 `web/scripts/test-dshot-shell.mjs`（5 项）与 `web/scripts/test-px4-esc-channels.mjs`（4 项）；`npm test` **371 passed / 0 failed**；`npm run check` 0 error / 7 既有 warning；`npm run lint`、`npm run build`、`node scripts/check-doc-counts.mjs` 通过。
 - **版本与本机安装**：五处版本号升至 `0.4.5`；`VITE_EDITION=extended pnpm build` + `scripts/build-desktop.ps1 -Edition extended -SkipFrontend` 产出 `dist/desktop/Extended/RGCS-Extended_0.4.5_x64-setup.exe`（13,173,580 B，SHA256 `d2bcf369ceff69ed…`）。首次静默安装时安装目录残留的 `gcsd.exe` 进程锁住文件导致 sidecar 未更新（`gcsd --version` 仍为 0.4.4）；停止该进程后重新 `/S /D=G:/RGCS/.tmp/installed` 安装，注册表 `DisplayVersion=0.4.5`、`RGCS.exe` FileVersion 0.4.5、`gcsd.exe` SHA256 与 `target/release/gcsd.exe` 一致（`34aaca0543a558db…`）、`gcsd --version` 输出 `gcsd 0.4.5 (edition: extended)`，安装目录 `web/` 已更新为本次 extended 制品。
 - **未做**：未打 tag / 未发布 GitHub Release；未在真实电调 / 飞控 / PX4 硬件上实测通道映射与 4way 桥接；未打包 Core / Standard 档与 Android APK。
+
+---
+
+## 51. PX4 电调直通 `cmd=0x37` 超时排查与诊断（v0.4.6，2026-12-18）
+
+- **现象**（用户截图）：链路 `btle:T10_894`，选通道 3（设备 23 · AUX4 → 电机 1），打开 PX4 电调直通后点「读取电调配置」→「等待电调回复超时（4000 ms，cmd=0x37）」/「通道 3 读取设备签名失败」。
+- **根因**（两类叠加）：
+  1. **慢链路 + 旧实现步超时过短**：BLE 链路往返可达数百毫秒；旧实现握手每 250 ms 探测一次且下一轮 `exchange` 开头清空 `rx`（迟到/分片 `471…` 被丢），后续 SET_ADDRESS / 读 / 擦写的单步上限也只有 400–800 ms；初始化帧后只等 500 ms 就发数据（PX4 文档与官方桥接脚本要求约 2 s，且这段等待占用了请求超时）。
+  2. **PX4 侧 bit-bang 实例可能根本没起**：PX4 `handle_message_serial_control` 对设备 20..27 **没有 ACK**，`startForDevice` 失败（`PASSTHRU_EN` 未在本次开机前置 1 / 固件缺 `CONFIG_SERIALPASSTHROUGH_BITBANG` / 通道未分配电机 / 已解锁 / 引脚被 dshot 占用）时数据被静默丢弃，现象就是任意 4way 请求超时。另：PX4 只在开机 `rcS` 检查 `PASSTHRU_EN` 并随即清回 0，**每次重启后都要重设 1 再重启**；原面板文案「重启后自动复位」有误导。
+- **修复**：
+  - `crates/gcsd/src/px4_esc.rs`：打开后 2 s 启动等待（`ready_at`，`state.settling=true`，请求先排队不计超时）；握手按 300 ms 周期重发并持续累积解析迟到/分片回复；删除所有单步超时（统一等到整条请求截止）；协议错误仍立即回 `ACK 0x0F`，`link_down` 独立上报。
+  - `web/src/studio/escConfig.ts`：放宽前端超时（Reset 2500 / InitFlash 6000 / Read 6000 / PageErase 5000 / Write 8000 ms）。
+  - `web/src/studio/px4EscChannels.ts`：`known` 标记、`parseSerialPassthroughStatus`（按所选 `device_id = 20 + 通道` 判定 `instance/other/none/unknown`）、`isPassthroughLogLine` / `filterPassthroughLog`。
+  - `web/src/studio/passthroughFeed.ts` / `PassthroughPanel.svelte`：`px4Esc.settling` 状态；打开前前提行（解锁状态 / `PASSTHRU_EN` 读数 / 通道→电机映射）与拦截原因（已解锁、`PASSTHRU_EN==1` 还没重启、未分配电机）；打开后自动 `serialpassthrough status` 诊断，「检查 PX4 状态」「查看 PX4 日志」（`dmesg` 过滤）按钮；等待期间禁用请求；修正 `PASSTHRU_EN` 文案。
+- **验证**：`cargo test -p gcsd -p server` 150 + 203 + 3 passed；`cargo test -p gcsd px4_esc` 9 passed（新增迟到/分片握手、ACK 拖 700 ms 两条，另 2 条加 2 s 断言）；`cargo fmt --check`、`cargo clippy --all-targets -p gcsd` 0；`npm test` **373 passed / 0 failed**（`test-px4-esc-channels.mjs` 6 项、`test-passthrough.mjs` 加 `settling` 断言）；`npm run check` 0 error / 7 既有 warning；`npm run lint`、`VITE_EDITION=extended pnpm build`、`node scripts/check-doc-counts.mjs` 通过。
+- **版本与本机安装**：五处版本号升至 `0.4.6`；产出 `dist/desktop/Extended/RGCS-Extended_0.4.6_x64-setup.exe`（13,185,658 B，SHA256 `1199dac8314c46b3…`）；停止 `G:/RGCS/.tmp/installed` 下运行中的 RGCS/gcsd 后 `/S /D=G:/RGCS/.tmp/installed` 静默安装 exit=0：注册表 `DisplayVersion=0.4.6`、`RGCS.exe` FileVersion 0.4.6、`gcsd.exe` SHA256 与 `target/release/gcsd.exe` 一致（`b2f48a260e160a11…`）、`gcsd --version` 输出 `gcsd 0.4.6 (edition: extended)`。
+- **未做**：未在真实 PX4 硬件上复测；若诊断显示 `no instances running`，需设置 `PASSTHRU_EN=1` → 重启 → 不再重设直接打开；未打 tag / 未发 Release；未打包 Core / Standard 与 Android。
+- **2026-12-18 追加（真机反馈）**：用户飞控 shell 实测 `serialpassthrough status` → `nsh: serialpassthrough: command not found`，`dmesg` 无任何 serialpassthrough / bitbang 日志 → 该固件**未编译 `serialpassthrough` 驱动**（`CONFIG_DRIVERS_SERIALPASSTHROUGH` 未开启；PX4 v1.18 默认固件仅部分板型带 ESC bit-bang），这才是通道 3 `cmd=0x37` 超时的直接原因（PX4 静默丢弃 SERIAL_CONTROL）。前端 `parseSerialPassthroughStatus` 新增 `missing` 诊断类型（匹配 `command not found`），面板直接给出原因与两条出路（刷带 `CONFIG_DRIVERS_SERIALPASSTHROUGH=y` + `CONFIG_SERIALPASSTHROUGH_BITBANG=y` 的 v1.18+ 固件；或改用「独立串口」4way）；`dmesg` 过滤为空且为 `missing` 时备注「与固件未包含该驱动一致」。`test-px4-esc-channels.mjs` 增加 `missing` 断言（6 项内）。
+- **v0.4.7 本机安装**：五处版本号 0.4.7；`dist/desktop/Extended/RGCS-Extended_0.4.7_x64-setup.exe`（13,185,131 B，SHA256 `b2cda0d9…`）静默安装到 `G:/RGCS/.tmp/installed`（安装前停止运行中的旧版 RGCS/gcsd），注册表 `DisplayVersion=0.4.7`、`RGCS.exe` FileVersion 0.4.7、`gcsd --version = 0.4.7 (edition: extended)`、`gcsd.exe` SHA256 与 `target/release` 一致（`eb5aba17…`）。

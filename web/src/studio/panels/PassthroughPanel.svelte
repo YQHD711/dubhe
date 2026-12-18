@@ -22,10 +22,13 @@
   import { acquireParams, getParamValue } from '../paramsFeed';
   import {
     describePx4EscChannel,
+    filterPassthroughLog,
+    parseSerialPassthroughStatus,
     px4EscChannelOption,
     px4EscChannelShort,
     type Px4EscChannelHint
   } from '../px4EscChannels';
+  import { get as readTelemetry, hasSeen as hasSeenField } from '../../state/telemetry';
   import {
     passthroughState,
     requestPassthroughGet,
@@ -93,6 +96,7 @@
     escSerialPorts: { name: string; desc: string; kind: string }[];
     px4EscOpen: boolean;
     px4EscChannel: number;
+    px4EscSettling: boolean;
     px4EscPending: { id: number; cmd: number; address: number } | null;
     px4EscError: string;
   }
@@ -144,8 +148,17 @@
   // ESC 通道 0..7 = 第 1..8 路 FMU 输出 → 当前电机（按参数缓存计算，不是固定「电调 i+1」）
   let px4ChannelHints = $state<Px4EscChannelHint[]>([]);
   let px4HintSig = '';
+  // PX4 直通前提（刷新时从参数缓存与遥测读取）与诊断结果
+  let px4PassThruEn = $state<number | null>(null);
+  let px4Armed = $state(false);
+  let px4Diag = $state('');
+  let px4DiagKind = $state<'ok' | 'warn' | 'unknown' | ''>('');
+  let px4DiagBusy = $state(false);
+  let px4LogLines = $state<string[]>([]);
+  let px4LogNote = $state('');
+  let consoleOk = $state(false);
   function channelHint(ch: number): Px4EscChannelHint {
-    return px4ChannelHints[ch] ?? { output: `第 ${ch + 1} 路输出`, motor: null };
+    return px4ChannelHints[ch] ?? { output: `第 ${ch + 1} 路输出`, motor: null, known: false };
   }
   let escSerialPort = $state('');
   let escSerialBaud = $state(115200);
@@ -230,6 +243,7 @@
       escSerialPorts: [],
       px4EscOpen: false,
       px4EscChannel: 0,
+      px4EscSettling: false,
       px4EscPending: null,
       px4EscError: ''
     };
@@ -255,6 +269,7 @@
   }
 
   let rxList: number[] = [];
+  let wasPx4Settling = false;
   function refresh(): void {
     const rx = passthroughState.rx;
     if (rx !== rxList) rxList = rx;
@@ -286,9 +301,19 @@
       escSerialPorts: passthroughState.escSerialPorts.map((p) => ({ ...p })),
       px4EscOpen: px4OpenNow,
       px4EscChannel: passthroughState.px4Esc.channel,
+      px4EscSettling: px4OpenNow && passthroughState.px4Esc.settling,
       px4EscPending: passthroughState.px4Esc.pending ? { ...passthroughState.px4Esc.pending } : null,
       px4EscError: passthroughState.px4Esc.error
     };
+    px4PassThruEn = getParamValue('PASSTHRU_EN');
+    const tv = readTelemetry();
+    px4Armed = hasSeenField(36) && tv[36]! > 0.5;
+    // 启动等待结束（服务端会在 ready_at 广播 settling:false）→ 自动跑一次 PX4 直通状态诊断
+    const settleDone = wasPx4Settling && px4OpenNow && !passthroughState.px4Esc.settling;
+    wasPx4Settling = px4OpenNow && passthroughState.px4Esc.settling;
+    if (settleDone && px4Link) {
+      void runPx4Diag(false);
+    }
     // 串口选择框默认值：优先上次成功打开/使用的端口，其次本机枚举到的第一个端口
     if (!serialOpenNow && escSerialPort === '') {
       if (passthroughState.escSerial.port !== '') escSerialPort = passthroughState.escSerial.port;
@@ -298,6 +323,7 @@
     }
     shellText = consoleState.text;
     shellAvailable = consoleState.available;
+    consoleOk = consoleState.available;
     {
       const hints: Px4EscChannelHint[] = [];
       const parts: string[] = [];
@@ -338,6 +364,10 @@
       escInfo = '';
       escPropsOff = false;
       scanRows = [];
+      px4Diag = '';
+      px4DiagKind = '';
+      px4LogLines = [];
+      px4LogNote = '';
     }
   }
 
@@ -364,7 +394,7 @@
   }
 
   function escBusyOther(): boolean {
-    return scanning || querying || rawBusy || escBusy || escPending !== null;
+    return scanning || querying || rawBusy || escBusy || escPending !== null || (px4Link && snap.px4EscSettling);
   }
 
   function hex4(v: number): string {
@@ -621,6 +651,120 @@
     refresh();
   }
 
+  // ---- PX4 电调直通：打开前前提检查 + PX4 侧诊断（serialpassthrough status / dmesg）----
+
+  /** 打开 PX4 电调直通前的前置检查；返回空串表示可以打开，否则返回要显示的原因 */
+  function px4OpenBlockReason(ch: number): string {
+    if (px4Armed) {
+      return '飞行器已解锁：PX4 在解锁状态下拒绝 ESC 通道直通（日志 refusing ESC channel N while armed），请先上锁';
+    }
+    if (px4PassThruEn === 1) {
+      return 'PASSTHRU_EN 当前为 1：说明刚设置、还没重启（PX4 只在开机时检查它并随即清回 0）。请先重启飞控再打开 PX4 电调直通；每次重启后都要重新设置 PASSTHRU_EN=1 并再重启一次';
+    }
+    const h = channelHint(ch);
+    if (h.known && h.motor === null) {
+      return `通道 ${ch}（${h.output}）当前没有分配给电机：PX4 会拒绝该通道（日志 output ${ch + 1} is not assigned to a motor）。请先在「执行器」里把 ${h.output} 分配给电机再重试`;
+    }
+    return '';
+  }
+
+  function sleepMs(ms: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  /** consoleState.text 在 requestConsoleExec 之后新增的部分（被 64 KB 上限裁剪过则退回整段缓冲） */
+  function addedConsoleText(before: number): string {
+    const t = consoleState.text;
+    return t.length >= before ? t.slice(before) : t;
+  }
+
+  /**
+   * 经 MAVLink shell 跑 PX4 侧诊断：
+   *   - `serialpassthrough status`：确认 PX4 是否真的为当前 ESC 通道起了 bit-bang 直通实例。
+   *     PX4 对 SERIAL_CONTROL 没有 ACK：PASSTHRU_EN 没设 / 固件不含 BITBANG / 通道未分配电机 / 已解锁时
+   *     实例起不来，数据被静默丢弃，电调请求只会等到超时。
+   *   - withLog=true 时再跑 `dmesg`，筛出与 serialpassthrough / bitbang 相关的日志行。
+   */
+  async function runPx4Diag(withLog: boolean): Promise<void> {
+    if (px4DiagBusy) return;
+    px4DiagBusy = true;
+    refresh();
+    try {
+      px4LogLines = [];
+      px4LogNote = '';
+      const dev = 20 + (snap.px4EscOpen ? snap.px4EscChannel : Math.trunc(px4Channel));
+      if (!consoleState.available) {
+        px4DiagKind = 'unknown';
+        px4Diag = '无法诊断：MAVLink shell 不可用（未连接、回放中或控制台未就绪）';
+        return;
+      }
+      const before = consoleState.text.length;
+      if (!requestConsoleExec('serialpassthrough status')) {
+        px4DiagKind = 'unknown';
+        px4Diag = consoleState.error || '诊断命令未发送（连接不可用）';
+        return;
+      }
+      // 慢链路（BLE / 数传）上 shell 输出可能数百毫秒后才到：轮询到有结论或 3 s 超时
+      let st = parseSerialPassthroughStatus(addedConsoleText(before), dev);
+      const deadline = Date.now() + 3000;
+      while (st.kind === 'unknown' && Date.now() < deadline) {
+        await sleepMs(120);
+        st = parseSerialPassthroughStatus(addedConsoleText(before), dev);
+      }
+      let missingFirmware = false;
+      if (st.kind === 'instance') {
+        px4DiagKind = 'ok';
+        px4Diag = `PX4 已启动 ESC 直通实例：device_id=${st.deviceId} · esc_ch=${st.channel ?? '?'} · ${
+          st.baud ?? 19200
+        } baud（PX4 收到 SERIAL_CONTROL 并成功接管了 ESC 信号脚）`;
+      } else if (st.kind === 'other') {
+        px4DiagKind = 'warn';
+        px4Diag = `PX4 当前运行的直通实例是 device_id=${st.deviceId}（esc_ch=${
+          st.channel ?? '?'
+        }），不是当前通道（设备 ${dev}）：请先关闭直通再重新打开`;
+      } else if (st.kind === 'missing') {
+        missingFirmware = true;
+        px4DiagKind = 'warn';
+        px4Diag =
+          '飞控固件里没有 serialpassthrough 驱动（nsh: serialpassthrough: command not found）：PX4 会静默丢弃 ESC 通道 ' +
+          `的 SERIAL_CONTROL 数据，链路电调直通在此固件上不可用。需刷入在 boards/<厂商>/<板型>/default.px4board 中启用 ` +
+          'CONFIG_DRIVERS_SERIALPASSTHROUGH=y 与 CONFIG_SERIALPASSTHROUGH_BITBANG=y（STM32 另需 CONFIG_UART_BITBANG_TIMER=13）' +
+          ' 的 PX4 v1.18+ 固件（默认固件仅部分板型自带，如 px4_fmu-v6xrt 等）；或改用本面板的「独立串口」4way 方式';
+      } else if (st.kind === 'none') {
+        px4DiagKind = 'warn';
+        px4Diag =
+          'PX4 没有运行中的 ESC 直通实例（serialpassthrough: no instances running）：发出去的字节会被静默丢弃。' +
+          '请依次检查：① 是否设置了 PASSTHRU_EN=1 并重启（PX4 只在开机时读取它并随即清回 0，每次重启都要重设）；' +
+          '② 固件是否带 CONFIG_DRIVERS_SERIALPASSTHROUGH 与 CONFIG_SERIALPASSTHROUGH_BITBANG（v1.18 只有部分板子默认带）；' +
+          '③ 所选输出是否已在「执行器」里分配给电机；④ 飞控是否已解锁';
+      } else {
+        px4DiagKind = 'unknown';
+        px4Diag =
+          '未收到 serialpassthrough status 的输出（MAVLink shell 无应答或输出被截断）。' +
+          '可点「查看 PX4 日志」或在终端面板手动执行 dmesg 查找 serialpassthrough / bitbang 相关日志';
+      }
+      if (withLog) {
+        const logBefore = consoleState.text.length;
+        if (!requestConsoleExec('dmesg')) {
+          px4LogNote = consoleState.error || 'dmesg 命令未发送';
+        } else {
+          await sleepMs(2600);
+          const lines = filterPassthroughLog(addedConsoleText(logBefore));
+          px4LogLines = lines;
+          px4LogNote =
+            lines.length > 0
+              ? ''
+              : missingFirmware
+                ? 'dmesg 里没有任何 serialpassthrough / bitbang 日志，与固件未包含 serialpassthrough 驱动一致'
+                : 'dmesg 输出里没有与 serialpassthrough / bitbang 相关的日志行';
+        }
+      }
+    } finally {
+      px4DiagBusy = false;
+      refresh();
+    }
+  }
+
   function toggleEscConnect(): void {
     localError = '';
     if (escTransport === 'serial') {
@@ -641,7 +785,17 @@
       if (snap.px4EscOpen) {
         requestPx4EscClose();
       } else {
+        const why = px4OpenBlockReason(Math.trunc(px4Channel));
+        if (why !== '') {
+          localError = why;
+          refresh();
+          return;
+        }
         scanRows = [];
+        px4Diag = '';
+        px4DiagKind = '';
+        px4LogLines = [];
+        px4LogNote = '';
         if (!requestPx4EscOpen(px4Channel)) {
           localError = passthroughState.px4Esc.error || '发送失败（连接不可用）';
         }
@@ -730,7 +884,7 @@
     querying = true;
     try {
       for (const cmd of [0x31, 0x32, 0x33]) {
-        const r = await sendAndWait(cmd, 0, new Uint8Array(), 800);
+        const r = await sendAndWait(cmd, 0, new Uint8Array(), 2500);
         if (r.type === 'blheli.error') {
           localError = `接口查询失败（cmd 0x${cmd.toString(16)}）：${replyError(r)}`;
           break;
@@ -774,7 +928,7 @@
         }
         row.status = '复位到 bootloader…';
         scanRows = rows.map((r) => ({ ...r }));
-        const reset = await sendAndWait(0x35, 0, new Uint8Array([row.ch]), 1200);
+        const reset = await sendAndWait(0x35, 0, new Uint8Array([row.ch]), 2500);
         if (reset.type === 'blheli.error' || !reset.ok) {
           row.status = '无响应';
           row.error = replyError(reset);
@@ -783,7 +937,7 @@
         }
         row.status = '读取设备签名…';
         scanRows = rows.map((r) => ({ ...r }));
-        const init = await sendAndWait(0x37, 0, new Uint8Array([row.ch]), 4000);
+        const init = await sendAndWait(0x37, 0, new Uint8Array([row.ch]), 6000);
         if (init.type === 'blheli.error') {
           row.status = init.ok === undefined ? '超时/无应答' : '未识别';
           row.error = replyError(init);
@@ -1012,7 +1166,9 @@
           ? escTransport === 'serial'
             ? `独立串口已打开（${snap.escSerialPort || '串口'}）`
             : px4
-              ? `PX4 电调直通中（${px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))}）`
+              ? snap.px4EscSettling
+                ? `PX4 电调直通启动中（${px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))} · 等待约 2 秒）`
+                : `PX4 电调直通中（${px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))}）`
               : 'DShot 直通占用链路中'
           : '未连接'}
       </span>
@@ -1044,6 +1200,37 @@
             {escOpen ? '关闭 PX4 电调直通' : '打开 PX4 电调直通'}
           </button>
         </div>
+        <div class="row">
+          <span class="dim">
+            前提：{px4Armed ? '已解锁（需先上锁）' : '未解锁'} · PASSTHRU_EN {px4PassThruEn === null
+              ? '未知'
+              : px4PassThruEn}（需设为 1 并重启；PX4 只在开机时检查并随即清回 0） · 通道映射
+            {channelHint(px4Channel).motor !== null
+              ? `→ 电机 ${channelHint(px4Channel).motor}`
+              : channelHint(px4Channel).known
+                ? '未分配电机'
+                : '未知'}
+          </span>
+          <span class="grow"></span>
+          {#if escOpen}
+            <button class="tb" onclick={() => runPx4Diag(false)} disabled={px4DiagBusy || !consoleOk}>
+              {px4DiagBusy ? '检查中…' : '检查 PX4 状态'}
+            </button>
+            <button class="tb" onclick={() => runPx4Diag(true)} disabled={px4DiagBusy || !consoleOk}>
+              查看 PX4 日志
+            </button>
+          {/if}
+        </div>
+        {#if escOpen && snap.px4EscSettling}
+          <div class="dim">正在等待 PX4 启动 ESC bit-bang 直通任务（约 2 秒；期间读取 / 扫描按钮暂不可用）…</div>
+        {/if}
+        {#if px4Diag !== ''}
+          <div class={px4DiagKind === 'ok' ? 'okText' : 'warn'}>{px4Diag}</div>
+        {/if}
+        {#if px4LogNote !== ''}<div class="warn">{px4LogNote}</div>{/if}
+        {#if px4LogLines.length > 0}
+          <pre class="out">{px4LogLines.join('\n')}</pre>
+        {/if}
         <div class="dim">
           通道号是飞控第 1–8 路 FMU 输出（带 IO 板为 AUX1..AUX8，无 IO 板为 MAIN1..MAIN8），<b>不是电机号</b>：
           按「执行器」里的分配选——例如 AUX1→电机 2 时，调电机 2 选通道 0（设备 20），调电机 1 选通道 3（设备 23）。
@@ -1055,9 +1242,14 @@
           InitFlash / 读 / 擦 / 写）翻译成 BLHeli bootloader 帧由飞控转发，因此同样可用下方的读取 / 修改 / 写入 /
           回读校验。 前提：固件开启
           <code>CONFIG_DRIVERS_SERIALPASSTHROUGH</code> 与 <code>CONFIG_SERIALPASSTHROUGH_BITBANG</code>；设
-          <code>PASSTHRU_EN=1</code> 并重启（重启后自动复位）；飞行器未解锁；对应输出已映射到电机；ESC 为 BLHeli_S /
-          Bluejay（SiLabs）或 AM32 / BLHeli_32（ARM）。
-          仅一路通道可激活，切换通道请先关闭再重新打开；直通期间电机输出被接管，请<b>拆除螺旋桨</b>。
+          <code>PASSTHRU_EN=1</code> 并重启（PX4 开机时读取它并随即清回 0，所以<b>
+            每次重启后都要重新设置并再重启
+          </b>）；飞行器未解锁；对应输出已映射到电机；ESC 为 BLHeli_S / Bluejay（SiLabs）或 AM32 / BLHeli_32（ARM）。
+          <b>PX4 对 SERIAL_CONTROL 没有 ACK</b>：上述任一条件不满足时 bit-bang 实例起不来，数据被静默丢弃、表现为读取 /
+          扫描超时； 打开后本面板会自动经 MAVLink shell 执行 <code>serialpassthrough status</code>
+          确认实例是否真的启动（也可点「检查 PX4 状态」/「查看 PX4 日志」）。 仅一路通道可激活，切换通道请先关闭再重新打开；直通期间电机输出被接管，请<b>
+            拆除螺旋桨
+          </b>。
         </div>
       {:else}
         <div class="row">
@@ -1266,7 +1458,12 @@
           <button
             class="tb"
             onclick={queryInterface}
-            disabled={querying || scanning || rawBusy || escBusy || escPending !== null}
+            disabled={querying ||
+              scanning ||
+              rawBusy ||
+              escBusy ||
+              escPending !== null ||
+              (px4Link && snap.px4EscSettling)}
           >
             {querying ? '查询中…' : '查询接口（0x31 / 0x32 / 0x33）'}
           </button>
@@ -1292,7 +1489,12 @@
           <button
             class="tb primary"
             onclick={scanEscs}
-            disabled={scanning || querying || rawBusy || escBusy || escPending !== null}
+            disabled={scanning ||
+              querying ||
+              rawBusy ||
+              escBusy ||
+              escPending !== null ||
+              (px4Link && snap.px4EscSettling)}
           >
             {scanning ? '扫描中…' : '扫描 ESC'}
           </button>
@@ -1356,7 +1558,12 @@
           <button
             class="tb"
             onclick={sendRaw}
-            disabled={rawBusy || scanning || querying || escBusy || escPending !== null}
+            disabled={rawBusy ||
+              scanning ||
+              querying ||
+              escBusy ||
+              escPending !== null ||
+              (px4Link && snap.px4EscSettling)}
           >
             {rawBusy ? '等待回复…' : '发送'}
           </button>

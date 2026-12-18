@@ -54,6 +54,8 @@ export interface EscSerialState {
 export interface Px4EscState {
   open: boolean;
   channel: number;
+  /** 打开后约 2 s 的 PX4 直通任务启动等待（期间发数据会被 PX4 丢弃，应禁用请求） */
+  settling: boolean;
   pending: EscPendingInfo | null;
   error: string;
   busyId: number | null;
@@ -119,6 +121,7 @@ export const passthroughState = {
   px4Esc: {
     open: false,
     channel: 0,
+    settling: false,
     pending: null as EscPendingInfo | null,
     error: '',
     busyId: null as number | null
@@ -165,7 +168,7 @@ export function resetPassthroughState(): void {
     busyId: null
   };
   passthroughState.escSerialPorts = [];
-  passthroughState.px4Esc = { open: false, channel: 0, pending: null, error: '', busyId: null };
+  passthroughState.px4Esc = { open: false, channel: 0, settling: false, pending: null, error: '', busyId: null };
 }
 
 export function onPassthroughFrame(fn: (frame: PassthroughFrame) => void): () => void {
@@ -317,12 +320,16 @@ export function ingestPassthroughFrame(frame: PassthroughFrame): boolean {
       const open = Boolean(frame.open);
       passthroughState.px4Esc.open = open;
       passthroughState.px4Esc.channel = Number(frame.channel ?? passthroughState.px4Esc.channel);
+      passthroughState.px4Esc.settling = open && Boolean(frame.settling);
       passthroughState.px4Esc.pending = (frame.pending as EscPendingInfo | null | undefined) ?? null;
       if (open && !wasOpen) {
         passthroughState.px4Esc.error = '';
         passthroughState.px4Esc.busyId = null;
       }
-      if (!open) passthroughState.px4Esc.busyId = null;
+      if (!open) {
+        passthroughState.px4Esc.settling = false;
+        passthroughState.px4Esc.busyId = null;
+      }
       break;
     }
     case 'escserial.ports': {
