@@ -105,7 +105,8 @@ ArduPilot 六面加速度计的**逐面确认**。`param1` 是面编号：
 ### 2.4 `CONFIGURE_ACTUATOR`(311)（PX4 DShot 电调）
 
 PX4 `dshot` 驱动直接处理（QGC 的 Actuators「Set Spin Direction」/ 蜂鸣走同一条），
-对应 DShot 文档里的 `dshot beep1 / reverse / normal`（改旋向 / 3D 后驱动自动发 SAVE_SETTINGS）：
+对应旧版 PX4（≤ 1.17）DShot 文档里的 `dshot beep1 / reverse / normal`（改旋向 / 3D 后驱动自动发 SAVE_SETTINGS；
+PX4 v1.18 起 dshot 模块已移除这些 nsh 子命令，只保留 311 这条通道）：
 
 | 字段 | 含义 |
 |---|---|

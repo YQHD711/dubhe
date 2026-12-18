@@ -10,6 +10,7 @@
   import { onMount } from 'svelte';
   import { consoleState, requestConsoleClear, requestConsoleExec } from '../consoleFeed';
   import { isPx4Now } from '../autopilotStore.svelte';
+  import { detectDshotShellCaps, isModernDshotShell } from '../dshotShell';
 
   interface ConsoleDenied {
     cmd: string;
@@ -39,9 +40,11 @@
   const px4 = $derived(isPx4Now());
   const QUICK = $derived(
     px4
-      ? ['help', 'dshot status', 'dshot esc_info -m 1', 'dshot beep1 -m 1', 'param show *', 'ver']
+      ? ['help', 'dshot status', 'param show DSHOT*', 'param show PASSTHRU*', 'ver']
       : ['help', 'status', 'dmesg', 'param show ARMING_CHECK', 'mission', 'rally', 'fence']
   );
+  // 从 dshot 模块打印的用法块识别出新版固件（≥ 1.18，只剩 start / telemetry / stop / status）
+  const dshotModernFw = $derived(px4 && isModernDshotShell(detectDshotShellCaps(snap.text)));
 
   function sameDenied(a: ConsoleDenied | null, b: ConsoleDenied | null): boolean {
     if (a === b) return true;
@@ -176,7 +179,7 @@
     <input
       bind:value={input}
       placeholder={px4
-        ? '输入任意 PX4 nsh 命令，如 dshot esc_info -m 1 / param show / param set / reboot'
+        ? '输入任意 PX4 nsh 命令，如 dshot status / param show / param set / reboot'
         : '输入任意 nsh 命令，如 status / param show / param set / reboot'}
       onkeydown={(e) => {
         if (e.key === 'Enter') exec();
@@ -191,11 +194,19 @@
     nsh）：不做白名单、不需要二次确认，也没有撤销。
     <code>param set</code> / <code>reboot</code> / <code>format</code> 等会立即下发，请先核对命令内容。
     {#if px4}
-      DShot 电调命令也在这里输入（<code>dshot esc_info -m 1</code> / <code>dshot beep1 -m 1</code> /
-      <code>dshot reverse -m 1</code> / <code>dshot normal -m 1</code>）；改旋向需未解锁、电机停转，再发
-      <code>dshot save -m 1</code> 写入电调。
+      PX4 的 <code>dshot</code> 模块在 v1.18 起只保留 <code>dshot status</code> / <code>start</code> /
+      <code>stop</code> / <code>telemetry</code>；蜂鸣 / 旋向 / 3D 请用「执行器」或「DShot 直通」面板里的
+      <code>MAV_CMD_CONFIGURE_ACTUATOR(311)</code>，读取 / 调参电调请用「DShot 直通」的 4way 电调配置 （旧版 PX4 ≤ 1.17
+      才提供 <code>dshot reverse</code> / <code>normal</code> / <code>save</code> /
+      <code>beep1</code> / <code>esc_info</code>）。
     {/if}
   </div>
+  {#if dshotModernFw}
+    <div class="warn">
+      当前固件的 <code>dshot</code> 模块只有 start / telemetry / stop / status（PX4 v1.18 起移除了 esc_info / beep1 /
+      reverse / normal / save，旧命令会报 <code>unrecognized flag</code>）。
+    </div>
+  {/if}
 </div>
 
 <style>

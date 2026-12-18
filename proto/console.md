@@ -48,4 +48,4 @@
 
 * 不解析 nsh 提示符，输出是纯文本流。
 * 输出只保留可打印 ASCII 与换行（CR 与 ANSI 转义序列被剥掉）。
-* ArduPilot nsh 与 PX4 nsh 走同一条 `SERIAL_CONTROL_DEV_SHELL(10)` 通道；PX4 的 DShot 电调命令（`dshot esc_info -m 1` / `beep1` / `reverse` / `normal` / `save`）也在这里输入（是否提供 `dshot` nsh 命令取决于固件；蜂鸣/旋向/3D 在「执行器」或「DShot 直通」面板走 `MAV_CMD_CONFIGURE_ACTUATOR(311)`）。
+* ArduPilot nsh 与 PX4 nsh 走同一条 `SERIAL_CONTROL_DEV_SHELL(10)` 通道；PX4 的 `dshot` 模块命令（`dshot status` / `start` / `stop` / `telemetry`）也在这里输入。`dshot` 命令集随固件版本变化：PX4 ≥ 1.18 只保留这四个基础子命令，`esc_info`（1.17 起移除）与 `beep1` / `reverse` / `normal` / `save`（1.18 起移除）仅在旧版固件可用；新固件上蜂鸣/旋向/3D 在「执行器」或「DShot 直通」面板走 `MAV_CMD_CONFIGURE_ACTUATOR(311)`，读取/调参电调走 DShot 直通页的 4way 电调配置。终端页与 DShot 页会从模块打印的 `Usage: dshot` 用法块识别固件命令集并提示。

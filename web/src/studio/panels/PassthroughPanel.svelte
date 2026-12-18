@@ -10,12 +10,22 @@
    *   - 独立串口：本机 COM/tty 直接收发 4way 线缆帧（不经飞控、不占用 MAVLink 链路）。
    * PX4 另有按官方 DShot 文档的按键式电调命令：
    *   * MAV_CMD_CONFIGURE_ACTUATOR(311)：蜂鸣 / 旋向 1、2 / 3D 开关（DShot 驱动自动 save）
-   *   * MAVLink shell（SERIAL_CONTROL SHELL）nsh 命令：dshot status / esc_info / beep1 / reverse / normal / save
+   *   * MAVLink shell（SERIAL_CONTROL SHELL）：PX4 ≥ 1.18 的 dshot 模块只有 start / telemetry / stop / status；
+   *     旧版（≤ 1.17）另有 esc_info / beep1 / reverse / normal / save 等子命令。面板从 nsh 用法输出识别命令集，
+   *     新固件上禁用失效的旧快捷按钮并提示改用 311 / 4way 电调配置。
    */
   import { onMount } from 'svelte';
   import { isPx4Now } from '../autopilotStore.svelte';
   import { commandState, isBusy, sendCommand, RESULT_NAMES } from '../commandFeed';
   import { consoleState, requestConsoleClear, requestConsoleExec } from '../consoleFeed';
+  import { detectDshotShellCaps, emptyDshotShellCaps, isModernDshotShell, type DshotShellCaps } from '../dshotShell';
+  import { acquireParams, getParamValue } from '../paramsFeed';
+  import {
+    describePx4EscChannel,
+    px4EscChannelOption,
+    px4EscChannelShort,
+    type Px4EscChannelHint
+  } from '../px4EscChannels';
   import {
     passthroughState,
     requestPassthroughGet,
@@ -107,9 +117,14 @@
   // ---- PX4 DShot 电调指令 / MAVLink shell ----
   let escMotor = $state(1);
   let propsRemoved = $state(false);
-  let shellInput = $state('dshot esc_info -m 1');
+  let shellInput = $state('dshot status');
   let shellText = $state('');
   let shellAvailable = $state(false);
+  // 当前 PX4 固件 dshot 模块命令集（从 nsh 用法输出识别；尚未见过用法块时保留旧快捷按钮可用）
+  let dshotCaps = $state<DshotShellCaps>(emptyDshotShellCaps());
+  const dshotLegacyAvailable = $derived(!dshotCaps.detected || dshotCaps.legacyCommands);
+  const dshotEscInfoAvailable = $derived(dshotCaps.detected ? dshotCaps.escInfo : true);
+  const dshotModernFw = $derived(isModernDshotShell(dshotCaps));
   let cmdBusy = $state(false);
   let cmdInflight = $state('');
   let cmdLast = $state<{
@@ -126,6 +141,12 @@
   //           serial = 本机独立串口直连 4way。
   let escTransport = $state<'link' | 'serial'>('link');
   let px4Channel = $state(0);
+  // ESC 通道 0..7 = 第 1..8 路 FMU 输出 → 当前电机（按参数缓存计算，不是固定「电调 i+1」）
+  let px4ChannelHints = $state<Px4EscChannelHint[]>([]);
+  let px4HintSig = '';
+  function channelHint(ch: number): Px4EscChannelHint {
+    return px4ChannelHints[ch] ?? { output: `第 ${ch + 1} 路输出`, motor: null };
+  }
   let escSerialPort = $state('');
   let escSerialBaud = $state(115200);
   let escSerialDtrReset = $state(false);
@@ -277,6 +298,34 @@
     }
     shellText = consoleState.text;
     shellAvailable = consoleState.available;
+    {
+      const hints: Px4EscChannelHint[] = [];
+      const parts: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        const h = describePx4EscChannel(i, getParamValue);
+        hints.push(h);
+        parts.push(h.output + ':' + (h.motor ?? ''));
+      }
+      const sig = parts.join('|');
+      if (sig !== px4HintSig) {
+        px4HintSig = sig;
+        px4ChannelHints = hints;
+      }
+    }
+    if (consoleState.text === '') {
+      if (dshotCaps.detected) dshotCaps = emptyDshotShellCaps();
+    } else {
+      const caps = detectDshotShellCaps(consoleState.text);
+      if (
+        caps.detected &&
+        (!dshotCaps.detected ||
+          caps.legacyCommands !== dshotCaps.legacyCommands ||
+          caps.escInfo !== dshotCaps.escInfo ||
+          caps.status !== dshotCaps.status)
+      ) {
+        dshotCaps = caps;
+      }
+    }
     cmdBusy = isBusy();
     cmdInflight = commandState.inFlight?.label ?? '';
     const l = commandState.last;
@@ -466,10 +515,26 @@
   }
 
   function shellEsc(cmd: string): void {
+    // 旧版 PX4 子命令快捷键（仅 ≤ 1.17 固件有效，新固件按钮已禁用）：
     // 写入类 dshot 快捷命令（beep1 / reverse / normal / save）由 runShell 统一做拆桨联锁；
-    // 只读的 dshot status / dshot esc_info 不要求勾选。
+    // 只读的 dshot esc_info 不要求勾选。
     runShell(cmd + ' -m ' + escMotorNo);
   }
+
+  /** 旧版 dshot 快捷按钮的提示：新固件已移除该子命令时说明替代方式 */
+  function legacyShellTitle(name: string, since: string): string {
+    if (dshotCaps.detected && !dshotLegacyAvailable) {
+      return `当前固件的 dshot 模块已移除 ${name}（PX4 ${since} 起），请用上方 311 电调指令`;
+    }
+    if (!propsRemoved) return '请先勾选「螺旋桨已拆除」';
+    return `dshot ${name} -m 电机号（仅旧版 PX4 ≤ 1.17）`;
+  }
+
+  const escInfoTitle = $derived(
+    !dshotEscInfoAvailable
+      ? '当前固件的 dshot 模块已移除 esc_info（PX4 v1.17 起），请用上方「电调配置」读取电调'
+      : 'dshot esc_info -m 电机号（仅旧版 PX4 ≤ 1.16，需遥测）'
+  );
 
   function clearShell(): void {
     requestConsoleClear();
@@ -795,12 +860,16 @@
   }
 
   onMount(() => {
+    const releaseParams = acquireParams();
     refresh();
     requestPassthroughGet();
     requestEscSerialGet();
     requestEscSerialList();
     const timer = window.setInterval(refresh, 250);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      releaseParams();
+    };
   });
 </script>
 
@@ -943,7 +1012,7 @@
           ? escTransport === 'serial'
             ? `独立串口已打开（${snap.escSerialPort || '串口'}）`
             : px4
-              ? `PX4 电调直通中（通道 ${snap.px4EscChannel}）`
+              ? `PX4 电调直通中（${px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))}）`
               : 'DShot 直通占用链路中'
           : '未连接'}
       </span>
@@ -961,7 +1030,7 @@
             ESC 通道
             <select bind:value={px4Channel} disabled={escOpen || scanning || querying || rawBusy || escBusy}>
               {#each Array.from({ length: 8 }, (_, i) => i) as i (i)}
-                <option value={i}>通道 {i}（电调 {i + 1} · SERIAL_CONTROL 设备 {20 + i}）</option>
+                <option value={i}>{px4EscChannelOption(i, channelHint(i))}</option>
               {/each}
             </select>
           </label>
@@ -974,6 +1043,11 @@
           >
             {escOpen ? '关闭 PX4 电调直通' : '打开 PX4 电调直通'}
           </button>
+        </div>
+        <div class="dim">
+          通道号是飞控第 1–8 路 FMU 输出（带 IO 板为 AUX1..AUX8，无 IO 板为 MAIN1..MAIN8），<b>不是电机号</b>：
+          按「执行器」里的分配选——例如 AUX1→电机 2 时，调电机 2 选通道 0（设备 20），调电机 1 选通道 3（设备 23）。
+          输出未分配给电机时 PX4 会拒绝打开（日志 <code>output N is not assigned to a motor</code>）。
         </div>
         <div class="note">
           PX4 v1.18+ 的 <code>SERIAL_CONTROL</code> ESC 通道（设备 20–27 = ESC0–7）：飞控把字节以 <b>19200 baud</b> 单线
@@ -1102,8 +1176,8 @@
         </div>
         {#if px4Link}
           <div class="dim">
-            PX4 链路直通绑定 ESC 通道 {snap.px4EscChannel}（电调 {snap.px4EscChannel +
-              1}）；换通道请先关闭直通再用新通道打开。
+            PX4 链路直通绑定 {px4EscChannelShort(snap.px4EscChannel, channelHint(snap.px4EscChannel))}
+            （SERIAL_CONTROL 设备 {20 + snap.px4EscChannel}）；换通道请先关闭直通再用新通道打开。
           </div>
         {/if}
         <div class="note">
@@ -1332,9 +1406,10 @@
           <span class="grow"></span>
         </div>
         <div class="note">
-          除上方 4way 直通外，PX4 官方 DShot 文档还提供 <code>MAV_CMD_CONFIGURE_ACTUATOR</code>(311) 与 MAVLink shell 的
-          <code>dshot</code> 命令：蜂鸣 / 旋向 / 3D 由 PX4 DShot 驱动直接向电调下发，并在改旋向或 3D 后自动保存。
-          操作前拆桨；飞行器必须<strong> 未解锁、电机停转 </strong>，否则命令无效果或被拒绝。
+          除上方 4way 直通外，PX4 还提供 <code>MAV_CMD_CONFIGURE_ACTUATOR</code>(311)：蜂鸣 / 旋向 / 3D 由 PX4 DShot
+          驱动直接向电调下发，并在改旋向或 3D 后自动保存。 操作前拆桨；飞行器必须<strong>
+            未解锁、电机停转
+          </strong>，否则命令无效果或被拒绝。
         </div>
         <div class="row">
           <button
@@ -1379,23 +1454,23 @@
           </div>
         {/if}
         <div class="dim">
-          对应文档：<code>dshot beep1 -m {escMotorNo}</code> / <code>dshot normal -m {escMotorNo}</code>（方向 1）/
-          <code>dshot reverse -m {escMotorNo}</code>（方向 2）。PX4 DShot 驱动在旋向 / 3D 命令后自动发送
-          SAVE_SETTINGS（等价
-          <code>dshot save</code>）。
+          旧版 PX4（≤ 1.17）文档中的等价 nsh 命令为 <code>dshot beep1 / normal / reverse -m {escMotorNo}</code> +
+          <code>dshot save -m {escMotorNo}</code>。PX4 v1.18 起 <code>dshot</code> 模块只保留 start / telemetry / stop / status，这些子命令已移除，请直接用上面的
+          311 按钮。
         </div>
         <div class="dim">
-          读电调信息（<code>dshot esc_info -m {escMotorNo}</code>）需要遥测：ESC 的 TELE 线接飞控串口 RX，并在参数里设置
-          <code>DSHOT_TEL_CFG</code>；部分电调不支持 esc_info。
+          读取电调信息 / 调参请用上方「电调配置」（4way）：PX4 经 <code>SERIAL_CONTROL</code> ESC 通道桥接。 仅旧版 PX4
+          ≤ 1.16 提供 <code>dshot esc_info -m {escMotorNo}</code>（需 ESC TELE 接飞控串口 RX 并设
+          <code>DSHOT_TEL_CFG</code>），v1.17 起已移除。
         </div>
       </div>
       <div class="sec">
-        <div class="secH">MAVLink shell（SERIAL_CONTROL · PX4 nsh / 文档 dshot 命令）</div>
+        <div class="secH">MAVLink shell（SERIAL_CONTROL · PX4 nsh 命令）</div>
         <div class="row">
           <input
             class="grow mono"
             bind:value={shellInput}
-            placeholder="输入 PX4 nsh 命令，如 dshot esc_info -m 1"
+            placeholder="输入 PX4 nsh 命令，如 dshot status / param show DSHOT*"
             disabled={!shellAvailable}
             onkeydown={(e) => {
               if (e.key === 'Enter') runShell();
@@ -1406,53 +1481,78 @@
         </div>
         <div class="row">
           <button class="tb" disabled={!shellAvailable} onclick={() => runShell('dshot status')}>dshot status</button>
-          <button class="tb" disabled={!shellAvailable} onclick={() => shellEsc('dshot esc_info')}>esc_info</button>
+          <button class="tb" disabled={!shellAvailable} onclick={() => runShell('param show DSHOT*')}>
+            param show DSHOT*
+          </button>
+          <button class="tb" disabled={!shellAvailable} onclick={() => runShell('param show PASSTHRU*')}>
+            param show PASSTHRU*
+          </button>
+        </div>
+        {#if dshotModernFw}
+          <div class="warn">
+            当前固件的 <code>dshot</code> 模块只支持 <code>start</code> / <code>telemetry</code> / <code>stop</code> /
+            <code>status</code>（PX4 v1.18 起移除了 <code>esc_info</code> / <code>beep1</code> / <code>reverse</code> /
+            <code>normal</code> / <code>save</code>，所以旧命令会报 <code>unrecognized flag</code>）。 蜂鸣 / 旋向 / 3D
+            请用上方 311 按钮；读取 / 写入电调配置请用上方「电调配置」（4way 直通）。
+          </div>
+        {/if}
+        <div class="row">
+          <span class="dim">旧版 PX4 子命令（≤ 1.17，v1.18 已移除）：</span>
           <button
             class="tb"
-            disabled={!shellAvailable || !propsRemoved}
-            title={!propsRemoved ? '请先勾选「螺旋桨已拆除」' : 'dshot beep1 -m 电机号'}
+            disabled={!shellAvailable || !dshotEscInfoAvailable}
+            title={escInfoTitle}
+            onclick={() => shellEsc('dshot esc_info')}
+          >
+            esc_info
+          </button>
+          <button
+            class="tb"
+            disabled={!shellAvailable || !propsRemoved || !dshotLegacyAvailable}
+            title={legacyShellTitle('beep1', 'v1.18')}
             onclick={() => shellEsc('dshot beep1')}
           >
             beep1
           </button>
           <button
             class="tb"
-            disabled={!shellAvailable || !propsRemoved}
-            title={!propsRemoved ? '请先勾选「螺旋桨已拆除」' : 'dshot reverse -m 电机号'}
+            disabled={!shellAvailable || !propsRemoved || !dshotLegacyAvailable}
+            title={legacyShellTitle('reverse', 'v1.18')}
             onclick={() => shellEsc('dshot reverse')}
           >
             reverse
           </button>
           <button
             class="tb"
-            disabled={!shellAvailable || !propsRemoved}
-            title={!propsRemoved ? '请先勾选「螺旋桨已拆除」' : 'dshot save -m 电机号（持久化旋向）'}
+            disabled={!shellAvailable || !propsRemoved || !dshotLegacyAvailable}
+            title={legacyShellTitle('save', 'v1.18')}
             onclick={() => shellEsc('dshot save')}
           >
             save
           </button>
           <button
             class="tb"
-            disabled={!shellAvailable || !propsRemoved}
-            title={!propsRemoved ? '请先勾选「螺旋桨已拆除」' : 'dshot normal -m 电机号'}
+            disabled={!shellAvailable || !propsRemoved || !dshotLegacyAvailable}
+            title={legacyShellTitle('normal', 'v1.18')}
             onclick={() => shellEsc('dshot normal')}
           >
             normal
           </button>
         </div>
-        {#if !propsRemoved}
+        {#if !propsRemoved && dshotLegacyAvailable}
           <div class="dim">
-            beep1 / reverse / normal / save 会驱动或持久化电调设置，需先在「PX4 DShot 电调指令」区勾选「螺旋桨已拆除」。
+            旧版命令 beep1 / reverse / normal / save 会驱动或持久化电调设置，需先在「PX4 DShot
+            电调指令」区勾选「螺旋桨已拆除」。
           </div>
         {/if}
         <pre class="out">{shellText
             ? shellText.slice(-8000)
             : '（暂无 shell 输出：命令经 MAVLink 终端同一条 SERIAL_CONTROL SHELL 通道）'}</pre>
         <div class="dim">
-          文档命令：<code>dshot reverse -m 1</code> + <code>dshot save -m 1</code> 永久反转；
-          <code>dshot normal -m 1</code> + <code>dshot save -m 1</code> 恢复正向。旋向仅在电机停转时生效； 不执行
-          <code>save</code>
-          时重启会回到上次保存的方向。若当前固件没有 <code>dshot</code> nsh 命令， 请用上面的 311 电调配置按钮。
+          当前固件可用的 dshot 命令：<code>dshot status</code> / <code>dshot start</code> / <code>dshot stop</code> /
+          <code>dshot telemetry -d &lt;串口&gt;</code>（遥测串口也可直接设 <code>DSHOT_TEL_CFG</code>）。 旧版固件（≤
+          1.17）另有 <code>dshot reverse -m 1</code> + <code>dshot save -m 1</code> 永久反转、
+          <code>dshot normal -m 1</code> + <code>dshot save -m 1</code> 恢复正向；新版固件的旋向 / 蜂鸣 / 3D 统一走 311 指令。
         </div>
       </div>
     {/if}

@@ -342,7 +342,7 @@
   function setMotorPolarity(motorNo: number, rev: boolean): void {
     if (px4) {
       lastText =
-        'PX4 的旋向写在电调 EEPROM 里：用「正转 / 反转」发 MAV_CMD_CONFIGURE_ACTUATOR(311)，或到 DShot 直通面板发 dshot normal/reverse + save。' +
+        'PX4 的旋向写在电调 EEPROM 里：用「正转 / 反转」发 MAV_CMD_CONFIGURE_ACTUATOR(311)，DShot 驱动下发后会自己发送 SAVE_SETTINGS（旧版 nsh 命令 dshot normal/reverse + save 等价）。' +
         'DSHOT_MOT_POLn 是电机磁极数，不是方向。';
       return;
     }
@@ -363,7 +363,7 @@
   /**
    * PX4 电调配置命令（MAV_CMD_CONFIGURE_ACTUATOR 311）：QGC 的 Set Spin Direction / Beep 走同一条。
    * param1: 1=蜂鸣 2=3D 开 3=3D 关 4=旋向 1（正常） 5=旋向 2（反转）；param5=电机输出功能号（1..8 = Motor1..8）。
-   * PX4 DShot 驱动收到后下发对应 DShot 命令，并在旋向/3D 变更后自动发 SAVE_SETTINGS（文档里的 dshot save）。
+   * PX4 DShot 驱动收到后下发对应 DShot 命令，并在旋向/3D 变更后自动发 SAVE_SETTINGS（等价旧版 nsh 的 dshot save）。
    */
   function escConfigure(cfg: number, motorNo: number, label: string): void {
     if (!propsRemoved) return;
@@ -957,9 +957,8 @@
             <div class="dim small">
               PX4 旋向写在电调 EEPROM 里（<code>DSHOT_MOT_POLn</code> 是磁极数，<b>不是</b>方向）： 上面的按钮发
               <code>MAV_CMD_CONFIGURE_ACTUATOR(311)</code>，由 DShot 驱动下发蜂鸣 / 旋向 1、2 / 3D
-              模式并自动保存，对应文档里的
-              <code>dshot beep1 / reverse / normal / save</code>（nsh 命令也可在 DShot 直通面板或终端里发）。
-              需未解锁、电机停转；操作前拆桨。
+              模式并自动保存（对应旧版 PX4 ≤ 1.17 文档里的 <code>dshot beep1 / reverse / normal / save</code>； PX4
+              v1.18 起 dshot 模块已移除这些 nsh 子命令，请用这里的按钮）。 需未解锁、电机停转；操作前拆桨。
             </div>
           {:else}
             <div class="dim small">

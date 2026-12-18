@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "getrandom 0.3.4",
  "logparse",
@@ -1322,7 +1322,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "firmware"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "gcsd"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "agent",
  "anyhow",
@@ -2665,7 +2665,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logparse"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "mav-core",
  "serde_json",
@@ -2675,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "logtools"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "logparse",
  "serde",
@@ -2729,7 +2729,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mav-core"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "mavlink",
  "tokio",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "media"
-version = "0.4.4"
+version = "0.4.5"
 
 [[package]]
 name = "memchr"
@@ -2880,7 +2880,7 @@ dependencies = [
 
 [[package]]
 name = "mission"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "quick-xml 0.42.0",
  "serde",
@@ -3379,7 +3379,7 @@ dependencies = [
 
 [[package]]
 name = "params"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "quick-xml 0.42.0",
  "thiserror 2.0.21",
@@ -3719,7 +3719,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recorder"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "foxglove",
  "serde",
@@ -3834,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "rgcs-desktop"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "gcsd",
  "include_dir",
@@ -4236,7 +4236,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "agent",
  "axum",
@@ -4898,7 +4898,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "mav-core",
  "tracing",
@@ -5272,7 +5272,7 @@ dependencies = [
 
 [[package]]
 name = "transport"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "btleplug",
  "futures",
@@ -5344,7 +5344,7 @@ dependencies = [
 
 [[package]]
 name = "tuning"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "serde_json",
 ]

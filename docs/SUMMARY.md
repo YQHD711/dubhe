@@ -54,7 +54,7 @@
 | 固件 | ArduPilot 官方索引 / PX4 官方版本（stable / beta）/ URL / 本机文件；bootloader 擦写、CRC、重启；AP ↔ PX4 互刷 |
 | 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化、`signing` 面板实时状态/离线原始帧验签器；`signing.verify` 纯计算只验 SHA-256/48，不查 CRC/重放） |
 | 视频 | 标准版 / 拓展版：RTSP-over-TCP H.264 → RTP / AVCC → WebCodecs → Canvas；截图、全屏、重连；真实笔记本摄像头与 Edge 实测通过 |
-| 诊断与配置 | MAVLink Console（SHELL 全命令透传，ArduPilot / PX4）；串口直通（TELEM / GPS / SERIAL0–9）；电调配置 / DShot 直通（三种传输共用：接口查询、ESC 扫描、通用请求，内置 AM32 / BLHeli_S 电调调参（读取/修改/写入/回读校验，只改改动字节）：ArduPilot AP_BLHeli 链路直通、PX4 SERIAL_CONTROL ESC0–7 链路桥接（`PASSTHRU_EN=1`）、本机独立串口直连 4way；PX4 另有 311 电调命令 + dshot nsh 命令 + 逐组协议/遥测/磁极数配置）；SERVO / RELAY 全量元数据 |
+| 诊断与配置 | MAVLink Console（SHELL 全命令透传，ArduPilot / PX4）；串口直通（TELEM / GPS / SERIAL0–9）；电调配置 / DShot 直通（三种传输共用：接口查询、ESC 扫描、通用请求，内置 AM32 / BLHeli_S 电调调参（读取/修改/写入/回读校验，只改改动字节）：ArduPilot AP_BLHeli 链路直通、PX4 SERIAL_CONTROL ESC0–7 链路桥接（`PASSTHRU_EN=1`）、本机独立串口直连 4way；PX4 另有 311 电调命令 + MAVLink shell `dshot` 命令（按用法输出自动识别新旧固件命令集）+ 逐组协议/遥测/磁极数配置）；SERVO / RELAY 全量元数据 |
 | 内置 ROS 2 | 拓展版 `ros` 面板：Foxglove Bridge 只读客户端（连接/自动重连）、频道发现与 `advertise/unadvertise`、订阅管理、`ros2msg` + CDR 与 JSON 解码、Raw JSON 树、数值字段曲线；按 schema 自动切换图像（Image / CompressedImage）、栅格地图（OccupancyGrid）、激光扫描（LaserScan）、点云（PointCloud2，XY/XZ/YZ 投影）、文本 / 日志 / 诊断专用视图；富数据单条上限 16 MiB，每频道 ≤10 Hz 广播、最近 300 样本、Raw 大数组截断预览；前端核心控制帧解析已改为透传未知扩展帧全部字段 |
 | 扩展 | MCP 工具层、站内 AI、可选的 Foxglove 实时端点（互通用）、MCAP 录制与回放 |
 

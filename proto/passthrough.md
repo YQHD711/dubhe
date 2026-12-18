@@ -97,15 +97,25 @@
 PX4 没有 ArduPilot `AP_BLHeli` 那种在 MAVLink 串口上截获 4way 帧的替代协议（经 PX4 `SERIAL_CONTROL`
 ESC 通道的 4way 桥接见 §2.8）。同时按 PX4 文档（`zh/peripherals/dshot`），DShot 电调命令还可以直接走：
 
-- **MAV_CMD_CONFIGURE_ACTUATOR(311)**：`param1=1` 蜂鸣（`dshot beep1`）、`2/3` 3D 开/关、`4/5` 旋向 1/2（`normal`/`reverse`）；
-  `param5` 为电机输出功能号（1..8）。PX4 `DShot` 驱动在旋向/3D 命令后自动发送 `DSHOT_CMD_SAVE_SETTINGS`。
+- **MAV_CMD_CONFIGURE_ACTUATOR(311)**：`param1=1` 蜂鸣（旧版 `dshot beep1`）、`2/3` 3D 开/关、`4/5` 旋向 1/2（旧版 `normal`/`reverse`）；
+  `param5` 为电机输出功能号（1..8）。PX4 `DShot` 驱动在旋向/3D 命令后自动发送 `DSHOT_CMD_SAVE_SETTINGS`（等价旧版 `dshot save`）。
   仅未解锁可发（服务端 `command.send` 白名单 + 解锁拦截，见 `proto/command.md` §2.4）。
-- **MAVLink shell**：复用 Console 同一条 `SERIAL_CONTROL(SHELL)` 通道发 `dshot status` / `dshot esc_info -m N` /
-  `dshot beep1 -m N` / `dshot reverse -m N` / `dshot normal -m N` / `dshot save -m N`，输出显示在 DShot 页内。
-  面板内 311 按钮与 shell 的 `dshot` 写入类快捷命令（`beep1` / `reverse` / `normal` / `save`，以及输入框中手打的同类 `dshot` 写命令）
+- **MAVLink shell**：复用 Console 同一条 `SERIAL_CONTROL(SHELL)` 通道，输出显示在 DShot 页内。
+  `dshot` 模块的命令集随 PX4 版本变化：
+  - **PX4 ≥ 1.18（含 main）**：只有 `start` / `telemetry [-d <dev>] [-x]` / `stop` / `status`；
+    `reverse` / `normal` / `save` / `3d_on` / `3d_off` / `beep1..5` / `esc_info` 均已移除
+    （输入旧命令会打印 `WARN [dshot] unrecognized flag` 或 `unknown command`，并输出只含这四个子命令的用法块）。
+  - **PX4 1.17**：仍有 `reverse` / `normal` / `save` / `3d_on` / `3d_off` / `beep1..5`，但已移除 `esc_info`。
+  - **PX4 ≤ 1.16**：额外提供 `esc_info -m N`（请求电调信息，需遥测）。
+  面板快捷按钮：`dshot status` / `param show DSHOT*` / `param show PASSTHRU*` 始终可用；旧子命令
+  （`esc_info` / `beep1` / `reverse` / `normal` / `save`）列为「旧版 PX4 子命令」。前端纯函数
+  `web/src/studio/dshotShell.ts` 从 console 文本最后一次 `Usage: dshot` 用法块识别命令集：识别为新固件时禁用
+  旧快捷按钮（`esc_info` 仅在用法块列出时可用）、在 DShot 页与终端页给出提示并引导改用 311 / 4way 电调配置。
+  面板内 311 按钮与 shell 的 `dshot` 写入类命令（`beep1` / `reverse` / `normal` / `save`，含输入框手打的同类命令）
   统一要求先勾选「螺旋桨已拆除」；只读的 `dshot status` / `dshot esc_info` 不受此限。
-- 遥测（`esc_info` / RPM）需硬件把 ESC TELE 接到飞控串口 RX 并设置 `DSHOT_TEL_CFG`；`DSHOT_MOT_POLn` 是磁极数
-  （不是旋向），`DSHOT_ESC_TYPE` 是 ESC 固件类型（不是输出协议；协议在 `PWM_x_TIMn` 里按定时器组选择）。
+- 遥测（RPM / 电调状态；旧版 `esc_info` 依赖）需硬件把 ESC TELE 接到飞控串口 RX 并设置 `DSHOT_TEL_CFG`
+  （或启用 BDShot / EDT）；`DSHOT_MOT_POLn` 是磁极数（不是旋向），`DSHOT_ESC_TYPE` 是 ESC 固件类型
+  （不是输出协议；协议在 `PWM_x_TIMn` 里按定时器组选择）。
 
 ## 2.6 内置电调调参（AM32 / BLHeli_S）
 
@@ -212,6 +222,13 @@ PX4 v1.18+ 的 `serialpassthrough` 驱动提供 `SERIAL_CONTROL` 设备号 20..2
 （重启后自动复位）；飞行器未解锁；目标输出已映射到电机；同一时刻 PX4 只允许一路 ESC bit-bang 通道（切换需 ≤100 ms 等旧实例退出）；
 `SERIAL_CONTROL` 为单发送者模型，打开期间不要同时使用串口直通（§1）或 MAVLink shell。打开前 GCS 发一条零长度
 `SERIAL_CONTROL`（baudrate=19200，`RESPOND | EXCLUSIVE`）让 PX4 为所选通道启动 passthrough 实例，首个数据帧前等待 500 ms。
+
+**通道号 ≠ 电机号**：PX4 `serialpassthrough` 把 `channel` 当作 `DIRECT_PWM_OUTPUT_CHANNELS` 的 0 起下标
+（`motor_index_of_output(esc_channel)` 校验、报错 `output %d is not assigned to a motor` 时用 `channel + 1`），
+即通道 0..7 = 第 1..8 路 FMU 输出（带 IO 板的 FMU 输出为 AUX1..AUX8，参数 `PWM_AUX_FUNC1..8`；无 IO 板为
+MAIN1..MAIN8）。例如执行器映射 AUX1→电机 2、AUX2→电机 3、AUX3→电机 4、AUX4→电机 1 时，电机 1/2/3/4
+分别对应通道 3/0/1/2（设备 23/20/21/22）。前端 `web/src/studio/px4EscChannels.ts` 按参数缓存解析每路输出当前
+分配的电机并在下拉框 / 状态徽标 / 绑定提示中显示，不再把通道直接写成「电调 N」。
 
 ### 2.8.1 命令（客户端 → gcsd）
 

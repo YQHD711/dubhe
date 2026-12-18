@@ -558,7 +558,8 @@ export const PX4_UNMAPPED_REASONS = {
  *   * `DSHOT_ESC_TYPE` 是 ESC 固件类型（0 未知 / 1 AM32），不是协议开关。
  *   * `DSHOT_MOT_POLn` 是「电机 n 的磁极数」（默认 14，eRPM 换算 RPM），
  *     不是旋向！PX4 的电机旋向写在电调 EEPROM 里，通过
- *     MAV_CMD_CONFIGURE_ACTUATOR(311) 的 spin direction 1/2 或 nsh `dshot reverse/normal` 设置。
+ *     MAV_CMD_CONFIGURE_ACTUATOR(311) 的 spin direction 1/2 设置（旧版 PX4 ≤ 1.17 也可用 nsh
+ *     `dshot reverse/normal`；v1.18 起 dshot 模块只剩 start/telemetry/stop/status）。
  *   * PX4 遥测：ESC TELE 线接串口 RX，并把 `DSHOT_TEL_CFG` 设为对应串口，重启生效。
  * ------------------------------------------------------------------------ */
 
@@ -603,7 +604,7 @@ export const PX4_OUTPUT_PROTOCOL: readonly PanelParam[] = [
   {
     name: 'DSHOT_TEL_CFG',
     label: 'DShot 遥测串口',
-    hint: 'ESC 的 TELE 线接该串口 RX；改后重启生效。遥测可用于 dshot esc_info'
+    hint: 'ESC 的 TELE 线接该串口 RX；改后重启生效。遥测用于 ESC 状态 / 转速（旧版 PX4 ≤ 1.16 的 dshot esc_info 也依赖它）'
   },
   {
     name: 'DSHOT_3D_DEAD_L',

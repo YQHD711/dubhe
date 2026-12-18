@@ -50,7 +50,7 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 - MAVLink v2 消息签名与设置界面（协议层 + 状态广播 + 防重放水位落盘）；
 - `GNSS_INTEGRITY`（MAVLink 441）GPS 干扰 / 欺骗 / 认证 / RAIM 指示面板（核心版标配）；
 - SERVO / RELAY 参数元数据升级为 ArduPilot 官方完整定义（`SERVOx_FUNCTION` 128 项枚举等），新增全量数值表；
-- 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与电调配置 / DShot 直通（三种传输共用 4way 请求与内置 AM32 / BLHeli_S 电调调参：读取 / 修改 / 写入并逐字节回读校验，只保留改动字节，含接口查询、ESC 扫描与通用请求；传输方式为 ArduPilot `AP_BLHeli` 链路直通、PX4 `SERIAL_CONTROL` ESC0–7 链路桥接（需 `PASSTHRU_EN=1` 并重启），或本机独立串口直连 4way 接口（不经飞控链路，回放/离线亦可用）；PX4 另支持按定时器组配置 DShot/BDShot 协议与遥测、磁极数，经 `MAV_CMD_CONFIGURE_ACTUATOR(311)` 与 MAVLink shell 下发蜂鸣/旋向/3D/`dshot` 命令）；
+- 串口直通（`SERIAL_CONTROL` 的 TELEM / GPS / SERIAL0–9）与电调配置 / DShot 直通（三种传输共用 4way 请求与内置 AM32 / BLHeli_S 电调调参：读取 / 修改 / 写入并逐字节回读校验，只保留改动字节，含接口查询、ESC 扫描与通用请求；传输方式为 ArduPilot `AP_BLHeli` 链路直通、PX4 `SERIAL_CONTROL` ESC0–7 链路桥接（需 `PASSTHRU_EN=1` 并重启），或本机独立串口直连 4way 接口（不经飞控链路，回放/离线亦可用）；PX4 另支持按定时器组配置 DShot/BDShot 协议与遥测、磁极数，经 `MAV_CMD_CONFIGURE_ACTUATOR(311)` 下发蜂鸣/旋向/3D，MAVLink shell 执行 `dshot` 命令并在面板内自动识别新旧固件命令集）；
 - 内置 ROS 2 数据源（拓展版）：Foxglove Bridge 只读客户端、`ros2msg` + CDR / JSON 解码、Topic/Schema 浏览、订阅、专用视图、Raw 树与数值曲线；
 - 预设优化：新增串口与直通、ROS 2 数据专用布局（v0.4.0 时 21 套，v0.4.3 增至 22 套）；
 - 全仓品牌与包名统一为 **RGCS**（仓库、Tauri 产品名、Android 包名、任务文件格式 `rgcs-mission`、`rgcs.*` 本机偏好键；安装包/APK 归档统一 `RGCS-*`）。
