@@ -62,6 +62,7 @@ jobs:
           node scripts/check-i18n.mjs
           node scripts/check-cmd-numbers.mjs
           node scripts/check-panel-aliases.mjs
+          node scripts/check-panel-boundaries.mjs
           node scripts/check-doc-counts.mjs
 
   # DCO：PR 里每个提交都要有 Signed-off-by（见 CONTRIBUTING.md §1）。

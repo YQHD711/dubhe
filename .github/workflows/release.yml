@@ -143,6 +143,7 @@ jobs:
           node scripts/check-i18n.mjs
           node scripts/check-cmd-numbers.mjs
           node scripts/check-panel-aliases.mjs
+          node scripts/check-panel-boundaries.mjs
           node scripts/check-doc-counts.mjs
 
   # ---- 后端二进制：edition × 平台，各自按 --no-default-features --features edition-<id> 构建 ----

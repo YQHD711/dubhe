@@ -119,7 +119,7 @@
 
 ### `POST /files/upload?root=<id>&name=<文件名>[&token=…]`
 
-请求体是**原始字节**（不是 multipart），上限 512 MB。`root=logs` 时复用 `log_ws::import_file`（扩展名白名单 + 写后魔数嗅探）；其它逐文件根走通用写入（临时 `.part` 文件 → 原子改名，自动创建目录）。聚合根拒绝上传。
+请求体是**原始字节**（不是 multipart），上限 512 MB。`root=logs` 时复用 `log_ws::import_file`（扩展名白名单 + 写后魔数嗅探）；其它逐文件根走通用写入（唯一临时文件写完后以不覆盖方式原子创建目标，自动创建目录）。通用写入目标同名时返回 409，现有文件保持不变。日志导入沿用 `/logs/import` 的同名处理规则。聚合根拒绝上传。
 
 成功应答：
 
@@ -127,7 +127,7 @@
 { "ok": true, "root": "exports", "name": "mission.kml", "size": 2048, "path": "G:\\\\RGCS\\\\nextgcs\\\\data\\\\exports\\\\mission.kml" }
 ```
 
-失败：`{ "ok": false, "error": "…" }`，HTTP 状态 400/403/413/500。
+失败：`{ "ok": false, "error": "…" }`，通用写入 HTTP 状态 400/403/409/413/500；日志导入规则见 `proto/log.md`。
 
 ### `GET /files/download?root=<id>&name=<文件名>[&token=…]`
 

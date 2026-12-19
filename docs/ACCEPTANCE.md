@@ -5,6 +5,20 @@
 >
 > 实测日期：2026-12-06 · 环境：Windows / ArduCopter SITL 4.x / Node 26 / Rust 1.100
 
+## 发布候选验证记录（架构边界加固）
+
+| 日期 | 提交/分支 | 环境 | 检查 | 结果 |
+|---|---|---|---|---|
+| 2026-12-19 | `codex/next-minor-hardening`（工作树，尚未提交） | Windows x64；Rust offline | `cargo test -p server files_ws::tests --offline` | 7 passed；含通用上传拒绝覆盖；Unix 专属符号链接回归用例本机未执行 |
+| 2026-12-19 | 同上 | Windows x64；Rust offline | `cargo test -p agent --offline` | 78 passed；包括危险工具确认 token、参数绑定、重放拒绝、armed 变化复查 |
+| 2026-12-19 | 同上 | Node/pnpm 本机依赖 | `pnpm -C web test` | 381 passed |
+| 2026-12-19 | 同上 | Node 26 | `node scripts/check-panel-boundaries.mjs` | 通过；64 个 Svelte 文件；3 个有意复合面板组合显式豁免 |
+| 2026-12-19 | 同上 | Windows x64 | `cargo fmt --all -- --check` | 通过 |
+| 2026-12-19 | 同上 | Windows x64 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pre-commit.ps1` | 9/9 阶段通过：clippy、workspace tests、前端测试/格式/lint/check/build、DSL 与契约检查 |
+| 2026-12-19 | 同上 | Windows x64；`RUSTFLAGS=-D warnings` | `cargo check -p gcsd --no-default-features --features edition-core/standard --all-targets --offline`（分别运行） | 两档通过；修复 core 下 `log.rename` 的不可达模式 |
+
+以上不代表本次运行了 Linux/Android 构建、SITL 或真机验证。跨平台/设备结果按 [ARCHITECTURE.md](ARCHITECTURE.md) 的矩阵逐项记录；未执行均为未测。
+
 ---
 
 ## 0. 前置

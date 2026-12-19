@@ -11,7 +11,10 @@
 //!    直接 `fs::remove_file`/`fs::read_dir` 会卡住同一 runtime 上的遥测推送。
 
 use std::fs;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -25,6 +28,7 @@ pub const ROOT_TILES: &str = "tiles";
 const MAX_ENTRIES: usize = 2000;
 /// 通过 HTTP 上传的硬上限（与 /logs/import 一致，路由层再用 DefaultBodyLimit 兜一次）。
 pub const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
+static UPLOAD_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RootKind {
@@ -429,15 +433,35 @@ impl FileStore {
         }
         fs::create_dir_all(&root.path).map_err(|e| (500, format!("创建目录失败：{e}")))?;
         let target = root.path.join(&base);
-        let part = root.path.join(format!(".{base}.part"));
-        fs::write(&part, body).map_err(|e| {
+        let (part, mut file) = (0..100)
+            .find_map(|_| {
+                let seq = UPLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+                let part = root
+                    .path
+                    .join(format!(".rgcs-upload-{}-{seq}.part", std::process::id()));
+                match OpenOptions::new().write(true).create_new(true).open(&part) {
+                    Ok(file) => Some(Ok((part, file))),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(e) => Some(Err(e)),
+                }
+            })
+            .unwrap_or_else(|| Err(std::io::Error::other("无法创建唯一临时文件")))
+            .map_err(|e| (500, format!("创建临时文件失败：{e}")))?;
+        let write_result = file.write_all(body).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(e) = write_result {
             let _ = fs::remove_file(&part);
-            (500, format!("写文件失败：{e}"))
-        })?;
-        fs::rename(&part, &target).map_err(|e| {
-            let _ = fs::remove_file(&part);
-            (500, format!("保存失败：{e}"))
-        })?;
+            return Err((500, format!("写文件失败：{e}")));
+        }
+        // hard_link 创建目标名时保证目标不存在；与先检查再 rename 相比没有覆盖竞态。
+        let save_result = fs::hard_link(&part, &target);
+        let _ = fs::remove_file(&part);
+        if let Err(e) = save_result {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err((409, format!("文件已存在：{base}")));
+            }
+            return Err((500, format!("保存失败：{e}")));
+        }
         Ok(json!({
             "ok": true,
             "root": root.id,
@@ -490,7 +514,9 @@ fn clean_recursive(
     let Ok(rd) = fs::read_dir(dir) else { return };
     for ent in rd.flatten() {
         let p = ent.path();
-        let Ok(md) = ent.metadata() else { continue };
+        let Ok(md) = fs::symlink_metadata(ent.path()) else {
+            continue;
+        };
         if md.is_dir() {
             clean_recursive(root, &p, cutoff, removed, freed, failed);
             continue;
@@ -653,6 +679,11 @@ mod tests {
             .unwrap();
         assert_eq!(v["size"], 5);
         assert!(base.join("exports/report.txt").exists());
+        assert_eq!(
+            store.write_upload("exports", "report.txt", b"replacement"),
+            Err((409, "文件已存在：report.txt".to_string()))
+        );
+        assert_eq!(fs::read(base.join("exports/report.txt")).unwrap(), b"hello");
         // 固件缓存只收固件扩展名
         assert!(store.write_upload("firmware", "x.txt", b"x").is_err());
         assert!(store.write_upload("firmware", "x.apj", b"x").is_ok());
@@ -672,6 +703,24 @@ mod tests {
         assert!(store.resolve_download("exports", "a.txt").is_ok());
         assert!(store.resolve_download("exports", "../logs/x").is_err());
         assert!(store.resolve_download("tiles", "a").is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clean_tiles_does_not_follow_symlink_directories() {
+        use std::os::unix::fs::symlink;
+
+        let base = temp_root("clean-symlink");
+        let store = store_in(&base);
+        let outside = base.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.png"), b"keep").unwrap();
+        symlink(&outside, base.join("tiles/external")).unwrap();
+
+        let result = store.clean("tiles", 0, None).unwrap();
+        assert_eq!(result["removed"], 0);
+        assert_eq!(fs::read(outside.join("keep.png")).unwrap(), b"keep");
         let _ = fs::remove_dir_all(&base);
     }
 }

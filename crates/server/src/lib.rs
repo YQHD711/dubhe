@@ -1903,7 +1903,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series"
                             | "log.track" | "log.params" | "log.close" | "log.analysis"
                             | "log.analyze" | "log.analyze.cancel" | "log.qgc.list"
-                            | "log.qgc.open" | "log.rename" => {
+                            | "log.qgc.open" => {
                                 if !authed { continue }
                                 let out = json!({
                                     "type": "log.error",

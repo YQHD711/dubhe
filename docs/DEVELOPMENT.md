@@ -87,6 +87,8 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 
 ## 4. 前端结构（改 UI 必读）
 
+模块依赖方向、共享状态所有权、后台任务取消规则和跨发行版验证矩阵见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 | 文件 | 作用 |
 |---|---|
 | `main.ts` | 入口：挂 `startFancySelect()`、应用界面缩放、挂载 App |
