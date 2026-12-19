@@ -30,16 +30,17 @@
 
 ## 当前状态
 
-**最新发布：[v0.4.8](https://github.com/YQHD711/rgcs/releases/tag/v0.4.8)**（2026-12-18）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
+**最新发布：[v0.4.9](https://github.com/YQHD711/rgcs/releases/tag/v0.4.9)**（2026-12-19）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 
-**main 分支新增（2026-12-19，待发布）**：
+**v0.4.9 新内容（相对 v0.4.8）**：
 
 - **集中式文件管理面板**（标准版 / 拓展版，面板总数 51）：统一浏览 `data/logs`、`data/firmware`、`data/exports`、`data/tiles` 的数量 / 占用 / 时间，支持按根导入、下载、批量删除（二次确认）、按保留天数清理旧文件与日志改名；正在解析的日志受保护（拒绝删除 / 清理 / 改名）。协议见 [proto/files.md](proto/files.md)。日志页同时新增拖拽导入、按时间与大小筛选、批量导出所选与重命名。
 - **统一导出与保存**：所有面板导出统一走 `downloadBlob`——浏览器直接下载，同时尽力把副本写入服务端 `data/exports`（桌面 App / Android 可用），避免 Android 下载失败或无落盘。
 - **构建与首屏优化**：前端把 ~1.6 MB 参数中文词典拆为独立 `zh-dict` chunk（主入口 2.17 MB → 约 585 kB，gzip 约 212 kB），sourcemap 改为 `RGCS_SOURCEMAP=1` 才生成（`web/dist` 约 10 MB → 3.4 MB）；后端对静态资源启用 gzip / brotli 在线压缩；release profile 启用 `lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`。
 - **开发磁盘占用治理**：新增 `node scripts/clean-dev.mjs`（默认只读报告；`--clean` 清理仓库根 `*.log`、`.tmp/`、`web/dist`、`web/.vite`、`data/tiles` 与忽略的 Android 构建目录；`--all` 另清 `target/`、`desktop/target/` 与工作区根 `../.tmp`；`--data-logs` 需显式开启）。本次实测清理约 245 GB（Cargo 构建产物 249.9 GB + 临时目录 11.6 GB 等）。详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+- **安全与架构加固**：通用文件上传同名时拒绝覆盖；瓦片清理跳过符号链接；补充服务职责、共享状态所有权、危险操作契约和平台验证矩阵；面板跨组件依赖检查纳入 CI；修复 Core 档 `log.rename` 不可达分支。
 
 **v0.4.8 新内容（相对 v0.4.3）**：
 

@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "getrandom 0.3.4",
  "logparse",
@@ -34,9 +34,24 @@ dependencies = [
 
 [[package]]
 name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib 2.0.4",
+]
 
 [[package]]
 name = "alloc-stdlib"
@@ -44,7 +59,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
 dependencies = [
- "alloc-no-stdlib",
+ "alloc-no-stdlib 3.0.0",
 ]
 
 [[package]]
@@ -137,6 +152,18 @@ dependencies = [
  "event-listener-strategy",
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "async-compression"
+version = "0.4.48"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb61aea1a7def73ee7c350a184f0e70b32c182344e2e75bf70c9b621b83417fd"
+dependencies = [
+ "compression-codecs",
+ "compression-core",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
@@ -408,13 +435,34 @@ dependencies = [
 
 [[package]]
 name = "brotli"
+version = "8.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
+dependencies = [
+ "alloc-no-stdlib 2.0.4",
+ "alloc-stdlib 0.2.4",
+ "brotli-decompressor 5.0.3",
+]
+
+[[package]]
+name = "brotli"
 version = "9.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
 dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
- "brotli-decompressor",
+ "alloc-no-stdlib 3.0.0",
+ "alloc-stdlib 0.3.0",
+ "brotli-decompressor 6.4.2",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib 2.0.4",
+ "alloc-stdlib 0.2.4",
 ]
 
 [[package]]
@@ -423,8 +471,8 @@ version = "6.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
 dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
+ "alloc-no-stdlib 3.0.0",
+ "alloc-stdlib 0.3.0",
 ]
 
 [[package]]
@@ -702,6 +750,24 @@ dependencies = [
  "bytes",
  "memchr",
 ]
+
+[[package]]
+name = "compression-codecs"
+version = "0.4.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bef16c47ba2797aa6a909cc37d39911f3a6743811fe7408ac0b0cc0276b656e9"
+dependencies = [
+ "brotli 8.0.4",
+ "compression-core",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
+name = "compression-core"
+version = "0.4.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e8ccc4ea9f6acc32d102c0f6d471d11d913ad15f20c04de743374861fa1d414"
 
 [[package]]
 name = "concurrent-queue"
@@ -1322,7 +1388,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "firmware"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -1537,7 +1603,7 @@ dependencies = [
 
 [[package]]
 name = "gcsd"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "agent",
  "anyhow",
@@ -2665,7 +2731,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logparse"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "mav-core",
  "serde_json",
@@ -2675,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "logtools"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "logparse",
  "serde",
@@ -2729,7 +2795,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mav-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "mavlink",
  "tokio",
@@ -2800,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "media"
-version = "0.4.8"
+version = "0.4.9"
 
 [[package]]
 name = "memchr"
@@ -2880,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "mission"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "quick-xml 0.42.0",
  "serde",
@@ -3379,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "params"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "quick-xml 0.42.0",
  "thiserror 2.0.21",
@@ -3719,7 +3785,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recorder"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "foxglove",
  "serde",
@@ -3834,7 +3900,7 @@ dependencies = [
 
 [[package]]
 name = "rgcs-desktop"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "gcsd",
  "include_dir",
@@ -4236,7 +4302,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "agent",
  "axum",
@@ -4727,7 +4793,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96c0e6d4ad77790f6da7ac445f1a8908211785e5324bb6a9662582f3ac127231"
 dependencies = [
  "base64 0.23.1",
- "brotli",
+ "brotli 9.1.5",
  "ico",
  "json-patch",
  "plist",
@@ -4854,7 +4920,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b3bb2217a2c5632f25a375c305f5a1f9b3beaa7b0614a21e79f297b6b3cbc92"
 dependencies = [
  "anyhow",
- "brotli",
+ "brotli 9.1.5",
  "cargo_metadata",
  "ctor",
  "dom_query",
@@ -4898,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "mav-core",
  "tracing",
@@ -5174,6 +5240,7 @@ version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
+ "async-compression",
  "bitflags 2.13.2",
  "bytes",
  "futures-core",
@@ -5272,7 +5339,7 @@ dependencies = [
 
 [[package]]
 name = "transport"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "btleplug",
  "futures",
@@ -5344,7 +5411,7 @@ dependencies = [
 
 [[package]]
 name = "tuning"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "serde_json",
 ]
