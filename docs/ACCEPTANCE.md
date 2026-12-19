@@ -1768,3 +1768,18 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - 真实后端冒烟：`target/debug/gcsd.exe`（独立临时 data-dir + `--no-params` + `web/dist`）HTTP/WS **9 项断言通过**：预置导出下载、`POST /files/upload`（200、size=10）并落盘、`GET /files/download` 内容与 `Content-Disposition`、路径越界下载拒绝、固件根拒绝非固件扩展名（400）、WS `files.list` 返回四个根且含新上传文件。
 - 契约与文档：`check-doc-counts`（面板 51 / 声明式 14 / defs 19 / 预设 22）、`check-proto-types`、`check-dsl-types`、`check-cmd-numbers`、`check-panel-aliases`、`check-frame-fields`、`check-i18n` 全部通过。
 - 未做：未用真实浏览器对文件管理面板做 UI 端到端冒烟（接口与逻辑已由 Rust 单测 + 前端逻辑测试 + 真实 gcsd HTTP/WS 冒烟覆盖）；桌面安装包与 Android APK 未在本轮重新打包。
+
+---
+
+## 56. v0.4.9 发布记录（2026-12-19）
+
+- **内容**：文件管理面板、统一导出、前端首屏与后端压缩优化、开发磁盘清理；通用上传拒绝覆盖、瓦片清理跳过符号链接、面板依赖门禁、架构/状态所有权/危险操作约定与发布矩阵；修复 Core edition 下 `log.rename` 不可达分支。
+- **Tag / 提交**：annotated tag `v0.4.9` 指向 `541b5c1 chore(release): prepare v0.4.9`；前序加固提交 `323f996 fix(server): harden file and edition boundaries` 与文件管理功能提交 `4aac8c4`。`main` 已推送至 `origin/main`。
+- **GitHub Release**：[v0.4.9](https://github.com/YQHD711/rgcs/releases/tag/v0.4.9)，非 draft / prerelease；workflow run [50501647010](https://github.com/YQHD711/rgcs/actions/runs/50501647010) **completed/success**：Rust 门禁 Windows/Linux、前端门禁、Core/Standard/Extended × Windows/Linux x64/Linux arm64 的 9 个后端产物与 3 个 web-dist 全部通过。
+- **Release 附件（15 个）**：流水线 12 个（9 个 gcsd 归档 + 3 个 web-dist）及本机补传的 3 个 NSIS 安装包：
+  - Core `RGCS-Core_0.4.9_x64-setup.exe`，7,990,053 B，SHA256 `B4606B1ABA71A11FF595260DEB7D889380BB645FDCB243AFAB44CA17DE5EE04D`；
+  - Standard `RGCS-Standard_0.4.9_x64-setup.exe`，10,023,502 B，SHA256 `422EAEBFC9513C4CD13ABDA9D8EF1DB331163B3669AF912B73A4277002D1C8CF`；
+  - Extended `RGCS-Extended_0.4.9_x64-setup.exe`，10,866,139 B，SHA256 `0A36F5B7049975190CDCB04442CC985CC71FF7BE15F623774D30DD58CBD870E3`。
+- **本机安装**：Extended NSIS 静默安装到 `G:\RGCS\.tmp\installed`，installer exit=0；`RGCS.exe` FileVersion/ProductVersion 均为 `0.4.9`，`gcsd --version` 为 `gcsd 0.4.9 (edition: extended)`。安装后核对过 sidecar 与 Extended Release 构建 SHA256 一致。
+- **验证**：版本升级后完整 `scripts/pre-commit.ps1` 9/9 通过；Rust workspace tests、clippy、fmt，前端 381 项测试、format、lint、svelte-check/build 及全部契约脚本通过；Core / Standard edition 使用 `RUSTFLAGS=-D warnings` 的 `cargo check --all-targets --offline` 通过。
+- **未做**：未构建 Android APK；未在 SITL/真机上执行飞控链路或硬件验证；本机仅安装验证 Extended 桌面档，Core / Standard 只构建并上传安装包。
