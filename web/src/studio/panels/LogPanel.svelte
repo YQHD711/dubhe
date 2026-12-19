@@ -63,6 +63,7 @@
     requestRemoteDownload,
     requestRemoteErase,
     requestRemoteList,
+    renameLog,
     requestSeries,
     restoreView,
     setActiveFields,
@@ -73,6 +74,7 @@
     setCursor,
     setMapLinked
   } from '../logFeed';
+  import { filesDownloadUrl } from '../filesFeed';
 
   let { panelId, config, updateConfig }: PanelProps = $props();
   let el: HTMLCanvasElement | undefined = $state();
@@ -205,6 +207,19 @@
   /** 隐藏的 file input */
   let fileEl: HTMLInputElement | undefined = $state();
 
+  /** 文件列表筛选：时间窗口（0=全部 / N 天）与最小体积（字节，0=全部） */
+  let filterDays = $state(0);
+  let filterSize = $state(0);
+  /** 拖拽导入：进入文件区域的拖动深度（子元素 enter/leave 会成对触发，用计数避免闪烁） */
+  let dragDepth = 0;
+  let dragging = $state(false);
+  /** 重命名（仅本机日志目录、单条选中且未打开时可用） */
+  let renameOpen = $state(false);
+  let renameFrom = $state('');
+  let renameDraft = $state('');
+  let renameError = $state('');
+  let lastRenamedSeen = '';
+
   /** 保留天数输入：只接受 1–3650 的整数（纯数字校验，空白/小数/越界返回 null） */
   function parseCleanDays(raw: string): number | null {
     const s = raw.trim();
@@ -244,23 +259,102 @@
 
   async function onPickFile(e: Event): Promise<void> {
     const inp = e.currentTarget as HTMLInputElement;
-    const f = inp.files?.[0];
-    if (f === undefined) return;
-    importing = true;
-    listNote = '';
-    const ok = await importFile(f);
-    importing = false;
+    const files = Array.from(inp.files ?? []);
     // 清掉 value：否则再选同一个文件不会触发 change（用户会以为"点了没反应"）
     inp.value = '';
-    if (ok) {
+    await importFiles(files);
+  }
+
+  /** 导入一个或多个日志文件（文件选择与拖拽导入共用）；导入后自动打开最后一个并匹配分析。 */
+  async function importFiles(files: File[]): Promise<void> {
+    if (files.length === 0) return;
+    importing = true;
+    listNote = '';
+    const okFiles: File[] = [];
+    for (const f of files) {
+      if (await importFile(f)) okFiles.push(f);
+    }
+    importing = false;
+    if (okFiles.length > 0) {
       // 导入成功 = 文件已复制进本机日志目录；刷新列表、自动打开并按内容识别固件/匹配分析。
       requestList();
       requestQgcList();
       pendingAutoAnalysis = true;
-      const opened = openFile(f.name);
+      const opened = openFile(okFiles[okFiles.length - 1]!.name);
       if (!opened) pendingAutoAnalysis = false;
+      flashListNote('已导入 ' + okFiles.length + ' 个文件');
     }
     // 失败：logState.error 保留显示（顶部 note err）；成功路径由 refresh 检测到新 path 后自动消费 flag。
+    refresh();
+  }
+
+  function onDragEnter(e: DragEvent): void {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepth += 1;
+    dragging = true;
+  }
+  function onDragOver(e: DragEvent): void {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+  function onDragLeave(e: DragEvent): void {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragging = false;
+  }
+  function onDrop(e: DragEvent): void {
+    e.preventDefault();
+    dragDepth = 0;
+    dragging = false;
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length > 0) void importFiles(files);
+  }
+
+  /** 逐个下载所选日志（QGC 目录只读下载；本机目录走 logs 根）。 */
+  function exportSelected(): void {
+    const entries = pickedEntries;
+    if (entries.length === 0) return;
+    flashListNote('开始导出 ' + entries.length + ' 个文件（若浏览器拦截多文件下载，请允许或逐个下载）');
+    entries.forEach((e, i) => {
+      window.setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = filesDownloadUrl(e.source === 'qgc' ? 'qgc' : 'logs', e.name);
+        a.download = e.name;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }, i * 300);
+    });
+  }
+
+  function startRename(name: string): void {
+    renameFrom = name;
+    renameDraft = name;
+    renameError = '';
+    renameOpen = true;
+  }
+  function confirmRename(): void {
+    const to = renameDraft.trim();
+    if (to === '') {
+      renameError = '文件名不能为空';
+      return;
+    }
+    if (to.includes('/') || to.includes('\\') || to.includes('..')) {
+      renameError = '文件名不能包含路径分隔符或 ..';
+      return;
+    }
+    if (to === renameFrom) {
+      renameOpen = false;
+      return;
+    }
+    const from = renameFrom;
+    renameOpen = false;
+    renameError = '';
+    if (!renameLog(from, to)) renameError = '发送重命名请求失败';
     refresh();
   }
 
@@ -349,7 +443,14 @@
 
   // ---- 文件目录：合并本机日志目录 + QGroundControl/Logs，按内容 kind 分两个固件列表 ----
   const catalogAll = $derived(buildCatalog(snap.files, qgc.entries));
-  const catalogVisible = $derived(visibleEntries(catalogAll, hiddenKeys));
+  const catalogUnhidden = $derived(visibleEntries(catalogAll, hiddenKeys));
+  /** 时间 / 大小筛选（在隐藏列表之后、固件分类之前应用；空筛选为恒等） */
+  const catalogVisible = $derived.by(() => {
+    const minBytes = filterSize;
+    const minMtime = filterDays > 0 ? Date.now() / 1000 - filterDays * 86400 : 0;
+    if (minBytes === 0 && minMtime === 0) return catalogUnhidden;
+    return catalogUnhidden.filter((e) => e.size >= minBytes && e.mtime >= minMtime);
+  });
   const apEntries = $derived(entriesForFirmware(catalogVisible, 'ap'));
   const px4Entries = $derived(entriesForFirmware(catalogVisible, 'px4'));
   const otherEntries = $derived(entriesForFirmware(catalogVisible, 'other'));
@@ -577,6 +678,10 @@
   function refresh(): void {
     // 换日志就把上一次的框选区间丢掉；200 ms 轮询里同一个路径是幂等的
     syncAnalysisWindowLog(logState.path);
+    if (logState.renamed !== '' && logState.renamed !== lastRenamedSeen) {
+      lastRenamedSeen = logState.renamed;
+      flashListNote('已重命名：' + logState.renamed);
+    }
     const q = logState.qgc;
     qgc = {
       loading: q.loading,
@@ -894,7 +999,15 @@
   {/if}
 
   <div class="body">
-    <div class="side">
+    <div
+      class="side"
+      role="region"
+      aria-label="日志文件列表（可拖入日志文件导入）"
+      ondragenter={onDragEnter}
+      ondragover={onDragOver}
+      ondragleave={onDragLeave}
+      ondrop={onDrop}
+    >
       <div class="tabs">
         <button class="tab" class:on={tab === 'remote'} onclick={openRemoteTab}>机载</button>
         <button class="tab" class:on={tab === 'files'} onclick={() => (tab = 'files')}>文件</button>
@@ -1050,6 +1163,9 @@
           </div>
         {/each}
       {:else if tab === 'files'}
+        {#if dragging}
+          <div class="dragmask">松开鼠标导入日志文件（.bin / .ulg / .tlog / .mcap）</div>
+        {/if}
         <div class="fwtabs" role="tablist" aria-label="按固件分类的日志列表">
           <button
             type="button"
@@ -1077,6 +1193,18 @@
         <div class="sortbar">
           <span class="dim">共 {fwEntries.length} 条 · {formatBytes(fwBytes)}</span>
           <span class="grow"></span>
+          <select class="flt" bind:value={filterDays} title="按修改时间筛选" aria-label="按修改时间筛选">
+            <option value={0}>全部时间</option>
+            <option value={7}>近 7 天</option>
+            <option value={30}>近 30 天</option>
+            <option value={90}>近 90 天</option>
+          </select>
+          <select class="flt" bind:value={filterSize} title="按文件大小筛选" aria-label="按文件大小筛选">
+            <option value={0}>全部大小</option>
+            <option value={102400}>≥ 100 KB</option>
+            <option value={1048576}>≥ 1 MB</option>
+            <option value={10485760}>≥ 10 MB</option>
+          </select>
           <button class="tb" class:on={sortBy === 'mtime'} title="按修改时间" onclick={() => (sortBy = 'mtime')}>
             时
           </button>
@@ -1103,6 +1231,17 @@
             <span class="grow"></span>
             <button class="tb" onclick={() => picked.clear()}>清空选择</button>
             <button
+              class="tb"
+              type="button"
+              title="逐个下载所选日志（若浏览器拦截多文件下载，请允许或逐个下载）"
+              onclick={exportSelected}
+            >
+              导出所选
+            </button>
+            {#if pickedAppNames.length === 1 && !pickedHasCurrent}
+              <button class="tb" type="button" onclick={() => startRename(pickedAppNames[0]!)}>重命名…</button>
+            {/if}
+            <button
               class="tb danger"
               onclick={() => {
                 cleanOpen = false;
@@ -1111,6 +1250,41 @@
             >
               移除…
             </button>
+          </div>
+        {/if}
+        {#if renameOpen}
+          <div class="confirm">
+            <b>重命名日志</b>
+            <input
+              class="rninp"
+              type="text"
+              bind:value={renameDraft}
+              aria-label="新文件名"
+              onkeydown={(e) => {
+                if (e.key === 'Enter') confirmRename();
+                if (e.key === 'Escape') {
+                  renameOpen = false;
+                  renameError = '';
+                }
+              }}
+            />
+            <div class="dim small">
+              只能改文件名，不能改扩展名（.bin / .ulg / .tlog / .mcap）；正在解析的日志需先关闭。
+            </div>
+            {#if renameError !== ''}<span class="err">{renameError}</span>{/if}
+            <div class="cbtn">
+              <button class="tb" type="button" onclick={confirmRename}>确定</button>
+              <button
+                class="tb"
+                type="button"
+                onclick={() => {
+                  renameOpen = false;
+                  renameError = '';
+                }}
+              >
+                取消
+              </button>
+            </div>
           </div>
         {/if}
         {#if cleanOpen}
@@ -2465,5 +2639,36 @@
     color: #c9d5e1;
     font-weight: 600;
     line-height: 1.5;
+  }
+  .flt {
+    padding: 1px 3px;
+    border: 1px solid #24303d;
+    border-radius: 3px;
+    background: #0b141c;
+    color: #c9d7e2;
+    font-size: 10px;
+    max-width: 78px;
+  }
+  .rninp {
+    flex: 1 1 140px;
+    min-width: 120px;
+    padding: 2px 6px;
+    border: 1px solid #2b4a63;
+    border-radius: 3px;
+    background: #0b141c;
+    color: #eaf4ff;
+    font-size: 11px;
+  }
+  .dragmask {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 6px 8px;
+    border: 1px dashed #3d8fbf;
+    border-radius: 4px;
+    background: #0d2230;
+    color: #7fd3ff;
+    text-align: center;
+    font-size: 11px;
   }
 </style>

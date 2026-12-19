@@ -612,6 +612,7 @@ pub async fn run(args: RunConfig) -> anyhow::Result<()> {
         push_hz: args.push_hz,
         // 日志分析目录：默认 data/logs（相对 cwd）。可用 --log-dir 覆盖。
         // 没显式给就用 <data-dir>/logs：日志目录同样不能依赖 cwd
+        data_dir: Some(data_dir.clone()),
         log_dir: {
             let d = args.log_dir.clone().or_else(|| Some(data_dir.join("logs")));
             // **必须先把目录建出来**：机载日志下载完成时是直接 std::fs::write 的，
@@ -3435,6 +3436,7 @@ mod guided_ws_tests {
                 push_hz: 20.0,
                 params: None,
                 log_dir: None,
+                data_dir: None,
                 shutdown: None,
                 #[cfg(feature = "domain-firmware")]
                 firmware: None,
@@ -3901,6 +3903,7 @@ mod vehicle_info_link_tests {
                 push_hz: 20.0,
                 params: None,
                 log_dir: None,
+                data_dir: None,
                 shutdown: None,
                 #[cfg(feature = "domain-firmware")]
                 firmware: None,
@@ -3982,6 +3985,7 @@ mod params_coverage_ws_tests {
                 push_hz: 20.0,
                 params: Some(handle),
                 log_dir: None,
+                data_dir: None,
                 shutdown: None,
                 #[cfg(feature = "domain-firmware")]
                 firmware: None,

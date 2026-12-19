@@ -159,7 +159,7 @@ mod web_assets {
             match entry {
                 DirEntry::File(f) => {
                     let path = dest.join(f.path());
-                    // sourcemap 在 Android 上用不上（构建时已由 RGCS_NO_SOURCEMAP 关掉，这里再兜一层）
+                    // sourcemap 在 Android 上用不上（前端生产构建默认不产出，这里再兜一层）
                     if path.extension().is_some_and(|e| e == "map") {
                         continue;
                     }

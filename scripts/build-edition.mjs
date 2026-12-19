@@ -10,7 +10,7 @@
  *      （产出 target/debug/gcsd.exe，非 Windows 为 target/debug/gcsd）
  *
  * --web-only 只构建前端，--rust-only 只构建后端。两个开关都传时视为用法错误。
- * 环境变量原样传递（包括 RGCS_NO_SOURCEMAP=1 与现有 sourcemap 行为）。
+ * 环境变量原样传递（包括 RGCS_SOURCEMAP=1 时额外产出 sourcemap；默认不产出）。
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

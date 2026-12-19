@@ -34,6 +34,7 @@
    * 顶栏「中文 / EN」切换会同时改这里的下拉、芯片与光标读数。
    */
   import { onMount, untrack } from 'svelte';
+  import { downloadBlob } from '../../lib/fileDownload';
   import { createPlot, type PlotHandle, type PlotSeriesConfig } from '../../render/plot';
   import { installPlotSampler, oldestTime, seriesToCsv, subscribeSeries, unsubscribeSeries } from '../plotBuffer';
   import { FIELDS } from '../../lib/fields';
@@ -224,13 +225,8 @@
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const name = 'rgcs-plot-' + stamp + '.csv';
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(url);
-    exportNote = '已导出 ' + n + ' 行 × ' + usable.length + ' 列';
+    downloadBlob(name, blob);
+    exportNote = '已导出 ' + n + ' 行 × ' + usable.length + ' 列（同时保存在 data/exports）';
   }
 
   function pushConfig(): void {

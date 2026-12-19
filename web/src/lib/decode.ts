@@ -969,6 +969,13 @@ export interface LogCleanedFrame {
   freed_bytes: number;
 }
 
+/** 日志重命名成功（proto/log.md §3）。扩展名不可改，旧名→新名。 */
+export interface LogRenamedFrame {
+  type: 'log.renamed';
+  from: string;
+  to: string;
+}
+
 export interface LogFilesFrame {
   type: 'log.files';
   files: LogFileInfo[];
@@ -1394,6 +1401,7 @@ export type ControlFrame =
   | ParamsMetaUpdatedFrame
   | LogDeletedFrame
   | LogCleanedFrame
+  | LogRenamedFrame
   | LogOpenedFrame
   | LogSeriesFrame
   | LogAnalysisFrame

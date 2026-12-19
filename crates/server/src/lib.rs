@@ -9,6 +9,7 @@ pub mod command_cmd;
 pub mod console_cmd;
 pub mod esc_serial;
 pub mod fence_cmd;
+pub mod files_ws;
 #[cfg(feature = "domain-firmware")]
 pub mod firmware_api;
 pub mod frames;
@@ -51,6 +52,7 @@ use axum::routing::get;
 use bytes::Bytes;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::{debug, info, warn};
 
@@ -99,6 +101,8 @@ pub struct ServerConfig {
     pub params: Option<ParamsHandle>,
     /// 日志分析目录（proto/log.md）；None = 默认 data/logs。
     pub log_dir: Option<PathBuf>,
+    /// 应用数据目录根（proto/files.md 文件管理）；None = 只启用日志目录，不列固件/导出/瓦片。
+    pub data_dir: Option<PathBuf>,
     /// 收到 POST /shutdown 时点亮。
     ///
     /// **为什么需要**：原生 app 关闭窗口时如果直接 kill 子进程，正在写的
@@ -139,6 +143,8 @@ pub(crate) struct AppState {
     log: Arc<crate::log_ws::LogState>,
     /// 退出通知（POST /shutdown）
     shutdown: Option<Arc<tokio::sync::Notify>>,
+    /// 应用数据目录文件管理（proto/files.md）
+    files: Arc<crate::files_ws::FileStore>,
     /// 瓦片代理（磁盘缓存 + 并发下载）；`None` = 未启用
     tiles: Option<Arc<crate::tiles::TileStore>>,
     /// RTK / NTRIP 注入服务
@@ -202,6 +208,177 @@ async fn log_import_handler(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "写盘任务异常"}).to_string(),
         ),
+    }
+}
+
+/// /files/upload 与 /files/download 的查询参数。
+#[derive(serde::Deserialize)]
+pub(crate) struct FilesQuery {
+    root: Option<String>,
+    name: Option<String>,
+    token: Option<String>,
+}
+
+/// 文件管理的 HTTP 鉴权口径与 /logs/import 一致：回环来源放行；否则必须带对 token。
+fn files_http_allowed(
+    addr: std::net::SocketAddr,
+    state_token: Option<&str>,
+    got_token: Option<&str>,
+) -> bool {
+    if addr.ip().is_loopback() {
+        return true;
+    }
+    match state_token {
+        None => true,
+        Some(want) => got_token == Some(want),
+    }
+}
+
+/// POST /files/upload?root=logs|firmware|exports&name=<文件名>（proto/files.md）。
+///
+/// 请求体是原始字节（与 /logs/import 同一约定）。root=logs 时复用 log_ws::import_file
+/// （扩展名白名单 + 魔数嗅探），其余文件根走 files_ws::write_upload。
+async fn files_upload_handler(
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<FilesQuery>,
+    body: axum::body::Bytes,
+) -> (axum::http::StatusCode, String) {
+    if !files_http_allowed(addr, state.token.as_deref(), q.token.as_deref()) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            json!({"ok": false, "error": "只允许本机上传，或带上正确的 token"}).to_string(),
+        );
+    }
+    let root = q.root.unwrap_or_default();
+    let name = q.name.unwrap_or_default();
+    let files = state.files.clone();
+    #[cfg(feature = "domain-logtools")]
+    let log_state = state.log.clone();
+    let out = tokio::task::spawn_blocking(move || -> Result<Value, (u16, String)> {
+        #[cfg(feature = "domain-logtools")]
+        if root == crate::files_ws::ROOT_LOGS {
+            let v = crate::log_ws::import_file(&log_state, &name, &body)?;
+            return Ok(json!({
+                "ok": true,
+                "root": crate::files_ws::ROOT_LOGS,
+                "name": v["name"],
+                "size": v["size"],
+                "kind": v["kind"],
+            }));
+        }
+        files.write_upload(&root, &name, &body)
+    })
+    .await;
+    match out {
+        Ok(Ok(v)) => (axum::http::StatusCode::OK, v.to_string()),
+        Ok(Err((code, msg))) => (
+            axum::http::StatusCode::from_u16(code).unwrap_or(axum::http::StatusCode::BAD_REQUEST),
+            json!({"ok": false, "error": msg}).to_string(),
+        ),
+        Err(_) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok": false, "error": "写盘任务异常"}).to_string(),
+        ),
+    }
+}
+
+/// 把文件名编码成 Content-Disposition 的 ASCII 兜底名与 RFC 5987 UTF-8 名。
+fn content_disposition(name: &str) -> String {
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut enc = String::new();
+    for b in name.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'.' | b'_' | b'~') {
+            enc.push(*b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{enc}")
+}
+
+/// GET /files/download?root=logs|firmware|exports|qgc&name=<文件名>（proto/files.md）。
+///
+/// 只读；root=qgc 时只允许 QGroundControl/Logs 里的 .ulg / .bin（与只读接入口径一致）。
+async fn files_download_handler(
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<FilesQuery>,
+) -> Result<axum::response::Response, (axum::http::StatusCode, String)> {
+    let bad = |code: u16, msg: String| {
+        (
+            axum::http::StatusCode::from_u16(code).unwrap_or(axum::http::StatusCode::BAD_REQUEST),
+            msg,
+        )
+    };
+    if !files_http_allowed(addr, state.token.as_deref(), q.token.as_deref()) {
+        return Err(bad(403, "只允许本机下载，或带上正确的 token".to_string()));
+    }
+    let root = q.root.unwrap_or_default();
+    let name = q.name.unwrap_or_default();
+    let base = crate::files_ws::sanitize_name(&name).map_err(|(c, m)| bad(c, m))?;
+    let path = if root == "qgc" {
+        #[cfg(feature = "domain-logtools")]
+        {
+            let ext = std::path::Path::new(&base)
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext != "ulg" && ext != "bin" {
+                return Err(bad(
+                    400,
+                    "QGroundControl/Logs 只允许下载 .ulg / .bin".to_string(),
+                ));
+            }
+            crate::files_ws::resolve_named_in(state.log.qgc_dir(), &base)
+                .map_err(|(c, m)| bad(c, m))?
+        }
+        #[cfg(not(feature = "domain-logtools"))]
+        {
+            return Err(bad(404, "此发行版未包含日志分析功能".to_string()));
+        }
+    } else {
+        state
+            .files
+            .resolve_download(&root, &base)
+            .map_err(|(c, m)| bad(c, m))?
+    };
+    let read_path = path.clone();
+    let data = tokio::task::spawn_blocking(move || std::fs::read(&read_path))
+        .await
+        .map_err(|_| bad(500, "读取任务异常".to_string()))?
+        .map_err(|e| bad(404, format!("读取失败：{e}")))?;
+    let resp = axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+        .header(
+            axum::http::header::CONTENT_DISPOSITION,
+            content_disposition(&base),
+        )
+        .body(axum::body::Body::from(data))
+        .map_err(|e| bad(500, format!("构建响应失败：{e}")))?;
+    Ok(resp)
+}
+
+/// 当前正在解析的日志文件名（没有打开日志 / 非日志分析档 → None）。
+fn open_log_name(st: &AppState) -> Option<String> {
+    #[cfg(feature = "domain-logtools")]
+    {
+        st.log.snapshot().map(|(_, name)| name)
+    }
+    #[cfg(not(feature = "domain-logtools"))]
+    {
+        let _ = st;
+        None
     }
 }
 
@@ -633,17 +810,29 @@ pub async fn serve_on(
     listener: tokio::net::TcpListener,
 ) -> Result<(), ServerError> {
     hub.spawn_pusher(cfg.push_hz);
-    #[cfg(feature = "domain-logtools")]
-    let log_dir = cfg
-        .log_dir
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("data/logs"));
+    // 日志目录：--log-dir 优先；否则 `<data_dir>/logs`；再否则默认 data/logs（相对 cwd）。
+    let log_dir = cfg.log_dir.clone().unwrap_or_else(|| {
+        cfg.data_dir
+            .as_ref()
+            .map(|d| d.join("logs"))
+            .unwrap_or_else(|| PathBuf::from("data/logs"))
+    });
     #[cfg(feature = "domain-logtools")]
     if log_dir.is_dir() {
         info!(dir = %log_dir.display(), "日志分析目录");
     } else {
         warn!(dir = %log_dir.display(), "日志分析目录不存在，log.list 会返回空");
     }
+    // 文件管理根目录：日志 / 固件缓存 / 导出文件 / 瓦片缓存（全在 data_dir 下，测试可不传）。
+    let files = Arc::new(crate::files_ws::FileStore::new(
+        log_dir.clone(),
+        cfg.data_dir.as_ref().map(|d| d.join("firmware")),
+        cfg.data_dir.as_ref().map(|d| d.join("exports")),
+        cfg.tiles
+            .as_ref()
+            .map(|t| t.root.clone())
+            .or_else(|| cfg.data_dir.as_ref().map(|d| d.join("tiles"))),
+    ));
     // ---- 瓦片代理 ----
     //
     // 失败不致命：没有瓦片代理时前端会回落到直连上游 URL（能看图，但没有本地缓存）。
@@ -699,6 +888,7 @@ pub async fn serve_on(
         #[cfg(feature = "domain-logtools")]
         log: Arc::new(crate::log_ws::LogState::new(log_dir)),
         shutdown: cfg.shutdown.clone(),
+        files,
         tiles,
         rtk,
         #[cfg(feature = "domain-firmware")]
@@ -837,7 +1027,15 @@ pub async fn serve_on(
         .route(
             "/settings",
             axum::routing::get(settings_get).post(settings_post),
-        );
+        )
+        // ---- 应用数据文件管理（proto/files.md）：上传 / 下载（列表与删除走 WS）----
+        .route(
+            "/files/upload",
+            axum::routing::post(files_upload_handler).layer(axum::extract::DefaultBodyLimit::max(
+                crate::files_ws::MAX_UPLOAD_BYTES,
+            )),
+        )
+        .route("/files/download", get(files_download_handler));
 
     // ---- 日志导入（proto/log.md §3）· domain-logtools ----
     // 原始字节进日志目录；默认 body 上限是 2 MB，日志动辄几十 MB，必须显式放宽。
@@ -928,6 +1126,12 @@ pub async fn serve_on(
             warn!(dir = %dir.display(), "前端目录不存在，跳过静态服务");
         }
     }
+
+    // 响应在线压缩（brotli / gzip，按 Accept-Encoding 协商）：
+    // 前端主入口 JS 2.17 MB 裸传在局域网 / iPad 上首屏很慢，压缩后只有 0.5–0.7 MB。
+    // DefaultPredicate 已跳过图片、SSE、<32 B 响应与 gRPC；WebSocket 101 无响应体也不会被包装，
+    // 所以整棵路由共用一层即可（REST/JSON 小响应顺带受益，各协议行为不变）。
+    app = app.layer(CompressionLayer::new());
 
     info!(addr = %cfg.listen, "gcsd HTTP/WS 已启动");
     if cfg.listen.ip().is_loopback() {
@@ -1614,6 +1818,84 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                                 let out = json!({"type":"serial.ports","ports":ports});
                                 if send_text(&mut socket, &out.to_string()).await.is_err() { break }
                             }
+                            // ---- 日志文件重命名（proto/log.md）：仅本机日志目录；正在解析的不可改 ----
+                            "log.rename" => {
+                                if !authed { continue }
+                                let from = v.get("from").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let to = v.get("to").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let store = st.files.clone();
+                                let open = open_log_name(&st);
+                                let res = tokio::task::spawn_blocking(move || {
+                                    store.rename(crate::files_ws::ROOT_LOGS, &from, &to, open.as_deref())
+                                })
+                                .await;
+                                let out = match res {
+                                    Ok(Ok(v)) => json!({"type":"log.renamed","from": v["from"], "to": v["to"]}),
+                                    Ok(Err((c, m))) => {
+                                        let code = match c { 404 => "not_found", 409 => "conflict", _ => "bad_request" };
+                                        json!({"type":"log.error","code": code, "message": m})
+                                    }
+                                    Err(_) => json!({"type":"log.error","code":"internal","message":"重命名任务异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            // ---- 应用数据文件管理（proto/files.md，全部走白名单根目录 + 阻塞线程）----
+                            "files.list" => {
+                                if !authed { continue }
+                                let store = st.files.clone();
+                                let open = open_log_name(&st);
+                                let out = tokio::task::spawn_blocking(move || store.list(open.as_deref()))
+                                    .await
+                                    .unwrap_or_else(|_| json!({"type":"files.error","code":"internal","message":"文件列表任务异常"}));
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "files.delete" => {
+                                if !authed { continue }
+                                let root = v.get("root").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let names: Vec<String> = v
+                                    .get("names")
+                                    .and_then(|x| x.as_array())
+                                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+                                    .unwrap_or_default();
+                                let store = st.files.clone();
+                                let open = open_log_name(&st);
+                                let out = tokio::task::spawn_blocking(move || store.delete(&root, &names, open.as_deref()))
+                                    .await
+                                    .unwrap_or_else(|_| json!({"type":"files.error","code":"internal","message":"删除任务异常"}));
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "files.clean" => {
+                                if !authed { continue }
+                                let root = v.get("root").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let days = v.get("days").and_then(|x| x.as_u64()).unwrap_or(0).min(3650) as u32;
+                                let store = st.files.clone();
+                                let open = open_log_name(&st);
+                                let res = tokio::task::spawn_blocking(move || store.clean(&root, days, open.as_deref())).await;
+                                let out = match res {
+                                    Ok(Ok(f)) => f,
+                                    Ok(Err((_, m))) => json!({"type":"files.error","code":"bad_request","message": m}),
+                                    Err(_) => json!({"type":"files.error","code":"internal","message":"清理任务异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
+                            "files.rename" => {
+                                if !authed { continue }
+                                let root = v.get("root").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let from = v.get("from").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let to = v.get("to").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let store = st.files.clone();
+                                let open = open_log_name(&st);
+                                let res = tokio::task::spawn_blocking(move || store.rename(&root, &from, &to, open.as_deref())).await;
+                                let out = match res {
+                                    Ok(Ok(f)) => f,
+                                    Ok(Err((c, m))) => {
+                                        let code = match c { 404 => "not_found", 409 => "conflict", _ => "bad_request" };
+                                        json!({"type":"files.error","code": code, "message": m})
+                                    }
+                                    Err(_) => json!({"type":"files.error","code":"internal","message":"重命名任务异常"}),
+                                };
+                                if send_text(&mut socket, &out.to_string()).await.is_err() { break }
+                            }
                             // ---- 日志分析（阶段 4，proto/log.md）----
                             // 关闭 domain-logtools 时没有 logparse/log_ws：明确回 not_supported，
                             // 而不是静默丢帧让前端一直等。机载日志下载（log.remote.*）不受影响。
@@ -1621,7 +1903,7 @@ async fn client_loop(mut socket: WebSocket, st: AppState) {
                             "log.list" | "log.delete" | "log.clean" | "log.open" | "log.series"
                             | "log.track" | "log.params" | "log.close" | "log.analysis"
                             | "log.analyze" | "log.analyze.cancel" | "log.qgc.list"
-                            | "log.qgc.open" => {
+                            | "log.qgc.open" | "log.rename" => {
                                 if !authed { continue }
                                 let out = json!({
                                     "type": "log.error",

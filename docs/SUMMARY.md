@@ -1,6 +1,6 @@
 # 阶段总结与当下状态
 
-> 最后更新：2026-12-15（v0.3.0 之后 `main` 的最新状态）。
+> 最后更新：2026-12-19（v0.4.8 之后 `main` 的最新状态）。
 > 这份文档回答一个问题：**当前这个地面站到了什么程度，凭什么这么说。**
 > 完整的历史过程见 [PROGRESS.md](PROGRESS.md)，逐项验收证据见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -20,10 +20,10 @@
 |---|---|
 | Rust crate | 13 个（含协议层 `media`） |
 | 前后端契约 | 19 份 `proto/*.md` |
-| 面板 | **50 个**（含 14 个 DSL 独立面板） |
+| 面板 | **51 个**（含 14 个 DSL 独立面板） |
 | 预设布局 | 22 套（含 **PX4 日志回顾**：日志面板默认落在 PX4 固件列表 + 自动匹配回顾 + plot） |
 | DSL 定义 | 19 份 / 355 个参数项 |
-| 三档累计面板 | 核心版 12 / 标准版 41 / 拓展版 50 |
+| 三档累计面板 | 核心版 12 / 标准版 42 / 拓展版 51 |
 | 参数元数据 | ArduPilot Copter 4691 项 / PX4 parameters.xml 3092 项 |
 
 ---
@@ -33,8 +33,8 @@
 | 版本 | 面板数 | 后端域 |
 |---|---:|---|
 | 核心版 Core | 12 | 基础飞行与参数 / 任务 / 动作；RTK、GPS 完整性、MAVLink 签名标配 |
-| 标准版 Standard | 41 | + 校准、围栏 / Rally、日志、固件、视频、声明式参数面板 |
-| 拓展版 Extended（默认） | 50 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
+| 标准版 Standard | 42 | + 校准、围栏 / Rally、日志、文件管理、固件、视频、声明式参数面板 |
+| 拓展版 Extended（默认） | 51 | + 专业调校、Console、串口 / DShot 直通、内置 ROS 2 数据源（Foxglove Bridge 只读）、舵机 / 继电器全量配置、录制 / Foxglove 端点、MCP / AI |
 
 单一真源为 [editions.json](../editions.json)；机制与构建命令见 [EDITIONS.md](EDITIONS.md)。
 
@@ -49,7 +49,8 @@
 | 参数 | 拉取 / 写入队列 / 重试；中文元数据、收藏、五态提示；14 个声明式参数面板 |
 | 任务与规划 | 任务上下传、地图编辑、测绘模板（网格 / 走廊 / 结构）、KML / JSON 导入导出、QGC `.plan`（SimpleItem）与 Mission Planner `.waypoints`（QGC WPL 110）互导、ROI、围栏、Rally |
 | 动作与调校 | 命令白名单 + ACK、GUIDED 保持、手动控制、执行器测试、PID / 带宽分析、频谱、流率、虚拟摇杆 |
-| 日志 | DataFlash `.bin`、`.tlog`、ULog、MCAP 导入解析与回放；字段统计 / 曲线；机载日志下载；`.tlog` / MCAP 录制 |
+| 日志 | DataFlash `.bin`、`.tlog`、ULog、MCAP 导入解析与回放；字段统计 / 曲线；机载日志下载；`.tlog` / MCAP 录制；日志页拖拽导入、按时间（7/30/90 天）与大小筛选、批量导出所选与改名 |
+| 文件管理 | 标准版 / 拓展版 `files` 面板：集中浏览 `data/logs` / `data/firmware` / `data/exports` / `data/tiles`（数量、占用、时间，正在解析日志标记与保护）；按根导入、下载、批量删除（二次确认）、按保留天数清理旧文件（瓦片缓存可整清）、日志改名；WS `files.list/delete/clean/rename` 与 `log.rename`，HTTP `/files/upload`（≤512 MB，原子落盘）、`/files/download`（回环或 token）；全站导出统一 `downloadBlob`（浏览器下载 + 尽力写入 `data/exports` 副本） |
 | 原生分析 | 日志分析→工具 18 项（已上线 15 + 规划中 3）：14 个 ArduPilot WebTools 对标工具 + **PX4 飞行回顾**（`.ulg`：总览/12 项自动检查/10 组曲线，文件页按固件分 `ArduPilot 日志`/`PX4 日志` 两列表（合并本机日志目录 + QGroundControl/Logs，按内容魔数识别；`.ulg`→PX4 回顾、`.bin`→AP 概要；可仅列表移除或删磁盘；导入自动识别打开）；图表可单独放大（全应用弹层 + Plot 同级手势 + PX4 按视口高分辨率重算，AP 本地缩放））；OSD 屏幕；Rust USB DFU；MCP **35 个工具**（20 基础 + 15 分析 `analysis.*`；含 param.sync/progress、actuator.stop_all、cancel_command、compat.check；危险工具任何级别都强制 confirm_token） |
 | 固件 | ArduPilot 官方索引 / PX4 官方版本（stable / beta）/ URL / 本机文件；bootloader 擦写、CRC、重启；AP ↔ PX4 互刷 |
 | 定位与安全 | RTK / NTRIP、RTCM 注入；GNSS_INTEGRITY 干扰 / 欺骗 / 认证 / RAIM 指示；MAVLink v2 消息签名（配置、脱敏、状态计数、时间戳水位持久化、`signing` 面板实时状态/离线原始帧验签器；`signing.verify` 纯计算只验 SHA-256/48，不查 CRC/重放） |
@@ -60,21 +61,23 @@
 
 ---
 
-## 5. 验证证据（2026-12-15 本机实测）
+## 5. 验证证据（2026-12-19 本机实测）
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 全量测试 | `cargo test --workspace --offline` | **1046 passed / 0 failed / 2 ignored** |
+| Rust 全量测试 | `cargo test --workspace --offline` | **1080 passed / 0 failed / 2 ignored** |
 | Rust clippy | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
 | 格式 | `cargo fmt --all -- --check` | 通过 |
 | 嵌入档编译 | `cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` | 通过 |
-| 前端测试 | `cd web; pnpm test` | **339 passed / 0 failed** |
-| 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过 |
+| 前端测试 | `cd web; pnpm test` | **381 passed / 0 failed**（含 `test-files.mjs` 5 项、`test-edition.mjs` 12/42/51） |
+| 前端检查 | `pnpm check` / `pnpm lint` / `pnpm format:check` / `pnpm build` | 0 errors / 7 个既有 warning，构建通过；主入口 585.49 kB（gzip 212.03 kB）、`zh-dict` 独立 chunk 1,594.92 kB（gzip 463.88 kB） |
 | 契约 | `check-dsl-types` / `check-proto-types` / `check-frame-fields` / `check-i18n` / `check-cmd-numbers` / `check-panel-aliases` / `check-doc-counts` | 全部通过 |
 | 直通端到端 | 假飞控（MAVLink v2 + BLHeli 4way 应答）+ 真实 debug gcsd + WS | 14 项断言通过 |
 | ROS 2 接入 | Rust 假 Foxglove Bridge 集成测试 + 真实 debug gcsd / 假桥 Node WS 冒烟 + Edge headless 浏览器实测（图像像素 / 栅格 / 扫描 / 点云 / 文本）+ `test-ros.mjs` 8 项 | 全部通过（ROS 2 `ros2msg`+CDR / JSON / 富数据专用视图 / 限速 / 错误 / 重连）；未在真实 ROS 2 环境实测 |
 | 视频端到端 | 假 RTSP 源 + Edge WebCodecs；真实笔记本摄像头 640×480 | 28 项断言通过 |
 | 签名冒烟 | 真实 debug gcsd + 假 TCP 飞控；新增离线验签 WS + Edge 面板冒烟 | 既有设置/重连/水位通过；新增 `signing.verify` 39 项 WS 断言 + 22 项离线浏览器断言通过；并在真实 PX4 1.18.0-rc 上完成同密钥签名联调（`rx_signed`/`tx_signed` 持续增长、`rx_bad`/`rx_rejected`/`rx_unsigned` 均为 0，实时面板 11 项断言通过），测试后已恢复默认关闭 |
+| 文件管理 | Rust `files_ws` 单测 7 项 + 前端 `test-files.mjs` 5 项 + 真实 debug `gcsd` HTTP/WS 冒烟 9 项 | 通过（上传 / 下载 / 越界拒绝 / 扩展名白名单 / WS 列表）；尚未做浏览器 UI 端到端 |
+| 开发磁盘清理 | `node scripts/clean-dev.mjs --all` | 清理约 245 GB（`target` 211.9 GB + `desktop/target` 38.0 GB + 临时目录 11.6 GB + 日志 / 瓦片 / dist 等） |
 
 未闭环项
 

@@ -7,6 +7,7 @@
    * 高频数据（每帧）只在 output 回调里的局部计数/绘制；每 500ms 才把 fps/分辨率镜像进 $state。
    */
   import { onMount } from 'svelte';
+  import { downloadBlob } from '../../lib/fileDownload';
   import { registerPanelFps } from '../fpsBus';
   import { parseVideoPacket } from '../../lib/videoProtocol';
   import { requestVideoConfigure, requestVideoGet, videoState } from '../videoFeed';
@@ -423,16 +424,7 @@
           localError = '截图失败：无法导出当前画面';
           return;
         }
-        const href = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = 'rgcs-video-' + Date.now() + '.png';
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        // 延迟 revoke：点击后浏览器异步取 Blob，立刻释放会得到空下载（同 MapPanel 导出）
-        window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+        downloadBlob('rgcs-video-' + Date.now() + '.png', blob);
       }, 'image/png');
     } catch (err) {
       localError = '截图失败：' + errorText(err);

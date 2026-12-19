@@ -35,14 +35,25 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    // APK 构建时用 RGCS_NO_SOURCEMAP=1 关掉 sourcemap：
-    // Android 端把 web/dist 整块编进 .so（desktop/src/lib.rs 的 include_dir），
-    // 2.7 MB 的 .map 会原样进包，而移动端本来就用不上它。
+    // 生产构建默认不产出 sourcemap：
+    //   * .map 是 JS 的两倍多（原 6.7 MB），只有打开 DevTools 才会请求，白白占 dist 体积；
+    //   * Tauri / APK 把 web/dist 整块打包（Android 经 include_dir 编进 .so），
+    //     旧行为靠 RGCS_NO_SOURCEMAP=1 单独关，漏传一次就原样进包。
+    // 需要线上/发布包排查时显式 `RGCS_SOURCEMAP=1 pnpm build` 重新打开。
     // 不用 process.env 直接读：本仓的 tsconfig 不带 Node 类型，svelte-check 会报
     // "Cannot find name 'process'"。从 globalThis 上取一次就够了。
     sourcemap:
-      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RGCS_NO_SOURCEMAP === '1'
-        ? false
-        : true
+      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RGCS_SOURCEMAP === '1',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // 参数中文词典（zh.generated.ts）约 1.6 MB，是主入口包里最大的一块。
+          // 单独拆 chunk：主入口缩小、两包由 Vite 注入的 modulepreload 并行下载，
+          // 词典自身也获得独立缓存（只改翻译时主入口 hash 不变）。
+          if (id.replace(/\\/g, '/').includes('/lib/i18n/zh.generated.ts')) return 'zh-dict';
+          return undefined;
+        }
+      }
+    }
   }
 });

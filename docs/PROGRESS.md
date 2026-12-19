@@ -927,3 +927,10 @@ node scripts/log-speed-probe.mjs ws://127.0.0.1:8080/ws <id>   # 实时时间线
 - 真机浏览器验证：Edge headless + debug `gcsd`（COM14，PX4 1.18.0-rc）+ `.tmp/table-ui-smoke.mjs`，**20 项断言通过**——实时 11 种消息 / **140 字段（124 数值）** + 78 快照；DOM 行数=汇总字段数；数组 `pose_covariance[i]` / `q[i]` 展开；按 `HIGHRES_IMU` / `xacc` 过滤、组折叠/展开、快照/原始开关均通过，无未捕获异常；截图 `.tmp/table-full-real-fc.png`。
 - 全量前端回归：**273 passed / 0 failed**（test-series 12、test-signing 9、test-edition 12、test-presets 108/108），svelte-check 0 errors / 7 既有 warning，eslint / prettier / build 通过；文档面板 49 / 预设 21 计数同步。原始字段集随飞控实际发送的消息动态增长（未收到的消息不列字段）。
 
+
+## 2026-12-19：文件管理面板、统一导出、构建/首屏优化与开发磁盘清理
+
+- **文件管理**：新增 `crates/server/src/files_ws.rs`（四类白名单根、路径消毒与越界防护、原子上传、列表/删除/清理/重命名、打开日志保护、部分失败语义、7 项单测）与 WS `files.*` / `log.rename`、HTTP `/files/upload` / `/files/download`；新增 `proto/files.md`。前端新增 `filesFeed.ts`、`fileDownload.ts`、`FileManagerPanel.svelte`，注册 `files` 面板（核心/标准/拓展 12/42/51），「日志分析」预设改为日志 + 地图 + 文件三列；`LogPanel.svelte` 增加拖拽导入、时间/大小筛选、批量导出与重命名，`logFeed.ts` / `decode.ts` 增加 `log.renamed`。所有面板导出改走 `downloadBlob`（浏览器下载 + 尽力写入 `data/exports`）。
+- **构建/首屏**：`vite.config.ts` 拆出 `zh-dict` chunk（主入口 2.17 MB → 585.49 kB，gzip 212.03 kB），sourcemap 默认关闭（`RGCS_SOURCEMAP=1` 才开）；`tower-http` 启用 gzip / brotli 在线压缩；Cargo release 启用 thin LTO / codegen-units=1 / strip。dist 由约 10 MB 降到约 3.4 MB。
+- **磁盘清理**：新增 `scripts/clean-dev.mjs`（默认只读报告，`--clean` 安全项，`--cargo` 清 `target` / `desktop/target`，`--scratch` 清工作区根 `../.tmp`，`--all` 合并，`--data-logs` 显式清 `data/logs`，支持 `--dry-run` / `--json`）。实测 G: 盘曾用 623/684 GB：Cargo 构建产物 249.9 GB、临时目录 11.6 GB；执行清理后释放约 245 GiB。
+- 验证：Rust `cargo test --workspace --offline` **1080 passed / 0 failed / 2 ignored**，clippy、fmt、edition-core/standard check 通过；前端 `pnpm test` **381 passed / 0 failed**，svelte-check 0 error / 7 既有 warning，lint、prettier、extended build 通过；7 个契约/文档脚本全部通过；真实 debug `gcsd` 冒烟 9 项通过（上传 / 下载 / 越界拒绝 / 扩展名白名单 / WS files.list）。

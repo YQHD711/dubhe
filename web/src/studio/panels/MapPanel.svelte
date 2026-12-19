@@ -13,6 +13,7 @@
    * 编号从 1 开始，编辑完全不碰它。
    */
   import { onMount } from 'svelte';
+  import { downloadBlob } from '../../lib/fileDownload';
   import { createMap, type MapHandle } from '../../render/map';
   import { createHud, HUD_CONFIG_DEFAULT } from '../../render/hud';
   import { logState } from '../logFeed';
@@ -1303,16 +1304,7 @@
       const home = missionState.remoteHome;
       const text = await requestMissionExport(format, home);
       const blob = new Blob([text], { type: ioMime(format) });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = ioFileName(format);
-      // 临时挂到 DOM 再点击：部分浏览器对游离 <a> 的下载接管不可靠
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      // 延迟撤销：click 后立刻 revoke 可能让浏览器还没开始读 Blob 就失效，下载被取消
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlob(ioFileName(format), blob);
       ioNote = ioExportNote(format, home !== null);
       fileOpen = false;
     } catch (e) {

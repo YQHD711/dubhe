@@ -7,13 +7,13 @@
 | 版本 | id | 定位 | 面板数 | 后端可选域 |
 |---|---|---|---|---|
 | 核心版 Core | `core` | 最基础的飞行监控、参数、任务与动作；**RTK、GPS 完整性与 MAVLink 签名全系标配** | 12 | 无（不含 ai / recorder / firmware / logtools / tuning） |
-| 标准版 Standard | `standard` | 核心版 + 日常作业、校准、日志分析、固件刷写与 RTSP 视频；**RTK / 签名面板标配** | 41 | firmware、logtools、tuning |
-| 拓展版 Extended | `extended`（默认） | 标准版 + 专业调校、MAVLink 控制台、串口 / DShot 直通、**内置 ROS 2 数据源（Foxglove Bridge 只读）**、舵机/继电器全量配置、MCAP/Foxglove、站内 AI；**RTK / 签名面板标配** | 50 | 全部 |
+| 标准版 Standard | `standard` | 核心版 + 日常作业、校准、日志分析、文件管理、固件刷写与 RTSP 视频；**RTK / 签名面板标配** | 42 | firmware、logtools、tuning |
+| 拓展版 Extended | `extended`（默认） | 标准版 + 专业调校、MAVLink 控制台、串口 / DShot 直通、**内置 ROS 2 数据源（Foxglove Bridge 只读）**、舵机/继电器全量配置、MCAP/Foxglove、站内 AI；**RTK / 签名面板标配** | 51 | 全部 |
 
 每档在 `editions.json` 的 `panels` 是相对上一档的增量（core 列全部本档面板，standard/extended 列追加面板）。当前分配：
 
 - **core（12）**：hud、map、plot、status、messages、params、actions、table、raw、rtk、gnss（“GPS 完整性”：解析 MAVLink 441 GNSS_INTEGRITY 的干扰/欺骗/认证/RAIM 指示）、signing（“MAVLink 签名”：实时状态/计数 + 离线原始帧 SHA-256/48 验签）。地图面板内只保留基础航点编辑/上传/下载，模板、统计、变换、KML/JSON 导入导出、ROI 工具在核心版不渲染。
-- **standard（追加 28）**：camera、fence、rally、accelcal、compasscal、calib、rc、airframe、actuators、preflight、wizard、backup、log、scene3d、firmware、**video**，以及 12 个常用声明式参数面板（飞行模式、失效保护、遥控输入、围栏参数、串口、消息速率、日志记录、EKF、通知、返航、电机、降落）。
+- **standard（追加 30）**：camera、fence、rally、accelcal、compasscal、calib、osd、rc、airframe、actuators、preflight、wizard、backup、log、**files**（文件管理：本机日志 / 固件缓存 / 导出文件 / 瓦片缓存统一浏览、导入、下载、改名与清理）、scene3d、firmware、**video**，以及 12 个常用声明式参数面板（飞行模式、失效保护、遥控输入、围栏参数、串口、消息速率、日志记录、EKF、通知、返航、电机、降落）。
 - **extended（追加 9）**：pid、spectrum、streamrates、joystick、console、passthrough（串口直通 + DShot/BLHeli 4way 直通）、ros（内置 ROS 2 数据源：Foxglove Bridge 只读客户端 / Topic 浏览 / Raw / 曲线）、def-servo、def-relay。
 
 ## 2. 后端：Cargo feature
@@ -60,7 +60,7 @@ node scripts/build-edition.mjs core --web-only
 node scripts/build-edition.mjs core --rust-only
 ```
 
-- 前端测试：`pnpm test`（含 `scripts/test-edition.mjs`：清单与 registry 面板一一对应、累计 12/41/50、RTK/GNSS/signing 全档、三档预设裁剪、别名、布局净化）。
+- 前端测试：`pnpm test`（含 `scripts/test-edition.mjs`：清单与 registry 面板一一对应、累计 12/42/51、RTK/GNSS/signing 全档、三档预设裁剪、别名、布局净化）。
 - 后端：`cargo check -p gcsd --no-default-features --features edition-{core,standard,extended} --all-targets --offline`；`cargo tree -p gcsd --no-default-features --features edition-core -i agent`（firmware/recorder/tuning/logparse/mcap/foxglove 同理）应显示不在依赖树。
 - CI（`.github/workflows/ci.yml`）在 rust job 里额外检查 core/standard 编译，在 web job 里额外构建 core/standard 前端。
 

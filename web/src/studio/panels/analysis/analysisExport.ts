@@ -1,5 +1,7 @@
 /** 原生分析工具共用：文本导出 / 剪贴板 / .param 解析。 */
 
+import { downloadBlob } from '../../../lib/fileDownload';
+
 export interface ParamLine {
   name: string;
   value: number;
@@ -35,16 +37,8 @@ export function paramTextFromEntries(entries: { name: string; value: number }[])
 }
 
 export function downloadText(filename: string, text: string, mime = 'text/plain;charset=utf-8'): void {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  // 统一出口：浏览器下载 + 同时写一份到服务端 data/exports（见 lib/fileDownload.ts）
+  downloadBlob(filename, new Blob([text], { type: mime }));
 }
 
 export async function copyText(text: string): Promise<boolean> {

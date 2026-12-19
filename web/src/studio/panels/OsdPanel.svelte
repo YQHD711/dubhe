@@ -8,6 +8,7 @@
    * - 不内嵌 WebTools 页面/JS/CSS，也不使用浏览器 WebSerial。
    */
   import { onMount } from 'svelte';
+  import { downloadBlob } from '../../lib/fileDownload';
   import {
     OSD_VEHICLES,
     OSD_SCREENS,
@@ -293,15 +294,7 @@
   }
 
   function download(filename: string, text: string, mime: string): void {
-    const blob = new Blob([text], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBlob(filename, new Blob([text], { type: mime }));
   }
 
   function saveJson(): void {

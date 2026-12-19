@@ -872,7 +872,7 @@ loading: 0                全部加载完成
 
 | 维度 | rgcs | Mission Planner | 评价 |
 |---|---|---|---|
-| 面板数 | **50** | 20+ 页 | 相当 |
+| 面板数 | **51** | 20+ 页 | 相当 |
 | 参数元数据 | **4691**（Copter 段） | 同源 | 相同 |
 | 预设/布局 | **22 套**（含 PX4 日志回顾） | 无（MP 固定布局） | 超出 |
 | 参数分级 | Ctrl+F 五态提示 | Ctrl+F | 相当，提示更清晰 |
@@ -1702,3 +1702,55 @@ OK: 每个都有对应字符串          OK: 每个都有对应字符串
 - **本机安装**：`G:/RGCS/.tmp/installed` 静默覆盖安装 Extended 0.4.8（installer exit=0）：注册表 `DisplayVersion=0.4.8`、`RGCS.exe` FileVersion `0.4.8`、`gcsd.exe` SHA256 与 `target/release/gcsd.exe` 一致（`88E73D2876100537…`）、`gcsd --version` 输出 `gcsd 0.4.8 (edition: extended)`；安装目录 `web/` 为本次 extended 产物。
 - **验证（发布前）**：`cargo test --workspace --offline` **1073 passed / 0 failed / 2 ignored**；`cargo clippy -p mav-core -p params -p gcsd -p server --all-targets -- -D warnings` 0；`cargo fmt --all -- --check` 通过；前端 `npm test` **377 passed / 0 failed**、`svelte-check` 0 errors / 7 既有 warning、eslint / prettier 通过；`check-doc-counts`、`check-proto-types`、`check-frame-fields` 通过。
 - **未做**：未打包 Android APK；Core / Standard 安装包未在本机安装验证（仅打包）；未在真实硬件上复测本轮 BLE / HUD 构建（真机验证见 §52/§53，期间 `installed/gcsd.exe` 曾为中间构建）。
+
+---
+
+## 55. 文件管理面板、统一导出、构建优化与开发磁盘清理（2026-12-19）
+
+### 55.1 集中式文件管理面板（标准版 / 拓展版，第 51 个面板）
+
+- **后端** `crates/server/src/files_ws.rs`（`FileStore`，不按 feature 门控）：
+  - 固定四个白名单根：`logs`（`data/logs`）、`firmware`（`data/firmware`）、`exports`（`data/exports`）、`tiles`（`data/tiles`）；
+  - 文件名消毒 `sanitize_name`（剥离路径前缀、拒绝 `..` / 控制字符 / Windows 非法字符 / 点或空格结尾）、`resolve_named_in` 经 `canonicalize` 校验直接父目录、不跟随越界符号链接；
+  - `list` 每根最多列 2000 条（按 mtime 降序），`tiles` 聚合根只统计数量/占用/最新时间；返回 `open` 标记正在解析的日志；
+  - `delete` 对 `tiles` 支持子目录递归，逐个报告成功与失败（部分失败不算整体失败）；正在解析的日志（`same_open_file`）拒绝删除；
+  - `clean(days)` 按 mtime 清理旧文件：普通根要求 1–3650 天，`tiles` 聚合根允许 0（清空全部）；同样保护打开日志并报告部分失败；
+  - `rename` 仅允许同根内改名且扩展名不变；`write_upload` 限制 512 MiB，`.part` 临时文件写入后原子改名，按根限制扩展名（日志 `.bin/.ulg/.tlog/.mcap`、固件 `.apj/.px4/.bin/.fw`、导出不限制）；
+  - 阻塞 I/O 全部放进 `spawn_blocking`；`/files/upload`（POST）与 `/files/download`（GET）以回环地址或 `rgcs.token` 鉴权，下载响应带 ASCII 兜底与 RFC 5987 文件名。
+- **WS 控制面**：新增 `files.list` / `files.delete` / `files.clean` / `files.rename`（`authed` 门控）与 `log.rename`（等价 `files.rename` logs 根，成功回 `log.renamed`，失败回 `log.error`）；`proto/files.md` 记录根目录表、帧格式、HTTP 接口与导出约定。
+- **前端**：
+  - `web/src/studio/filesFeed.ts`：单例 feed（200ms 轮询镜像到 `$state`），`files.list/deleted/cleaned/renamed/error` 帧处理，删除 / 清理 / 重命名后自动补发列表；`filesDownloadUrl` 附带 token；`uploadFileToRoot` 走 `/files/upload`；
+  - `web/src/studio/panels/FileManagerPanel.svelte`：顶部汇总数量与占用、刷新；按根展示服务端路径 / 数量 / 体积、导入按钮、清理旧文件（或清空瓦片缓存）与确认条；逐文件行提供勾选、`解析中` 标记、大小、日期、下载链接、改名与删除；批量删除二次确认；正在解析的日志不可勾选；
+  - `web/src/lib/fileDownload.ts`：统一导出 `downloadBlob` / `exportBlob` / `downloadTextFile` —— 浏览器触发下载，同时尽力 POST 一份到 `data/exports` 作为服务端副本；`App.svelte` 布局导出与 Map / ParamBackup / Plot / OSD / Video / analysisExport 全部改为走它；
+  - 注册 `files` 面板（标准版 / 拓展版，`editions.json` standard 在 `log` 后追加 `files`）；「日志分析」预设改为 3 列等分（log + map + files）；面板计数更新为 **核心 12 / 标准 42 / 拓展 51**（预设仍 22 套）。
+- **日志面板增强**（`LogPanel.svelte` / `logFeed.ts` / `decode.ts`）：
+  - 导入支持多选循环与拖拽到日志侧栏（`dragmask` 提示）；筛选新增时间（0/7/30/90 天）与大小（0/100KB/1MB/10MB）两档；
+  - 选择栏新增「导出所选」（逐个走 `filesDownloadUrl`）与单个本机日志「重命名…」（确认条校验空名 / 路径分隔符 / `..`，成功后刷新并提示）；`LogRenamedFrame` 加入控制帧联合类型。
+
+### 55.2 构建体积与运行时优化
+
+- **前端拆分**：`vite.config.ts` 的 `manualChunks` 将 `zh.generated.ts` 拆为独立 `zh-dict` chunk；sourcemap 默认关闭，仅当 `RGCS_SOURCEMAP=1` 时生成。实测构建：
+  - 主入口 `index-*.js` **585.49 kB**（gzip **212.03 kB**；优化前约 2.17 MB）；
+  - `zh-dict-*.js` 1,594.92 kB（gzip 463.88 kB，独立缓存）；
+  - `web/dist` 约 3.4 MB（优化前约 10 MB，且不再产出 `.map` 文件）。
+- **后端**：`tower-http` 启用 `compression-gzip` + `compression-br`，在静态资源与路由之后套 `CompressionLayer`；`Cargo.toml` 新增 `[profile.release]`：`lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`；`scripts/build-android.ps1`、`scripts/build-edition.mjs`、`desktop/src/lib.rs` 移除旧的 `RGCS_NO_SOURCEMAP` 逻辑，统一为默认关闭。
+
+### 55.3 开发磁盘占用治理
+
+- 实测占用（`node scripts/clean-dev.mjs --json`，2026-12-19）：G: 盘 684 GB 已用 623 GB / 剩余 62 GB。
+  - Cargo 构建产物 **249.9 GB**（`nextgcs/target` 211.9 GB、`desktop/target` 38.0 GB，329,450 个文件）；
+  - 临时目录 **11.6 GB**（`G:/RGCS/.tmp` 与 `nextgcs/.tmp`：探针脚本、日志、截图、Android SDK 缓存等）；
+  - 仓库根散落 `*.log`（`ftp-speed-run.log` 3.5 MB 等 18 个）、`web/dist` / `web/.vite`、`data/tiles` 116 MB、Android 忽略的构建目录。
+- 新增 `nextgcs/scripts/clean-dev.mjs`（Node ESM，零依赖）：
+  - 默认只读报告，列出每类占用 / 文件数 / 提示；`--clean` 清理安全项（仓库根 `*.log`、仓库 `.tmp/`、`web/dist`、`web/.vite`、`data/tiles`、`desktop/gen` 下被 `.gitignore` 忽略的构建目录）；`--cargo` 额外清理 `target/` 与 `desktop/target/`；`--scratch` 额外清理工作区根 `../.tmp`；`--all` = 三者合并；
+  - `data/logs` 默认不动、`--all` 也不包含，必须显式 `--data-logs`（保留 `.gitkeep`，且提示可能是真实飞行日志）；
+  - 支持 `--dry-run`、`--json`、`-h/--help`；只按固定白名单路径操作、不跟随符号链接、不触碰 Git 跟踪文件、不动 `node_modules`；删除 `.tmp/` 内容后保留空目录。
+- 执行 `node scripts/clean-dev.mjs --clean --all` 后复核（清理前后对比见交付说明；`target` 与 `.tmp` 均已删除，下次编译需重新构建）。
+
+### 55.4 验证
+
+- Rust：`cargo test --workspace --offline` **1080 passed / 0 failed / 2 ignored**（新增 `files_ws` 7 项单测）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`cargo fmt --all -- --check` 通过；`cargo check -p gcsd --no-default-features --features edition-core` / `edition-standard` 通过。
+- 前端：`pnpm test` **381 passed / 0 failed**（含 `test-files.mjs` 5 项、`test-edition.mjs` 含 12/42/51 断言）；`svelte-check` 0 errors / 7 个既有 warning；`eslint`、`prettier --check`、`VITE_EDITION=extended pnpm build` 通过。
+- 真实后端冒烟：`target/debug/gcsd.exe`（独立临时 data-dir + `--no-params` + `web/dist`）HTTP/WS **9 项断言通过**：预置导出下载、`POST /files/upload`（200、size=10）并落盘、`GET /files/download` 内容与 `Content-Disposition`、路径越界下载拒绝、固件根拒绝非固件扩展名（400）、WS `files.list` 返回四个根且含新上传文件。
+- 契约与文档：`check-doc-counts`（面板 51 / 声明式 14 / defs 19 / 预设 22）、`check-proto-types`、`check-dsl-types`、`check-cmd-numbers`、`check-panel-aliases`、`check-frame-fields`、`check-i18n` 全部通过。
+- 未做：未用真实浏览器对文件管理面板做 UI 端到端冒烟（接口与逻辑已由 Rust 单测 + 前端逻辑测试 + 真实 gcsd HTTP/WS 冒烟覆盖）；桌面安装包与 Android APK 未在本轮重新打包。

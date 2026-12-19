@@ -80,7 +80,7 @@ cargo run -p gcsd -- --source auto --web web/dist          # 自动枚举所有�
 | `desktop/` | Tauri 2 外壳（sidecar + 原生窗口） |
 | `web/src/render` | 地图 / HUD / 曲线 / 3D，全部 Canvas2D 自绘 |
 | `web/src/studio` | 面板工作台：布局、预设、注册表、各类 Feed |
-| `web/src/studio/panels` | 50 个面板（含 `defs/*.json` 声明式面板） |
+| `web/src/studio/panels` | 51 个面板（含 `defs/*.json` 声明式面板） |
 | `proto/` | **前后端契约** 19 份（frames / params / raw / mission / command / log / firmware / rtk / tiles / foxglove / video / console / signing / gnss / passthrough / ros / rally / fence / replay） |
 | `scripts/` | 门禁、探针、回归、打包 |
 | `docs/` | 本文件 + 验收/坑/决策/进度 |
@@ -129,6 +129,30 @@ node scripts/transport-e2e.mjs             # 传输层（自己起临时实例�
 ```
 
 > 门禁里的每一项都对应一个真实故障。新增检查请同时更新 `docs/ACCEPTANCE.md`。
+
+### 6.1 开发磁盘占用与清理
+
+反复调试会积累大量可再生产物，其中 Cargo 构建目录占绝对大头（多 profile、debuginfo、增量缓存；2026-12-19 实测 `target/` + `desktop/target/` 共 249.9 GB、约 32.9 万个文件；同日已清理）。统一用 `scripts/clean-dev.mjs` 查看与 `scripts/safe-remove.mjs` 限速删除，不要手动 `rm -rf`：
+
+```powershell
+node scripts/safe-remove.mjs --help        # 限速删除：逐文件 unlink（不进回收站），每批停顿，路径白名单
+node scripts/clean-dev.mjs                 # 只读报告（默认，不删任何文件）
+node scripts/clean-dev.mjs --clean         # 安全项：仓库根 *.log、.tmp/、web/dist、web/.vite、data/tiles、忽略的 Android 构建目录
+node scripts/clean-dev.mjs --clean --cargo   # 额外清理 target/ 与 desktop/target/（删除量大，见下）
+node scripts/clean-dev.mjs --clean --scratch # 额外清理工作区根 ../.tmp（会话探针脚本/日志）
+node scripts/clean-dev.mjs --all           # 等价于 --clean --cargo --scratch（仍不含 data/logs）
+node scripts/clean-dev.mjs --all --data-logs # 显式清理 data/logs（保留 .gitkeep；可能是真实飞行日志，先确认）
+# 加 --dry-run 只打印将删除的路径；--json 输出机器可读报告
+```
+
+约束与约定：
+
+- 只按白名单路径操作，不跟随符号链接，不删 Git 跟踪文件，不动 `node_modules`；
+- **禁止一次性递归删除 `target/`、`desktop/target/`、`../.tmp` 这类海量文件目录**：同步一锅端会打满磁盘 I/O 把整机卡死，早先还因进回收站把 G 盘回收站塞到 21 万文件。`clean-dev.mjs` 默认对超过 5000 个文件的删除直接拒绝（`--force-big` 才能越过，仅确认过再考虑）；真要清构建缓存优先 `cargo clean -p <crate>` / `cargo clean`，或直接用 `scripts/safe-remove.mjs <path> --batch 150 --pause 18`（只允许仓库/工作区根、各盘 `$Recycle.Bin`、系统临时目录，支持 `--contents` 只清内容）；任何清理前先向用户列出清单与文件数并确认；
+- `data/logs` 默认不清理、`--all` 也不包含，必须显式 `--data-logs`（日志库可能含真实飞行日志与正在分析的样本）；
+- 清理 `--cargo` 会删除 release 可执行文件（如 `target/release/gcsd.exe`）与 sidecar 副本，需要重新 `cargo build` / `scripts/build-edition.mjs`；桌面安装包需要重新走 `scripts/build-desktop.ps1`；
+- `web/dist` 是 `pnpm build` 产物，删后运行前端需先重新 `pnpm -C web build`；
+- 前端 sourcemap 默认关闭（需要排查时设 `RGCS_SOURCEMAP=1`）；`zh.generated.ts` 被拆成独立 `zh-dict` chunk，主入口不再携带整本中文词典；后端静态资源经 gzip / brotli 在线压缩。
 
 ## 7. 打包与发布
 

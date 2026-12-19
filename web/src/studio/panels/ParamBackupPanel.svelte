@@ -9,6 +9,7 @@
    * （PITFALLS A3）。队列逻辑在 studio/paramBackup.ts，这里只负责展示与确认。
    */
   import { onMount } from 'svelte';
+  import { downloadBlob } from '../../lib/fileDownload';
   import {
     backupState,
     buildBackupText,
@@ -48,14 +49,10 @@
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const name = 'rgcs-params-' + stamp + '.json';
     const blob = new Blob([text], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(name, blob);
     const count = Object.keys(JSON.parse(text).params as Record<string, number>).length;
-    copied = '已导出 ' + count + ' 条 · ' + (text.length / 1024).toFixed(1) + ' KB · ' + name;
+    copied =
+      '已导出 ' + count + ' 条 · ' + (text.length / 1024).toFixed(1) + ' KB · ' + name + '（同时保存在 data/exports）';
   }
 
   async function onFile(ev: Event): Promise<void> {

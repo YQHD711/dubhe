@@ -127,6 +127,8 @@ export interface QgcLogState {
 export const logState = {
   /** 上一次删除成功的条数（给 UI 一句「已删除 N 个」的反馈） */
   lastDeleted: 0,
+  /** 最近一次重命名成功结果（`旧名 → 新名`）；空串 = 本次会话还没重命名过 */
+  renamed: '',
   /**
    * 按保留天数清理的状态。`dry_run` 用来在确认弹层里先列出候选，
    * 避免「点一下直接删」——删除不可逆，先看清要删什么。
@@ -618,6 +620,14 @@ export function requestDelete(names: string[]): void {
   if (names.length === 0) return;
   logState.error = '';
   send(JSON.stringify({ type: 'log.delete', names }));
+}
+
+/** 重命名本机日志目录里的一个日志（扩展名不可改；正在解析的日志服务端会拒绝）。 */
+export function renameLog(from: string, to: string): boolean {
+  if (from === '' || to === '' || from === to) return false;
+  logState.error = '';
+  logState.renamed = '';
+  return send(JSON.stringify({ type: 'log.rename', from, to }));
 }
 
 /**
@@ -1343,6 +1353,14 @@ export function ingestLogFrame(frame: ControlFrame): boolean {
         logState.remote.erased = -1;
         logState.remote.error = frame.message || '飞控没有确认删除';
       }
+      return true;
+    }
+    case 'log.renamed': {
+      const from = typeof frame.from === 'string' ? frame.from : '';
+      const to = typeof frame.to === 'string' ? frame.to : '';
+      logState.renamed = from + ' → ' + to;
+      logState.error = '';
+      requestList();
       return true;
     }
     case 'log.error': {

@@ -169,6 +169,7 @@ const STANDARD_PANEL_LOADERS: Readonly<Record<string, PanelLoader>> = INCLUDE_ST
       wizard: lazyPanel(() => import('./panels/WizardPanel.svelte')),
       backup: lazyPanel(() => import('./panels/ParamBackupPanel.svelte')),
       log: lazyPanel(() => import('./panels/LogPanel.svelte')),
+      files: lazyPanel(() => import('./panels/FileManagerPanel.svelte')),
       osd: lazyPanel(() => import('./panels/OsdPanel.svelte')),
       scene3d: lazyPanel(() => import('./panels/Scene3DPanel.svelte')),
       firmware: lazyPanel(() => import('./panels/FirmwarePanel.svelte')),
@@ -497,6 +498,14 @@ export const ALL_PANELS: readonly PanelSpec[] = [
     highFrequency: false,
     group: '数据与日志',
     description: '日志分析：打开 .bin/.tlog 记录，按消息类型画曲线'
+  },
+  {
+    type: 'files',
+    title: '文件管理',
+    defaultConfig: {},
+    highFrequency: false,
+    group: '数据与日志',
+    description: '应用数据目录：日志 / 固件缓存 / 导出文件 / 瓦片缓存——查看占用、导入、下载、重命名、删除与清理'
   },
   // ---- 声明式面板：每份 defs/*.json 提升成一个独立面板类型 ----
   // 好处是面板栏里能直接看到「失效保护」「电池监控」这类名字，

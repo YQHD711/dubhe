@@ -12,7 +12,7 @@
 
 > **为什么是 Rust**：内存安全与零 GC 停顿让地面站在长时间遥测与日志解析中保持稳定；
 > 零成本抽象与无运行时让 `gcsd` 以单个可执行文件分发；`tokio` + `axum` 提供高并发 WebSocket 与多客户端推送；
-> 所有协议解析都配有单元测试——当前工作区 **1073 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
+> 所有协议解析都配有单元测试——当前工作区 **1080 项 Rust 测试、0 失败**，`clippy -D warnings` 零告警。
 
 ## 亮点
 
@@ -23,7 +23,7 @@
 - **原生日志分析工具（标准版/拓展版）**：用 RGCS 自己的 Rust 算法 + Svelte 视图对标 ArduPilot WebTools 与 PX4 Flight Review 的效果——日志分析面板「工具」页签已含 15 个原生工具（含 PX4 飞行回顾 `.ulg` 原生分析 + 按固件自动分类的日志列表，按日志类型自动匹配）：一期 MAGFit、滤波器审查、PID 审查、滤波器工具、硬件报告、日志查找器；二期流统计、旋转检查、S 曲线规划、运动学工具、空速拟合、地理围栏生成器、推力曲线、解析调参（三期 AI/视频/实时/SysID 在目录中标注）；独立「OSD 屏幕」面板（离线 JSON/.param + 链路读写）、固件面板 USB DFU 入口；DFU/OSD 不依赖浏览器 WebUSB/WebSerial。设计与验收见 [docs/NATIVE-ANALYSIS.md](docs/NATIVE-ANALYSIS.md)。
 - **三档发行版**：核心版 Core / 标准版 Standard / 拓展版 Extended，按档裁剪面板与后端 Cargo feature（[EDITIONS.md](docs/EDITIONS.md)）。
 - **完整飞行链路**：TCP / UDP / 串口 / BLE，遥测 HUD、地图（GCJ-02、多源瓦片）、曲线、3D 场景、原始消息、**全量数值表**（78 项归一化快照 + 全部已收到消息的原始字段，数组逐项展开、非数值一并展示、可按消息/字段过滤）、任务上下传、命令白名单与 ACK。
-- **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放。
+- **参数与日志**：ArduPilot pdef 4691 项 / PX4 `parameters.xml` 3092 项中文参数元数据；DataFlash `.bin`、`.tlog`、ULog、MCAP 导入与回放；**集中式文件管理面板**（日志 / 固件缓存 / 导出文件 / 瓦片缓存四类目录统一浏览占用、导入、下载、改名、批量删除与旧文件清理）与统一导出落盘。
 - **固件刷写**：ArduPilot / PX4 `.apj` / `.px4` / `.bin` 经 bootloader 擦写与 CRC 校验，支持 AP ↔ PX4 互刷与 PX4 官方版本列表。
 - **安全与诊断**：MAVLink v2 消息签名（面板内配置启用/密钥/Link ID/严格模式 + 实时状态/计数 + 离线原始帧验签器）、`GNSS_INTEGRITY` 干扰 / 欺骗指示、MAVLink Console（ArduPilot / PX4 shell）、串口直通，电调配置 / DShot 直通（飞控链路 ArduPilot BLHeli 4way / PX4 `SERIAL_CONTROL` ESC 通道，或本机独立串口直连；含 AM32 / BLHeli_S 电调调参与 PX4 电调指令）。
 - **拓展能力**：RTK / NTRIP 与 RTCM 注入、RTSP-over-TCP H.264 视频（WebCodecs）、测绘航线模板 / KML / ROI、QGC `.plan` 与 Mission Planner `.waypoints` 任务互导、围栏与 Rally、舵机 / 继电器全量配置、PID / 频谱 / 流率调校、MCP 工具层与站内 AI。
@@ -33,6 +33,13 @@
 **最新发布：[v0.4.8](https://github.com/YQHD711/rgcs/releases/tag/v0.4.8)**（2026-12-18）。历史版本的归档内容与附件文件名保持发布时原貌（包内界面、目录与附件名可能仍是改名前的品牌）；新构建统一为 `RGCS-*`。
 发布流水线为三档产出 `gcsd` 后端归档（Windows / Linux x64 / Linux arm64）与 `web-dist-<edition>.tar.gz`；
 Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
+
+**main 分支新增（2026-12-19，待发布）**：
+
+- **集中式文件管理面板**（标准版 / 拓展版，面板总数 51）：统一浏览 `data/logs`、`data/firmware`、`data/exports`、`data/tiles` 的数量 / 占用 / 时间，支持按根导入、下载、批量删除（二次确认）、按保留天数清理旧文件与日志改名；正在解析的日志受保护（拒绝删除 / 清理 / 改名）。协议见 [proto/files.md](proto/files.md)。日志页同时新增拖拽导入、按时间与大小筛选、批量导出所选与重命名。
+- **统一导出与保存**：所有面板导出统一走 `downloadBlob`——浏览器直接下载，同时尽力把副本写入服务端 `data/exports`（桌面 App / Android 可用），避免 Android 下载失败或无落盘。
+- **构建与首屏优化**：前端把 ~1.6 MB 参数中文词典拆为独立 `zh-dict` chunk（主入口 2.17 MB → 约 585 kB，gzip 约 212 kB），sourcemap 改为 `RGCS_SOURCEMAP=1` 才生成（`web/dist` 约 10 MB → 3.4 MB）；后端对静态资源启用 gzip / brotli 在线压缩；release profile 启用 `lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`。
+- **开发磁盘占用治理**：新增 `node scripts/clean-dev.mjs`（默认只读报告；`--clean` 清理仓库根 `*.log`、`.tmp/`、`web/dist`、`web/.vite`、`data/tiles` 与忽略的 Android 构建目录；`--all` 另清 `target/`、`desktop/target/` 与工作区根 `../.tmp`；`--data-logs` 需显式开启）。本次实测清理约 245 GB（Cargo 构建产物 249.9 GB + 临时目录 11.6 GB 等）。详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 **v0.4.8 新内容（相对 v0.4.3）**：
 
@@ -71,10 +78,10 @@ Windows NSIS 安装包与 Android APK 由仓库脚本本地构建。
 | 版本 | 面板数 | 内容 |
 |---|---:|---|
 | **核心版 Core** | 12 | 飞行监控、地图、任务与动作、参数、原始消息、数值表、RTK、GPS 完整性、MAVLink 签名 |
-| **标准版 Standard** | 41 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
-| **拓展版 Extended**（默认） | 50 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
+| **标准版 Standard** | 42 | 核心版 + 相机、围栏、Rally、校准、装机检查、备份、日志、文件管理、3D、固件刷写、RTSP 视频、12 个声明式参数面板 |
+| **拓展版 Extended**（默认） | 51 | 标准版 + PID / 频谱 / 流率 / 虚拟摇杆、MAVLink Console、串口 / DShot 直通、舵机与继电器全量配置、**内置 Studio 工作台**（对标 Foxglove Studio：布局分屏 / Plot / Raw / Table / 3D / 时间轴回放 / MCAP 录制）、**内置 ROS 2 数据源**、站内 AI |
 
-**50 个面板**（含 14 个声明式项），**22 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 串口与直通 / ROS 2 数据 / 调试分析 / MAVLink 签名 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析 / **PX4 日志回顾**。
+**51 个面板**（含 14 个声明式项），**22 套预设布局**：飞行 / 姿态 / 装机 / 硬件 / 舵机与继电器 / 传感器 / IMU / 调校 / 振动 / 链路诊断 / 串口与直通 / ROS 2 数据 / 调试分析 / MAVLink 签名 / 安全 / 装机检查 / 参数配置 / 规划 / 相机与云台 / 差分定位 / 日志分析 / **PX4 日志回顾**。
 
 其中 **14 个声明式面板**（一份 JSON 驱动，7 种字段类型）覆盖常用飞控参数配置，复杂交互面板为独立 Svelte 组件。RTK、GPS 完整性与 MAVLink 签名三档标配；视频属于标准版与拓展版。
 面板分配以根目录 [editions.json](editions.json) 为单一真源，详见 [docs/EDITIONS.md](docs/EDITIONS.md)。
@@ -116,6 +123,8 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 浏览器打开 `http://127.0.0.1:8080`。SITL 默认入口是 TCP 5760；Windows COM10 以上会自动规范为 `\\.\COM10`。
 按发行版构建：`node scripts/build-edition.mjs <core|standard|extended>`。
 
+开发期磁盘占用报告与清理：`node scripts/clean-dev.mjs`（只读报告）；`--clean` 清理根日志 / `.tmp/` / `web/dist` / 瓦片缓存 / 忽略的 Android 构建目录；`--all` 另清 `target/`、`desktop/target/` 与工作区根 `../.tmp`（重新编译较慢）；`--data-logs` 显式清理本机日志库。默认不生成 sourcemap，需要时设 `RGCS_SOURCEMAP=1`。
+
 ## 功能一览
 
 | 领域 | 能力 |
@@ -132,7 +141,7 @@ cargo run -p gcsd -- --source mcap:data/run.mcap --listen 127.0.0.1:8080 --web w
 | 专业调校 | PID / 带宽分析、频谱与 IMU 振动、消息流率、参数调校、舵机 / 继电器全量配置、串口 / DShot 直通、MAVLink Console |
 | ROS 2 接入 | 拓展版内置只读 Foxglove Bridge 客户端：频道发现 / 订阅、`ros2msg` + CDR / JSON 解码；按 schema 自动切换图像 / 压缩图像 / 栅格地图 / 激光扫描 / 点云（三向投影）/ 文本 / 日志 / 诊断专用视图，另有完整 Raw JSON 树与数值曲线（专用视图载荷上限 16 MiB；每频道页面 ≤10 Hz、保留最近 300 样本）；只订阅不发布，数据在 RGCS 内部处理 |
 | 扩展 | MCP 工具层、站内 AI 助手、MCAP 录制与回放、`.tlog` 录制。内置 Studio 工作台不依赖外部软件；Foxglove WebSocket 端点 / MCAP 外部打开仅作为可选的对外互通 |
-| 界面 | 50 个面板、22 套预设（含 PX4 日志回顾）、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
+| 界面 | 51 个面板、22 套预设（含 PX4 日志回顾）、可拖拽分屏布局、中英文 i18n、暗色主题、语音播报、触屏与移动端适配 |
 
 ## 架构
 
@@ -162,13 +171,13 @@ Android ── 内嵌 gcsd::run + WebView ────────────�
 
 ## 验证
 
-全部测试在本机（Windows，2026-12-15）通过：
+全部测试在本机（Windows，2026-12-19）通过：
 
 | 层 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test --workspace --offline` | **1046 passed / 0 failed / 2 ignored** |
+| Rust 测试 | `cargo test --workspace --offline` | **1080 passed / 0 failed / 2 ignored** |
 | Rust 静态检查 | `cargo clippy --workspace --all-targets --offline -- -D warnings` | 通过 |
-| 前端逻辑测试 | `cd web; pnpm test` | **339 passed / 0 failed** |
+| 前端逻辑测试 | `cd web; pnpm test` | **381 passed / 0 failed** |
 | 前端检查与构建 | `pnpm check`、`pnpm lint`、`pnpm format:check`、`pnpm build` | 0 errors，构建通过 |
 | 契约检查 | `check-dsl-types`、`check-proto-types`、`check-frame-fields`、`check-i18n`、`check-cmd-numbers`、`check-panel-aliases`、`check-doc-counts` | 全部通过 |
 | 直通端到端冒烟 | 假飞控（MAVLink v2 + BLHeli 4way）+ 真实 debug gcsd + WebSocket | 14 项断言通过 |

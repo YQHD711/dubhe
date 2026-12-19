@@ -1,6 +1,6 @@
 # 交接说明
 
-> 最后更新：2026-12-15。先读这一页，10 分钟把项目跑起来并知道该改哪里。
+> 最后更新：2026-12-19。先读这一页，10 分钟把项目跑起来并知道该改哪里。
 > 当下状态与证据：[SUMMARY.md](SUMMARY.md) / [ACCEPTANCE.md](ACCEPTANCE.md)；
 > 对标缺口：[GAP-MP-QGC.md](GAP-MP-QGC.md)；过程记录：[PROGRESS.md](PROGRESS.md)；
 > 踩坑：[PITFALLS.md](PITFALLS.md)；取舍：[DECISIONS.md](DECISIONS.md)。
@@ -23,6 +23,7 @@ cargo run -p gcsd -- --source tcp:127.0.0.1:5760 --web web/dist
 node scripts/build-edition.mjs extended            # 前端 + gcsd feature
 pwsh -File scripts/build-desktop.ps1 -Edition extended   # Windows NSIS 安装包
 node scripts/build-android.ps1 -Edition extended   # Android APK
+node scripts/clean-dev.mjs                        # 磁盘占用只读报告；--all 清 target / 临时目录等（见 DEVELOPMENT §6.1）
 ```
 
 常用验证：
@@ -30,8 +31,8 @@ node scripts/build-android.ps1 -Edition extended   # Android APK
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --offline -- -D warnings
-cargo test --workspace --offline                 # 627 passed (2026-12-15)
-cd web; pnpm check; pnpm lint; pnpm test; pnpm format:check; pnpm build   # 257 passed
+cargo test --workspace --offline                 # 1080 passed (2026-12-19)
+cd web; pnpm check; pnpm lint; pnpm test; pnpm format:check; pnpm build   # 381 passed
 node scripts/check-dsl-types.mjs; node scripts/check-doc-counts.mjs; ...
 powershell -File scripts/pre-commit.ps1          # 提交前门禁（以脚本内 Step 为准）
 ```

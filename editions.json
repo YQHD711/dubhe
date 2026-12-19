@@ -41,6 +41,7 @@
         "wizard",
         "backup",
         "log",
+        "files",
         "scene3d",
         "firmware",
         "def-flight-modes",

@@ -18,7 +18,8 @@
 #      ~/.gradle/wrapper/dists（脚本只检测，不代下）。
 #   2. gradle 里 rust 任务执行的是 `npm run -- tauri android android-studio-script`，
 #      所以 desktop/ 必须是 npm/pnpm 工程（package.json + node_modules/.bin/tauri）。
-#   3. 前端必须带 RGCS_NO_SOURCEMAP=1 重建：dist 会被 include_dir 整块编进 .so。
+#   3. 前端按发行版重建，且必须不带 sourcemap（vite 生产构建默认关闭；脚本会临时清掉 RGCS_SOURCEMAP，
+#      防止外部环境变量重新打开）：dist 会被 include_dir 整块编进 .so。
 #   4. WebView 里不能靠脚本 location.replace 跳 http（会被拦成白屏），
 #      必须用 Rust 侧 WebviewWindow::navigate —— 见 desktop/src/lib.rs。
 #
@@ -67,14 +68,15 @@ Write-Host ('[env] JAVA_HOME=' + $env:JAVA_HOME + '（必须 17，Gradle 9 + AGP
 
 # ---- 1. 前端：无 sourcemap，按发行版重建 ----
 if (-not $SkipFrontend) {
-  Write-Host "[1/3] 前端 build（VITE_EDITION=$Edition，RGCS_NO_SOURCEMAP=1）"
+  Write-Host "[1/3] 前端 build（VITE_EDITION=$Edition，sourcemap 关闭）"
   Push-Location $web
   $prevEdition = $env:VITE_EDITION
-  $prevNoSm = $env:RGCS_NO_SOURCEMAP
+  $prevSourcemap = $env:RGCS_SOURCEMAP
   $prevErr = $ErrorActionPreference
   $frontCode = 1
   try {
-    $env:RGCS_NO_SOURCEMAP = '1'
+    # 生产构建默认无 sourcemap；清掉外部 RGCS_SOURCEMAP，避免 .map 被编进 .so。
+    Remove-Item Env:\RGCS_SOURCEMAP -ErrorAction SilentlyContinue
     $env:VITE_EDITION = $Edition
     # pnpm/vite 把进度写到 stderr，在 Stop 策略下会被当成 ErrorRecord 直接中断脚本
     # （第一次跑就是这么静默失败的：脚本停在 [1/3] 后面什么都不干）。
@@ -84,7 +86,7 @@ if (-not $SkipFrontend) {
   } finally {
     $ErrorActionPreference = $prevErr
     if ($null -eq $prevEdition) { Remove-Item Env:\VITE_EDITION -ErrorAction SilentlyContinue } else { $env:VITE_EDITION = $prevEdition }
-    if ($null -eq $prevNoSm) { Remove-Item Env:\RGCS_NO_SOURCEMAP -ErrorAction SilentlyContinue } else { $env:RGCS_NO_SOURCEMAP = $prevNoSm }
+    if ($null -eq $prevSourcemap) { Remove-Item Env:\RGCS_SOURCEMAP -ErrorAction SilentlyContinue } else { $env:RGCS_SOURCEMAP = $prevSourcemap }
     Pop-Location
   }
   if ($frontCode -ne 0) { throw "前端 build 失败（exit $frontCode）" }

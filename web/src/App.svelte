@@ -9,6 +9,7 @@
    * 这三层之间没有"数据流"，只有两个共享点：telemetry 的缓冲区、控制帧回调。
    */
   import { onMount } from 'svelte';
+  import { downloadBlob } from './lib/fileDownload';
   import Layout from './studio/Layout.svelte';
   import AiDock from './studio/AiDock.svelte';
   import SettingsDock from './studio/SettingsDock.svelte';
@@ -45,6 +46,7 @@
   } from './studio/paramsFeed';
   import { ingestMissionFrame, missionState, setMissionAvailable, setMissionTransport } from './studio/missionFeed';
   import { ingestLogFrame, onLogLinkReady, setLogAvailable, setLogTransport } from './studio/logFeed';
+  import { ingestFilesFrame, setFilesAvailable, setFilesTransport } from './studio/filesFeed';
   import { ingestAnalysisFrame, setAnalysisTransport } from './studio/analysisFeed.svelte.ts';
   import { ingestOsdFrame, setOsdAvailable, setOsdTransport } from './studio/osdFeed';
   import { ingestRallyFrame, setRallyAvailable, setRallyTransport } from './studio/rallyFeed';
@@ -709,12 +711,7 @@
 
   function exportLayout(): void {
     const blob = new Blob([JSON.stringify(layout, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'rgcs-layout.json';
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob('rgcs-layout.json', blob);
   }
 
   function importLayout(file: File): void {
@@ -850,6 +847,7 @@
           setSigningAvailable(state === 'connected');
           setGnssAvailable(state === 'connected');
           setLogAvailable(state === 'connected');
+          setFilesAvailable(state === 'connected');
           setOsdAvailable(state === 'connected' && ui.datasource !== 'replay');
           // 命令通道要真飞控：回放/合成源下服务端回 not_supported（proto/command.md §4）
           setCommandAvailable(state === 'connected' && ui.datasource !== 'replay');
@@ -870,6 +868,7 @@
           if (ingestMissionFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestAnalysisFrame(frame)) return;
           if (ingestOsdFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
+          if (ingestFilesFrame(frame as unknown as { type: string } & Record<string, unknown>)) return;
           if (ingestLogFrame(frame)) return;
           if (ingestCommandFrame(frame)) return;
           if (ingestFirmwareFrame(frame)) return;
@@ -1030,6 +1029,8 @@
     setGnssTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 日志通道不依赖飞控：只要有连接就能用（回放模式同样可以）
     setLogTransport(link !== null ? (text: string) => link.sendControl(text) : null);
+    // 文件管理（列表 / 删除 / 清理 / 重命名）同样只依赖页面 ↔ gcsd
+    setFilesTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     // 原生分析作业同样走主 /ws；断线把在途作业标为中断
     setAnalysisTransport(link !== null ? (text: string) => link.sendControl(text) : null);
     setOsdTransport(link !== null ? (text: string) => link.sendControl(text) : null);
@@ -1085,6 +1086,8 @@
       setVideoAvailable(false);
       setSigningTransport(null);
       setSigningAvailable(false);
+      setFilesTransport(null);
+      setFilesAvailable(false);
       setGnssTransport(null);
       setGnssAvailable(false);
       link?.stop();
